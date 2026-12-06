@@ -21,7 +21,6 @@ APP_PY = (DAEMON / "src" / "main.rs").read_text(encoding="utf-8")
 
 KIT = (ROOT / "Sources" / "DuneKit" / "BotDefaults.swift").read_text(encoding="utf-8")
 POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 PANES = (ROOT / "Sources" / "DuneUI" / "BotSettingsPanes.swift").read_text(encoding="utf-8")
 IOS = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
@@ -81,7 +80,7 @@ class TheBackupIsConfigOnly(unittest.TestCase):
     def test_restoring_twice_does_not_double_a_schedule(self) -> None:
         # The engine mints its own job ids, so duned compares name + schedule against what the
         # bot already has instead of the backup's own id.
-        self.assertIn("if known.contains(&(name.to_string(), schedule.to_string()))", BACKUP)
+        self.assertIn("if known.contains(&(name.clone(), schedule.clone()))", BACKUP)
 
     def test_a_newer_backup_is_refused(self) -> None:
         self.assertIn("const IMPORT_VERSION: i64 = 2", BACKUP)
@@ -150,17 +149,15 @@ class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
         # seed cannot be applied to one surface only.
         web = (DAEMON / "src" / "web" / "mod.rs").read_text(encoding="utf-8")
         self.assertIn("crate::bot_admin::create(", web)
-        self.assertIn("create(&st.home, &st.engine_home, path_env.as_deref(), &new)", self.BOT_ADMIN)
+        self.assertIn("create(&st.home, &st.data_home, path_env.as_deref(), &new)", self.BOT_ADMIN)
 
 
 class BothAppsEditTheSameThing(unittest.TestCase):
     def test_the_client_carries_the_four_verbs(self) -> None:
         for token in ("func botDefaults", "func setDefaultSoul", "func exportBackup",
                       "func restoreBackup"):
-            self.assertIn(token, POINTER)
-            self.assertIn(token, CLIENT)
-            self.assertIn(token, (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift")
-                          .read_text(encoding="utf-8"))
+            # The protocol requirement and `HostHTTPClient`'s implementation, in one file.
+            self.assertGreaterEqual(POINTER.count(token), 2, token)
 
     def test_the_hosts_answers_are_typed(self) -> None:
         self.assertIn("public struct BotDefaults", KIT)

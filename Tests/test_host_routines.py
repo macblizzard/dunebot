@@ -17,10 +17,9 @@ fires is the failure mode, and a 422 with `invalid schedule` is the other.
 are separate files with separate shells, so each is checked for the same three affordances — and
 for the shells that wire them to the model.
 
-**4. The host-first precedence, in one place.** `HostRoute.routines` says the host serves routines;
-the app asks `/v1/routines` and falls back to the per-bot engine route on exactly two refusals —
-`engine_only` and `404` — because every other failure is the host's own answer. That predicate
-exists once, and all four fallible verbs ask it.
+**4. The host-first precedence, in one place.** `HostRoute.routines` says the host serves routines,
+and it is the only door: the per-bot engine proxy is gone with the engine, so every verb asks
+`/v1/routines` and nothing falls back.
 
 **5. The Mac panel no longer prints `the host refused the turn (503)`.** That string is what a
 generic failure prints (`BotEventsClient.swift`); an engine-only answer is an explanation, and the
@@ -97,14 +96,15 @@ class TheRoutesAndTheirShapes(unittest.TestCase):
     """The store is served on the global prefix, and a row is a summary."""
 
     def test_the_five_verbs_are_registered(self) -> None:
-        self.assertIn('"/v1/routines",\n            get(routines_host::list_routines)'
-                      '.post(routines_host::create_routine),', MAIN)
+        self.assertIn('"/v1/routines"', MAIN)
+        self.assertIn("routines_host::list_routines", MAIN)
+        self.assertIn("routines_host::create_routine", MAIN)
         self.assertIn('"/v1/routines/{id}"', MAIN)
         self.assertIn("patch(routines_host::patch_routine).delete(routines_host::delete_routine)",
                       MAIN)
         self.assertIn('"/v1/routines/{id}/run", post(routines_host::run_routine)', MAIN)
-        # The engine's per-bot proxy is still registered: it is the fallback, not a casualty.
-        self.assertIn('"/v1/bots/{profile}/routines"', MAIN)
+        # There is no per-bot engine proxy: one scheduler serves every bot.
+        self.assertNotIn('"/v1/bots/{profile}/routines"', MAIN)
 
     def test_the_row_is_a_summary_and_never_carries_the_prompt(self) -> None:
         row = block(HOST, "fn routine_row(routine: &Routine) -> Value {", "fn next_instant(")
@@ -215,7 +215,7 @@ class TheGrammarsRefusals(unittest.TestCase):
 
     def test_only_a_prompt_can_be_scheduled(self) -> None:
         # A skill or a script with no prompt would fire and do nothing: refused in the same words
-        # the engine proxy uses.
+        # the old engine proxy used.
         self.assertIn("this host can only schedule a prompt", HOST)
         self.assertIn("a prompt is required", HOST)
 
@@ -243,72 +243,50 @@ class TheGrammarsRefusals(unittest.TestCase):
 
 
 class HostFirstPrecedence(unittest.TestCase):
-    """The table says `host`; the fallback is two refusals, in one place."""
+    """The table says `host`, and every verb goes there — there is no second door."""
 
     def test_the_route_table_serves_routines_from_the_host(self) -> None:
         self.assertIn('case .routines: return "GET|POST /v1/routines"', HOST_ROUTE)
-        self.assertIn('case .routines: return "GET|POST /v1/bots/{bot}/routines"', HOST_ROUTE)
-        self.assertIn("var hostFallbackRoute: String? {", HOST_ROUTE)
-        # No socket frame: the engine path is the bridge's per-bot proxy route over HTTP, so the
-        # table declares no RPC for it (a declared frame nothing sends fails `test_engine_routes`).
-        rpc = block(HOST_ROUTE, "var engineRPC: EngineRPC? {", "var engineRPCs: [EngineRPC] {")
-        self.assertIn("case .routines: return nil", rpc)
-        self.assertIn("default: return nil", block(
-            HOST_ROUTE, "var hostFallbackRoute: String? {", "var engineRPC: EngineRPC?"))
+        # One scheduler, one route. The per-bot engine proxy and its RPC are gone with the engine,
+        # so the table declares neither a fallback route nor a socket frame for it.
+        self.assertNotIn("/v1/bots/{bot}/routines", HOST_ROUTE)
+        self.assertNotIn("engineRPC", HOST_ROUTE)
 
-    def test_the_predicate_exists_once(self) -> None:
-        self.assertEqual(POINTER.count("static func isHostFirstFallback("), 1,
-                         "the fallback rule must live in one place")
-
-    def test_the_fallback_is_engine_only_and_404_and_nothing_else(self) -> None:
-        predicate = block(POINTER, "static func isHostFirstFallback(_ error: Error) -> Bool {",
-                          "/// `GET /v1/routines?bot=")
-        self.assertTrue(predicate, "the fallback predicate is gone")
-        self.assertIn("if error is EngineOnlyRefusal { return true }", predicate)
-        self.assertIn("status == 404 { return true }", predicate)
-        self.assertIn("return false", predicate)
-        # A transport error is not a routing question: no other status is named as a fallback.
-        self.assertEqual(predicate.count("return true"), 2, predicate)
-
-    def test_every_verb_asks_the_host_first_and_falls_back_only_there(self) -> None:
+    def test_every_verb_asks_the_host_and_nothing_else(self) -> None:
         bodies = {
-            "list": ("public func routinesOnHost(", "/// `POST /v1/routines`"),
-            "create": ("public func createRoutineOnHost(", "/// Pause or resume on the host's store"),
-            "pause": ("public func setRoutinePausedOnHost(", "/// `DELETE /v1/routines/{id}`"),
+            "list": ("public func routinesOnHost(", "public func createRoutineOnHost("),
+            "create": ("public func createRoutineOnHost(",
+                       "public func setRoutinePausedOnHost("),
+            "pause": ("public func setRoutinePausedOnHost(",
+                      "public func deleteRoutine(_ profile: String, id: String)"),
             "delete": ("public func deleteRoutine(_ profile: String, id: String)",
-                       "/// `POST /v1/routines/{id}/run`"),
+                       "public func runRoutine(_ profile: String, id: String)"),
         }
         for verb, (start, end) in bodies.items():
             with self.subTest(verb=verb):
                 body = block(POINTER, start, end)
                 self.assertTrue(body, f"the {verb} call is gone")
-                self.assertIn("guard Self.isHostFirstFallback(error) else { throw error }", body)
-        self.assertEqual(POINTER.count("guard Self.isHostFirstFallback(error) else { throw error }"),
-                         4, "one guard per fallible verb")
+                self.assertIn("v1/routines", body)
+                self.assertNotIn("v1/bots/", body)
+                self.assertNotIn("isHostFirstFallback", body)
 
     def test_run_now_has_no_engine_fallback(self) -> None:
         # Engine cron has no run-now, so there is nothing to fall back to: the host answers, or
         # the person gets the host's sentence.
         run = block(POINTER, "public func runRoutine(_ profile: String, id: String) async throws {",
-                    "// MARK: Routines on the engine's cron")
+                    "/// `GET /v1/bots/{profile}/memory`.")
         self.assertTrue(run, "the run-now call is gone")
         self.assertIn('v1/routines/\\(job)/run', run)
         self.assertNotIn("isHostFirstFallback", run)
 
-    def test_the_app_asks_the_table_before_it_asks_a_route(self) -> None:
-        self.assertIn("public func usesHostRoutines(", MODEL)
-        self.assertIn("if case .host = path(for: .routines, bot: bot ?? selectedBotID)", MODEL)
+    def test_the_app_answers_for_every_bot_with_the_host(self) -> None:
+        # One transcript shape per bot on this host, so the table's answer does not vary by bot.
+        self.assertIn("public func usesHostRoutines(_ bot: BotID? = nil) -> Bool { _ = bot; return true }",
+                      MODEL)
         routines = block(MODEL, "public func routines(for profile: String) async throws -> [BotRoutine] {",
                          "/// Create a routine from the New Routine form")
-        self.assertIn("if usesHostRoutines(profile) {", routines)
-        self.assertIn("return try await client.routinesOnHost(profile)", routines)
-        # The engine path is still there, and is the *else*.
-        self.assertIn("return try await client.routines(profile)", routines)
-
-    def test_the_engine_path_is_unchanged_for_an_engine_bot(self) -> None:
-        self.assertIn("public func routines(_ profile: String) async throws -> [BotRoutine] {",
-                      POINTER)
-        self.assertIn('bridgeGET("v1/bots/\\(name)/routines", timeout: 20)', POINTER)
+        self.assertIn("try await client.routinesOnHost(profile)", routines)
+        self.assertNotIn("client.routines(profile)", routines)
 
 
 class BothSheetsOfferTheSameVerbs(unittest.TestCase):

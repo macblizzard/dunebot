@@ -37,12 +37,14 @@ class TheJoinIsOneSlash(unittest.TestCase):
         self.assertIn("appendingPathComponent(\"v1\")", body,
                       "the read has no second spelling, so one refused join is a permanent `Model`")
 
-    def test_the_pill_still_reads_the_binding_before_anything_else(self) -> None:
+    def test_the_pill_asks_the_binding_before_the_catalogue(self) -> None:
         model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
         load = model.split("private func loadModelLabel() async {", 1)[1]
         self.assertLess(load.index("client.botBinding(bot: botID)"),
-                        load.index("isEnginePath(.botEdit)"),
-                        "the route table decides before the binding is asked again")
+                        load.index("modelCatalog(for: botID)"),
+                        "the binding is the first answer, before the catalogue settles a default")
+        self.assertNotIn("isEnginePath(", load,
+                         "a host bot's pill must not consult the dead engine route table")
 
 
 if __name__ == "__main__":

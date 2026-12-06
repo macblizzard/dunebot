@@ -30,8 +30,8 @@ struct PairingAddress: Equatable, Sendable, Codable {
         case account
     }
 
-    /// The normalised base URL, e.g. `wss://dune.example.ts.net` or
-    /// `wss://dune.example.ts.net/v1/ws`.
+    /// The normalised base URL, e.g. `wss://dune.example.ts.net`. The scheme is the websocket
+    /// spelling of the host's origin; every API call converts it with `apiOrigin()`.
     let baseURL: String
     /// The bridge's device id, from `pair/claim`. Empty for a one-shot ticket; the session id for an
     /// account sign-in (so the device list can mark this row as the current one).
@@ -191,9 +191,6 @@ struct PairingAddress: Equatable, Sendable, Codable {
         return deviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Where the relay is mounted on the bridge.
-    static let relayPath = "/v1/ws"
-
     /// `baseURL` with a plaintext scheme taken off when the host is not this machine.
     ///
     /// `parse` upgrades what the pair sheet accepts, and this is the second lock: a pairing decoded
@@ -207,34 +204,6 @@ struct PairingAddress: Equatable, Sendable, Codable {
         else { return baseURL }
         components.scheme = "wss"
         return components.url?.absoluteString ?? baseURL
-    }
-
-    /// The socket URL for one connection, with its ticket attached.
-    ///
-    /// The bridge's relay takes the credential as `?ticket=` (`Bridge/README.md`,
-    /// "Endpoints"). A pasted URL that already carries a ticket keeps it.
-    func webSocketURL(ticket: String) throws -> URL {
-        guard var components = URLComponents(string: securedBaseURL()) else {
-            throw PairingError.malformedURL
-        }
-        let scheme = (components.scheme ?? "").lowercased()
-        guard scheme == "wss" || scheme == "ws" else {
-            throw PairingError.unsupportedScheme(components.scheme ?? "none")
-        }
-        guard components.host?.isEmpty == false else {
-            throw PairingError.missingHost
-        }
-        if components.path.isEmpty || components.path == "/" {
-            components.path = PairingAddress.relayPath
-        }
-        var items = components.queryItems ?? []
-        let hasTicket = items.contains { $0.name == "ticket" && !($0.value ?? "").isEmpty }
-        if !hasTicket, !ticket.isEmpty {
-            items.append(URLQueryItem(name: "ticket", value: ticket))
-        }
-        components.queryItems = items.isEmpty ? nil : items
-        guard let url = components.url else { throw PairingError.malformedURL }
-        return url
     }
 
     /// The local-computer executor socket. This is an *outbound* connection from the Mac to the
@@ -307,7 +276,7 @@ struct PairingAddress: Equatable, Sendable, Codable {
     /// A record for a host entered with a username and password.
     ///
     /// The address is stored in the socket's scheme (`wss://host`), like a pairing's, so
-    /// `apiOrigin()` and `webSocketURL(ticket:)` read it the same way. Nothing here invents a
+    /// `apiOrigin()` and `localComputerSocketURL(ticket:)` read it the same way. Nothing here invents a
     /// second record: `PairingStore` writes this exactly as it writes a pairing's.
     static func account(origin: URL, session address: AccountSession) throws -> PairingAddress {
         guard var components = URLComponents(url: origin, resolvingAgainstBaseURL: false) else {
@@ -334,14 +303,8 @@ struct PairingAddress: Equatable, Sendable, Codable {
                               lastUser: address.username)
     }
 
-    /// The socket URL for a connection attempt, minting a ticket first when we can.
-    func socketURL() async throws -> URL {
-        let ticket = try await socketTicket()
-        return try webSocketURL(ticket: ticket)
-    }
-
     /// `wss://host` → `https://host`; `ws://127.0.0.1:8787` → `http://127.0.0.1:8787`. The
-    /// path is dropped because `/v1/token` hangs off the origin, not off `/v1/ws`.
+    /// path is dropped because every `/v1` route hangs off the origin.
     func apiOrigin() throws -> URL {
         guard var components = URLComponents(string: securedBaseURL()) else {
             throw PairingError.malformedURL

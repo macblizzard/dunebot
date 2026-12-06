@@ -19,9 +19,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-CLIENT = (ROOT / "Sources/DuneKit/GatewayClient.swift").read_text()
-ACTOR = (ROOT / "Sources/DuneKit/GatewayClientActor.swift").read_text()
-BRIDGE = (ROOT / "Sources/DuneKit/EndlessSessionPointer.swift").read_text()
+CLIENT = (ROOT / "Sources/DuneKit/EndlessSessionPointer.swift").read_text()
+BRIDGE = CLIENT
+MODELS = (ROOT / "Sources/DuneKit/ClientModels.swift").read_text()
 FETCH = (ROOT / "Sources/DuneKit/CardFetch.swift").read_text()
 APP_MODEL = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text()
 LOADER = (ROOT / "Sources/DuneCards/CardLoader.swift").read_text()
@@ -41,14 +41,15 @@ def body(source: str, start: str, end: str) -> str:
     return source[begin:source.index(end, begin)]
 
 
-class GatewayReadTests(unittest.TestCase):
+class HostReadTests(unittest.TestCase):
     def test_the_client_method_is_the_route_the_engine_serves(self) -> None:
-        # Protocol requirement and the actor's implementation, both named the same, both carrying
-        # the message id the host snapshots on.
-        self.assertIn(SIGNATURE, CLIENT)
-        self.assertIn(SIGNATURE, ACTOR)
-        # …and the implementation is on the bridge store, like every other `/v1` read.
-        self.assertIn("sessionPointer.card(id: id, session: session, message: message)", ACTOR)
+        # The protocol requirement and `HostHTTPClient`'s implementation, both carrying the message
+        # id the host snapshots on.
+        self.assertIn("public protocol HostClientProtocol: Sendable", CLIENT)
+        self.assertIn("public struct HostHTTPClient: HostClientProtocol", CLIENT)
+        self.assertIn(SIGNATURE, CLIENT, "the protocol requirement")
+        self.assertIn("public func card(id: String, session sessionID: SessionID, message: String) async throws -> CardFetch",
+                      CLIENT, "the HostHTTPClient implementation")
 
     def test_the_bridge_builds_the_cards_route_with_both_parameters(self) -> None:
         route = body(BRIDGE, "public func card(id: String, session sessionID", "public func approvalSettings")
@@ -79,9 +80,10 @@ class GatewayReadTests(unittest.TestCase):
         self.assertIn("public init(status: Int, body: Data)", FETCH)
 
     def test_a_client_with_no_bridge_degrades_instead_of_hanging(self) -> None:
-        self.assertIn('throw CardFetchError.unreachable("this connection has no bridge to read cards from")',
-                      CLIENT)
-        self.assertIn("guard let sessionPointer else {", ACTOR)
+        # A store that predates the route fails with the card's own error, one line in the row.
+        self.assertIn('''func card(id: String, session: SessionID, message: String) async throws -> CardFetch {
+        throw CardFetchError.refused(status: 404, code: nil)
+    }''', BRIDGE)
 
     def test_the_app_sends_the_transcript_to_the_client(self) -> None:
         # A Mac row holds no model; the pane hands it one closure to the model's own read.
@@ -96,9 +98,9 @@ class GatewayReadTests(unittest.TestCase):
         # per message, which is what the snapshot key needs. The halves are `ReactionKey.message`'s
         # and nowhere else: a second spelling is how a card or a badge ends up keyed differently
         # from the row it belongs to.
-        self.assertIn("public var messageID: String", CLIENT)
-        self.assertIn("ReactionKey.message(rowID: rowID, entryID: id)", CLIENT)
-        self.assertNotIn('rowID.map { "row:\\($0)" }', CLIENT)
+        self.assertIn("public var messageID: String", MODELS)
+        self.assertIn("ReactionKey.message(rowID: rowID, entryID: id)", MODELS)
+        self.assertNotIn('rowID.map { "row:\\($0)" }', MODELS)
 
     def test_the_request_itself_is_pinned_in_swift(self) -> None:
         # The Python assertions above can see the parameter in the source; only a request can see

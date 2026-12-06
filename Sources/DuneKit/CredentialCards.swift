@@ -115,7 +115,7 @@ public enum CredentialCardFailure {
 
     /// One sentence for the form, given what the host answered and the card that was on screen.
     public static func sentence(for error: Error, card: CredentialCard?) -> String {
-        if let failure = error as? BridgeBotSessionPointer.Failure {
+        if let failure = error as? HostHTTPClient.Failure {
             switch failure {
             case .rejected(let status, let detail):
                 return sentence(status: status, detail: detail, card: card)

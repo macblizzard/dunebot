@@ -20,9 +20,9 @@
 //! * The shell (React + `host.html`) is **embedded in this binary** (`include_bytes!`). Serving it from
 //!   an installed package directory means a service that answers "the genui shell is not installed" on
 //!   a host where nobody copied files — a page that fails for a reason the user cannot act on.
-//! * Only the **plugin bundle** is read from the engine (`plugins/dune-genui/desktop/plugin.js`),
-//!   because that is deliberately live: a plugin update reaches the apps without an app rebuild. When
-//!   it is absent the honest answer is 503 "the genui plugin is not installed", not an empty card.
+//! * The **plugin bundle** is the one this repository ships, compiled into the binary, with
+//!   `<data home>/plugins/dune-genui/desktop/plugin.js` winning when an operator dropped a newer one
+//!   there: a plugin update reaches the apps without an app rebuild.
 
 use crate::routes::AppState;
 use axum::body::Bytes;
@@ -134,7 +134,7 @@ fn authorised(st: &AppState, headers: &HeaderMap, cred: Option<&str>, session: O
 }
 
 fn board_path(st: &AppState, bot: &str, block_id: &str) -> PathBuf {
-    st.engine_home
+    st.data_home
         .join("profiles")
         .join(bot)
         .join("plugin-data")
@@ -215,6 +215,9 @@ pub async fn asset(
     bytes_response(bytes, mime)
 }
 
+/// The bundle this build ships, so a host that installed nothing still draws cards.
+const PLUGIN_JS: &[u8] = include_bytes!("../../setup/plugins/dune-genui/desktop/plugin.js");
+
 pub async fn plugin_bundle(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -224,24 +227,16 @@ pub async fn plugin_bundle(
         return unauthorised().into_response();
     }
     let path = st
-        .engine_home
+        .data_home
         .join("plugins")
         .join("dune-genui")
         .join("desktop")
         .join("plugin.js");
-    match std::fs::read(&path) {
-        Ok(bytes) => {
-            let mut resp = bytes.into_response();
-            resp.headers_mut()
-                .insert(header::CONTENT_TYPE, "text/javascript; charset=utf-8".parse().unwrap());
-            resp
-        }
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error": "the genui plugin is not installed"})),
-        )
-            .into_response(),
-    }
+    let bytes = std::fs::read(&path).unwrap_or_else(|_| PLUGIN_JS.to_vec());
+    let mut resp = bytes.into_response();
+    resp.headers_mut()
+        .insert(header::CONTENT_TYPE, "text/javascript; charset=utf-8".parse().unwrap());
+    resp
 }
 
 pub async fn block(

@@ -534,7 +534,7 @@ pub async fn skill_status(
     require_device(&st, &headers)?;
     let state_home = state_home(&st);
     let status = crate::skills::inspect(
-        &st.engine_home,
+        &st.data_home,
         &state_home,
         crate::skills::host_os(),
         &crate::skills::Endpoints::from_process_env(&state_home),
@@ -592,7 +592,7 @@ pub async fn skill_install(
     let device = require_device(&st, &headers)?;
     let state_home = state_home(&st);
     let report = crate::skills::install(
-        &st.engine_home,
+        &st.data_home,
         &state_home,
         crate::skills::host_os(),
         &crate::skills::Endpoints::from_process_env(&state_home),

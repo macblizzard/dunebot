@@ -86,7 +86,7 @@ class TheReactionSetIsTheApps(unittest.TestCase):
         # The route writes through the registry the apps write through — no second store.
         self.assertIn("crate::reactions::plan_put(&body)", MODULE)
         self.assertIn(".record(&plan.bot", MODULE)
-        self.assertIn("crate::reactions::frame(", MODULE)
+        self.assertIn("crate::harness_turn::publish_reaction(", MODULE)
 
 
 class TheVoiceControlsAreGatedOnTheApi(unittest.TestCase):

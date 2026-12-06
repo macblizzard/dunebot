@@ -45,7 +45,6 @@ mod desktop_sidecar;
 mod secrets;
 mod search;
 mod transfers;
-mod gateway_guard;
 mod office;
 mod genui;
 mod harness;
@@ -59,13 +58,10 @@ mod local_computers;
 mod local_token;
 mod display;
 mod display_container;
+mod data_root;
 mod display_host;
 mod rfb;
-mod engine_auth;
-mod engine_client;
-mod engine_probe;
 mod files;
-mod messages;
 mod model_catalogue;
 mod model_settings;
 mod usage;
@@ -76,8 +72,6 @@ mod qr;
 mod previews;
 mod providers;
 mod push;
-mod relay;
-mod routines;
 mod routines_host;
 mod routines_schedule;
 mod reactions;
@@ -86,7 +80,6 @@ mod rooms_host;
 mod routes;
 mod setup;
 mod skills;
-mod skills_dialect;
 mod store;
 mod update;
 mod vault;
@@ -150,61 +143,6 @@ pub fn state_home_source() -> String {
     format!("no DUNED_HOME or DUNE_HOME set, so $HOME/.dune")
 }
 
-/// The engine's home (profiles, memories, skills): the directory the engine itself uses.
-///
-/// Resolution order, each candidate accepted only when it really holds `profiles/`:
-///   1. beside this service's state (`$DUNE_HOME/engine`) — a dev checkout beside `var/duned`;
-///   2. the development sibling (`var/dune/engine`);
-///   3. `~/.hermes` — where a normal Hermes install lives.
-///
-/// The old order returned the first *existing* directory without checking it was an engine home,
-/// so a user who never set `DUNED_ENGINE_HOME` could be served from an empty folder and only
-/// notice when their bots had no history. Resolving to the wrong home is exactly how a host ends
-/// up with two fleets, so nothing is guessed: a candidate without `profiles/` is not a home.
-fn default_engine_home(home: &std::path::Path) -> PathBuf {
-    let mut candidates: Vec<PathBuf> = vec![home.join("engine")];
-    if let Some(parent) = home.parent() {
-        candidates.push(parent.join("dune").join("engine"));
-    }
-    if let Some(user_home) = std::env::var_os("HOME").map(PathBuf::from) {
-        candidates.push(user_home.join(".hermes"));
-    }
-    for candidate in &candidates {
-        if candidate.join("profiles").is_dir() {
-            return candidate.clone();
-        }
-    }
-    // Nothing usable: say so loudly rather than serving an empty home. The caller keeps the
-    // path (so `--gateway-check` and the status screen still answer), but the operator is told
-    // what to do instead of silently getting bots with no profiles.
-    eprintln!(
-        "duned: no Hermes engine home found — looked for profiles/ in {}. \
-         Set DUNED_ENGINE_HOME to the directory the engine uses (the one containing profiles/).",
-        candidates
-            .iter()
-            .map(|p| p.display().to_string())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
-    home.join("engine")
-}
-
-/// Where the engine writes its per-boot token. Prefers a token beside this service's state, then the
-/// sibling engine home used in development (`var/duned` next to `var/dune`).
-pub(crate) fn default_engine_token_file(home: &std::path::Path) -> PathBuf {
-    let beside = home.join("engine.token");
-    if beside.exists() {
-        return beside;
-    }
-    let sibling = home.parent().map(|p| p.join("dune").join("engine.token"));
-    if let Some(sib) = sibling {
-        if sib.exists() {
-            return sib;
-        }
-    }
-    beside
-}
-
 /// One place for the version: Cargo.toml. `--version` prints it, the boot banner repeats it, and the
 /// packages do not carry it (see docs/RELEASE.md).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -236,15 +174,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         // Both subcommands talk to the *running* service over loopback and never boot one. They
-        // resolve the same port, token path and engine home boot does, and create nothing.
+        // resolve the same port, token path and data root boot does, and create nothing.
         cli::Command::Pair { json, host } => {
-            let (home, engine_home) = cli::resolve_paths();
-            let target = cli::target(home, engine_home);
+            let (home, data_home) = cli::resolve_paths();
+            let target = cli::target(home, data_home);
             std::process::exit(cli::run_pair(&target, json, host).await);
         }
         cli::Command::Status { json } => {
-            let (home, engine_home) = cli::resolve_paths();
-            let target = cli::target(home, engine_home);
+            let (home, data_home) = cli::resolve_paths();
+            let target = cli::target(home, data_home);
             std::process::exit(cli::run_status(&target, json).await);
         }
         // One request, one exit code, no state, no token: this is the container HEALTHCHECK, and it
@@ -255,10 +193,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The harness gateway runs in the foreground and exits: it binds an ephemeral loopback port for
         // its own MCP server and never the service's, so it cannot collide with a running `duned`.
         cli::Command::Harness(command) => {
-            // The engine home matters here too: a stored `@image:`/`@file:` reference is resolved
+            // The data root matters here too: a stored `@image:`/`@file:` reference is resolved
             // into the bot's own profile folders, which live there.
-            let (home, engine_home) = cli::resolve_paths();
-            std::process::exit(harness::run_cli(&home, &engine_home, command).await);
+            let (home, data_home) = cli::resolve_paths();
+            std::process::exit(harness::run_cli(&home, &data_home, command).await);
         }
         // Accounts: create/reset/list on the state database directly, so it works whether or not the
         // daemon is running — the daemon reads the same `bridge.db` and sees a new user on the next
@@ -273,7 +211,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let home = state_home();
             std::process::exit(harness::credentials::run_auth(&home, &command).await);
         }
-        cli::Command::Serve | cli::Command::GatewayCheck => {}
+        // The bot's own screen and Chromium: two loopback requests with the local bearer, so a
+        // bundled skill can drive them without an agent runtime installed beside duned.
+        cli::Command::Tool(command) => {
+            let (home, data_home) = cli::resolve_paths();
+            let target = cli::target(home, data_home);
+            std::process::exit(cli::run_tool(&target, &command).await);
+        }
+        cli::Command::Serve => {}
     }
 
     let home = state_home();
@@ -285,26 +230,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // action. In the container image this binary is PID 1, where the default action for SIGTERM is to
     // be *ignored*: `docker stop` would wait out its ten seconds and SIGKILL.
     let stop = Stop::install();
-
-    // The engine's home decides three things this process must get right before it serves: the
-    // `.env` it reads, whether a cron ticker is already running for it, and — further down — which
-    // profiles' skills it installs. Resolve it once, first, so an early exit (`--gateway-check`)
-    // answers about the same home a real boot would use. Resolution stats, it never creates.
-    let engine_home = std::env::var("DUNED_ENGINE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| default_engine_home(&home));
-
-    // `--gateway-check` is what a launcher calls before `hermes gateway run --force`: exit 0 when
-    // no other gateway owns this home, 75 (EX_TEMPFAIL) when one does. It never spawns or kills.
-    if matches!(command, cli::Command::GatewayCheck) {
-        let decision = gateway_guard::check(&engine_home, true);
-        eprintln!(
-            "gateway-check: {} for {}",
-            decision.as_str(),
-            engine_home.display()
-        );
-        std::process::exit(if decision.refused() { 75 } else { 0 });
-    }
 
     let port: u16 = std::env::var("DUNED_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8788);
     // The browser channel's own listener. Separate because the routes below carry no credential and
@@ -406,31 +331,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => {}
     }
 
+    // Where this host keeps the files its bots share (`profiles/`, `skills/`, `cards/`). Resolved
+    // only now — after the refusals above and the first-run line — because resolving it creates
+    // `$DUNED_HOME/data`, and a boot that refuses to bind must leave the filesystem as it found it.
+    // An upgrade carries the old tree over once. See `data_root.rs`.
+    let data_home = data_root::resolve(&home);
+
     // Named once at boot, so "integrations are not configured" always has the file it looked for
     // next to it in the log.
-    host_env::log_choice_once(&host_env::select_from_process(&engine_home));
-    // Detection only: this service does not own a gateway process, but a duplicate cron ticker is
-    // exactly the failure a `--force` launch causes, and boot is where it can still be reported
-    // before anything fires twice.
-    gateway_guard::check(&engine_home, gateway_guard::spawn_requested());
+    host_env::log_choice_once(&host_env::select_from_process(&data_home));
 
-    // The engine's socket, the file a token would come from, and — the new question — whether the
-    // engine wants one at all. Resolved once here: boot, the relay and the display hub must all
-    // agree, and the probe should be asked once, not once per connection.
-    let engine_ws = std::env::var("DUNED_ENGINE_WS")
-        .unwrap_or_else(|_| "ws://127.0.0.1:9121/api/ws".to_string());
-    let engine_token_file = std::env::var("DUNED_ENGINE_TOKEN_FILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| default_engine_token_file(&home));
-    // Stock Dune answers `auth_required: false` on `/api/health` while its loopback `/api/ws`
-    // still demands the per-boot token, so the probe asks the socket itself: one tokenless upgrade,
-    // accepted or refused. A probe that cannot answer (engine down) is *not* permission to drop the
-    // credential. Asked once at boot; nothing on a request path dials it.
-    let engine_auth = engine_auth::probe(&engine_ws).await;
-    // The bot's computer: run here, or over the desktop socket. Both are this process's decision,
-    // made once. A host that runs its own bots has no engine to announce at boot.
-    let display_backend = display_host::choose(display_host::engine_listening(&engine_ws));
-    eprintln!("{}", display_host::boot_line(display_backend, &engine_ws));
+    // The bot's computer: this process's own screen, or one container per bot. Decided once here,
+    // not per request.
+    let display_backend = display_host::choose();
+    eprintln!("{}", display_host::boot_line(display_backend));
 
     let salt = auth::load_or_create_salt(&home.join("bridge.salt"))?;
     // The bearer the bundled skill scripts send. Created here, once per boot: deleting the file and
@@ -464,24 +378,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         limiter: auth::RateLimiter::new(30, 60.0),
         salt,
         public_host: std::env::var("DUNED_PUBLIC_HOST").unwrap_or_else(|_| "localhost".to_string()),
-        engine_ws: engine_ws.clone(),
-        engine_token_file: engine_token_file.clone(),
-        engine_auth: engine_auth.clone(),
-        engine_probe: Default::default(),
-        engine_home: engine_home.clone(),
-        relay_sockets: relay::Registry::default(),
-        // Reactions live beside `bridge.db` in one JSON document; the relay above is what carries
-        // a change to the other device's open socket.
+        data_home: data_home.clone(),
+        // Reactions live beside `bridge.db` in one JSON document; a change reaches the other
+        // device over that bot's event stream.
         reactions: reactions::Registry::in_dir(home.clone()),
         local_computers: local_computers::Registry::default(),
         // Browser fill targets: the sign-in extension's socket registry (see browser.rs).
         browsers: browser::Registry::default(),
-        // The token file is `None` when the engine said it needs none: the display socket is then
-        // dialled bare, exactly like every other engine connection.
-        display: display::DisplayHub::spawn(
-            engine_ws,
-            if engine_auth.send_token() { Some(engine_token_file) } else { None },
-        ),
         display_backend,
         // The bot's desktop sidecar, if this host runs one (`desktop_sidecar.rs`). Resolved once at
         // boot: a host with no `DUNED_DESKTOP_URL` answers every `/v1/bots/{bot}/desktop/*` route
@@ -518,7 +421,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // effort: a Hermes home this process cannot write must not stop it serving, and the next start
     // simply tries again.
     skills::install(
-        &state.engine_home,
+        &state.data_home,
         &home,
         skills::host_os(),
         &skills::Endpoints::from_env(&bind, port, browser_port, local_token_path.clone()),
@@ -581,7 +484,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Delete a row that is already revoked: an active device answers 409, unknown 404.
             delete(routes::delete_revoked_device),
         )
-        .route("/v1/ws", get(routes::ws_upgrade))
         // The owner's groups of bots: created, renamed, arranged and deleted here, in one file
         // beside `bridge.db` (`categories.rs`). A bot's own group is the `category` field of the
         // bot, written by `PATCH /v1/bots/{bot}` and reported by `GET /v1/bots`.
@@ -673,8 +575,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         .route(
             "/v1/bots/{profile}/messages",
-            // The turn pipeline: a user message becomes an ACP turn when the bot carries a harness
-            // binding, and is proxied to the engine when it does not. See harness_turn.rs.
+            // The turn pipeline: a user message becomes an ACP turn on the bot's harness. A bot
+            // without a binding is `404 no such bot` — there is no engine to proxy to.
             post(harness_turn::post_message).get(harness_turn::get_messages),
         )
         .route(
@@ -858,31 +760,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             put(providers::put_provider_key).delete(providers::delete_provider_key),
         )
         .route("/v1/providers/{id}/models", get(providers::driver_models))
-        // The engine's own provider catalogue, unchanged — moved off `/v1/providers` when that path
-        // became the harness panel. A bot on the engine path still needs it.
-        .route("/v1/engine/providers", get(providers::list_providers))
-        .route(
-            "/v1/bots/{profile}/model",
-            get(providers::get_bot_model)
-                // POST is accepted for clients that only speak POST; the body is identical.
-                .put(providers::put_bot_model)
-                .post(providers::put_bot_model),
-        )
-        .route(
-            "/v1/bots/{profile}/routines",
-            get(routines::list_routines).post(routines::create_routine),
-        )
-        .route(
-            "/v1/bots/{profile}/routines/{job_id}/state",
-            post(routines::set_routine_state),
-        )
-        .route(
-            "/v1/bots/{profile}/routines/{job_id}",
-            delete(routines::delete_routine),
-        )
-        // The host's own routines (`routines_host.rs`): the scheduler's store, served on the
-        // global prefix so it is clearly not the engine translation beside it. The apps ask
-        // these first and fall back only on `engine_only`/404 (Sources/DuneKit/HostRoute.swift).
+        // The host's own routines (`routines_host.rs`): one scheduler, one store.
         .route(
             "/v1/routines",
             get(routines_host::list_routines).post(routines_host::create_routine),
@@ -970,18 +848,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(blocks_check::recipe_route),
         )
         // Reactions: the host owns them so a Mac and a phone agree. One emoji per message, scoped
-        // by bot and session; a change is published on `/v1/ws` as `reaction.updated`.
+        // by bot and session; a change reaches the bot's own event stream as `reaction.updated`.
         .route(
             "/v1/reactions",
             get(reactions::get_reactions).put(reactions::put_reaction),
         )
         .route("/v1/search", get(search::search))
-        // The two message verbs, agreed by every device: retire some messages, or retire one and
-        // everything painted after it (what "edit and resend" needs). Both close the engine's live
-        // copy first and then write `active=0, compacted=0` — a soft retire, never a row gone. See
-        // messages.rs.
-        .route("/v1/messages/delete", post(messages::post_delete))
-        .route("/v1/messages/truncate", post(messages::post_truncate))
         // The service's own next version: a report anyone paired can read, and a press that only
         // the owner's devices can make. See update.rs for the checksum and the rollback.
         .route(
@@ -1258,7 +1130,6 @@ impl Stop {
 #[cfg(test)]
 pub(crate) mod test_support {
     use crate::auth::{RateLimiter, Tickets};
-    use crate::display::DisplayHub;
     use crate::pairing::Pairing;
     use crate::routes::AppState;
     use crate::store::Store;
@@ -1287,24 +1158,15 @@ pub(crate) mod test_support {
             limiter: RateLimiter::new(30, 60.0),
             salt: "test-salt".to_string(),
             public_host: "localhost".to_string(),
-            engine_ws: "ws://127.0.0.1:1/api/ws".to_string(),
-            engine_token_file: dir.join("engine.token"),
-            engine_auth: crate::engine_auth::EngineAuth::Required,
-            engine_probe: Default::default(),
-            engine_home: dir.join("engine"),
+            data_home: dir.join("data"),
             local_computers: Default::default(),
             browsers: Default::default(),
-            display: DisplayHub::spawn(
-                "ws://127.0.0.1:1/api/ws".to_string(),
-                Some(dir.join("engine.token")),
-            ),
-            // The engine backend, which is what every test that was here before this field existed
-            // was written against. The host backend has its own tests that set it themselves.
-            display_backend: crate::display_host::default_backend("ws://127.0.0.1:1/api/ws"),
+            // A test host has no screen to offer unless a test says it does; the host backend still
+            // answers its refusals with sentences, which is the contract those tests read.
+            display_backend: crate::display_host::Backend::Host,
             // No sidecar in a test's host: the desktop routes answer 503 naming the variable, which
             // is exactly the standalone container's behaviour today.
             desktop: None,
-            relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             home: dir.to_path_buf(),
             attachments_dir: dir.join("attachments"),

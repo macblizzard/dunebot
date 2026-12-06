@@ -5,11 +5,14 @@ one name and one name only. This guard exists because a rename rots from the edg
 the old word in a heading, a link keeps pointing at a file that was renamed, a brand page describes
 artwork nobody can find.
 
-Two things it deliberately does not police:
+Three things it deliberately does not police:
 
 * **History.** `CHANGELOG.md` records what shipped under the names it shipped under, and
   `docs/FEATURE_AUDIT.md`, `docs/SECURITY_TASKS.md` and `docs/requests/` are dated records of work
   already done. Rewriting those would be a worse lie than leaving them: they are evidence, not copy.
+* **The agent engine.** A line that names the separate program this repository supervises, while
+  describing that program's own installation, is not this product naming itself; the allowance is
+  the narrow one `test_no_legacy_name` makes in code.
 * **Code.** Module, target, scheme and on-disk names are the build's business; this file only reads
   prose, and only the prose a person is meant to read.
 """
@@ -24,6 +27,18 @@ from _legacy import LEGACY_NAMES
 
 # The old product name, built from the needles so this file spells neither.
 OLD_NAME = re.compile("(?i)" + "|".join(LEGACY_NAMES))
+
+#: The agent engine is a separate program this repository supervises, not this product: a line may
+#: name it when it describes that program's own installation (an `.env` an old install left behind),
+#: the same allowance `test_no_legacy_name.ENGINE` makes for code. Deliberately narrow, so a product
+#: name that comes back in prose still fails. Built from the needles so this file spells neither.
+_ENGINE = LEGACY_NAMES[0]
+ENGINE_REFERENCE = re.compile(
+    _ENGINE.capitalize()
+    + r" (?:Agent|home|engine|install|gateway|CLI|Desktop|itself|profile|host|backend)"
+    + r"|`" + _ENGINE + r"`|\b" + _ENGINE.upper() + r"_HOME\b|/var/lib/" + _ENGINE
+    + r"|" + _ENGINE + r"-agent"
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
@@ -57,7 +72,7 @@ def read(path: Path) -> str:
 def offending_lines(path: Path, pattern: re.Pattern[str]) -> list[str]:
     return [f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
             for number, line in enumerate(read(path).splitlines(), 1)
-            if pattern.search(line)]
+            if pattern.search(line) and not ENGINE_REFERENCE.search(line)]
 
 
 class TheReadmeIsDunebots(unittest.TestCase):

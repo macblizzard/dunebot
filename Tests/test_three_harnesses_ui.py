@@ -287,8 +287,8 @@ class TheModelSheetFollowsTheHarness(unittest.TestCase):
         catalogue = block(APP_MODEL, "public func modelCatalog(for botID: String) async throws -> ModelCatalog {",
                           "\n    /// Take the catalogue's context window")
         self.assertTrue(catalogue)
-        self.assertIn("case .host:", catalogue)
-        self.assertIn("try await client.hostModelCatalogue(bot: botID)", catalogue)
+        self.assertIn("try await client.modelCatalogue(bot: botID)", catalogue)
+        self.assertIn("if botID == selectedBotID { applyCatalogueWindow(catalogue) }", catalogue)
         self.assertIn('bridgeGET("v1/models?bot=', POINTER)
 
     def test_a_harness_catalogue_can_be_asked_for_before_a_bot_exists(self) -> None:
@@ -297,7 +297,7 @@ class TheModelSheetFollowsTheHarness(unittest.TestCase):
         self.assertIn("return ModelCatalog.decode(object)", CLIENT)
         # One decode for both routes, so the two can never disagree.
         self.assertIn("public static func decode(_ object: [String: Any]) -> ModelCatalog {",
-                      read("Sources", "DuneKit", "GatewayClient.swift"))
+                      read("Sources", "DuneKit", "ClientModels.swift"))
 
     def test_both_model_sheets_name_the_harness(self) -> None:
         for name, source in (("Mac", MAC_MODEL), ("iPhone", IOS_MODEL)):

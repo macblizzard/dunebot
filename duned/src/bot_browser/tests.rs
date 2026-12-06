@@ -678,13 +678,3 @@ fn file_urls_are_confined_to_the_bots_desktop_directory() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
-#[tokio::test]
-async fn a_route_on_another_backend_says_which() {
-    let home = crate::test_support::scratch("bot-browser-backend");
-    let mut st = crate::test_support::state(&home);
-    st.display_backend = Backend::Engine;
-    let (status, detail) = refusal(super::status(State(Arc::new(st)), device_headers(), Path("anybot".into())).await);
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert!(detail.contains("engine or container"), "{detail}");
-    let _ = std::fs::remove_dir_all(&home);
-}

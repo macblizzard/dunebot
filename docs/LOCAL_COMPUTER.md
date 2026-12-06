@@ -10,8 +10,8 @@ credential card is and where the value ends up, and what the bot-instruction ins
 > credential-card path below (a stored card is where a `browser/fill` value comes from) and nothing
 > else.
 
-It works on a host with **no engine**. A Dunebot host (`duned`) is the only server involved; nothing
-here is a relay to an engine, and no engine RPC is called on any of the three paths below.
+A Dunebot host (`duned`) is the only server involved in all three paths below; every one of them is
+one of its own routes.
 
 ## 1. How a Mac registers
 
@@ -91,7 +91,7 @@ the same vault write, the same audit record the apps' `…/answer` route calls.
 
 Every bot on the host should know how to reach the Mac without being told. That is one skill,
 `mac-local-computer`, written by the host itself — the templates and scripts are compiled into
-`duned` (`duned/assets/agent-skills/`), so no engine, no Python package and no network is involved.
+`duned` (`duned/assets/agent-skills/`), so the install needs neither a package tree nor the network.
 
 **Targets.** For every harness-backed bot (`$DUNE_HOME/bots/<bot>/binding.json` exists), the skill and
 its siblings are written into that bot's own harness skills root:
@@ -101,10 +101,7 @@ $DUNE_HOME/bots/<bot>/harness/.claude/skills/<skill>/SKILL.md
 ```
 
 That directory is the bot's `~/.claude/skills` — the harness child runs with `HOME` (and the XDG
-roots) pointed at `$DUNE_HOME/bots/<bot>/harness`, so one bot's copy is unreadable by another. On a
-host that also has an engine, the engine's shared root and every `profiles/*/skills` are targets too;
-on a Dunebot host with no engine there are none of those, which is why the bot homes are the ones
-that matter.
+roots) pointed at `$DUNE_HOME/bots/<bot>/harness`, so one bot's copy is unreadable by another.
 
 **Scripts.** `duned/assets/agent-skills/bin/*.py` are written to `$DUNE_HOME/bin/` (`0755`), and
 `@@CLI@@` in the skill body is rendered to that path. A host that cannot write them reports the
@@ -150,4 +147,4 @@ counted as installed.
 | the vault, by name | `GET /v1/vault`, `PATCH|DELETE /v1/vault/{name}` | device |
 
 Every one of these is a `HostRoute` capability (`Sources/DuneKit/HostRoute.swift`) or a route the
-routing table already declares as host-served; none of them falls back to an engine RPC.
+routing table already declares as host-served; none of them needs a second service.

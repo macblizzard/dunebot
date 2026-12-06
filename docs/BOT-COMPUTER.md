@@ -10,7 +10,7 @@ It is not the same thing as two neighbours, and the names now say so:
 | this | is | not |
 | --- | --- | --- |
 | **the bot's computer** (this document) | the X screen on *this host* (`display_host.rs`, `desktop.rs`) and the Chromium on it (`bot_browser.rs`) | — |
-| `bot-desktop` (the bundled skill) | the **engine install's** shared screen on the owner's Mac | this image's screen |
+| `bot-computer` (the bundled skill) | the same shared screen, described for a bot: wake it, then drive the Chromium on it | a second, per-bot screen |
 | `/v1/browser/*` (`browser.rs`) | the **sign-in extension**'s socket on `DUNED_BROWSER_PORT` (8790), loopback only, unauthenticated, filled by a credential card | the bot's browser |
 | *Computer use on your own Mac* (`APPS.md`) | the owner's Mac, over one outbound socket | the host's own screen |
 

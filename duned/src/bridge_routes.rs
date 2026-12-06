@@ -307,7 +307,7 @@ pub(crate) fn auto_approve(store: &Store) -> bool {
 /// Every bot this host can run: a harness binding under `$DUNE_HOME/bots/<id>` plus the engine's
 /// own `profiles/<id>`, deduped and sorted — the same union the bot list draws. Names that are not
 /// valid bot ids are skipped: they would become a path segment anywhere else.
-fn host_bots(home: &FsPath, engine_home: &FsPath) -> Vec<String> {
+fn host_bots(home: &FsPath, data_home: &FsPath) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     let push = |dir: &FsPath, ids: &mut Vec<String>| {
         if let Ok(entries) = std::fs::read_dir(dir) {
@@ -324,7 +324,7 @@ fn host_bots(home: &FsPath, engine_home: &FsPath) -> Vec<String> {
         }
     };
     push(&home.join("bots"), &mut ids);
-    push(&engine_home.join("profiles"), &mut ids);
+    push(&data_home.join("profiles"), &mut ids);
     ids.sort();
     ids
 }
@@ -337,7 +337,7 @@ fn host_bots(home: &FsPath, engine_home: &FsPath) -> Vec<String> {
 fn approvals_view(st: &AppState, updated: bool) -> Value {
     let saved = saved_mode(&st.store);
     let effective = saved.clone().unwrap_or_else(|| APPROVAL_FALLBACK.to_string());
-    let bots = host_bots(&st.home, &st.engine_home);
+    let bots = host_bots(&st.home, &st.data_home);
     let mut profiles = serde_json::Map::new();
     for bot in &bots {
         profiles.insert(bot.clone(), json!(effective));
@@ -641,7 +641,7 @@ mod tests {
         bot_dirs(&st, &["aria", "cody", "jason"]);
         // The engine knows a profile the bindings do not, and one bot both sources know: the
         // union is counted once, which is what the bot list draws.
-        std::fs::create_dir_all(st.engine_home.join("profiles").join("aria"))
+        std::fs::create_dir_all(st.data_home.join("profiles").join("aria"))
             .expect("engine profile");
 
         let saved = put_mode(&st, json!({"mode": "off"})).await.expect("mode saved").0;

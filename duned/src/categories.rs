@@ -19,13 +19,7 @@
 //!   purpose: it is what `GET /v1/bots` reports as the bot's `category`, so the two answers cannot
 //!   disagree about which group a bot is in.
 //!
-//! ## Where this sits beside the engine
-//!
-//! A host that **has** an engine keeps its categories on the engine's socket (`bots.categories`),
-//! exactly as it always has, and every route here answers `501` with `code: "engine_only"` rather
-//! than inventing a second, empty truth beside it. A host with no engine serves this file. The apps
-//! ask this host first and fall back to the engine on `engine_only`/`404`; that precedence lives in
-//! `Sources/DuneAppKit/BotCategoryRoutes.swift`.
+//! Every host serves this file: there is no second owner of the grouping.
 
 use crate::routes::{require_device, AppState};
 use axum::extract::{Path, State};
@@ -43,11 +37,6 @@ pub const FILE: &str = "categories.json";
 /// How long a category name may be. Long enough for "customer support · europe", short enough that
 /// a sidebar heading still reads as a heading.
 pub const MAX_NAME_CHARS: usize = 48;
-
-/// What this host says when an engine owns the categories.
-pub const ENGINE_ONLY_SENTENCE: &str = "Categories on this host belong to its engine, which keeps \
-     them on its own socket (`bots.categories`); this host serves them from its own file only when \
-     it has no engine.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Category {
@@ -455,15 +444,6 @@ pub fn migrate_legacy(home: &FsPath, store: &crate::store::Store) {
     }
 }
 
-/// Whether an engine holds this host's fleet — and therefore its categories.
-///
-/// The engine's home carries `profiles/`, one directory per bot it serves. At least one profile
-/// means an engine exists here and categories are its own; a host whose engine home is empty (or
-/// absent) is the harness-only shape, and this file is the truth. Tested both ways.
-pub fn engine_owns(engine_home: &FsPath) -> bool {
-    let Ok(entries) = std::fs::read_dir(engine_home.join("profiles")) else { return false };
-    entries.flatten().any(|entry| entry.path().is_dir())
-}
 
 fn storage(error: String) -> Refusal {
     Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "storage_unavailable", error)
@@ -483,20 +463,7 @@ fn fail(refusal: Refusal) -> Fail {
     )
 }
 
-fn engine_only() -> Fail {
-    (
-        StatusCode::NOT_IMPLEMENTED,
-        Json(json!({ "detail": ENGINE_ONLY_SENTENCE, "code": "engine_only" })),
-    )
-}
 
-/// Every route below begins here: an engine-owned host answers `engine_only` and touches nothing.
-fn host_serves(st: &AppState) -> Result<(), Fail> {
-    if engine_owns(&st.engine_home) {
-        return Err(engine_only());
-    }
-    Ok(())
-}
 
 /// `GET /v1/categories` → `{"categories":[{"name","order"}], "order":[name…]}`.
 pub async fn list(
@@ -504,7 +471,6 @@ pub async fn list(
     headers: HeaderMap,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
-    host_serves(&st)?;
     let categories = read(&st.home).map_err(storage).map_err(fail)?;
     Ok(Json(categories.document()))
 }
@@ -516,7 +482,6 @@ pub async fn create_route(
     Json(body): Json<Value>,
 ) -> Result<(StatusCode, Json<Value>), Fail> {
     require_device(&st, &headers)?;
-    host_serves(&st)?;
     let name = body.get("name").and_then(Value::as_str).unwrap_or("");
     let categories = create(&st.home, name).map_err(fail)?;
     Ok((StatusCode::CREATED, Json(categories.document())))
@@ -530,7 +495,6 @@ pub async fn patch_route(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
-    host_serves(&st)?;
     if let Some(order) = body.get("order").and_then(Value::as_array) {
         let names: Vec<String> = order
             .iter()
@@ -559,7 +523,6 @@ pub async fn delete_route(
     Path(name): Path<String>,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
-    host_serves(&st)?;
     Ok(Json(delete(&st.home, &name).map_err(fail)?.document()))
 }
 
@@ -1047,29 +1010,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_engine_owned_host_answers_engine_only_and_writes_nothing() {
-        let dir = crate::test_support::scratch("categories-engine-only");
-        let st = Arc::new(crate::test_support::state(&dir));
-        // An engine holds at least one profile: categories are its own.
-        std::fs::create_dir_all(dir.join("engine/profiles/cody")).unwrap();
-        bot(&dir, "cody");
-
-        let (status, body) = list(State(Arc::clone(&st)), auth())
-            .await
-            .expect_err("an engine-owned host does not serve categories");
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(body.0["code"], json!("engine_only"));
-        assert!(body.0["detail"].as_str().unwrap_or("").contains("engine"));
-
-        let (status, _) = create_route(State(Arc::clone(&st)), auth(), Json(json!({"name": "work"})))
-            .await
-            .expect_err("nor does it create one");
-        assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
-        // The precedence's whole point: a fallback must find nothing written here to disagree with.
-        assert!(!path(&dir).exists(), "an engine-owned host must not write categories.json");
-    }
-
-    #[tokio::test]
     async fn the_old_contract_is_a_view_of_the_same_file() {
         let dir = crate::test_support::scratch("categories-legacy-view");
         let st = Arc::new(crate::test_support::state(&dir));
@@ -1100,20 +1040,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_old_contract_still_answers_where_the_engine_owns_categories() {
-        let dir = crate::test_support::scratch("categories-legacy-engine");
-        let st = Arc::new(crate::test_support::state(&dir));
-        std::fs::create_dir_all(dir.join("engine/profiles/cody")).unwrap();
-
-        // The fallback the apps are sent to must answer here; only the name-keyed route says 501.
-        let document = legacy_get(State(Arc::clone(&st)), auth())
-            .await
-            .expect("the old contract is the fallback")
-            .0;
-        assert_eq!(document["categories"], json!([]));
-    }
-
-    #[tokio::test]
     async fn every_category_route_needs_a_device() {
         let dir = crate::test_support::scratch("categories-auth");
         let st = Arc::new(crate::test_support::state(&dir));
@@ -1121,11 +1047,4 @@ mod tests {
         assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
     }
 
-    #[test]
-    fn a_host_whose_engine_home_has_profiles_says_the_engine_owns_categories() {
-        let home = home("categories-engine-owns");
-        assert!(!engine_owns(&home.join("engine")));
-        std::fs::create_dir_all(home.join("engine").join("profiles").join("cody")).unwrap();
-        assert!(engine_owns(&home.join("engine")));
-    }
 }

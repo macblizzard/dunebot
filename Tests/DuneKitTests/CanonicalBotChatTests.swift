@@ -1,4 +1,3 @@
-import Foundation
 import XCTest
 @testable import DuneKit
 
@@ -31,7 +30,7 @@ final class CanonicalBotChatTests: XCTestCase {
     func testAnUnusableHostIdFallsThroughInsteadOfResumingGarbage() {
         let plan = CanonicalBotChat.plan(host: .canonical("not/a/session"), legacy: legacy, local: nil)
         XCTAssertEqual(plan.step, .adopt(legacy),
-                       "an id resume would reject is the same as no answer — adopt what exists")
+                       "an id a resume would reject is the same as no answer — adopt what exists")
     }
 
     // MARK: Adoption — the user's history becomes the shared chat
@@ -97,7 +96,7 @@ final class CanonicalBotChatTests: XCTestCase {
         XCTAssertTrue(plan.publishCache)
     }
 
-    // MARK: Ids and failures
+    // MARK: Ids
 
     func testUsableIdAcceptsStoredKeysAndRefusesPaths() {
         XCTAssertEqual(CanonicalBotChat.usableID(canonical), canonical)
@@ -106,77 +105,5 @@ final class CanonicalBotChatTests: XCTestCase {
         XCTAssertNil(CanonicalBotChat.usableID("../../etc/passwd"))
         XCTAssertNil(CanonicalBotChat.usableID(".hidden"))
         XCTAssertNil(CanonicalBotChat.usableID(String(repeating: "a", count: 129)))
-    }
-
-    func testTitleConflictIsRecognisedFromTheHostsOwnWording() {
-        let conflict = GatewayError.rpc(RPCError(code: 4001,
-                                                 message: "Title 'Bot Chat' is already in use by session 20260101_120000_aaaaaa"))
-        let other = GatewayError.rpc(RPCError(code: 4001, message: "invalid params"))
-        XCTAssertTrue(CanonicalBotChat.isTitleConflict(conflict))
-        XCTAssertFalse(CanonicalBotChat.isTitleConflict(other))
-        XCTAssertFalse(CanonicalBotChat.isTitleConflict(GatewayError.notConnected))
-    }
-
-    func testAnOldGatewayIsNotMistakenForAConflict() {
-        let unsupported = GatewayError.rpc(RPCError(code: -32601, message: "unknown method"))
-        XCTAssertTrue(CanonicalBotChat.isUnsupported(unsupported))
-        XCTAssertFalse(CanonicalBotChat.isTitleConflict(unsupported))
-    }
-
-    // MARK: Decoding `profiles.list`
-
-    private func json(_ text: String) throws -> JSONValue {
-        try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
-    }
-
-    func testTheLiveTipIsPreferredOverTheRegistryRow() throws {
-        let body = try json("""
-        {"profiles":[{"name":"ops","canonical_session":
-          {"id":"root_row","resolved_id":"compression_tip","title":"Bot Chat"}}]}
-        """)
-        XCTAssertEqual(try GatewayPayloadDecoder.canonicalBotChatID(body, profile: "ops"),
-                       "compression_tip",
-                       "rotation compaction moves the title off the row that is live; resuming the "
-                       + "registry row opens a conversation that stopped moving")
-    }
-
-    func testTheRegistryRowIsTheFallbackForAHostWithoutAResolvedId() throws {
-        let body = try json("""
-        {"profiles":[{"name":"ops","canonical_session":{"id":"root_row","title":"Bot Chat"}}]}
-        """)
-        XCTAssertEqual(try GatewayPayloadDecoder.canonicalBotChatID(body, profile: "ops"), "root_row")
-    }
-
-    func testABotWithNoBotChatDecodesAsAbsent() throws {
-        let nullField = try json("""
-        {"profiles":[{"name":"ops","canonical_session":null}]}
-        """)
-        XCTAssertNil(try GatewayPayloadDecoder.canonicalBotChatID(nullField, profile: "ops"))
-
-        let missingField = try json("""
-        {"profiles":[{"name":"ops","last_session":{"id":"x"}}]}
-        """)
-        XCTAssertNil(try GatewayPayloadDecoder.canonicalBotChatID(missingField, profile: "ops"))
-    }
-
-    func testAnotherProfilesRowIsNeverMistakenForThisOnes() throws {
-        let body = try json("""
-        {"profiles":[{"name":"other","canonical_session":{"resolved_id":"other_chat"}},
-                     {"name":"ops","canonical_session":{"resolved_id":"ops_chat"}}]}
-        """)
-        XCTAssertEqual(try GatewayPayloadDecoder.canonicalBotChatID(body, profile: "ops"), "ops_chat")
-        XCTAssertNil(try GatewayPayloadDecoder.canonicalBotChatID(body, profile: "unserved"))
-    }
-
-    func testABodyWithoutProfilesIsMalformedRatherThanEmpty() throws {
-        let body = try json("""
-        {"bot_mode_protocol":true}
-        """)
-        XCTAssertThrowsError(try GatewayPayloadDecoder.canonicalBotChatID(body, profile: "ops")) { error in
-            guard case GatewayError.malformedResponse(let method) = error else {
-                return XCTFail("a silent nil here reads as 'this bot has no Bot Chat', which mints a twin")
-            }
-            XCTAssertEqual(method, "profiles.list")
-        }
     }
 }

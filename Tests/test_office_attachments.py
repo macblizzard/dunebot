@@ -20,7 +20,7 @@ ROW = (ROOT / "Sources" / "DuneUI" / "AttachmentFileRow.swift").read_text(encodi
 FILES = (KIT / "AttachmentFiles.swift").read_text(encoding="utf-8")
 STORE = (KIT / "AttachmentImageStore.swift").read_text(encoding="utf-8")
 SENT = (KIT / "SentAttachment.swift").read_text(encoding="utf-8")
-ATTACH_RPC = (KIT / "GatewayClientActor.swift").read_text(encoding="utf-8")
+HOST = (KIT / "BotEventsClient.swift").read_text(encoding="utf-8")
 
 MAC_MENU = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacAttachmentMenu.swift").read_text(encoding="utf-8")
 MAC_ROW = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
@@ -179,22 +179,18 @@ class QuickLookOnTheMac(unittest.TestCase):
 
 class NothingWasRegressed(unittest.TestCase):
     def test_images_still_travel_the_way_they_did(self) -> None:
-        # The wire names live in the routing table now (`HostRoute.attach`); the adapter sends
-        # them by token, so an attachment cannot be spelled differently in two places.
-        self.assertIn("EngineRPC.imageAttachBytes", ATTACH_RPC)
-        self.assertIn("EngineRPC.fileAttach", ATTACH_RPC)
-        table = read(KIT / "HostRoute.swift")
-        self.assertIn('static let imageAttachBytes = EngineRPC("image.attach_bytes")', table)
-        self.assertIn('static let fileAttach = EngineRPC("file.attach")', table)
-        # The send still caches the host's reply the same way, only keyed by the reference's
-        # fingerprint now (`AttachmentLocation.cacheKey`, see test_attachment_references.py).
+        # The upload is the host's own route now: one POST per file, a reference back, and the send
+        # caches the bytes under that reference so a relaunch draws it without a second round trip.
+        self.assertIn('try url(bot: bot, base: base, tail: ["attachments"])', HOST)
+        self.assertIn('request.setValue(name, forHTTPHeaderField: "x-dune-filename")', HOST)
+        self.assertIn('let reference = object["reference"] as? String', HOST)
+        self.assertIn("case 404:", HOST)
         model = read(KIT / ".." / "DuneAppKit" / "AppModel.swift")
-        self.assertIn("AttachmentImageStore.save(attachment.data, as: cacheLocation.cacheKey)", model)
-        self.assertIn("AttachmentLocation.reference(profile: sendProfile, path: $0)", model)
-
-    def test_the_phone_still_sends_a_file_as_a_data_url_over_the_same_rpc(self) -> None:
-        self.assertIn("return (EngineRPC.fileAttach.rawValue", PAYLOAD)
-        self.assertIn('"data:application/octet-stream;base64,"', PAYLOAD)
+        self.assertIn("let uploaded = try await events.upload(bot: bot, name: attachment.name,", model)
+        # The send still caches the host's reply the same way, keyed by the reference's
+        # fingerprint (`AttachmentLocation.cacheKey`, see test_attachment_references.py).
+        self.assertIn("AttachmentImageStore.save(attachment.data, as: location.cacheKey)", model)
+        self.assertIn("AttachmentLocation.reference(profile: bot,", model)
 
     def test_nothing_writes_a_selected_file_into_the_repository(self) -> None:
         # The only write paths added are the cache and the existing ones; a security-scoped file is

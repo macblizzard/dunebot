@@ -11,8 +11,8 @@ import SwiftUI
 ///
 /// `AppModel` stays the single source of truth for what is on the wire. This type is the
 /// window around it — and it is deliberately the only place that knows both a
-/// `PairingAddress` and a `GatewayClient`, so a preview can hold an `AppModel` with no
-/// socket anywhere near it.
+/// `PairingAddress` and an HTTP client, so a preview can hold an `AppModel` with no
+/// network anywhere near it.
 ///
 /// **One panel, one conversation.** The Mac matches the phone: the left panel lists bots and
 /// nothing else, and picking a bot opens *that bot's single conversation* through
@@ -345,12 +345,12 @@ final class WorkspaceStore: ObservableObject {
             }
             wireSignOut(restored)
         } else {
-            model = AppModel(client: UnpairedGatewayClient(), hostName: "dunebot")
+            model = AppModel(client: UnpairedHostClient(), hostName: "dunebot")
         }
         restorePreferences()
     }
 
-    /// Preview / test entry point: an `AppModel` over `PreviewGatewayClient`.
+    /// Preview / test entry point: an `AppModel` over `PreviewHostClient`.
     init(model: AppModel, pairing: PairingAddress? = nil) {
         self.model = model
         self.pairing = pairing
@@ -548,22 +548,6 @@ final class WorkspaceStore: ObservableObject {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(entry.text, forType: .string)
-    }
-
-    /// ⌥⌘E: put the last thing the owner said back in the composer, for a second send.
-    ///
-    /// `requestEditAndResend` is the model's own verb, the same one the row's menu calls: it raises
-    /// the confirmation (or opens the composer, for the edit) and tells the host nothing until that
-    /// is confirmed.
-    func editLastMessage() {
-        guard let entry = lastOwnerMessage else { return }
-        model.requestEditAndResend(entry)
-    }
-
-    /// ⌘⌫: retire the last message, behind the same confirmation the row's menu raises.
-    func deleteLastMessage() {
-        guard let entry = lastMessage else { return }
-        model.requestDelete(entry)
     }
 
     /// Resume-or-create, then refresh the header's model chip.
@@ -806,7 +790,7 @@ final class WorkspaceStore: ObservableObject {
         pairing = nil
         credential = nil
         credentialRefusal = nil
-        model = AppModel(client: UnpairedGatewayClient(), hostName: "dunebot")
+        model = AppModel(client: UnpairedHostClient(), hostName: "dunebot")
         drafts.removeAll()
         connectAttempted = false
         // Another host with a credential is one tap away, so the picker is the honest screen;
@@ -1790,19 +1774,15 @@ final class WorkspaceStore: ObservableObject {
         return true
     }
 
-    /// The one place a real socket is built, and the one place this window's credential is.
+    /// The one place this window's HTTP client is built, and the one place its credential is.
     ///
-    /// Two credentials with two lifetimes, and this is where they are separated:
-    ///
-    /// * **the socket ticket** — 30 s, single-use, minted per connection attempt by
-    ///   `address.socketURL()`, because a reconnect must not replay a burned one;
-    /// * **the device access token** — 300 s, refreshed by `HostCredential`, and the only thing any
-    ///   HTTP route in this window ever presents.
+    /// One credential with one lifetime: the device access token — 300 s, refreshed by
+    /// `HostCredential`, and the only thing any `/v1` route in this window presents.
     ///
     /// One `HostCredential` per host, shared by every client built here: the roster read, the turn
     /// stream, the transcript, an upload and the updater all authenticate with the same live token,
-    /// so a token is minted once every few minutes instead of a ticket per request. That shared
-    /// instance is also what remembers a refused refresh — see `credentialRefusal`.
+    /// so a token is minted once every few minutes instead of per request. That shared instance is
+    /// also what remembers a refused refresh — see `credentialRefusal`.
     private static func makeModel(for address: PairingAddress,
                                   credential: HostCredential?) -> AppModel {
         // `nil` for a legacy record (a one-use ticket where the refresh token belongs): every
@@ -1814,16 +1794,9 @@ final class WorkspaceStore: ObservableObject {
             }
             return (try address.apiOrigin(), try await credential.bearer())
         }
-        let client = GatewayClient(
-            makeTransport: {
-                let socketURL = try await address.socketURL()
-                let transport = GatewayTransport(urlProvider: { socketURL })
-                return transport.bridge()
-            },
-            // The bot's conversation pointer lives on the bridge, so this Mac and the phone open
-            // the same stored session. Over HTTP like every other bridge call, so it presents the
-            // device's access token — never the socket's ticket.
-            sessionPointer: BridgeBotSessionPointer(endpoint: api))
+        // Every bridge read and write for this window, over the same access token. The chat
+        // itself is the daemon's turn pipeline; its frames arrive on `model.botEvents` below.
+        let client = HostHTTPClient(endpoint: api)
         // The cache is namespaced by the **origin**, so two saved hosts have two directories and a
         // transcript from one can never be painted over the other's.
         let model = AppModel(client: client,

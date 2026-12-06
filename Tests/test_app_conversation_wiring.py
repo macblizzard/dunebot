@@ -116,25 +116,24 @@ class EveryConversationVerbHasItsHostRoute(unittest.TestCase):
 
     def test_none_is_left_unsupported_on_an_engine_free_host(self) -> None:
         table = strip_comments(TABLE_SRC)
-        # The support arms, read out of `var support`: `host` names every conversation verb, and the
-        # wrong-shape state is used by nothing.
-        support = body(table, "var support: Support {", "\n    }")
-        self.assertIn("case .sessionCreate, .sessionArchive, .sessionTitle, .sessionCompress, "
-                      ".sessionHidden,", support)
-        self.assertNotIn("return .unsupportedOnEngineFreeHost", support,
-                         "a capability drifted back into the hidden state")
+        # `hostRoute` has one `nil`, and it is a conversation close: every other capability —
+        # including every conversation verb — answers a daemon path.
+        routes = body(table, "var hostRoute: String? {", "\n    }")
+        self.assertIn("case .sessionClose: return nil", routes)
+        self.assertEqual(routes.count("return nil"), 1,
+                         "a capability drifted into 'no route' without saying why")
+        self.assertIn("case .sessionTitle, .sessionHidden:", routes,
+                      "a title and a hidden flag are one arm of one resource")
         for case in ROUTES:
+            if case in ("sessionTitle", "sessionHidden"):
+                continue
             with self.subTest(case=case):
-                self.assertNotIn(f"case .{case}: return .unsupportedOnEngineFreeHost", table.replace(
-                    "\n", " "))
+                self.assertIn(f"case .{case}:", routes,
+                              f"`{case}` is not in the route table")
 
-    def test_the_state_survives_for_the_next_capability(self) -> None:
-        # Not deleted: the next capability with genuinely no host equivalent needs a word for it,
-        # and `presentation` still has its arm.
-        self.assertIn("case unsupportedOnEngineFreeHost", TABLE_SRC)
-        self.assertIn("case .unsupportedOnEngineFreeHost:", TABLE_SRC)
-
-    def test_no_shell_hides_a_control_for_that_state(self) -> None:
+    def test_no_shell_reasons_about_a_second_support_state(self) -> None:
+        # The old `Support` enum had `host`/`unsupportedOnEngineFreeHost`; it is gone, and `path()`
+        # has `host`/`unavailable` only. A shell that still names the engine state is stale.
         offenders = []
         for path in list((ROOT / "Sources").rglob("*.swift")) + list((ROOT / "Apps").rglob("*.swift")):
             if path.name == "HostRoute.swift":
@@ -220,14 +219,15 @@ class ResetShowsTheEmptyConversationWithoutARefresh(unittest.TestCase):
                 self.assertNotIn("while ", entry)
 
     def test_both_reset_verbs_take_the_host_path(self) -> None:
-        # `/new` and `/reset` are one body: on a host that serves the bot, "another session" *is*
-        # the conversation reset, and neither pre-empts it.
+        # `/new` and `/reset` are one body: "another session" *is* the conversation reset, and the
+        # daemon's reset route is the only path there is.
         new = body(MODEL_SRC, "public func newSession(model: String? = nil, provider: String? = nil) async {")
-        self.assertIn("case .host = path(for: .sessionCreate, bot: bot)", new)
         self.assertIn("await startHostConversation(bot", new)
+        self.assertNotIn("selectedSessionID =", new, "a reset does not mint a session id locally")
         reset = body(MODEL_SRC, "public func resetConversation() async {")
-        self.assertIn("case .host:", reset)
         self.assertIn("await startHostConversation(bot", reset)
+        self.assertEqual(new.count("startHostConversation("), 1)
+        self.assertEqual(reset.count("startHostConversation("), 1)
 
     def test_the_phone_reset_calls_the_model_instead_of_clearing_its_own_state(self) -> None:
         phone = body(PHONE_CHAT.read_text(encoding="utf-8"),
@@ -251,8 +251,12 @@ class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
 
     def test_the_turn_id_comes_from_the_host_not_from_memory(self) -> None:
         live = body(MODEL_SRC, "private func liveHostTurn(for bot: BotID)", "\n    }")
-        self.assertIn("case .host = path(for: .sessionSteer, bot: bot)", live)
+        self.assertIn("guard let events = botEvents else { return nil }", live)
         self.assertIn("await events.turnID(for: bot)", live)
+        # Not a session id remembered from the last turn: a steer is addressed to the turn the host
+        # says is running now.
+        self.assertNotIn("selectedSessionID", live)
+        self.assertNotIn("runningSessions", live)
 
     def test_202_re_reads_and_a_501_falls_back_to_cancel_and_send(self) -> None:
         steer = body(MODEL_SRC, "public func steer(_ text: String, turnID: String) async {", "\n    }")
@@ -285,12 +289,14 @@ class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
 
 
 class InstructionsAreReadAndWrittenThroughTheHost(unittest.TestCase):
-    def test_the_model_reaches_them_only_on_the_host_path(self) -> None:
+    def test_the_model_reaches_them_through_the_host_route(self) -> None:
         read = body(MODEL_SRC, "public func instructions(for bot: BotID)", "\n    }")
-        self.assertIn("case .host = path(for: .skillsManage, bot: bot)", read)
+        self.assertIn("guard let events = botEvents else { throw BotEventsError.notHarnessBacked }",
+                      read)
         self.assertIn("events.getInstructions(bot: bot)", read)
         write = body(MODEL_SRC, "public func saveInstruction(_ text: String", "\n    }")
-        self.assertIn("case .host = path(for: .skillsManage, bot: bot)", write)
+        self.assertIn("guard let events = botEvents else { throw BotEventsError.notHarnessBacked }",
+                      write)
         self.assertIn("events.putInstructions(bot: bot, name: name, text: text)", write)
 
     def test_the_documents_are_edited_in_the_soul_and_memory_panes(self) -> None:
@@ -304,9 +310,9 @@ class InstructionsAreReadAndWrittenThroughTheHost(unittest.TestCase):
                 self.assertIn("model.skills(for: bot.id)", source)
                 self.assertNotIn("model.instructions(for: bot.id)", source)
                 self.assertNotIn("InstructionsEditor(persona:", source)
-                # The engine's index is still there for a bot the engine holds — the same sheet,
-                # the other store.
-                self.assertIn("model.availableSkills(bot.id)", source)
+                # The engine's hub index is gone with the engine: the host's skills route is the
+                # only list, and no sheet merges a second one over it.
+                self.assertNotIn("model.availableSkills(bot.id)", source)
 
     def test_the_persona_and_the_soul_are_two_fields_of_one_pane(self) -> None:
         model = MODEL_SRC
@@ -380,15 +386,17 @@ class TheDocsMatchTheTable(unittest.TestCase):
         for line in DOC_SRC.splitlines():
             if line.startswith("| `"):
                 cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-                if len(cells) >= 4:
+                # `| Capability | Host route | Support |` — three columns, and the one the doc
+                # now calls "Support" is `host` or `unavailable` (no engine RPC column).
+                if len(cells) == 3:
                     rows[cells[0].strip("`")] = cells
         for case, route in ROUTES.items():
             with self.subTest(case=case):
                 self.assertIn(case, rows, "the routing doc does not list the capability")
-                self.assertEqual(rows[case][-1].strip("`"), "host")
+                self.assertEqual(rows[case][2].strip("`"), "host")
                 # The route cell names the path the table claims (the multi-verb cell spells the
                 # instructions route as `GET`+`PUT`, so only the path is compared).
-                self.assertIn(route.split(" ", 1)[1], " ".join(rows[case][1:3]))
+                self.assertIn(route.split(" ", 1)[1], rows[case][1])
         self.assertIn("/v1/bots/{bot}/conversation/reset", DOC_SRC)
         self.assertIn("/v1/bots/{bot}/conversation/archive", DOC_SRC)
         self.assertIn("/v1/bots/{bot}/conversation/compress", DOC_SRC)

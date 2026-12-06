@@ -494,9 +494,6 @@ pub async fn logout(
     if session.paired {
         st.store.revoke(&session.id);
     }
-    // A password session can hold the relay socket too (`routes::ws_upgrade`), so the close is not
-    // the paired case's alone: signing out ends the conversation as well as the session.
-    st.relay_sockets.close_device(&session.id);
     Ok(Json(json!({ "revoked": revoked, "session_id": session.id })))
 }
 
@@ -570,9 +567,6 @@ pub async fn revoke_session(
     if target.paired {
         st.store.revoke(&target.id);
     }
-    // Any session can hold a relay socket now, so the close is unconditional: a revoke must end the
-    // conversation it was watching, not wait for the next ticket to expire.
-    let sockets_closed = st.relay_sockets.close_device(&target.id);
     eprintln!(
         "account/sessions: revoked {:?} (paired={}, by_bearer)",
         target.label, target.paired
@@ -581,7 +575,6 @@ pub async fn revoke_session(
         "revoked": revoked,
         "session_id": target.id,
         "paired": target.paired,
-        "sockets_closed": sockets_closed,
         "revoked_at": now(),
     })))
 }

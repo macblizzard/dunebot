@@ -326,7 +326,7 @@ public struct ToolCard: View {
 #if DEBUG
 #Preview("Tool card · done, collapsed") {
     ToolCard(name: "read_file",
-             summary: "Sources/DuneKit/GatewayClient.swift",
+             summary: "Sources/DuneKit/ClientModels.swift",
              status: .done,
              output: (1...40).map { "line \($0): ok" }.joined(separator: "\n"),
              durationMS: 12_400,

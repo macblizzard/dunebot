@@ -1150,10 +1150,12 @@ private struct DriftingFace: View {
         }
     }
 
-    /// The host writes the useful sentence; an NSError's is a sentence about a socket.
+    /// The host writes the useful sentence; an HTTP refusal carries its `detail` as the
+    /// localized description, and everything else falls back to its own `localizedDescription`.
     private func sentence(for error: Error) -> String {
-        if case let GatewayError.rpc(rpc) = error, !rpc.message.isEmpty { return rpc.message }
-        if let gateway = error as? GatewayError { return gateway.message }
+        if let localized = error as? LocalizedError,
+           let sentence = localized.errorDescription,
+           !sentence.isEmpty { return sentence }
         return error.localizedDescription
     }
 

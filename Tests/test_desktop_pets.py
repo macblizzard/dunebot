@@ -38,8 +38,6 @@ PLACEMENT = (KIT / "PetPlacement.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 BOT_ASK = (KIT / "BotAsk.swift").read_text(encoding="utf-8")
 POINTER = (KIT / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-GATEWAY = (KIT / "GatewayClient.swift").read_text(encoding="utf-8")
-ACTOR = (KIT / "GatewayClientActor.swift").read_text(encoding="utf-8")
 STATE = (KIT / "PetBalloonState.swift").read_text(encoding="utf-8")
 CHAT = (KIT / "PetChat.swift").read_text(encoding="utf-8")
 
@@ -171,11 +169,12 @@ class TheRouteIsTheDocumentedOne(unittest.TestCase):
         self.assertIn("request.httpBody = try BotAsk.body(", block)
         self.assertIn('forHTTPHeaderField: "Authorization"', block)
 
-    def test_the_protocol_and_the_actor_carry_it(self):
-        self.assertIn("func askBot(profile: String, question: String, from: String, timeout: Double)"
-                      " async throws -> BotAnswer", GATEWAY)
-        self.assertIn("func askBot(profile: String, question: String, from: String,", ACTOR)
-        self.assertIn("sessionPointer.ask(profile: profile", ACTOR)
+    def test_the_protocol_and_the_client_carry_it(self):
+        self.assertIn("func ask(profile: String, question: String, from: String, timeout: Double)"
+                      " async throws -> BotAnswer", POINTER)
+        self.assertIn("public func ask(profile: String, question: String,", POINTER)
+        self.assertIn("public func askBot(profile: String, question: String,", MODEL)
+        self.assertIn("try await client.ask(profile: profile", MODEL)
 
     def test_a_timeout_is_an_answer_not_an_error(self):
         self.assertIn("case unanswered(question: String)", STATE)
@@ -545,7 +544,7 @@ class NothingElseWasTouched(unittest.TestCase):
         self.assertEqual([], [entry for entry in named if entry[1] == "desktop_pet"],
                          "the host keeps one spelling of the sender, the one the app sends")
         message = (DAEMON / "src" / "bot_message.rs").read_text(encoding="utf-8")
-        self.assertIn("pet: sender == PET_SENDER", message,
+        self.assertIn("message: if sender == PET_SENDER {", message,
                       "the sender decides the route, not a field a caller could add")
 
     def test_the_cards_renderer_was_not_changed(self):

@@ -75,7 +75,7 @@ public struct BotCategoryState: Hashable, Sendable, Codable {
     ///   field (`GET /v1/bots`), not an assignments map.
     ///
     /// One decoder reads both so the app has one model of a category and the precedence between the
-    /// two sources is a routing question only (`BotCategoryRoutes`).
+    /// two sources is a routing question, and the host is the only one now.
     public static func decode(_ data: Data) throws -> BotCategoryState {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw DecodingFailure.notADocument

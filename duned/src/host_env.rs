@@ -1,9 +1,9 @@
 //! Where this host keeps its `.env`.
 //!
 //! The keys duned uses for Composio and voice (`DUNE_COMPOSIO_API_KEY`,
-//! `DUNE_GROQ_API_KEY`, …) live in **the Dunebot home's** `.env`, never in the engine's managed
-//! env and never in the process environment of a normal install. Two places read it, and both used
-//! to *guess* the location the same way: `engine_home.parent().join(".env")`.
+//! `DUNE_GROQ_API_KEY`, …) live in **the Dunebot home's** `.env`, never in the process
+//! environment of a normal install. Two places read it, and both used to *guess* the location the
+//! same way: `data_home.parent().join(".env")`.
 //!
 //! That guess is only right for the development layout (`var/dune/engine` next to
 //! `var/dune/.env`). An install whose engine home is `/var/lib/hermes` and whose Dune home is
@@ -13,8 +13,8 @@
 //! So the resolution is explicit and tolerant, in this order:
 //!
 //! 1. `$DUNE_HOME/.env` when `DUNE_HOME` is set (the documented location);
-//! 2. `<engine_home>/.env` (a stock install keeps its `.env` in `HERMES_HOME`);
-//! 3. `<engine_home>/../.env` (the old guess; kept for hosts installed before the explicit rule).
+//! 2. `<data_home>/.env` (a stock install keeps its `.env` in `HERMES_HOME`);
+//! 3. `<data_home>/../.env` (the old guess; kept for hosts installed before the explicit rule).
 //!
 //! The first candidate that **exists** wins; when none does, the first candidate is named anyway
 //! and an empty string is read. Nothing here can fail: a missing `.env` means "not configured",
@@ -29,13 +29,13 @@ pub struct Selection {
     pub path: PathBuf,
     /// Whether that file is actually there.
     pub exists: bool,
-    /// Which rule chose it: `DUNE_HOME`, `engine home`, or `parent`.
+    /// Which rule chose it: `DUNE_HOME`, `data home`, or `parent`.
     pub rule: &'static str,
 }
 
 /// The candidate list, deduplicated, in the documented order. `None` means that rule does not
 /// apply on this host (no `DUNE_HOME`).
-pub fn candidates(engine_home: &Path, dune_home: Option<&Path>) -> Vec<(&'static str, PathBuf)> {
+pub fn candidates(data_home: &Path, dune_home: Option<&Path>) -> Vec<(&'static str, PathBuf)> {
     let mut out: Vec<(&'static str, PathBuf)> = Vec::new();
     let mut push = |rule: &'static str, path: PathBuf| {
         if !path.as_os_str().is_empty() && !out.iter().any(|(_, seen)| seen == &path) {
@@ -45,16 +45,16 @@ pub fn candidates(engine_home: &Path, dune_home: Option<&Path>) -> Vec<(&'static
     if let Some(home) = dune_home {
         push("DUNE_HOME", home.join(".env"));
     }
-    push("engine home", engine_home.join(".env"));
-    if let Some(parent) = engine_home.parent() {
+    push("data home", data_home.join(".env"));
+    if let Some(parent) = data_home.parent() {
         push("parent", parent.join(".env"));
     }
     out
 }
 
 /// Resolve the env file for a given pair of homes. Pure: the test suite drives it with temp dirs.
-pub fn select(engine_home: &Path, dune_home: Option<&Path>) -> Selection {
-    let candidates = candidates(engine_home, dune_home);
+pub fn select(data_home: &Path, dune_home: Option<&Path>) -> Selection {
+    let candidates = candidates(data_home, dune_home);
     for (rule, path) in &candidates {
         if path.is_file() {
             return Selection {
@@ -70,7 +70,7 @@ pub fn select(engine_home: &Path, dune_home: Option<&Path>) -> Selection {
             exists: false,
             rule,
         },
-        // No engine home and no DUNE_HOME: a relative name is still better than a panic, and the
+        // No data home and no DUNE_HOME: a relative name is still better than a panic, and the
         // caller reads nothing from it.
         None => Selection {
             path: PathBuf::from(".env"),
@@ -81,19 +81,19 @@ pub fn select(engine_home: &Path, dune_home: Option<&Path>) -> Selection {
 }
 
 /// The same resolution against this process's environment.
-pub fn select_from_process(engine_home: &Path) -> Selection {
+pub fn select_from_process(data_home: &Path) -> Selection {
     let dune_home = std::env::var("DUNE_HOME")
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
-    select(engine_home, dune_home.as_deref())
+    select(data_home, dune_home.as_deref())
 }
 
 /// The file's text, or `""` when it is absent or unreadable. The caller treats an empty text as
 /// "no keys in the file", which is exactly what a missing file means.
-pub fn read_text(engine_home: &Path) -> String {
-    let selection = select_from_process(engine_home);
+pub fn read_text(data_home: &Path) -> String {
+    let selection = select_from_process(data_home);
     std::fs::read_to_string(&selection.path).unwrap_or_default()
 }
 
@@ -164,9 +164,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Without DUNE_HOME, a stock install's own `<engine_home>/.env` is next — not the parent's.
+    /// Without DUNE_HOME, a stock install's own `<data_home>/.env` is next — not the parent's.
     #[test]
-    fn engine_home_is_second() {
+    fn data_home_is_second() {
         let root = scratch("enginehome");
         let engine = root.join("dune");
         std::fs::create_dir_all(&engine).unwrap();
@@ -174,12 +174,12 @@ mod tests {
 
         let chosen = select(&engine, None);
         assert_eq!(chosen.path, engine.join(".env"));
-        assert_eq!(chosen.rule, "engine home");
+        assert_eq!(chosen.rule, "data home");
         assert!(chosen.exists);
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The old layout, and the only case the previous guess got right: `<engine_home>/../.env`.
+    /// The old layout, and the only case the previous guess got right: `<data_home>/../.env`.
     #[test]
     fn the_parent_is_the_last_existing_candidate() {
         let root = scratch("parent");
@@ -214,7 +214,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The rules are ordered and deduplicated: `DUNE_HOME == engine_home.parent()` (the
+    /// The rules are ordered and deduplicated: `DUNE_HOME == data_home.parent()` (the
     /// development layout) must not appear twice, so the log line cannot be ambiguous.
     #[test]
     fn candidates_are_ordered_and_deduplicated() {
@@ -227,13 +227,13 @@ mod tests {
             .into_iter()
             .map(|(rule, _)| rule)
             .collect();
-        assert_eq!(rules, vec!["DUNE_HOME", "engine home"]);
+        assert_eq!(rules, vec!["DUNE_HOME", "data home"]);
 
         let rules: Vec<&str> = candidates(&engine, None)
             .into_iter()
             .map(|(rule, _)| rule)
             .collect();
-        assert_eq!(rules, vec!["engine home", "parent"]);
+        assert_eq!(rules, vec!["data home", "parent"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

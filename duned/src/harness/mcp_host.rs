@@ -55,7 +55,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncReadExt;
 
 use super::owner;
-use crate::relay::SERVER_REQUEST_METHODS;
+use super::owner::SERVER_REQUEST_METHODS;
 
 pub const MCP_PATH: &str = "/mcp";
 /// The MCP revision the server answers `initialize` with. Streamable HTTP + JSON-RPC; if a client asks
@@ -1281,7 +1281,7 @@ mod tests {
             .find(|t| t["name"] == "ask_owner")
             .map(|t| t["inputSchema"]["properties"]["kind"]["enum"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect())
             .unwrap();
-        assert_eq!(kinds, crate::relay::SERVER_REQUEST_METHODS);
+        assert_eq!(kinds, SERVER_REQUEST_METHODS);
     }
 
     #[test]

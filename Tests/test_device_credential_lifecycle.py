@@ -222,17 +222,19 @@ class EventsStreamConsumedIncrementally(unittest.TestCase):
         self.assertIn("GET /v1/bots/\\(bot)/events has carried nothing for", quiet)
         self.assertIn("the turn is still working", quiet)
         self.assertIn("no socket fallback", quiet)
-        # And the model's own stall handler measures the events route for a harness bot, not the
-        # socket — the line "no socket event for 52s" over an HTTP stream was the false report. It
-        # does **not** re-dial from that clock any more: a quiet harness stream is normal, and the
-        # re-dial it used to do is what lost a running turn's frames.
+        # And the model's own stall handler measures the events route itself — the line "no socket
+        # event for 52s" over an HTTP stream was the false report. It does **not** re-dial from that
+        # clock: a quiet harness stream is normal, and the re-dial it used to do is what lost a
+        # running turn's frames.
         silence = block(MODEL, "func noteWireSilence() async {", "// MARK: Sessions")
-        harness = "if let bot = selectedBotID, harnessOwns(bot), botEvents != nil {"
-        self.assertIn(harness, silence)
+        self.assertIn("guard let bot = selectedBotID else { return }", silence)
+        self.assertIn("GET /v1/bots/\\(bot)/events", silence)
+        self.assertIn("the turn is still working", silence)
         self.assertNotIn("await events.redial()", silence,
                          "quiet is not dead: only a missing heartbeat re-dials the stream")
-        self.assertLess(silence.index(harness), silence.index("if !silenceReported {"),
-                        "a harness bot never reaches the socket's silence line")
+        self.assertLess(silence.index("if !silenceReported {"),
+                        silence.index("the turn is still working;"),
+                        "the note is one per stall, and it names the route")
 
     def test_a_refused_stream_is_named_once(self):
         read = block(CLIENT, "private func read(bot: String, generation gen: Int) async throws {", "/// The 20-second line")

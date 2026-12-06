@@ -9,9 +9,7 @@ an **approval** before anything outward or irreversible, a **task** card for a j
 runs for minutes, and a **draft email** the owner edits and sends. It emits a small JSON
 file plus one marker line in the reply.
 
-Today only *Grokbot Override* draws those cards, and that is an engine Desktop plugin: a JS
-bundle the Electron (or browser-hosted) client loads. Dunebot has no plugin host — 126 Swift
-files, no `desktop-plugins` reference — so for us the marker degrades to plain text.
+Dunebot has no plugin host, so the marker used to degrade to plain text.
 
 Cards are the right shape for the one thing Dunebot is still weak at: **letting the owner
 approve an action with the payload in front of them**. This spec renders `card.v1` natively,
@@ -59,21 +57,21 @@ same file.
 ## Transport: how Dunebot gets the JSON
 
 The file lives on the host in the bot's working directory; the client only has the
-transcript. So the engine resolves it, not the client:
+transcript. So the host resolves it, not the client:
 
 ```
-GET /v1/cards/{id}?session=<session id>&message=<message id>   (duned proxies to the engine)
+GET /v1/cards/{id}?session=<session id>&message=<message id>   (duned/src/cards.rs)
 → 200 {"card": {...}, "mtime": "...", "final": false}
 → 404 {"error": "no_such_card"}              → the client draws "Card not available"
 ```
 
 Why server-side resolution:
 
-- **Path safety** — the client never sends a path, only an id. The engine resolves
-  `<session.cwd>/cards/<id>.json` and refuses anything outside that directory (no `..`,
-  no absolute paths, no symlink escape; `id` must match `^[A-Za-z0-9_-]{1,40}$`).
-- **Remote engines** — Dunebot talks to `duned` over the tailnet; reading host files
-  directly was never an option.
+- **Path safety** — the client never sends a path, only an id. The host tries the bot's harness home
+  and its workspace, in that order, and refuses anything outside those directories (no `..`, no
+  absolute paths, no symlink escape; `id` must match `^[A-Za-z0-9_-]{1,40}$`).
+- **A remote host** — Dunebot talks to `duned` over the tailnet; reading host files directly was
+  never an option.
 - **Live updates** — a re-read is a re-fetch; nothing has to be pushed over the socket.
 
 Rejected alternative: inlining the card JSON in the marker (as A2UI surfaces do). Simpler,
@@ -85,14 +83,14 @@ The skill keeps its file in the chat's working directory, which can be cleaned u
 by a later turn, or simply gone when the transcript is reopened. So the first successful read
 is **snapshotted**, and replay draws the snapshot:
 
-- On the first `GET /v1/cards/{id}`, the engine stores the resolved JSON against
+- On the first `GET /v1/cards/{id}`, the host stores the resolved JSON against
   `(session, message id, card id)` — message-addressed, so two messages naming the same file
   never collide, and a later turn rewriting that file cannot retroactively change history.
 - Live polling moves the snapshot forward with each read, so the last state a reader saw is
   the state a later reader sees.
 - File gone, snapshot present → draw the snapshot with its last known status. "Card not
   available" is reserved for a marker whose file was already missing on *first* read.
-- Storage: one row per message+card in the profile database, capped at the card's own 32 KB.
+- Storage: one row per message+card in `bridge.db`, capped at the card's own 32 KB.
 
 ## Client design
 
@@ -123,9 +121,9 @@ line, then `send this email exactly as written:`, `To:`, `Cc:` (omitted when emp
 a `---` rule, and the body. It goes out through the same path, so nothing downstream changed.
 **Discard** is local: it greys the card and posts nothing at all.
 
-v1 shows that turn in the transcript. Hiding it (what Grokbot does) needs a per-message
-hidden flag; the engine currently exposes only session-level `hidden` (`session.set_hidden`).
-Tracked as an enhancement, not a blocker: the send strings are short by design.
+v1 shows that turn in the transcript. Hiding it needs a per-message hidden flag the
+transcript does not have yet. Tracked as an enhancement, not a blocker: the send strings are short
+by design.
 
 ## Rendering
 
@@ -192,12 +190,9 @@ part that spends host time while nothing is happening.
 1. **Action sends are visible.** A tap sends `action.send` as a normal user turn
    (`APPROVE c-9b book the cabin`); no hidden-message flag. The strings are short by design,
    and a visible record of "I approved this" is the better audit trail.
-2. **Working directory falls back per profile.** The route resolves `<session.cwd>/cards/…`
-   first; when there is no usable cwd for the session it tries the bot's own directories in order
-   — its harness home, its workspace, then `profiles/<name>/` — before giving up. One code path,
-   no client involvement. (A direct host's session ids are its *own* conversation ids, so the
-   route reads the owning bot from its own store; an engine-shaped `sessions` table has no row for
-   them.)
+2. **Working directory is the bot's own.** The route reads the owning bot for the session id from
+   its own store, then looks under that bot's harness home and its workspace, in order, before
+   giving up. One code path, no client involvement.
 3. **Cards must survive.** Snapshots per message (see "The card must still draw a week
    later"), so a thread reopened next week still draws its approval, task and email cards.
 

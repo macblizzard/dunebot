@@ -37,7 +37,7 @@ DuneBot itself is free under the MIT license. Model inference and connected serv
 | **OpenAI Codex** | `codex-acp` | Install Codex and its ACP adapter. Sign in with ChatGPT or configure an API key. |
 | **DeepSeek Harness** | `dsh --profile acp` | Install the CLI and configure its provider credentials. |
 
-Harnesses differ in authentication, model selection, image input, and session behavior. DuneBot can also connect to an existing agent engine over its WebSocket gateway. See the [harness guide](docs/HARNESS.md) and [engine prerequisites](docs/PREREQUISITES.md).
+Harnesses differ in authentication, model selection, image input, and session behavior. See the [harness guide](docs/HARNESS.md) and the [host prerequisites](docs/PREREQUISITES.md).
 
 ## Get started
 
@@ -52,9 +52,9 @@ docker compose up -d
 docker compose ps
 ```
 
-For a standalone agent host, follow the full-image instructions in the Compose file to use the image that bundles OpenCode, then configure a provider and select a harness for your bot. The Docker guide also covers connecting an existing engine, persistent state, and tailnet access. [Docker deployment](deploy/docker/README.md)
+For a standalone agent host, follow the full-image instructions in the Compose file to use the image that bundles OpenCode, then configure a provider and select a harness for your bot. The Docker guide also covers persistent state and tailnet access. [Docker deployment](deploy/docker/README.md)
 
-For a native Linux or macOS deployment alongside an existing engine, follow the installer guide. [Native installation](docs/INSTALL.md)
+For a native Linux or macOS deployment, follow the installer guide. [Native installation](docs/INSTALL.md)
 
 ### 2. Create the first account
 
@@ -81,9 +81,9 @@ Web browser / macOS / iOS
           |
           v
    duned (Rust host service)
-      |                 |
-      v                 v
-ACP harnesses     Existing engine gateway
+      |
+      v
+ACP harnesses (opencode · omp · codex · dsh)
 ```
 
 The host handles accounts, sessions, bot state, file transfers, and requests for owner input. It serves the web app and the API used by the native clients. Sign-in sessions can be revoked individually. Configured model providers and integrations may receive the data needed to perform a request. [Architecture](docs/ARCHITECTURE.md) · [Security and vulnerability reporting](SECURITY.md)

@@ -330,12 +330,6 @@ class TheHostLetsASessionDoWhatADeviceDoes(unittest.TestCase):
         self.assertIn("TokenRequest::from_value(", token)
         self.assertIn("verify_refresh(&body.device_id, &presented)", token)
 
-    def test_the_socket_accepts_a_live_session(self):
-        ws = block(ROUTES, "pub async fn ws_upgrade(", "fn truncate(")
-        self.assertIn("match st.tickets.consume_ticket(&ticket)", ws)
-        self.assertIn("crate::accounts::authenticate(&st.store, &ticket)", ws)
-        self.assertIn("socket_principal_allowed(&st.store, &device)", ws)
-
     def test_a_session_gate_is_one_function(self):
         self.assertIn("pub fn authenticate_at(store: &Store, token: &str, at: f64) -> Option<SessionRow>", ACCOUNTS)
         self.assertIn("pub fn session_is_live(store: &Store, id: &str) -> bool", ACCOUNTS)
@@ -348,9 +342,9 @@ class TheHostLetsASessionDoWhatADeviceDoes(unittest.TestCase):
 
     def test_revoking_closes_the_socket_whatever_kind_it_is(self):
         logout = block(ACCOUNTS, "pub async fn logout(", "/// GET /v1/account/session")
-        self.assertIn("st.relay_sockets.close_device(&session.id)", logout)
+        self.assertIn("st.store.revoke_session(&session.id", logout)
         revoke = block(ACCOUNTS, "pub async fn revoke_session(", "// ------")
-        self.assertIn("let sockets_closed = st.relay_sockets.close_device(&target.id)", revoke)
+        self.assertIn("st.store.revoke_session(&target.id", revoke)
 
 
 class TheDocsSayOneWayIn(unittest.TestCase):

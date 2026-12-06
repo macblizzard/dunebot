@@ -4,14 +4,10 @@ import DuneKit
 /// What the app needs from the bridge's HTTP surface, and nothing more.
 ///
 /// Deliberately not a general HTTP client: a ticket, the device list, a revoke.
-/// The JSON-RPC leg is `GatewayClient`'s job and never passes through here. Every screen
-/// takes this protocol, so previews and the UI can run against `PreviewBridgeService`
-/// with no socket and no loopback server.
+/// The app's wider API surface is `HostHTTPClient`'s job and never passes through here.
+/// Every screen takes this protocol, so previews and the UI can run against
+/// `PreviewBridgeService` with no host and no loopback server.
 protocol BridgeServiceProtocol: Sendable {
-    /// `POST /v1/token` — credential → a 30-second, single-use websocket ticket, returned as the
-    /// URL the gateway transport should open. A device pair posts its two strings; an account
-    /// session posts its bearer to the same route.
-    func websocketURL(for host: PairedHost, source: HostCredential.Source) async throws -> URL
     func devices(for host: PairedHost, refreshToken: String) async throws -> [PairedDevice]
     /// Revoke a device using a fresh single-use ticket; revoking this phone invalidates its
     /// refresh token immediately after this request succeeds.
@@ -67,33 +63,6 @@ struct LiveBridgeService: BridgeServiceProtocol, @unchecked Sendable {
         }
     }
 
-    func websocketURL(for host: PairedHost, source: HostCredential.Source) async throws -> URL {
-        let ticket: String
-        switch source {
-        case .account(let account):
-            // A socket needs a ticket whatever the credential behind it is, and `/v1/token` mints
-            // one from a session bearer exactly as it does from a pair — one door, unchanged.
-            ticket = try await AccountSignInClient(origin: host.baseURL).mintTicket(account)
-        case .device(let pair):
-            let body = TokenBody(deviceID: pair.deviceID, refreshToken: pair.refreshToken)
-            let response: TokenResponse = try await post("v1/token", base: host.baseURL, body: body)
-            ticket = response.wsTicket
-        }
-
-        guard var components = URLComponents(url: host.baseURL, resolvingAgainstBaseURL: false) else {
-            throw BridgeError.invalidHost(host.host)
-        }
-        // Plaintext only to this machine: pairing normalises a host to `wss`, so the plaintext branch
-        // is for a loopback bridge and nothing else. A base that somehow carries `http` for a
-        // tailnet or LAN host still gets `wss` — the ticket is a credential.
-        let plaintext = components.scheme == "http" && LoopbackHost.isLoopback(components.host)
-        components.scheme = plaintext ? "ws" : "wss"
-        components.path = "/v1/ws"
-        components.queryItems = [URLQueryItem(name: "ticket", value: ticket)]
-        guard let url = components.url else { throw BridgeError.malformedResponse }
-        return url
-    }
-
     func devices(for host: PairedHost, refreshToken: String) async throws -> [PairedDevice] {
         let data = try await authenticatedRequest("v1/devices", host: host, refreshToken: refreshToken)
         let rows = try decode([DeviceDTO].self, from: data)
@@ -128,10 +97,9 @@ struct LiveBridgeService: BridgeServiceProtocol, @unchecked Sendable {
 
     /// One authenticated call: `POST /v1/token` for the **access token**, then the request.
     ///
-    /// The token is what `require_device` verifies for 300 seconds. This used to take `ws_ticket`
-    /// from the same response — a 30-second, single-use value the host redeems for one socket
-    /// upgrade — so a second management call in the same screen was a 401 and the phone said
-    /// "reconnect or pair again" over a credential that had simply been spent.
+    /// The token is what `require_device` verifies for 300 seconds; it is minted here and never
+    /// cached, so a management screen with several calls mints once per call and cannot hand a
+    /// spent value to the next one.
     private func authenticatedRequest(_ request: URLRequest, host: PairedHost,
                                       refreshToken: String) async throws -> Data {
         do {
@@ -203,15 +171,6 @@ private struct AccessTokenResponse: Decodable {
     }
 }
 
-/// `ws_ticket` — a 30-second, single-use credential for one socket upgrade, and nothing else.
-private struct TokenResponse: Decodable {
-    let wsTicket: String
-
-    enum CodingKeys: String, CodingKey {
-        case wsTicket = "ws_ticket"
-    }
-}
-
 private struct DeviceDTO: Decodable {
     let deviceID: String
     let name: String
@@ -253,15 +212,6 @@ struct PreviewBridgeService: BridgeServiceProtocol {
                        pairedAt: Date().addingTimeInterval(-86_400 * 3),
                        protocolVersion: 1)
         }
-    }
-
-    func websocketURL(for host: PairedHost, source: HostCredential.Source) async throws -> URL {
-        // The preview never dials, and a `.invalid` name never resolves — `wss` anyway, so a stub
-        // cannot be the example a later change copies into a real socket.
-        guard let url = URL(string: "wss://preview.invalid/v1/ws?ticket=preview") else {
-            throw BridgeError.malformedResponse
-        }
-        return url
     }
 
     func devices(for host: PairedHost, refreshToken: String) async throws -> [PairedDevice] {

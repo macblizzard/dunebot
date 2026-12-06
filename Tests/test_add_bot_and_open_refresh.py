@@ -4,9 +4,9 @@ Two owner reports against 0.1.708 on a containerised host that has no engine:
 
 1. **Add bot was refused with "not connected".** The sheet's Create went to `AppModel.addBot`, which
    called `client.createProfile` — the engine's `profiles.create`, over the relay socket. A host with
-   no engine never dials that socket (`GatewayClientActor.perform` throws `GatewayError.notConnected`
-   at `guard transport != nil`), so the red sentence under the sheet was that error and no bot was
-   ever made. The daemon has had `POST /v1/bots` the whole time.
+   no engine never dialled that socket, so the red sentence under the sheet was that error and no bot
+   was ever made. The daemon has had `POST /v1/bots` the whole time; with the engine gone it is the
+   only door.
 2. **The open conversation did not repaint when a reply arrived.** The pane is fed by the live turn
    stream; every other surface (the row's preview, the unread badge, the notification) is fed by
    `GET /v1/bots`. The stream drops what nobody is subscribed to (`duned/src/harness_turn.rs`, the
@@ -21,12 +21,10 @@ body, the error that reaches the sheet, the published writes a pane observes, an
 **Which decision is asserted, after the routing table.** This file used to pin `addBot`'s own
 `enginePresence == .absent` shortcut and `BotEventsClient`'s second copy of `POST /v1/bots`. Both were
 superseded by `HostRoute` (`Sources/DuneKit/HostRoute.swift`, `Tests/test_engine_routes.py`): the
-table is now the one place that says where a create goes, and `GatewayClient.createBot` →
-`BridgeBotSessionPointer` is the one writer of the route. The guarantees this file exists for are
-unchanged and are asserted against the surviving mechanism — a host with no engine still cannot
-reach the engine route, the create still posts the sheet's fields to the host's own bots route, the
-host's `409`/`422` sentence still reaches the sheet, and the new bot is still on screen and open
-without the reader refreshing. What they cannot prove is that `POST /v1/bots` really writes a
+table says `botCreate` is `.host`, and `HostHTTPClient.createBot` is the one writer of the route.
+The guarantees this file exists for are unchanged and are asserted against the surviving mechanism —
+the create posts the sheet's fields to the host's own bots route, the host's `409`/`422` sentence
+still reaches the sheet, and the new bot is still on screen and open without the reader refreshing. What they cannot prove is that `POST /v1/bots` really writes a
 binding — that is the Rust suite's (`duned/tests/bot_create.rs`, `duned/src/bot_admin.rs`).
 """
 
@@ -67,11 +65,11 @@ def block(source: str, start: str, end: str) -> str:
 
 
 ADDBOT = block(MODEL, "public func addBot(name: String, description: String, soul: String,",
-               "// MARK: - One bot's SOUL")
+               "/// `POST /v1/bots` through the client that owns the route")
 CREATE_ON_HOST = block(MODEL, "private func createBotOnHost(", "private func firstInstalledDriver")
 ADOPT = block(MODEL, "private func adoptHostBot(", "/// `POST /v1/bots/{profile}/ask`")
-# The one writer of `POST /v1/bots`: the bridge pointer behind `GatewayClient.createBot`, which is
-# what the routing table's `botCreate` names.
+# The one writer of `POST /v1/bots`: the bridge pointer `HostHTTPClient.createBot`, which is what
+# the routing table's `botCreate` names.
 CREATE_REQUEST = block(POINTER, "public func createBot(name: String, persona: String?,",
                        "/// `PATCH /v1/bots/{profile}`")
 RECONCILE = block(MODEL, "private func reconcileOpenChatWithHost(",
@@ -115,31 +113,14 @@ class AddBotPostsToTheHostRoute(unittest.TestCase):
 
 
 class AddBotDoesNotRequireASocket(unittest.TestCase):
-    """The gate is whether the host answers, not whether a relay socket is open."""
+    """The route is `POST /v1/bots`; there is no second, socket-only path to fall back from."""
 
-    def test_the_table_decides_and_the_host_route_comes_first(self):
+    def test_add_bot_goes_straight_to_the_host_route(self):
         body = flat(ADDBOT)
-        # The one decision, and the arm that needs no socket is the first one: a host that has no
-        # engine is answered by `hostPath(for: .botCreate)` itself, so there is no `enginePresence`
-        # shortcut left to drift out of step with the table.
-        self.assertIn("switch hostPath(for: .botCreate) { case .host: return try await createBotOnHost(", body,
-                      "the engine-free host must take the host route first")
-        self.assertNotIn("enginePresence == .absent", body,
-                         "a second routing decision beside the table is the ad-hoc path it replaced")
-        # …and the `.host` arm precedes the engine call, or it is decoration.
-        self.assertLess(body.index("case .host:"), body.index("client.createProfile"))
-
-    def test_a_dead_socket_falls_back_to_the_host_route(self):
-        body = flat(ADDBOT)
-        self.assertIn("guard Self.meansNoEngine(error.localizedDescription)", body)
-        self.assertIn("Self.meansNotConnected(error)", body)
         self.assertIn("return try await createBotOnHost(slug, persona: trimmedDescription", body)
-        # The fallback is inside the `.engine` arm — a failure of the channel, not a routing rule.
-        self.assertGreater(body.rindex("return try await createBotOnHost(slug, persona: trimmedDescription"),
-                           body.index("case .engine:"))
-        # "not connected" is recognised as the socket's absence, not as a failed create.
-        helper = block(MODEL, "static func meansNotConnected(", "/// Whether a bot is served")
-        self.assertIn("gateway == .notConnected", helper)
+        # The engine's `profiles.create` and the `enginePresence` shortcut both died with the engine.
+        self.assertNotIn("client.createProfile", body)
+        self.assertNotIn("enginePresence", body)
 
     def test_the_sheet_has_no_connected_pre_condition(self):
         # The sheet decides a name is creatable; it never asks whether a socket is open.
@@ -186,10 +167,8 @@ class TheHostsValidationReachesTheSheet(unittest.TestCase):
 class ANewBotAppearsWithoutARefresh(unittest.TestCase):
     """The create's own answer paints the row; nothing waits for a re-list or a reader's pull."""
 
-    def test_the_answer_is_adopted_into_the_published_list_and_route(self):
+    def test_the_answer_is_adopted_into_the_published_list(self):
         body = flat(ADOPT)
-        self.assertIn("turnRoutes[id] = .harness", body)
-        self.assertIn("await botEvents?.rememberRoute(.harness, for: id)", body)
         # The row is the host's own roster row for the bot it just wrote — one read in the same turn
         # the sheet closes, so the list draws what the host stored, not a copy of the sheet's fields.
         self.assertIn("await loadBots()", body)
@@ -228,7 +207,7 @@ class ADeltaMutatesTheModelThePaneObserves(unittest.TestCase):
         # `AppModel` is `@MainActor`, so `@Published` writes are the main actor's by construction —
         # the class of the bug that is "the update happened off the actor the view reads".
         self.assertIn("@MainActor public final class AppModel: ObservableObject", flat(MODEL))
-        self.assertIn("await self.apply(event, from: .harness)", flat(MODEL))
+        self.assertIn("await self.apply(event)", flat(MODEL))
 
     def test_both_panes_read_the_streaming_text_from_the_observed_model(self):
         self.assertIn("@ObservedObject var model: AppModel", MAC_SCROLL)
@@ -273,12 +252,14 @@ class ForegroundRefreshIsBounded(unittest.TestCase):
         self.assertIn("defer { openRefreshInFlight = false }", body)
         self.assertIn('await reconcileOpenChatWithHost(reason)', body)
 
-    def test_a_harness_conversation_is_read_over_http_not_behind_the_socket(self):
+    def test_a_conversation_is_read_over_http_with_no_socket_gate(self):
         body = flat(RECONCILE)
-        self.assertIn("if !harnessOwns(bot) { guard await transportIsUp() else { return } }", body,
-                      "the relay may not gate a conversation the daemon serves over HTTP")
+        # There is no second transport: the socket gate and the per-bot route test went with it.
+        self.assertNotIn("transportIsUp", body)
+        self.assertNotIn("harnessOwns", body)
         # The stamp check is still what decides *whether* to read at all.
         self.assertIn("latestHostStamp(for: bot) > (transcriptHostStamp[bot] ?? .distantPast)", body)
+        self.assertIn("await refreshTranscript(sid)", body)
 
     def test_there_are_exactly_three_doors_and_no_clock(self):
         calls = re.findall(r"refreshOpenConversation\(", MODEL)
@@ -317,28 +298,28 @@ class ARepaintDoesNotJumpTheTranscript(unittest.TestCase):
 class TheEngineOnlyVerbsAreNotOffered(unittest.TestCase):
     """An offered control that can only refuse is the defect, not the message."""
 
-    def test_the_active_switch_is_hidden_on_an_engine_free_host(self):
-        self.assertIn("private let engineBacked: Bool", ADMIN_VIEWS)
-        self.assertIn("if engineBacked {", ADMIN_VIEWS)
-        self.assertIn("engineBacked: model.enginePresence != .absent", MAC_SIDEBAR)
-        self.assertIn("engineBacked: model.enginePresence != .absent", IOS_LIST)
+    def test_the_active_switch_is_never_offered(self):
+        # Every bot on this host runs the daemon's harness: there is no engine to own an
+        # on/off switch, so `engineBacked` and the control it gated are gone from the shared sheet.
+        self.assertNotIn("engineBacked", ADMIN_VIEWS)
+        self.assertNotIn("engineBacked", MAC_SIDEBAR)
+        self.assertNotIn("engineBacked", IOS_LIST)
 
-    def test_a_harness_bot_is_deleted_by_the_hosts_route(self):
+    def test_a_bot_is_deleted_by_the_hosts_route(self):
         delete = block(MODEL, "public func deleteBot(_ profile: String) async throws {", "/// Turn a bot off")
         body = flat(delete)
-        self.assertIn("if harnessOwns(profile), let events = botEvents {", body)
+        self.assertIn("guard let events = botEvents else { throw BotEventsError.notHarnessBacked }", body)
         self.assertIn("try await events.deleteHostBot(profile)", body)
-        self.assertIn("} else { try await client.deleteBot(profile) }", body)
+        self.assertNotIn("client.deleteBot(", body)
 
-    def test_a_harness_bots_description_is_a_patch_to_its_persona(self):
+    def test_a_bots_description_is_a_patch_to_its_persona(self):
         configure = block(MODEL, "public func configureDescription(botID: String",
                           "// MARK: Managing bots")
         body = flat(configure)
-        # The route, not the socket: `botEdit` is `.host` for a bot the daemon owns, and a persona is
-        # the binding's field — so the PATCH is the table's path and `profiles.configure` is not.
-        self.assertIn("if case .host = path(for: .botEdit, bot: botID) {", body)
+        # The route, not the socket: `botEdit` is `.host`, and a persona is the binding's field.
+        # `profiles.configure` went with the engine; the PATCH is the only writer now.
         self.assertIn("try await client.editBot(botID, persona: text, model: nil, driver: nil)", body)
-        self.assertIn("try await client.configureDescription(profile: botID, description: text)", body)
+        self.assertNotIn("client.configureDescription(", body)
 
 
 if __name__ == "__main__":

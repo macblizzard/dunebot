@@ -1,17 +1,17 @@
-"""A bot's soul and memory, on a host that has no engine.
+"""A bot's soul and memory on the host — the daemon is the only store.
 
 The owner's report was one sentence — *editing soul.md or memory.md in a bot's settings cannot be
 saved* — on a containerised `duned` with no engine. The host was fine: `PUT /v1/bots/{bot}/instructions`
 answered `200` the whole time. The apps were calling the wrong places:
 
-* the soul sheet saved through `client.configureSoul`, which is `profiles.configure` on the engine's
-  socket — a host with no engine has no socket, so the sheet reported a failure over a route that
-  would have worked;
+* the soul sheet saved through the engine's `profiles.configure` — a host with no engine has no such
+  socket, so the sheet reported a failure over a route that would have worked;
 * the memory pane read `/v1/bots/{bot}/memory`, the bridge's own store with a stricter name rule
   (a `422` for the names the pane shows), while the bot's real text sat in its instruction
   documents — the pane drew "nothing remembered yet" over a document that had words in it.
 
-Both documents now have a capability in `HostRoute` and one place that decides where a call goes:
+The engine is gone from the tree, so there is no arm to choose between stores any more. Each door
+has one capability in `HostRoute` and one function in `AppModel` that calls the host:
 
 * **the soul is the persona** — `GET|PUT /v1/bots/{bot}/instructions` — which is `binding.json`'s own
   field, the text `harness::run_turn_with` prepends to every turn, so a save is what the next turn
@@ -20,7 +20,7 @@ Both documents now have a capability in `HostRoute` and one place that decides w
   — with the `user` document beside it, both replayed into the turn's context.
 
 Swift does not build on this box, so these are source guards. They fail on the *old* wiring rather
-than only on a regression of this change: a `configureSoul` outside the engine arm, a `/memory` host
+than only on a regression of this change: an engine RPC in the soul or memory path, a `/memory` host
 route in the table, or a shell that loads the roster's copy instead of the host's text is a red test.
 """
 
@@ -71,8 +71,8 @@ ROUTER_SRC = (ROOT / "duned" / "src" / "main.rs").read_text(encoding="utf-8")
 INSTRUCTIONS_ROUTE = "GET|PUT /v1/bots/{bot}/instructions"
 INSTRUCTION_ROUTE = "GET|PUT /v1/bots/{bot}/instructions/{name}"
 
-#: The arms of the one decision function, in the order they appear in a `switch`.
-ARMS = ("case .host:", "case .engine:", "case .unavailable:", "default:")
+#: The sentence every door answers with when this app holds no host client.
+NO_HOST = "guard let events = botEvents else { throw BotEventsError.notHarnessBacked }"
 
 
 def strip_comments(source: str) -> str:
@@ -91,19 +91,6 @@ def func_body(source: str, signature: str) -> str:
     if signature not in source:
         raise AssertionError(f"`{signature}` is not in {source[:0]}the source any more")
     return source.split(signature, 1)[1].split("\n    }", 1)[0]
-
-
-def switch_arm(body: str, name: str) -> str:
-    """The text of `case .<name>:` up to the next arm (or the end of the switch)."""
-    marker = f"case .{name}:"
-    if marker not in body:
-        raise AssertionError(f"no `{marker}` arm in:\n{body}")
-    tail = body.split(marker, 1)[1]
-    cut = len(tail)
-    for stop in ARMS:
-        if stop in tail:
-            cut = min(cut, tail.index(stop))
-    return tail[:cut]
 
 
 def enum_cases() -> list[str]:
@@ -125,7 +112,7 @@ def enum_cases() -> list[str]:
 def table_arm(property_name: str, case: str) -> str:
     """The expression one case returns from a computed property of the table.
 
-    A pattern list may span lines (`case .a, .b,\n     .c:`), which is how `support` is written for
+    A pattern list may span lines (`case .a, .b,\n     .c:`), which is how `isUserControl` is written for
     the capabilities that share a state — a reader that only looked at lines starting with `case `
     would miss half the table.
     """
@@ -150,47 +137,33 @@ def table_arm(property_name: str, case: str) -> str:
     raise AssertionError(f"`{property_name}` has no arm for `{case}`")
 
 
-HOST: str = "host"
-ENGINE: str = "engine"
-UNAVAILABLE: str = "unavailable"
-
-
 class SoulReadsThePersona(unittest.TestCase):
-    """`soul(for:)` — the host's persona, or the engine's profile, never a third copy."""
+    """`soul(for:)` — the host's persona, never a second copy."""
 
     def test_soul_reads_the_persona_route(self) -> None:
         body = func_body(MODEL_SRC, "public func soul(for profile: BotID) async throws -> String")
-        # The decision is the table's, by name: a capability, not a guess about the host.
-        self.assertIn("switch path(for: .botSoul, bot: profile)", body)
-        host = switch_arm(body, HOST)
-        self.assertIn("getInstructions(bot: profile)", host,
+        self.assertIn(NO_HOST, body, "no host client is a refusal, not a silent empty soul")
+        self.assertIn("getInstructions(bot: profile)", body,
                       "the soul is read from the instructions resource")
-        self.assertIn(".persona.text", host,
+        self.assertIn(".persona.text", body,
                       "the persona is the document the soul lives in — not a `soul` document")
-        self.assertNotIn("soul", host.split(".persona")[1] if ".persona" in host else "",
-                         "the host has no separate soul store; the persona is the soul")
-
-    def test_an_engine_bot_still_reads_its_profile(self) -> None:
-        body = func_body(MODEL_SRC, "public func soul(for profile: BotID) async throws -> String")
-        # The engine's soul is its profile's, read through `describeBot` so there is one path.
-        self.assertIn("describeBot(profile).soul", switch_arm(body, ENGINE))
+        # The host has no separate soul store: the persona is the soul.
+        self.assertNotIn("name: nil", body)
 
     def test_soul_writes_the_persona_route(self) -> None:
         body = func_body(MODEL_SRC, "public func saveSoul(_ text: String, for profile: BotID)")
-        self.assertIn("switch path(for: .botSoul, bot: profile)", body)
-        host = switch_arm(body, HOST)
-        self.assertIn("putInstructions(bot: profile, name: nil", host,
+        self.assertIn(NO_HOST, body)
+        self.assertIn("putInstructions(bot: profile, name: nil, text: text)", body,
                       "`name: nil` is the persona on `PUT /v1/bots/{bot}/instructions`")
         # The write answers with the host's text, and the roster is re-read so a cached row cannot
         # keep showing the soul the sheet just replaced.
-        self.assertIn("await loadBots()", host)
-        self.assertIn("return document.text", host,
+        self.assertIn("await loadBots()", body)
+        self.assertIn("return document.text", body,
                       "the sheet draws what the host stored, trimmed and all")
 
     def test_the_table_names_the_persona_route_for_the_soul(self) -> None:
         self.assertEqual(table_arm("hostRoute", "botSoul").strip('"'), INSTRUCTIONS_ROUTE)
-        self.assertEqual(table_arm("engineRPC", "botSoul"), ".profilesConfigure")
-        self.assertEqual(table_arm("support", "botSoul"), ".host")
+        self.assertEqual(table_arm("isUserControl", "botSoul"), "true")
 
 
 class MemoryIsTheMemoryDocument(unittest.TestCase):
@@ -198,11 +171,9 @@ class MemoryIsTheMemoryDocument(unittest.TestCase):
 
     def test_memory_reads_the_memory_document(self) -> None:
         body = func_body(MODEL_SRC, "public func memory(for profile: BotID) async throws -> BotMemory")
-        self.assertIn("switch path(for: .botMemory, bot: profile)", body)
-        host = switch_arm(body, HOST)
-        self.assertIn("hostInstructions(for: profile)", host)
-        self.assertIn("Self.memoryName", host)
-        self.assertIn("Self.userMemoryName", host)
+        self.assertIn("hostInstructions(for: profile)", body)
+        self.assertIn("Self.memoryName", body)
+        self.assertIn("Self.userMemoryName", body)
         # The pane's two rows are the two documents, named by slug — what the route stores and what
         # a save sends back.
         self.assertIn('public static let memoryName = "memory"', MODEL_SRC)
@@ -210,27 +181,23 @@ class MemoryIsTheMemoryDocument(unittest.TestCase):
 
     def test_one_document_is_read_from_the_instruction_route(self) -> None:
         body = func_body(MODEL_SRC, "public func memoryDocument(named name: String, for profile: BotID)")
-        self.assertIn("switch path(for: .botMemory, bot: profile)", body)
-        host = switch_arm(body, HOST)
-        self.assertIn("getInstructions(bot: profile, name: name)", host)
+        self.assertIn(NO_HOST, body)
+        self.assertIn("getInstructions(bot: profile, name: name)", body)
         # A document nobody has written is a `404` on this route, and that is the ordinary state of
         # a new bot: the editor opens empty instead of reporting a fault.
-        self.assertIn("status == 404", host)
-        self.assertIn("emptyMemoryDocument(named: name)", host)
+        self.assertIn("status == 404", body)
+        self.assertIn("emptyMemoryDocument(named: name)", body)
 
     def test_memory_writes_the_memory_document(self) -> None:
         body = func_body(MODEL_SRC, "public func saveMemoryDocument(_ text: String, named name: String")
-        self.assertIn("switch path(for: .botMemory, bot: profile)", body)
-        host = switch_arm(body, HOST)
-        self.assertIn("putInstructions(bot: profile, name: name, text: text)", host)
+        self.assertIn(NO_HOST, body)
+        self.assertIn("putInstructions(bot: profile, name: name, text: text)", body)
         # The pane draws what the host stored — count, size, edited time — not what was typed.
-        self.assertIn("return Self.memoryDocument(saved, named: name)", host)
+        self.assertIn("return Self.memoryDocument(saved, named: name)", body)
 
     def test_the_table_names_the_document_route_for_the_memory(self) -> None:
         self.assertEqual(table_arm("hostRoute", "botMemory").strip('"'), INSTRUCTION_ROUTE)
-        self.assertEqual(table_arm("engineRPC", "botMemory"), "nil",
-                         "memory was never an RPC; it is a route on both kinds of host")
-        self.assertEqual(table_arm("support", "botMemory"), ".host")
+        self.assertEqual(table_arm("isUserControl", "botMemory"), "true")
 
     def test_the_bridge_memory_store_is_not_what_the_apps_read(self) -> None:
         # `/v1/bots/{bot}/memory` answered 422 for the names these panes show while the bot's own
@@ -242,62 +209,33 @@ class MemoryIsTheMemoryDocument(unittest.TestCase):
         self.assertIn("case .memory:\n            // One capability", GATE_SRC)
         self.assertIn("return [.botMemory]", GATE_SRC)
 
-    def test_an_engine_bot_keeps_the_bridge_routes(self) -> None:
-        read = func_body(MODEL_SRC, "public func memory(for profile: BotID) async throws -> BotMemory")
-        self.assertIn("client.memory(profile)", switch_arm(read, ENGINE))
-        write = func_body(MODEL_SRC, "public func saveMemoryDocument(_ text: String, named name: String")
-        self.assertIn("client.saveMemoryDocument(text, name: name, for: profile)",
-                      switch_arm(write, ENGINE))
-
-
 class NoEngineRPCOnAnEngineFreeHost(unittest.TestCase):
-    """`path(for:)` decides host vs engine, and the engine arm is the only place an RPC is asked for."""
+    """The soul and memory doors speak the host's instructions route and nothing else.
 
-    def test_the_decision_function_sends_host_capabilities_to_the_route(self) -> None:
-        decision = func_body(strip_comments(TABLE_SRC), "func path(on engine: HostKind")
-        self.assertIn("if engineServed, let rpc = engineRPC { return .engine(rpc) }", decision)
-        self.assertIn("return .host(route)", decision)
-        # An engine-free host is `engineServed == false` by construction
-        # (`AppModel.engineServes` returns false when the engine is absent), so every `host`
-        # capability takes the route there — the branch above cannot be reached.
-        serves = func_body(strip_comments(MODEL_SRC), "private func engineServes(")
-        self.assertIn("guard enginePresence != .absent else { return false }", serves)
-        self.assertIn("return !harnessOwns(bot)", serves)
-
-    def test_configure_soul_is_only_in_the_engine_arm(self) -> None:
-        self.assertEqual(MODEL_SRC.count("client.configureSoul("), 1,
-                         "one soul write, in one place")
-        body = func_body(MODEL_SRC, "public func saveSoul(_ text: String, for profile: BotID)")
-        self.assertIn("client.configureSoul(profile: profile, soul: text)", switch_arm(body, ENGINE))
-        self.assertNotIn("configureSoul", switch_arm(body, HOST))
-
-    def test_the_memory_reads_and_writes_are_only_in_the_engine_arm(self) -> None:
-        for call, signature in (("client.memory(", "public func memory(for profile: BotID)"),
-                                ("client.memoryDocument(",
-                                 "public func memoryDocument(named name: String, for profile: BotID)"),
-                                ("client.saveMemoryDocument(",
-                                 "public func saveMemoryDocument(_ text: String, named name: String")):
-            with self.subTest(call=call):
-                self.assertEqual(MODEL_SRC.count(call), 1, f"{call} is in one place")
-                body = func_body(MODEL_SRC, signature)
-                self.assertIn(call, switch_arm(body, ENGINE))
-                self.assertNotIn(call, switch_arm(body, HOST))
+    The engine arm that used to sit beside each of them (`profiles.configure`, the bridge's
+    `/memory` store) is gone with the engine: a bot this app can edit is always a bot the daemon
+    serves, so there is no second store to choose between.
+    """
 
     def test_no_call_site_spells_an_rpc(self) -> None:
         self.assertEqual(re.findall(r'perform(?:\w*\(\s*|Read\(\s*)"', strip_comments(MODEL_SRC)), [],
                          "the model asks a route; only the adapter performs")
+        for gone in ("configureSoul", "client.memory(", "client.memoryDocument(",
+                     "client.saveMemoryDocument("):
+            self.assertNotIn(gone, strip_comments(MODEL_SRC),
+                             f"`{gone}` was the engine's store; it is not a door on this host")
 
     def test_a_host_without_a_route_says_so_instead_of_dialling(self) -> None:
+        # Every door that talks to the host refuses when this app holds no host client — there is no
+        # socket to fall back to, and an empty answer would be printed as "nothing written".
         for signature in ("public func soul(for profile: BotID)",
                           "public func saveSoul(_ text: String, for profile: BotID)",
-                          "public func memory(for profile: BotID)",
                           "public func memoryDocument(named name: String, for profile: BotID)",
                           "public func saveMemoryDocument(_ text: String, named name: String"):
             with self.subTest(signature=signature):
-                body = func_body(MODEL_SRC, signature)
-                self.assertIn("case .unavailable:", body,
-                              "every arm of the decision is answered, including the refusal")
-                self.assertIn("HostRouteRefusal(", switch_arm(body, UNAVAILABLE))
+                self.assertIn(NO_HOST, func_body(MODEL_SRC, signature))
+        # `memory(for:)` reads through the one helper that does the guarding.
+        self.assertIn(NO_HOST, func_body(MODEL_SRC, "private func hostInstructions(for bot: BotID)"))
 
 
 class TheRouterTableDeclaresBothCapabilities(unittest.TestCase):
@@ -369,9 +307,8 @@ class ASavedSoulIsWhatTheNextTurnReads(unittest.TestCase):
 
     def test_the_apps_write_the_persona_and_not_a_soul_document(self) -> None:
         body = func_body(MODEL_SRC, "public func saveSoul(_ text: String, for profile: BotID)")
-        host = switch_arm(body, HOST)
-        self.assertIn("name: nil", host)
-        self.assertNotIn('name: "soul"', host,
+        self.assertIn("name: nil", body)
+        self.assertNotIn('name: "soul"', body,
                          "a `soul` document is not what a turn reads as the bot's soul")
         # The document route's persona name is the same write, which is what makes the two doors
         # agree (`PUT …/instructions/persona` delegates to `put_persona`).

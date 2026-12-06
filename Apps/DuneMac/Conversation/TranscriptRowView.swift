@@ -59,7 +59,7 @@ struct TranscriptRowView: View {
     ///
     /// The host owns reactions now (`/v1/reactions`), so this is one conversation's shared state
     /// rather than this device's private copy — which is what makes a reaction set on the phone
-    /// appear here, live, over `/v1/ws`.
+    /// appear here, live, on `GET /v1/bots/{bot}/events`.
     ///
     /// Both take the **message half** of the key (`row:41` / `live:r3`), not a whole
     /// `ReactionKey`: the host, bot and session are the model's business, and one place that builds

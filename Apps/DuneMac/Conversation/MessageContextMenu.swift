@@ -119,7 +119,7 @@ extension Notification.Name {
 ///
 /// `hitTest` returns nil, so it is never in the way. The menu is raised from a local monitor on the
 /// window's event stream — the pattern this app already uses where a control in front would
-/// otherwise swallow the event (`HoverReporter`) — and the monitor is removed when the row leaves
+/// otherwise swallow the event (`PointerButton`'s tracking view) — and the monitor is removed when the row leaves
 /// its window.
 final class MessageMenuHostView: NSView {
     var items: [MessageMenuItem]

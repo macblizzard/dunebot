@@ -17,7 +17,7 @@
 //! House rules, all of them borrowed from the neighbouring modules on purpose:
 //!   * device auth through `require_device` — an image is not public because its name is random.
 //!     Devices pair **host-wide**, not per profile, so any paired device may read any profile's
-//!     `images/`/`attachments/` here (including the host-level `engine_home` candidates): the apps
+//!     `images/`/`attachments/` here (including the host-level `data_home` candidates): the apps
 //!     show several profiles on one device. The rule is written out, and pinned, in
 //!     `attachment_refs.rs`'s module header;
 //!   * one path component, never a traversal, and a symlink is refused rather than followed;
@@ -129,7 +129,7 @@ pub async fn attachment_file(
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid attachment path"));
     };
 
-    let profiles_root = st.engine_home.join("profiles");
+    let profiles_root = st.data_home.join("profiles");
     // Two kinds, two folders, and the split is the extension's: a picture lives where the image
     // queue puts it (`images/`), a document where `file.attach` stages it (`attachments/`). The
     // image branch keeps the exact candidates, roots and errors it has always had — only the
@@ -141,7 +141,7 @@ pub async fn attachment_file(
             media,
             [
                 profiles_root.join(profile).join("images").join(name),
-                st.engine_home.join("images").join(name),
+                st.data_home.join("images").join(name),
             ],
         )
     } else if let Some(media) = office_media_type(name) {
@@ -149,13 +149,13 @@ pub async fn attachment_file(
             media,
             [
                 profiles_root.join(profile).join("attachments").join(name),
-                st.engine_home.join("attachments").join(name),
+                st.data_home.join("attachments").join(name),
             ],
         )
     } else {
         return Err(bad(StatusCode::BAD_REQUEST, "not an image attachment"));
     };
-    let roots = [profiles_root, st.engine_home.clone()];
+    let roots = [profiles_root, st.data_home.clone()];
 
     for candidate in candidates {
         let Ok(meta) = std::fs::symlink_metadata(&candidate) else { continue };
@@ -677,7 +677,7 @@ mod tests {
     async fn pictures_and_documents_are_served_from_their_own_folders() {
         let dir = scratch("attachment-route");
         let st = Arc::new(test_state(&dir));
-        let profile_dir = st.engine_home.join("profiles").join("cody");
+        let profile_dir = st.data_home.join("profiles").join("cody");
         std::fs::create_dir_all(profile_dir.join("images")).unwrap();
         std::fs::create_dir_all(profile_dir.join("attachments")).unwrap();
 

@@ -88,12 +88,10 @@ class TheCategoriesAreTheHostsOwn(unittest.TestCase):
             self.assertNotIn(forbidden, ROSTER_CODE, f"web/roster.rs caches with {forbidden.strip()}")
         self.assertIn("let roster = roster::read(&web).await;", MODULE)
 
-    def test_an_engine_owned_host_asks_the_engine_as_the_apps_do(self) -> None:
-        self.assertIn("crate::categories::engine_owns(&web.app.engine_home)", ROSTER_CODE)
-        self.assertIn('"bots.categories"', ROSTER_CODE)
-        self.assertIn("engine_document(", ROSTER_CODE)
-        # The apps' fallback order — host first, engine on `engine_only` — is this module's too.
-        self.assertIn("ENGINE_PATIENCE", ROSTER_CODE)
+    def test_the_host_serves_its_own_groups(self) -> None:
+        self.assertIn("crate::categories::read(&web.home)", ROSTER_CODE)
+        self.assertNotIn("engine_owns", ROSTER_CODE)
+        self.assertNotIn('"bots.categories"', ROSTER_CODE)
 
     def test_the_order_and_the_counts_are_the_apps(self) -> None:
         grouping = read(MAC_GROUPING)

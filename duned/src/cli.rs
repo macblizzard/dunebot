@@ -5,18 +5,17 @@
 //! * **`--help` must never start the daemon.** Help is the first thing a person types after an
 //!   install, on a box where the service is not running and the state directory may not be writable.
 //!   Parsing therefore happens before `create_dir_all`, before the token is minted, before skills are
-//!   installed, before any listener and before the engine is probed. A `--help` that prints a boot
-//!   banner and holds a port is indistinguishable from a hang.
+//!   installed and before any listener binds. A `--help` that prints a boot banner and holds a port
+//!   is indistinguishable from a hang.
 //! * **The shell needs the same answers the app does.** `status` answers the questions a person
-//!   actually asks: is it up, is the engine up, where is the token, what host are the apps reached
-//!   at, and does the gateway guard object. `pair` is retired and says where the account comes from.
+//!   actually asks: is it up, where is the token, what host are the apps reached at, and which
+//!   devices are signed in. `pair` is retired and says where the account comes from.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::gateway_guard;
 use crate::local_token;
 
 /// What the arguments asked for. `Serve` is the absence of a subcommand, which is how every existing
@@ -26,15 +25,13 @@ pub enum Command {
     Serve,
     Help(Option<Topic>),
     Version,
-    GatewayCheck,
     Pair { json: bool, host: Option<String> },
     Status { json: bool },
     /// One request to the loopback `/v1/health`, then exit 0 or 1. This exists for the container
     /// image: a distroless runtime has no shell, so `wget`/`curl` cannot be its HEALTHCHECK, and the
     /// daemon itself is the only program in there. It reads no state and needs no token.
     Healthcheck,
-    /// The harness gateway: run a coding-agent CLI as a supervised child. Additive — the engine path
-    /// and every other subcommand are unchanged.
+    /// The harness: run a coding-agent CLI as a supervised child.
     Harness(HarnessCommand),
     /// Accounts: create or reset the username + password a person signs in with. Reads the password
     /// from stdin or a prompt — never from an argument, because an argument is in `ps` and in the
@@ -43,6 +40,32 @@ pub enum Command {
     /// The host's harness login: one provider credential per driver, written where the CLI reads it.
     /// The key is read from stdin or a prompt, never from an argument, and never printed back.
     Auth(AuthCommand),
+    /// The tools an agent uses on its own screen: the desktop and the bot's Chromium, driven
+    /// through this host's own routes so no agent runtime has to be installed beside duned.
+    Tool(ToolCommand),
+}
+
+/// `duned tool <desktop|browser>` — the agent-facing half of `display.rs` and `bot_browser.rs`.
+///
+/// The bot's `HOME` is `<state>/bots/<bot>/harness`, so the bot is derived from it unless `--bot`
+/// says otherwise. The bearer is the local token, read the way every other subcommand reads it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolCommand {
+    Desktop { action: DesktopAction, bot: Option<String>, yes: bool, json: bool },
+    Browser { action: BrowserAction, url: Option<String>, bot: Option<String>, json: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopAction {
+    Start,
+    Status,
+    Stop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserAction {
+    Open,
+    Status,
 }
 
 /// `duned auth <subcommand>` — the operator's side of `harness/credentials.rs`.
@@ -91,18 +114,18 @@ pub enum Topic {
     Harness,
     User,
     Auth,
+    Tool,
 }
 
 pub fn usage() -> String {
     format!(
-        "duned {version} — the Dunebot host service (account sign-in, device registry, relay front door)
+        "duned {version} — the Dunebot host service (account sign-in, device registry, bots)
 
 USAGE
   duned [serve]                    Run the service in the foreground. This is what systemd — and the
                                      container image's ENTRYPOINT — does.
   duned pair                       Retired. Says so, and names `duned user add` as the way in.
-  duned status [--json]            One screen: service, engine (and its auth), token, browser
-                                     channel, gateway.
+  duned status [--json]            One screen: service, token, browser channel, devices.
   duned healthcheck                One GET to the loopback /v1/health; exit 0 when it answers 200.
                                      This is the container image's HEALTHCHECK (no shell there).
   duned harness probe <driver>     Spawn a coding-agent CLI over ACP, print what it negotiates.
@@ -117,13 +140,13 @@ USAGE
                                      never printed back. One login serves every bot on this host.
   duned auth list [--json]         Which drivers hold a login, and its mask.
   duned auth rm DRIVER [PROVIDER]  Remove one provider, or every provider for that driver.
+  duned tool desktop ACTION        start|status|stop the bot's own X screen [--bot BOT] [--yes].
+  duned tool browser ACTION        `open URL` or `status`: the bot's own windowed Chromium.
   duned help [COMMAND]             Print this text (or one command's), then exit.
 
 FLAGS
   -h, --help                         Print usage and exit. Starts nothing, mints nothing.
   -V, --version                      Print the version and exit.
-      --gateway-check                Exit 0 when no other gateway owns the engine home, 75 when one
-                                     does. Never spawns or kills a process.
       --json                         (status, harness, user, auth) Print the object a script
                                      can parse.
       --prompt TEXT                  (harness run) The turn's user message.
@@ -142,8 +165,8 @@ ENVIRONMENT
                                      port, which is then the boundary.
   DUNED_BROWSER_PORT               Sign-in / browser channel port (default 8790).
   DUNED_PUBLIC_HOST                Host the apps and the web app are reached at (default localhost).
-  DUNED_ENGINE_HOME                Engine home whose profiles, skills and cron store are used.
-  DUNED_ENGINE_WS                  Engine WebSocket API (default ws://127.0.0.1:9121/api/ws).
+  DUNED_DATA_HOME                  Where this host keeps the files its bots share: profiles,
+                                     skills, cards (default <state dir>/data).
   DUNED_LOCAL_TOKEN_FILE           Override the local CLI token path.
   DUNE_HARNESS_TURN_TIMEOUT        (harness run) Seconds a turn may be silent before it is cancelled
                                      (default 600). Updates restart the clock, so a working turn is
@@ -155,7 +178,7 @@ ENVIRONMENT
 
 EXAMPLES
   duned user add mo                # then type the password twice — the first account
-  duned status                     # is the service, engine and token file healthy?
+  duned status                     # is the service and its token file healthy?
   duned user reset mo              # new password, every session of that user revoked
 ",
         version = crate::VERSION
@@ -187,22 +210,18 @@ USAGE
   duned status [--json]
 
 Checks, each on its own line with an ok / warn / fail marker: which state directory it read and
-where the token came from, the service answers, the engine's WebSocket port accepts connections and
-whether that engine wants a token at all (one tokenless upgrade attempt on its socket — not the
-`auth_required` flag on /api/health, which describes the dashboard's OAuth gate instead), the pairing host,
-the local token file and whether it is readable, whether the service ACCEPTS that token, the browser
-channel port, paired devices, and which process owns the cron ticker for the engine home.
+where the token came from, whether the service answers, the local token file and whether it is
+readable, whether the service ACCEPTS that token, the browser channel port, and the devices signed
+in.
 
-Exit status is 0 only when the service answers, a request was authenticated with its token, and the
-gateway check could be evaluated; a token refused with 401 is reported as a failure, naming the file
-that was sent. `--gateway-check` keeps its own exit codes (0 clear, 75 another gateway owns the home)
-for the installer and any script.
+Exit status is 0 only when the service answers and a request was authenticated with its token; a
+token refused with 401 is reported as a failure, naming the file that was sent.
 
   --json        Print the same facts as one JSON object, for scripts.
 
 ENVIRONMENT
-  DUNED_PORT, DUNED_BROWSER_PORT, DUNED_PUBLIC_HOST, DUNED_ENGINE_HOME,
-  DUNED_ENGINE_WS, DUNED_LOCAL_TOKEN_FILE — same defaults as the service itself.
+  DUNED_PORT, DUNED_BROWSER_PORT, DUNED_PUBLIC_HOST, DUNED_LOCAL_TOKEN_FILE,
+  DUNED_DATA_HOME — same defaults as the service itself.
 "
     )
 }
@@ -340,7 +359,7 @@ compose file someone copied it into. It is also never printed — `set`, `list` 
 mask (`••••` and the last four characters), and the audit line records the driver and the provider
 only.
 
-After a write, set starts the driver with the login in place and speaks the ACP handshake the gateway
+After a write, set starts the driver with the login in place and speaks the ACP handshake a turn
 uses. That answers \"the CLI accepted this login\", not \"the provider will bill this key\": only a
 turn can prove the second. The exit status still says the credential was stored, because it was.
 
@@ -357,6 +376,36 @@ NOTE
     .to_string()
 }
 
+fn tool_usage() -> String {
+    "duned tool — the bot's own screen and Chromium, driven from the outside
+
+USAGE
+  duned tool desktop start|status|stop [--bot BOT] [--json] [--yes]
+  duned tool browser open URL [--bot BOT] [--json]
+  duned tool browser status [--bot BOT] [--json]
+
+A bundled skill tells a bot to run these when it needs a screen: this is the same
+`POST /v1/display/start`, `GET /v1/display/status` and `POST /v1/bots/{bot}/browser/navigate` the
+apps call, so the bot needs no agent runtime beside duned and no credential of its own — the local
+token is read from the state directory the way status reads it.
+
+--bot defaults to the bot whose harness home this shell is in: `$HOME` is
+`<state>/bots/<bot>/harness`, so the id is the directory above it. Naming one explicitly is for an
+operator; a bot never has to.
+
+`desktop stop` needs --yes: it ends whatever is on that screen.
+
+EXIT STATUS
+  0  done. 1  the host refused, or there is no token. 2  usage error.
+
+EXAMPLES
+  duned tool desktop start                      # the screen a bot draws on
+  duned tool browser open https://example.com   # starts the screen and the browser if needed
+  duned tool browser status --bot aria
+"
+    .to_string()
+}
+
 pub fn usage_for(topic: Option<Topic>) -> String {
     match topic {
         None => usage(),
@@ -366,6 +415,7 @@ pub fn usage_for(topic: Option<Topic>) -> String {
         Some(Topic::Harness) => harness_usage(),
         Some(Topic::User) => user_usage(),
         Some(Topic::Auth) => auth_usage(),
+        Some(Topic::Tool) => tool_usage(),
     }
 }
 
@@ -376,12 +426,13 @@ pub fn usage_for(topic: Option<Topic>) -> String {
 pub fn parse(args: &[String]) -> Result<Command, String> {
     let mut help = false;
     let mut version = false;
-    let mut gateway_check = false;
     let mut json = false;
     let mut host: Option<String> = None;
     let mut prompt: Option<String> = None;
     let mut attached: Vec<String> = Vec::new();
     let mut driver_flag: Option<String> = None;
+    let mut bot_flag: Option<String> = None;
+    let mut yes = false;
     let mut positional: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -390,7 +441,6 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         match arg {
             "-h" | "--help" | "help" => help = true,
             "-V" | "--version" => version = true,
-            "--gateway-check" => gateway_check = true,
             "--json" => json = true,
             "--host" => {
                 let value = args.get(i + 1).ok_or_else(|| {
@@ -434,6 +484,19 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             _ if arg.starts_with("--driver=") => {
                 driver_flag = Some(arg["--driver=".len()..].to_string());
             }
+            "--bot" => {
+                let value = args.get(i + 1).ok_or_else(|| {
+                    "`--bot` needs a bot id, e.g. `--bot aria`".to_string()
+                })?;
+                bot_flag = Some(value.clone());
+                i += 1;
+            }
+            _ if arg.starts_with("--bot=") => {
+                bot_flag = Some(arg["--bot=".len()..].to_string());
+            }
+            // Only `duned tool desktop stop` owns this: ending the screen is the one act that can
+            // throw away somebody's work, so it is not the default and it is not a bare word.
+            "--yes" => yes = true,
             _ if arg.starts_with('-') => {
                 return Err(format!("unknown flag `{arg}`"));
             }
@@ -453,6 +516,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Some("harness") => Some(Topic::Harness),
             Some("user") => Some(Topic::User),
             Some("auth") => Some(Topic::Auth),
+            Some("tool") => Some(Topic::Tool),
             Some(other) => {
                 return Err(format!("unknown command `{other}` (try `duned --help`)"));
             }
@@ -471,7 +535,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                         .to_string(),
                 );
             }
-            return Ok(if gateway_check { Command::GatewayCheck } else { Command::Serve });
+            return Ok(Command::Serve);
         }
         Some(name) => name,
     };
@@ -484,9 +548,6 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                     "`duned pair` takes no arguments (got `{}`); see `duned pair --help`",
                     positional[1]
                 ));
-            }
-            if gateway_check {
-                return Err("`--gateway-check` is a flag of the service, not of `pair`".to_string());
             }
             if prompt.is_some() {
                 return Err("`--prompt` belongs to `duned harness run`".to_string());
@@ -508,9 +569,6 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             }
             if host.is_some() {
                 return Err("`--host` belongs to `duned pair`, not `status`".to_string());
-            }
-            if gateway_check {
-                return Err("`--gateway-check` is a flag of the service, not of `status`".to_string());
             }
             if prompt.is_some() {
                 return Err("`--prompt` belongs to `duned harness run`".to_string());
@@ -541,7 +599,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                         .to_string(),
                 );
             }
-            Ok(if gateway_check { Command::GatewayCheck } else { Command::Serve })
+            Ok(Command::Serve)
         }
         "healthcheck" => {
             if extra > 0 {
@@ -553,7 +611,6 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             for (flag, why) in [
                 (json, "`--json`"),
                 (host.is_some(), "`--host`"),
-                (gateway_check, "`--gateway-check`"),
                 (prompt.is_some(), "`--prompt`"),
                 (!attached.is_empty(), "`--attach`"),
                 (driver_flag.is_some(), "`--driver`"),
@@ -568,9 +625,6 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Ok(Command::Healthcheck)
         }
         "user" => {
-            if gateway_check {
-                return Err("`--gateway-check` is a flag of the service, not of `user`".to_string());
-            }
             if host.is_some() {
                 return Err("`--host` belongs to `duned pair`, not `user`".to_string());
             }
@@ -617,11 +671,6 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             }
         }
         "harness" => {
-            if gateway_check {
-                return Err(
-                    "`--gateway-check` is a flag of the service, not of `harness`".to_string()
-                );
-            }
             if host.is_some() {
                 return Err("`--host` belongs to `duned pair`, not `harness`".to_string());
             }
@@ -685,10 +734,100 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 )),
             }
         }
-        "auth" => {
-            if gateway_check {
-                return Err("`--gateway-check` is a flag of the service, not of `auth`".to_string());
+        "tool" => {
+            if host.is_some() {
+                return Err("`--host` belongs to `duned pair`, not `tool`".to_string());
             }
+            if prompt.is_some() || !attached.is_empty() || driver_flag.is_some() {
+                return Err(
+                    "`--prompt`, `--attach` and `--driver` belong to `duned harness run`, not `tool`"
+                        .to_string(),
+                );
+            }
+            match positional.get(1).map(String::as_str) {
+                Some("desktop") => {
+                    let action = match positional.get(2).map(String::as_str) {
+                        Some("start") => DesktopAction::Start,
+                        Some("status") => DesktopAction::Status,
+                        Some("stop") => DesktopAction::Stop,
+                        Some(other) => {
+                            return Err(format!(
+                                "unknown `duned tool desktop` action `{other}` (try start, status or stop)"
+                            ));
+                        }
+                        None => {
+                            return Err(
+                                "`duned tool desktop` needs an action: start, status or stop".to_string()
+                            );
+                        }
+                    };
+                    if let Some(extra_arg) = positional.get(3) {
+                        return Err(format!(
+                            "`duned tool desktop {}` takes no arguments (got `{extra_arg}`)",
+                            positional[2]
+                        ));
+                    }
+                    Ok(Command::Tool(ToolCommand::Desktop {
+                        action,
+                        bot: bot_flag,
+                        yes,
+                        json,
+                    }))
+                }
+                Some("browser") => {
+                    let action = match positional.get(2).map(String::as_str) {
+                        Some("open") => BrowserAction::Open,
+                        Some("status") => BrowserAction::Status,
+                        Some(other) => {
+                            return Err(format!(
+                                "unknown `duned tool browser` action `{other}` (try open URL or status)"
+                            ));
+                        }
+                        None => {
+                            return Err(
+                                "`duned tool browser` needs an action: `open URL` or `status`"
+                                    .to_string(),
+                            );
+                        }
+                    };
+                    let url = match action {
+                        BrowserAction::Open => match positional.get(3) {
+                            Some(url) => Some(url.clone()),
+                            None => {
+                                return Err(
+                                    "`duned tool browser open` needs a URL, e.g. \
+                                     `duned tool browser open https://example.com`"
+                                        .to_string(),
+                                );
+                            }
+                        },
+                        BrowserAction::Status => {
+                            if let Some(extra_arg) = positional.get(3) {
+                                return Err(format!(
+                                    "`duned tool browser status` takes no arguments (got `{extra_arg}`)"
+                                ));
+                            }
+                            None
+                        }
+                    };
+                    Ok(Command::Tool(ToolCommand::Browser {
+                        action,
+                        url,
+                        bot: bot_flag,
+                        json,
+                    }))
+                }
+                Some(other) => Err(format!(
+                    "unknown `duned tool` subcommand `{other}` (try `desktop` or `browser`)"
+                )),
+                None => Err(
+                    "`duned tool` needs a subcommand: `desktop start|status|stop` or \
+                     `browser open URL|status`"
+                        .to_string(),
+                ),
+            }
+        }
+        "auth" => {
             if host.is_some() {
                 return Err("`--host` belongs to `duned pair`, not `auth`".to_string());
             }
@@ -773,17 +912,13 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 }
 
 /// Everything `pair` and `status` need to reach the local service, resolved exactly as boot resolves
-/// it — one source of truth for the port, the token path and the engine socket.
+/// it — one source of truth for the port, the token path and the data root.
 pub struct Target {
     pub home: PathBuf,
-    pub engine_home: PathBuf,
+    pub data_home: PathBuf,
     pub port: u16,
     pub browser_port: u16,
     pub public_host: String,
-    pub engine_ws: String,
-    /// Where the engine's per-boot token would be read from — named by `status` when the engine says
-    /// it requires one, and never confused with this service's own `local.token`.
-    pub engine_token_file: PathBuf,
 }
 
 impl Target {
@@ -874,23 +1009,6 @@ async fn listening(addr: &str) -> Result<(), String> {
     }
 }
 
-/// `host:port` out of a WebSocket or HTTP URL (`ws`, `wss`, `http`). Defaults to the engine's own port so a
-/// malformed value still answers something a person can act on.
-fn socket_of(url: &str) -> String {
-    let rest = url
-        .split_once("://")
-        .map(|(_, rest)| rest)
-        .unwrap_or(url);
-    let authority = rest.split('/').next().unwrap_or(rest);
-    if authority.contains(':') {
-        authority.to_string()
-    } else if url.starts_with("wss://") || url.starts_with("https://") {
-        format!("{authority}:443")
-    } else {
-        format!("{authority}:80")
-    }
-}
-
 /// A host that only resolves on this machine cannot be used by another device.
 fn only_this_host(host: &str) -> bool {
     let host = host.trim();
@@ -926,34 +1044,6 @@ fn token_where(origin: &str) -> String {
         format!("${}", local_token::TOKEN_ENV)
     } else {
         origin.to_string()
-    }
-}
-
-/// One `status` line for the engine's own answer about needing a token.
-///
-/// Two different facts must not read alike: "the engine says it needs no token" (ok, nothing to do)
-/// and "the probe could not tell" (warn, the token is still sent exactly as before). Printing `ok`
-/// for the second would be the silent change this line exists to prevent.
-fn engine_auth_line(
-    auth: &crate::engine_auth::EngineAuth,
-    token_file: &Path,
-) -> (Mark, String) {
-    match auth {
-        crate::engine_auth::EngineAuth::NotRequired => (
-            Mark::Ok,
-            "not required (a tokenless upgrade was accepted)".to_string(),
-        ),
-        crate::engine_auth::EngineAuth::Required => (
-            Mark::Ok,
-            format!("token {}", token_file.display()),
-        ),
-        crate::engine_auth::EngineAuth::Unknown(reason) => (
-            Mark::Warn,
-            format!(
-                "unknown — {reason}; sending the token at {} as before",
-                token_file.display()
-            ),
-        ),
     }
 }
 
@@ -1005,6 +1095,177 @@ pub async fn run_healthcheck() -> i32 {
 /// The first two lines are the command's own inputs: which state directory it read and where the
 /// token came from. Without them a mismatch is invisible — the service answers, a token exists, and
 /// nothing says the two belong to different installs.
+/// The bot whose harness home this shell is in: `$HOME` is `<state>/bots/<bot>/harness`.
+fn bot_from_home() -> Option<String> {
+    let home = std::env::var_os("HOME")?;
+    let path = std::path::Path::new(&home);
+    if path.file_name()?.to_str()? != "harness" {
+        return None;
+    }
+    path.parent()?
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+}
+
+/// `duned tool …` — the bot's screen and its Chromium, through this host's own routes.
+///
+/// Every branch is one or two loopback requests with the local bearer; nothing here starts a
+/// daemon, and the bot needs no credential of its own.
+pub async fn run_tool(target: &Target, command: &ToolCommand) -> i32 {
+    let (bot, json_out) = match command {
+        ToolCommand::Desktop { bot, json, .. } => (bot.clone(), *json),
+        ToolCommand::Browser { bot, json, .. } => (bot.clone(), *json),
+    };
+    let Some(bot) = bot.or_else(bot_from_home) else {
+        eprintln!(
+            "duned tool: no bot given, and $HOME is not a harness home — pass `--bot <id>`"
+        );
+        return 2;
+    };
+    let Some(choice) = target.token_choice() else {
+        eprintln!(
+            "duned tool: no readable local token at {} — run as the service's user",
+            target.token_path().display()
+        );
+        return 1;
+    };
+    let http = client();
+    let bearer = choice.value;
+
+    let (method, url, body) = match command {
+        ToolCommand::Desktop { action, .. } => match action {
+            DesktopAction::Start => (
+                "POST",
+                format!("{}/v1/display/start", target.base()),
+                Some(serde_json::json!({ "profile": bot })),
+            ),
+            DesktopAction::Status => (
+                "GET",
+                format!("{}/v1/display/status?profile={}", target.base(), encoded(&bot)),
+                None,
+            ),
+            DesktopAction::Stop => {
+                let ToolCommand::Desktop { yes, .. } = command else { unreachable!() };
+                if !*yes {
+                    eprintln!(
+                        "duned tool desktop stop: this ends whatever is on {bot}'s screen — \
+                         pass --yes to confirm"
+                    );
+                    return 2;
+                }
+                (
+                    "POST",
+                    format!("{}/v1/display/stop", target.base()),
+                    Some(serde_json::json!({ "profile": bot, "confirm": true })),
+                )
+            }
+        },
+        ToolCommand::Browser { action, url, .. } => match action {
+            BrowserAction::Open => {
+                let Some(page) = url.clone() else {
+                    eprintln!("duned tool browser open: needs a URL");
+                    return 2;
+                };
+                (
+                    "POST",
+                    format!("{}/v1/bots/{}/browser/navigate", target.base(), encoded(&bot)),
+                    Some(serde_json::json!({ "url": page, "start": true })),
+                )
+            }
+            BrowserAction::Status => (
+                "GET",
+                format!("{}/v1/bots/{}/browser", target.base(), encoded(&bot)),
+                None,
+            ),
+        },
+    };
+
+    let request = if method == "POST" {
+        http.post(&url).json(&body.unwrap_or(serde_json::Value::Null))
+    } else {
+        http.get(&url)
+    };
+    let response = match request.bearer_auth(&bearer).send().await {
+        Ok(response) => response,
+        Err(e) => {
+            eprintln!("duned tool: {url} not reachable: {e}");
+            return 1;
+        }
+    };
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        eprintln!("duned tool: {url} answered {status}: {text}");
+        return 1;
+    }
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+    if json_out {
+        println!("{value}");
+        return 0;
+    }
+    let display = value
+        .get("display")
+        .and_then(serde_json::Value::as_str)
+        .map(|d| format!(" on {d}"))
+        .unwrap_or_default();
+    match command {
+        ToolCommand::Desktop { action, .. } => match action {
+            DesktopAction::Start => println!("desktop running{display}"),
+            DesktopAction::Status => {
+                let running = value
+                    .get("running")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                println!("desktop {}{display}", if running { "running" } else { "stopped" });
+            }
+            DesktopAction::Stop => println!("desktop stopped"),
+        },
+        ToolCommand::Browser { action, .. } => match action {
+            BrowserAction::Open => {
+                let url = value
+                    .get("url")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                let title = value
+                    .get("title")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                println!("opened {url}{}", if title.is_empty() { String::new() } else { format!(" — {title}") });
+            }
+            BrowserAction::Status => {
+                let installed = value
+                    .get("installed")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(true);
+                if installed {
+                    println!("browser ready");
+                } else {
+                    println!("browser not installed on this host");
+                }
+            }
+        },
+    }
+    0
+}
+
+/// One path component, escaped for a URL query or a path.
+fn encoded(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~') {
+                c.to_string()
+            } else {
+                c.to_string()
+                    .as_bytes()
+                    .iter()
+                    .map(|b| format!("%{b:02X}"))
+                    .collect()
+            }
+        })
+        .collect()
+}
+
 pub async fn run_status(target: &Target, json_out: bool) -> i32 {
     let http = client();
     let home_source = crate::state_home_source();
@@ -1026,24 +1287,6 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
         Err(e) if e.is_connect() => (Mark::Fail, "not reachable (connection refused)".to_string(), None),
         Err(e) => (Mark::Fail, format!("not reachable: {e}"), None),
     };
-
-    // 2. The engine's WebSocket port — the relay's other half.
-    let engine_addr = socket_of(&target.engine_ws);
-    let (engine, engine_detail) = match listening(&engine_addr).await {
-        Ok(()) => (Mark::Ok, format!("{engine_addr} accepts connections")),
-        Err(e) => (
-            Mark::Warn,
-            format!("nothing listening on {engine_addr} ({e}) — start `hermes gateway run`"),
-        ),
-    };
-
-    // 2b. Whether the engine wants a token at all. The same one-question probe boot makes, against
-    //     the engine's own `/api/health`: a definite `auth_required: false` means no credential is
-    //     sent anywhere, and the token file stops being a requirement. Anything else — including a
-    //     probe that could not answer — keeps today's strict behaviour, and the line says why.
-    let engine_auth = crate::engine_auth::probe(&target.engine_ws).await;
-    let (engine_auth_mark, engine_auth_detail) =
-        engine_auth_line(&engine_auth, &target.engine_token_file);
 
     // 3. The name the apps and the web app are reached at. There is no pairing URL any more, so
     //    this is read from this shell's environment rather than asked of the service: the one
@@ -1207,45 +1450,6 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
         format!("nothing listening on {browser_addr} (DUNED_BROWSER_PORT)")
     };
 
-    // 7. What `--gateway-check` decides, for the home a boot would use — asked with *this service's*
-    //    spawning policy, not a hypothetical one. It used to pass `true` ("as if spawning"), so on a
-    //    host where DUNED_SPAWN_GATEWAY is off it printed "refused … must not spawn a second
-    //    ticker" at a service that had not tried to spawn anything. `evaluate_status`, not `check`:
-    //    the answer is this command's output, so it must not also be logged to stderr.
-    //
-    //    The policy comes from this shell's environment, which is all `status` can read: the word is
-    //    printed with the line so a service launched with a different value is diagnosable.
-    let spawn_requested = gateway_guard::spawn_requested();
-    let gateway_status = gateway_guard::evaluate_status(&target.engine_home, spawn_requested);
-    let gateway = match gateway_status.verdict {
-        gateway_guard::Verdict::Ok => Mark::Ok,
-        gateway_guard::Verdict::Warn => Mark::Warn,
-        gateway_guard::Verdict::Fail => Mark::Fail,
-    };
-    let gateway_detail = gateway_status.detail.clone();
-    // The pids are the value of the check — "routines will not fire twice because *this* process
-    // already ticks them" — so they are printed, one line each, under the line that names them.
-    let gateway_explain = if gateway_status.owners.is_empty() {
-        None
-    } else {
-        Some(
-            gateway_status
-                .owners
-                .iter()
-                .map(|owner| {
-                    format!(
-                        "pid {} (HERMES_HOME={}, via {}): {}",
-                        owner.pid,
-                        owner.home.display(),
-                        owner.via,
-                        owner.cmdline
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n"),
-        )
-    };
-
     // 8. First boot. A host with no account has not been set up, and its web app answers every
     //    `/app` page with a redirect to `/setup`. One line here explains that redirect without the
     //    operator having to read the log.
@@ -1270,7 +1474,7 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
     // A service that answers is not enough: a request this command could not authenticate leaves the
     // screen saying so, and the exit code non-zero. A check that could not be evaluated at all is a
     // `fail` line, and a `fail` that exits 0 is a lie — so it counts here too.
-    let failed = service.failed() || !authenticated || gateway.failed();
+    let failed = service.failed() || !authenticated;
     let token_source = token_choice.as_ref().map(|c| c.origin.clone());
 
     if json_out {
@@ -1289,22 +1493,6 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
                 "url": target.base(),
                 "detail": service_detail,
                 "protocol_version": protocol,
-            },
-            "engine": {
-                "url": target.engine_ws,
-                "reachable": matches!(engine, Mark::Ok),
-                "detail": engine_detail,
-                // `required: null` means "could not tell", which is not the same as `false`.
-                "auth": {
-                    "decision": engine_auth.as_str(),
-                    "required": match &engine_auth {
-                        crate::engine_auth::EngineAuth::NotRequired => Value::Bool(false),
-                        crate::engine_auth::EngineAuth::Required => Value::Bool(true),
-                        crate::engine_auth::EngineAuth::Unknown(_) => Value::Null,
-                    },
-                    "token_file": target.engine_token_file.display().to_string(),
-                    "detail": engine_auth_detail,
-                },
             },
             "host": host_name,
             "host_source": "environment",
@@ -1331,13 +1519,6 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
                 "accounts": accounts,
                 "detail": setup_detail,
             },
-            "gateway_check": {
-                "verdict": gateway_status.verdict.as_str(),
-                "spawn_gateway": spawn_requested,
-                "spawn_gateway_source": "this shell's DUNED_SPAWN_GATEWAY",
-                "home": target.engine_home.display().to_string(),
-                "detail": gateway_detail,
-            },
         });
         println!("{}", serde_json::to_string_pretty(&facts).unwrap_or_else(|_| "{}".to_string()));
     } else {
@@ -1355,22 +1536,12 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
             None => service_detail.clone(),
         };
         line(&service, "service", &service_line);
-        line(&engine, "engine", &engine_detail);
-        line(&engine_auth_mark, "engine auth", &engine_auth_detail);
         line(&host_mark, "host", &format!("{host_name} {host_detail}"));
         line(&token_mark, "local token", &token_detail);
         line(&auth_mark, "authentication", &auth_detail);
         line(&browser, "browser channel", &browser_detail);
         line(&device_mark, "devices", &device_detail);
         line(&setup_mark, "setup", &setup_detail);
-        line(&gateway, "gateway-check", &gateway_detail);
-        // A refusal names the pids that own the ticker and the remedy; that is the whole value of the
-        // check, so it is printed rather than folded into one line.
-        if let Some(explain) = &gateway_explain {
-            for detail in explain.lines() {
-                println!("      {detail}");
-            }
-        }
     }
 
     if failed {
@@ -1382,14 +1553,10 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
 
 /// Resolve the target once, from the same environment boot reads. Never creates the state directory:
 /// `status` must be safe to run on a host where nothing has started yet.
-pub fn target(home: PathBuf, engine_home: PathBuf) -> Target {
-    // Resolved before the struct literal takes ownership of `home`.
-    let engine_token_file = std::env::var("DUNED_ENGINE_TOKEN_FILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| crate::default_engine_token_file(&home));
+pub fn target(home: PathBuf, data_home: PathBuf) -> Target {
     Target {
         home,
-        engine_home,
+        data_home,
         port: std::env::var("DUNED_PORT")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -1399,9 +1566,6 @@ pub fn target(home: PathBuf, engine_home: PathBuf) -> Target {
             .and_then(|v| v.parse().ok())
             .unwrap_or(8790),
         public_host: std::env::var("DUNED_PUBLIC_HOST").unwrap_or_else(|_| "localhost".to_string()),
-        engine_ws: std::env::var("DUNED_ENGINE_WS")
-            .unwrap_or_else(|_| "ws://127.0.0.1:9121/api/ws".to_string()),
-        engine_token_file,
     }
 }
 
@@ -1440,10 +1604,8 @@ fn account_count(home: &Path) -> Option<i64> {
 /// Paths as `duned` should discover them, without the side effects of boot.
 pub fn resolve_paths() -> (PathBuf, PathBuf) {
     let home = crate::state_home();
-    let engine_home = std::env::var("DUNED_ENGINE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| crate::default_engine_home(&home));
-    (home, engine_home)
+    let data_home = crate::data_root::path(&home);
+    (home, data_home)
 }
 
 #[cfg(test)]
@@ -1500,14 +1662,8 @@ mod tests {
     }
 
     #[test]
-    fn gateway_check_is_still_a_bare_flag() {
-        assert_eq!(parse(&args("--gateway-check")).unwrap(), Command::GatewayCheck);
-    }
-
-    #[test]
     fn serve_is_the_bare_command_spelled_out() {
         assert_eq!(parse(&args("serve")).unwrap(), Command::Serve);
-        assert_eq!(parse(&args("serve --gateway-check")).unwrap(), Command::GatewayCheck);
         assert!(parse(&args("serve --json")).is_err());
         assert!(parse(&args("serve --host mac.ts.net")).is_err());
     }
@@ -1524,6 +1680,48 @@ mod tests {
     }
 
     #[test]
+    fn the_tool_subcommands_name_their_action_and_their_bot() {
+        assert_eq!(
+            parse(&args("tool desktop start --bot aria")).unwrap(),
+            Command::Tool(ToolCommand::Desktop {
+                action: DesktopAction::Start,
+                bot: Some("aria".into()),
+                yes: false,
+                json: false,
+            })
+        );
+        assert_eq!(
+            parse(&args("tool tool")).unwrap_err().contains("unknown `duned tool` subcommand"),
+            true
+        );
+        assert_eq!(
+            parse(&args("tool browser open https://example.com")).unwrap(),
+            Command::Tool(ToolCommand::Browser {
+                action: BrowserAction::Open,
+                url: Some("https://example.com".into()),
+                bot: None,
+                json: false,
+            })
+        );
+        // The URL is the argument, and a missing one is a usage error rather than an empty page.
+        assert!(parse(&args("tool browser open")).is_err());
+        assert!(parse(&args("tool browser status extra")).is_err());
+        // Stopping a screen is the one act that needs its own word.
+        let stop = parse(&args("tool desktop stop --yes")).unwrap();
+        assert_eq!(
+            stop,
+            Command::Tool(ToolCommand::Desktop {
+                action: DesktopAction::Stop,
+                bot: None,
+                yes: true,
+                json: false,
+            })
+        );
+        assert!(parse(&args("tool desktop pause")).is_err());
+        assert!(tool_usage().contains("--yes"));
+    }
+
+    #[test]
     fn unknown_input_is_refused_with_a_pointer_to_help() {
         let err = parse(&args("frobnicate")).unwrap_err();
         assert!(err.contains("unknown command `frobnicate`"), "{err}");
@@ -1532,14 +1730,13 @@ mod tests {
         assert!(err.contains("unknown flag `--nope`"), "{err}");
         assert!(parse(&args("pair --host")).is_err());
         assert!(parse(&args("pair extra")).is_err());
-        assert!(parse(&args("pair --gateway-check")).is_err());
         assert!(parse(&args("status --host mac.ts.net")).is_err());
     }
 
     #[test]
     fn usage_names_every_command_and_never_boots() {
         let text = usage();
-        for needle in ["duned pair", "duned status", "duned help", "--gateway-check", "--version", "DUNED_PORT"] {
+        for needle in ["duned pair", "duned status", "duned help", "--version", "DUNED_PORT"] {
             assert!(text.contains(needle), "usage is missing {needle:?}:\n{text}");
         }
         assert!(pair_usage().contains("duned user add"));
@@ -1565,10 +1762,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_ws_url_becomes_a_socket_address() {
-        assert_eq!(socket_of("ws://127.0.0.1:9121/api/ws"), "127.0.0.1:9121");
-        assert_eq!(socket_of("wss://engine.example/api/ws"), "engine.example:443");
-        assert_eq!(socket_of("127.0.0.1:9121"), "127.0.0.1:9121");
-    }
 }

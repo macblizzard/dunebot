@@ -92,23 +92,6 @@ impl Roster {
 
 /// Read this host's categories right now. Never cached — see the module note.
 pub async fn read(web: &super::Web) -> Roster {
-    if crate::categories::engine_owns(&web.app.engine_home) {
-        let call = crate::engine_client::rpc(
-            &web.app.engine_ws,
-            web.app.engine_token(),
-            "bots.categories",
-            serde_json::json!({}),
-        );
-        if let Ok(Ok(answer)) = tokio::time::timeout(ENGINE_PATIENCE, call).await {
-            let document = engine_document(&answer);
-            let source = if document.categories.is_empty() { Source::None } else { Source::Engine };
-            return Roster {
-                groups: group(super::bots(web), &document, &super::pins::current()),
-                source,
-            };
-        }
-        eprintln!("web: the engine did not answer bots.categories; using this host's own file");
-    }
     match crate::categories::read(&web.home) {
         Ok(document) => {
             let source = if document.categories.is_empty() { Source::None } else { Source::Host };

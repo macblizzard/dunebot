@@ -201,7 +201,7 @@ public enum MemoryFailure {
             return "This host's bridge does not edit memory yet, so nothing was changed. "
                 + "Update duned on the host."
         }
-        if let failure = error as? BridgeBotSessionPointer.Failure {
+        if let failure = error as? HostHTTPClient.Failure {
             switch failure {
             case .rejected(let status, let detail):
                 let why = detail.map { ": \($0)" } ?? "."

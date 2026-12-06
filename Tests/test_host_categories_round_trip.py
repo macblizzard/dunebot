@@ -11,15 +11,13 @@ What must stay true:
   group is a field of the **bot** — `GET /v1/bots` carries `category`;
 * the Mac's sheet and row menu write through the host route, and the phone draws the same grouping
   from the same field (`BotGrouping` folds whatever `BotCategoryState` says);
-* the precedence — host first, engine only when the host answers `engine_only`/404 — lives in **one**
-  place (`Sources/DuneAppKit/BotCategoryRoutes.swift`) and nothing prefers the engine over an
-  answered host.
+* every read and write goes to the host (`HostCategoriesClient`), because the engine that used to
+  own `bots.categories` is gone with the engine itself.
 """
 
 from __future__ import annotations
 
 import pathlib
-import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -30,7 +28,6 @@ BOTS_INDEX = (DUNED / "bots_index.rs").read_text(encoding="utf-8")
 MAIN = (DUNED / "main.rs").read_text(encoding="utf-8")
 
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-ROUTES = (ROOT / "Sources" / "DuneAppKit" / "BotCategoryRoutes.swift").read_text(encoding="utf-8")
 GROUPING = (ROOT / "Sources" / "DuneAppKit" / "BotGrouping.swift").read_text(encoding="utf-8")
 HOST_CLIENT = (ROOT / "Sources" / "DuneKit" / "HostCategories.swift").read_text(encoding="utf-8")
 STATE = (ROOT / "Sources" / "DuneKit" / "BotCategories.swift").read_text(encoding="utf-8")
@@ -40,17 +37,6 @@ MAC_SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").r
 MAC_MENU = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotRowMenu.swift").read_text(encoding="utf-8")
 MAC_SHEET = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotCategorySheet.swift").read_text(encoding="utf-8")
 IOS_LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-
-
-def swift_sources() -> dict[pathlib.Path, str]:
-    found: dict[pathlib.Path, str] = {}
-    for pattern in ("Sources/**/*.swift", "Apps/**/*.swift"):
-        for path in ROOT.glob(pattern):
-            found[path] = path.read_text(encoding="utf-8")
-    return found
-
-
-SWIFT = swift_sources()
 
 
 class TheHostOwnsTheFile(unittest.TestCase):
@@ -109,15 +95,31 @@ class TheMacWritesThroughTheHost(unittest.TestCase):
         self.assertIn("model.addBotCategory(", MAC_SIDEBAR)
 
     def test_the_assign_is_the_host_route(self) -> None:
-        self.assertIn("host: { client in\n                try await client.assign(bot: botID, category: categoryID)", MODEL)
+        # The model writes through the host category seam (`writeBotCategories(host:)`) and never
+        # the deleted engine document: `bots.categories` has no caller left in this file.
+        body = MODEL.split("public func setBotCategory(", 1)[1].split("// MARK: Roster configuration", 1)[0]
+        # The host category client is the seam: `writeBotCategories` owns the re-read either way.
+        self.assertIn("writeBotCategories(", body)
+        self.assertIn("host: { client in", body)
+        self.assertIn("botID", body)
+        self.assertIn("categoryID", body)
+        # No engine document: `bots.categories` and its write verbs have no caller left.
+        for gone in ("client.botCategories()", "client.createBotCategory(",
+                     "client.renameBotCategory(", "client.deleteBotCategory(",
+                     "client.reorderBotCategories("):
+            self.assertNotIn(gone, MODEL)
+        # The host's own assign route is the bot's field, on the route every other field is written.
+        self.assertIn("public func assign(bot: String, category: String?) async throws {", HOST_CLIENT)
         self.assertIn('let path = "v1/bots/" + (try Self.pathComponent(bot))', HOST_CLIENT)
         self.assertIn('let body: [String: Any] = ["category": category ?? NSNull()]', HOST_CLIENT)
 
-    def test_every_write_offers_the_host_first(self) -> None:
+    def test_every_write_offers_the_host(self) -> None:
         for call in ("$0.create(name: name)", "$0.rename(from: id, to: name)", "$0.delete(name: id)",
-                     "$0.reorder(names: ids)",
-                     "client.assign(bot: botID, category: categoryID)"):
+                     "$0.reorder(names: ids)"):
             self.assertIn(call, MODEL, call)
+        # The assignment has its own verb, but the same host seam is what writes it.
+        assign = MODEL.split("public func setBotCategory(", 1)[1].split("// MARK: Roster configuration", 1)[0]
+        self.assertIn("host:", assign)
 
 
 class ThePhoneDrawsTheHostSGrouping(unittest.TestCase):
@@ -127,51 +129,31 @@ class ThePhoneDrawsTheHostSGrouping(unittest.TestCase):
 
     def test_a_host_grouping_reads_the_bot_s_own_field(self) -> None:
         body = MODEL.split("private var drawnCategoryState", 1)[1].split("public func categoryID", 1)[0]
-        self.assertIn("guard botCategorySource == .host else { return botCategoryState }", body)
+        # One grouping now: the host's, with each bot's group read from the bot itself.
+        self.assertNotIn("botCategorySource", body)
         self.assertIn("if let category = bot.category", body)
         # The roster carries it, and the roster is what the phone reads.
         self.assertIn('category: (row["category"] as? String).flatMap(Self.nonEmpty)', BOTS_EVENTS)
-        self.assertIn("model: row.model ?? existing.model", MODEL)
+        self.assertIn("model: row.model ?? bot.model", MODEL)
 
     def test_an_engine_document_still_decodes(self) -> None:
         # One decoder for both shapes: the host's `{name, order}` and the engine's `{id, name}`.
         self.assertIn('let id = (entry["id"] as? String) ?? name', STATE)
 
 
-class ThePrecedenceIsOnePlace(unittest.TestCase):
-    def test_the_host_is_asked_first(self) -> None:
-        host_at = ROUTES.index("return Answer(state: try await call(host), source: .host)")
-        fallback_at = ROUTES.index("catch let error as HostCategoryError where error.meansEngineOwns")
-        engine_at = ROUTES.index("return Answer(state: try await engine(), source: .engine)")
-        self.assertLess(host_at, fallback_at, "the host call must come before any fallback")
-        self.assertLess(fallback_at, engine_at, "the engine is only reached through the fallback")
-
-    def test_only_the_host_s_own_refusal_means_fall_back(self) -> None:
-        self.assertIn("case .engineOnly: return true", HOST_CLIENT)
-        self.assertIn("return status == 404 || status == 501", HOST_CLIENT)
-        # …and the rule is consulted in exactly one file.
-        users = [path.name for path, text in SWIFT.items() if "meansEngineOwns" in text]
-        self.assertEqual(sorted(users), ["BotCategoryRoutes.swift", "HostCategories.swift"], users)
-
-    def test_the_app_never_reads_the_engine_before_an_answered_host(self) -> None:
+class TheHostIsTheOnlySource(unittest.TestCase):
+    def test_the_app_never_reads_an_engine_category_document(self) -> None:
         body = MODEL.split("public func loadBotCategories()", 1)[1].split("private func writeBotCategories", 1)[0]
         # The early-out that *was* the bug: a host with no engine returned before reading anything.
         self.assertNotIn("guard enginePresence != .absent else { return }", body)
-        self.assertIn("host: { try await $0.categories() }", body)
-        self.assertIn("engine: { [client] in try await client.botCategories() }", body)
-        # The engine document is read in one place only — the fallback closure.
-        self.assertEqual(MODEL.count("client.botCategories()"), 1)
+        self.assertIn("let state = try await hostCategories.categories()", body)
+        # `bots.categories` was the engine's document; on this host there is nothing to fall back to.
+        self.assertEqual(MODEL.count("client.botCategories()"), 0)
 
-    def test_the_engine_fallback_is_every_verb_not_just_the_read(self) -> None:
-        for call in ("client.createBotCategory(name: name)", "client.renameBotCategory(id: id, name: name)",
-                     "client.deleteBotCategory(id: id)", "client.reorderBotCategories(ids: ids)",
-                     "client.setBotCategory(profile: botID, categoryID: categoryID)"):
-            self.assertIn(call, MODEL, call)
-
-    def test_the_host_says_engine_only_without_writing_anything(self) -> None:
-        self.assertIn('"code": "engine_only"', CATEGORIES)
-        self.assertIn("fn host_serves(st: &AppState)", CATEGORIES)
-        self.assertIn("if engine_owns(&st.engine_home)", CATEGORIES)
+    def test_every_host_serves_its_own_groups(self) -> None:
+        self.assertNotIn('"code": "engine_only"', CATEGORIES)
+        self.assertNotIn("fn host_serves", CATEGORIES)
+        self.assertNotIn("engine_owns", CATEGORIES)
 
 
 class TheDocsSayWhereTheyLive(unittest.TestCase):

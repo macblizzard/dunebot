@@ -1130,6 +1130,21 @@ const CLI_PROGRAM: &str = "opencode models";
 /// for a bot: a configured provider the CLI's list omits borrows that id, so the bot's current pin is
 /// always among the options.
 pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Catalogue {
+    catalogue_inner(dune_home, driver, pin, true)
+}
+
+/// The catalogue **without ever spawning the driver**.
+///
+/// A page render must not sit behind an agent CLI: a fresh `HOME` can make the vendor command spend
+/// its whole deadline before it prints anything, and a web page that blocks on that is a page that
+/// times out. The registry, the driver's config and the built-in stub are all file reads, and they
+/// are what a composer's model pill needs; the model sheet's own route still asks the CLI (and
+/// [`warm`] fills the cache at boot so even that is usually a file read).
+pub fn catalogue_fast(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Catalogue {
+    catalogue_inner(dune_home, driver, pin, false)
+}
+
+fn catalogue_inner(dune_home: &FsPath, driver: &str, pin: Option<&str>, use_cli: bool) -> Catalogue {
     let dir = driver_dir(dune_home, driver);
     // …and how big each of those models is, from the driver's registry. Read once here rather than
     // once per option: the list may come from the CLI or the config even when the registry is
@@ -1192,6 +1207,7 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
 
     // 2. The driver's own command. Its answer is the list `opencode models` prints; a configured
     //    provider it leaves out is appended from the pin/config/built-in default, with a note.
+    if use_cli {
     if let Some(found) = discover_cli(dune_home, driver) {
         let mut models = found.models;
         // The driver's own window wins over the registry's: it is a statement about *this* install,
@@ -1223,6 +1239,7 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
             note,
             contexts,
         };
+    }
     }
 
     // 3. The driver's config: what it declares, plus the model it is pinned to.

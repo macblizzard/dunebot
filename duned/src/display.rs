@@ -1,41 +1,26 @@
 //! Bot computer: the `/v1/display/*` routes plus the viewer socket.
 //!
 //! **Where the screen comes from is decided once, at boot** (`display_host::choose`), and there are
-//! three answers:
+//! two answers:
 //!
 //! * [`Backend::Host`] — this process starts Xvfb + x11vnc itself (`display_host.rs`). This is the
-//!   default on a host with no engine: a harness-only Dunebot host *is* the machine, so its bots'
-//!   screen is its own business. Nothing here dials an engine on that path, which is the 502 the
-//!   pane used to show — `engine unreachable … Connection refused` — on a host that never had one.
+//!   default on a Dunebot host: it *is* the machine, so its bots' screen is its own business.
 //! * [`Backend::Container`] — one bot desktop container per screen (`display_container.rs`), for a
 //!   host whose own image has no X.
-//! * [`Backend::Engine`] — `display.*` JSON-RPC over the engine socket, translated as before.
 //!
-//! On the engine path one thing is NOT a plain translate-and-forget:
-//!
-//! **`viewer_id` is minted per engine connection.** `display.lease.acquire` refuses an id the calling
-//! connection never minted ("viewer_id was not minted for this connection; call display.observe
-//! first"), and the app's flow is observe → lease with the id observe returned. A per-call connection
-//! would therefore mint an id on socket A and be refused on socket B — the takeover would never work.
-//! So display calls ride ONE long-lived engine socket (`DisplayHub`), while idle stateless routes keep
-//! using short-lived ones.
+//! Take-over (`lease`) is bookkeeping on the host in both cases: nothing here dials another process.
 
 use crate::display_container as sandbox;
 use crate::display_host::{self, Backend};
 use crate::routes::{require_device, AppState};
-use axum::extract::ws::{Message as Ax, WebSocket, WebSocketUpgrade};
-use tokio_tungstenite::tungstenite::Message as Tg;
+use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Json;
-use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::{mpsc, oneshot};
 
 type Fail = (StatusCode, Json<Value>);
 
@@ -47,152 +32,6 @@ fn valid_profile(profile: &str) -> bool {
     !profile.is_empty()
         && profile.len() <= 64
         && profile.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-type Reply = oneshot::Sender<Result<Value, String>>;
-
-/// One serialised connection to the engine, so every display call shares a socket identity.
-pub struct DisplayHub {
-    tx: mpsc::Sender<(String, Value, Reply)>,
-}
-
-impl DisplayHub {
-    /// `token_file: None` means the probe found the engine accepting a tokenless upgrade at boot:
-    /// this socket is dialled with no credential, and no file is read. See `engine_auth`.
-    pub fn spawn(engine_ws: String, token_file: Option<PathBuf>) -> Arc<Self> {
-        let (tx, rx) = mpsc::channel::<(String, Value, Reply)>(32);
-        tokio::spawn(actor(engine_ws, token_file, rx));
-        Arc::new(Self { tx })
-    }
-
-    pub async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        let (reply_tx, reply_rx) = oneshot::channel();
-        self.tx
-            .send((method.to_string(), params, reply_tx))
-            .await
-            .map_err(|_| "display hub is not running".to_string())?;
-        reply_rx.await.map_err(|_| "display hub dropped the call".to_string())?
-    }
-}
-
-/// The URL this socket dials; the token rides it only when `engine_auth` said the engine wants one.
-fn ws_url(engine_ws: &str, token: Option<&str>) -> String {
-    crate::engine_client::engine_url(engine_ws, token)
-}
-
-async fn actor(
-    engine_ws: String,
-    token_file: Option<PathBuf>,
-    mut rx: mpsc::Receiver<(String, Value, Reply)>,
-) {
-    let mut socket: Option<
-        tokio_tungstenite::WebSocketStream<
-            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-        >,
-    > = None;
-    let mut next_id: i64 = 1;
-
-    while let Some((method, params, reply)) = rx.recv().await {
-        // The engine may restart under us (a rebuild, a crash). The hub holds one long-lived socket,
-        // so the first call after that lands on a dead connection: retry ONCE on a fresh socket
-        // instead of failing the request the user just made.
-        let mut attempt = 0;
-        let answer = loop {
-            if socket.is_none() {
-                // Re-read per (re)connect — the engine mints a fresh token each boot — but only when
-                // a token was wanted at all.
-                let token = token_file
-                    .as_ref()
-                    .and_then(|path| std::fs::read_to_string(path).ok())
-                    .map(|s| s.trim().to_string());
-                match tokio_tungstenite::connect_async(ws_url(&engine_ws, token.as_deref())).await {
-                    Ok((s, _)) => socket = Some(s),
-                    Err(e) => break Err(format!("engine unreachable: {e}")),
-                }
-            }
-            let ws = socket.as_mut().expect("socket just ensured");
-            let id = next_id;
-            next_id += 1;
-            let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-            if ws.send(Tg::Text(request.to_string().into())).await.is_err() {
-                socket = None;
-                attempt += 1;
-                if attempt < 2 {
-                    continue;
-                }
-                break Err("engine connection lost".to_string());
-            }
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
-            // `socket` is borrowed by `ws`, so a dead connection is recorded as a flag and applied
-            // after the loop instead of assigning through the borrow.
-            let mut lost = false;
-            let mut outcome: Option<Result<Value, String>> = None;
-            while outcome.is_none() {
-                match tokio::time::timeout_at(deadline, ws.next()).await {
-                    Err(_) => outcome = Some(Err(format!("engine timeout on {method}"))),
-                    Ok(None) => {
-                        lost = true;
-                        outcome = Some(Err("engine closed the display socket".to_string()));
-                    }
-                    Ok(Some(Err(e))) => {
-                        lost = true;
-                        outcome = Some(Err(format!("engine ws error: {e}")));
-                    }
-                    Ok(Some(Ok(Tg::Text(text)))) => {
-                        let Ok(msg) = serde_json::from_str::<Value>(&text) else { continue };
-                        // Events and broadcasts interleave with answers; only our id is the answer.
-                        if msg.get("id").and_then(|v| v.as_i64()) != Some(id) {
-                            continue;
-                        }
-                        outcome = Some(match msg.get("error") {
-                            Some(err) if !err.is_null() => Err(err
-                                .get("message")
-                                .and_then(|m| m.as_str())
-                                .unwrap_or("the engine refused")
-                                .to_string()),
-                            _ => Ok(msg.get("result").cloned().unwrap_or(Value::Null)),
-                        });
-                    }
-                    Ok(Some(Ok(Tg::Close(_)))) => {
-                        lost = true;
-                        outcome = Some(Err("engine closed the display socket".to_string()));
-                    }
-                    Ok(Some(Ok(_))) => continue,
-                }
-            }
-            let result = outcome.unwrap_or_else(|| Err("no answer".to_string()));
-            if lost {
-                socket = None;
-                attempt += 1;
-                if attempt < 2 {
-                    continue; // the next pass reconnects and resends once
-                }
-            }
-            break result;
-        };
-        let _ = reply.send(answer);
-    }
-}
-
-/// Engine snapshot → the `BotComputerStatus` the pane decodes.
-fn status_view(snapshot: &Value) -> Value {
-    let lease = snapshot.get("lease").cloned().filter(|l| !l.is_null()).map(|l| {
-        json!({
-            "holder": l.get("holder"),
-            "epoch": l.get("epoch"),
-            "since": l.get("since"),
-            "viewerHash": l.get("viewer_hash").or_else(|| l.get("viewerHash")),
-        })
-    });
-    json!({
-        "profile": snapshot.get("profile"),
-        "running": snapshot.get("running").and_then(|r| r.as_bool()).unwrap_or(false),
-        "installed": snapshot.get("installed").and_then(|i| i.as_bool()).unwrap_or(true),
-        "display": snapshot.get("display"),
-        "geometry": snapshot.get("geometry"),
-        "blocker": snapshot.get("blocker"),
-        "lease": lease,
-    })
 }
 
 #[derive(Deserialize)]
@@ -231,19 +70,7 @@ pub async fn status(
             Ok(Json(blocking(move || display_host::status(&home, &profile)).await?))
         }
         Backend::Container => Ok(Json(sandbox::status(&q.profile))),
-        Backend::Engine => {
-            let snap = st
-                .display
-                .call("display.status", json!({"profile": q.profile}))
-                .await
-                .map_err(engine_err_blocking)?;
-            Ok(Json(status_view(&snap)))
-        }
     }
-}
-
-fn engine_err_blocking(e: String) -> Fail {
-    bad(StatusCode::BAD_GATEWAY, e)
 }
 
 pub async fn thumbnail(
@@ -263,22 +90,8 @@ pub async fn thumbnail(
             let data_url = blocking(move || display_host::thumbnail(&home, &profile)).await?;
             Ok(Json(json!({ "dataUrl": data_url })))
         }
+        // No picture is not an error for the pane: it shows a placeholder.
         Backend::Container => Ok(Json(json!({ "dataUrl": sandbox::thumbnail(&q.profile) }))),
-        Backend::Engine => {
-            match st.display.call("display.thumbnail", json!({"profile": q.profile})).await {
-                Ok(v) => {
-                    let data = v
-                        .get("dataUrl")
-                        .or_else(|| v.get("data_url"))
-                        .or_else(|| v.get("thumbnail"))
-                        .cloned()
-                        .unwrap_or(Value::Null);
-                    Ok(Json(json!({ "dataUrl": data })))
-                }
-                // No picture is not an error for the pane: it shows a placeholder.
-                Err(_) => Ok(Json(json!({ "dataUrl": Value::Null }))),
-            }
-        }
     }
 }
 
@@ -296,28 +109,22 @@ pub async fn start(
     if !valid_profile(&body.profile) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid profile"));
     }
-    if st.display_backend == Backend::Host {
-        let home = st.home.clone();
-        let profile = body.profile.clone();
-        return match blocking(move || display_host::start(&home, &profile)).await? {
+    match st.display_backend {
+        Backend::Host => {
+            let home = st.home.clone();
+            let profile = body.profile.clone();
+            match blocking(move || display_host::start(&home, &profile)).await? {
+                Ok(snapshot) => Ok(Json(snapshot)),
+                // The sentence names the cause and the install: a missing display is a fact about
+                // the image.
+                Err(e) => Err(bad(StatusCode::CONFLICT, e)),
+            }
+        }
+        Backend::Container => match sandbox::start(&body.profile) {
             Ok(snapshot) => Ok(Json(snapshot)),
-            // The sentence names the cause and the install — on this backend a missing display is a
-            // fact about the image, not an unreachable engine.
             Err(e) => Err(bad(StatusCode::CONFLICT, e)),
-        };
+        },
     }
-    if st.display_backend == Backend::Container {
-        return match sandbox::start(&body.profile) {
-            Ok(snapshot) => Ok(Json(snapshot)),
-            Err(e) => Err(bad(StatusCode::CONFLICT, e)),
-        };
-    }
-    let snap = st
-        .display
-        .call("display.start", json!({"profile": body.profile}))
-        .await
-        .map_err(engine_err_blocking)?;
-    Ok(Json(status_view(&snap)))
 }
 
 #[derive(Deserialize)]
@@ -343,23 +150,14 @@ pub async fn stop(
             "stopping the bot computer ends whatever is on screen; pass confirm: true",
         ));
     }
-    if st.display_backend == Backend::Host {
-        let home = st.home.clone();
-        let profile = body.profile.clone();
-        return Ok(Json(blocking(move || display_host::stop(&home, &profile)).await?));
+    match st.display_backend {
+        Backend::Host => {
+            let home = st.home.clone();
+            let profile = body.profile.clone();
+            Ok(Json(blocking(move || display_host::stop(&home, &profile)).await?))
+        }
+        Backend::Container => Ok(Json(sandbox::stop(&body.profile))),
     }
-    if st.display_backend == Backend::Container {
-        return Ok(Json(sandbox::stop(&body.profile)));
-    }
-    let snap = st
-        .display
-        .call(
-            "display.stop",
-            json!({"profile": body.profile, "force": true}),
-        )
-        .await
-        .map_err(engine_err_blocking)?;
-    Ok(Json(status_view(&snap)))
 }
 
 #[derive(Deserialize)]
@@ -407,42 +205,10 @@ pub async fn lease(
     let Some(viewer) = body.viewer_id.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "viewer_id is required"));
     };
-    if st.display_backend == Backend::Host {
-        // Take-over on this host is bookkeeping, not arbitration: see `display_host::lease`.
-        let profile = body.profile.clone();
-        let lease = display_host::lease(&profile, acquire, &viewer);
-        return Ok(Json(lease));
-    }
-    let method = if acquire { "display.lease.acquire" } else { "display.lease.release" };
-    let mut params = json!({"profile": body.profile, "viewer_id": viewer});
-    if !acquire {
-        // Without an explicit force a release is the holder's own hand-back, never an eviction.
-        params["force"] = json!(false);
-    }
-    match st.display.call(method, params.clone()).await {
-        Ok(v) => Ok(Json(json!({"lease": status_view(&v).get("lease").cloned().unwrap_or(Value::Null)}))),
-        // The engine binds a viewer id to the socket that minted it. After an engine restart (or a
-        // hub reconnect on its one retry) the id is no longer ours on the new socket, and takeover
-        // fails with "was not minted" while the viewer is otherwise healthy. Re-observing with the
-        // SAME id re-mints it on this connection without changing who the viewer is.
-        Err(e) if acquire && e.contains("minted") => {
-            let profile = params
-                .get("profile")
-                .and_then(|p| p.as_str())
-                .unwrap_or_default()
-                .to_string();
-            let viewer_id = params.get("viewer_id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-            st.display
-                .call("display.observe", json!({"profile": profile, "viewer_id": viewer_id}))
-                .await
-                .map_err(|e| bad(StatusCode::CONFLICT, e))?;
-            match st.display.call(method, params).await {
-                Ok(v) => Ok(Json(json!({"lease": status_view(&v).get("lease").cloned().unwrap_or(Value::Null)}))),
-                Err(e) => Err(bad(StatusCode::CONFLICT, e)),
-            }
-        }
-        Err(e) => Err(bad(StatusCode::CONFLICT, e)),
-    }
+    // Take-over on this host is bookkeeping, not arbitration: see `display_host::lease`. The
+    // container backend answers from the same registry — the screen is this host's either way.
+    let lease = display_host::lease(&body.profile, acquire, &viewer);
+    Ok(Json(lease))
 }
 
 #[derive(Deserialize)]
@@ -461,60 +227,40 @@ pub async fn observe(
     if !valid_profile(&body.profile) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid profile"));
     }
-    if st.display_backend == Backend::Host {
-        let home = st.home.clone();
-        let profile = body.profile.clone();
-        let minted = blocking(move || display_host::mint_ticket(&home, &profile)).await?;
-        let Some((ticket, profile, _port)) = minted else {
-            return Err(bad(
-                StatusCode::CONFLICT,
-                "this bot's screen is not running; POST /v1/display/start first",
-            ));
-        };
-        return Ok(Json(json!({
-            "ticket": ticket,
-            "path": "/v1/display/ws",
-            "expires_in": 60,
-            // A viewer identity is what the take-over switch names; nothing on this backend binds it
-            // to a socket, so a fresh one per observe is right.
-            "viewer_id": crate::auth::random_token(12),
-            "status": display_host::status(&st.home, &profile),
-        })));
+    match st.display_backend {
+        Backend::Host => {
+            let home = st.home.clone();
+            let profile = body.profile.clone();
+            let minted = blocking(move || display_host::mint_ticket(&home, &profile)).await?;
+            let Some((ticket, profile, _port)) = minted else {
+                return Err(bad(
+                    StatusCode::CONFLICT,
+                    "this bot's screen is not running; POST /v1/display/start first",
+                ));
+            };
+            Ok(Json(json!({
+                "ticket": ticket,
+                "path": "/v1/display/ws",
+                "expires_in": 60,
+                // A viewer identity is what the take-over switch names; nothing on this backend
+                // binds it to a socket, so a fresh one per observe is right.
+                "viewer_id": crate::auth::random_token(12),
+                "status": display_host::status(&st.home, &profile),
+            })))
+        }
+        Backend::Container => {
+            let Some((ticket, _profile, _port)) = sandbox::mint_ticket(&body.profile) else {
+                return Err(bad(StatusCode::CONFLICT, "this profile's bot desktop is not running; start it first"));
+            };
+            Ok(Json(json!({
+                "ticket": ticket,
+                "path": "/v1/display/ws",
+                "expires_in": 60,
+                "viewer_id": crate::auth::random_token(12),
+                "status": sandbox::status(&body.profile),
+            })))
+        }
     }
-    if st.display_backend == Backend::Container {
-        let Some((ticket, _profile, _port)) = sandbox::mint_ticket(&body.profile) else {
-            return Err(bad(StatusCode::CONFLICT, "this profile's bot desktop is not running; start it first"));
-        };
-        return Ok(Json(json!({
-            "ticket": ticket,
-            "path": "/v1/display/ws",
-            "expires_in": 60,
-            "viewer_id": crate::auth::random_token(12),
-            "status": sandbox::status(&body.profile),
-        })));
-    }
-    let mut params = json!({"profile": body.profile});
-    if let Some(viewer) = body.viewer_id.clone() {
-        params["viewer_id"] = json!(viewer);
-    }
-    let snap = st
-        .display
-        .call("display.observe", params)
-        .await
-        .map_err(|e| engine_err_blocking(e))?;
-
-    let ticket = snap.get("ticket").cloned().unwrap_or(Value::Null);
-    if ticket.is_null() {
-        return Err(bad(StatusCode::BAD_GATEWAY, "the engine did not mint a viewer ticket"));
-    }
-    Ok(Json(json!({
-        "ticket": ticket,
-        "path": "/v1/display/ws",
-        // Single use, and the pane re-observes when it lapses.
-        "expires_in": 60,
-        "viewer_id": snap.get("viewer_id"),
-        "status": status_view(&snap),
-    })))
 }
 
 #[derive(Deserialize)]
@@ -528,24 +274,11 @@ pub async fn display_ws(
     State(st): State<Arc<AppState>>,
     Query(q): Query<TicketQuery>,
 ) -> Response {
-    if st.display_backend == Backend::Host {
-        let ticket = q.display_ticket.clone();
-        return ws.on_upgrade(move |socket| display_host::splice_viewer(socket, ticket));
+    let ticket = q.display_ticket.clone();
+    match st.display_backend {
+        Backend::Host => ws.on_upgrade(move |socket| display_host::splice_viewer(socket, ticket)),
+        Backend::Container => ws.on_upgrade(move |socket| sandbox::splice_viewer(socket, ticket)),
     }
-    // The display ticket is the ONLY credential this socket accepts: adding the engine token made
-    // the engine refuse the upgrade (measured — ticket alone answers `RFB 003.008`).
-    // `engine_ws` already ends in /api/ws, so the display path must be derived from the origin only —
-    // appending blindly produced a doubled `/api/ws/api/display/ws` and an instant close.
-    let origin = st.engine_ws.split("/api/").next().unwrap_or(&st.engine_ws).to_string();
-    let upstream = format!(
-        "{origin}/api/display/ws?display_ticket={}",
-        urlencoding::encode(&q.display_ticket)
-    );
-    if st.display_backend == Backend::Container {
-        let ticket = q.display_ticket.clone();
-        return ws.on_upgrade(move |socket| sandbox::splice_viewer(socket, ticket));
-    }
-    ws.on_upgrade(move |socket| splice(socket, upstream))
 }
 
 /// `POST /v1/display/input` — one pointer or key event, for whoever is driving this bot's screen.
@@ -571,13 +304,6 @@ pub async fn input(
     if !valid_profile(&profile) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid profile"));
     }
-    if st.display_backend == Backend::Engine {
-        return Err(bad(
-            StatusCode::NOT_IMPLEMENTED,
-            "input is delivered by the host's own screen; this host's screen belongs to the engine, \
-             which takes input over /v1/display/ws",
-        ));
-    }
     let event = display_host::InputEvent::parse(&body).map_err(|e| bad(StatusCode::UNPROCESSABLE_ENTITY, e))?;
     if st.display_backend == Backend::Container {
         // The container backend's screen is an RFB port like any other, so the same client sends the
@@ -595,37 +321,6 @@ pub async fn input(
     let profile_for_call = profile.clone();
     let accepted = blocking(move || display_host::inject(&home, &profile_for_call, &event)).await?;
     accepted.map(Json).map_err(|e| bad(StatusCode::CONFLICT, e))
-}
-
-async fn splice(mut client: WebSocket, upstream: String) {
-    let Ok((mut server, _)) = tokio_tungstenite::connect_async(&upstream).await else {
-        let _ = client.close().await;
-        return;
-    };
-    loop {
-        tokio::select! {
-            from_client = client.recv() => {
-                let Some(Ok(msg)) = from_client else { break };
-                let out = match msg {
-                    Ax::Binary(b) => Tg::Binary(b.to_vec()),
-                    Ax::Text(t) => Tg::Text(t.to_string().into()),
-                    Ax::Close(_) => { let _ = server.close(None).await; break; }
-                    _ => continue,
-                };
-                if server.send(out).await.is_err() { break }
-            }
-            from_server = server.next() => {
-                let Some(Ok(msg)) = from_server else { break };
-                let out = match msg {
-                    Tg::Binary(b) => Ax::Binary(b.into()),
-                    Tg::Text(t) => Ax::Text(t.to_string().into()),
-                    Tg::Close(_) => { let _ = client.close().await; break }
-                    _ => continue,
-                };
-                if client.send(out).await.is_err() { break }
-            }
-        }
-    }
 }
 
 #[cfg(test)]

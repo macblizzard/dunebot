@@ -896,7 +896,7 @@ pub fn bots(web: &Web) -> Vec<BotRow> {
         }
     };
     push_dir(&web.home.join("bots"), &mut ids);
-    push_dir(&web.app.engine_home.join("profiles"), &mut ids);
+    push_dir(&web.app.data_home.join("profiles"), &mut ids);
     ids.sort();
 
     let active = web
@@ -1123,7 +1123,7 @@ async fn create_bot(
         model: form.get("model").cloned().filter(|m| !m.trim().is_empty()),
     };
     let path_env = std::env::var_os("PATH");
-    match crate::bot_admin::create(&web.home, &web.app.engine_home, path_env.as_deref(), &new) {
+    match crate::bot_admin::create(&web.home, &web.app.data_home, path_env.as_deref(), &new) {
         Ok(_) => Redirect::to("/app/bots").into_response(),
         Err(error) => bot_list_page(&web, &session, Some((error.status, error.detail))).await,
     }
@@ -1353,7 +1353,9 @@ async fn conversation(
         Some(&bot),
         std::env::var_os("PATH").as_deref(),
     );
-    let catalogue = crate::model_catalogue::catalogue(&web.home, &driver);
+    // A page render never spawns the driver: the registry/config/stub are file reads, and the
+    // composer only needs the list. See `catalogue_fast`.
+    let catalogue = crate::model_catalogue::catalogue_fast(&web.home, &driver, None);
     // Only a pin that belongs to this bot's driver: the binding can carry a model from a harness it
     // used to run, and the pill must not name a provider that will not answer.
     let current = binding::load(&web.home, &bot)
@@ -2443,13 +2445,13 @@ async fn react(
         return problem("The host could not store the reaction.");
     }
     // After the write, so a device that sees the event and reloads finds the same value.
-    let _ = web.app.relay_sockets.publish(crate::reactions::frame(
+    crate::harness_turn::publish_reaction(
         &plan.bot,
         &plan.session,
         &plan.message,
         plan.emoji.as_deref(),
         &plan.by,
-    ));
+    );
     Redirect::to(&format!("/app/bots/{bot}")).into_response()
 }
 

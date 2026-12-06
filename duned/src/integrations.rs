@@ -154,7 +154,7 @@ fn composio(st: &AppState) -> Composio {
         .unwrap_or_default();
     // `host_env` owns the location: `DUNE_HOME/.env` first, then the engine home's own, then its
     // parent. A missing file is an empty text, which `env_or_file` already models.
-    let env_text = crate::host_env::read_text(&st.engine_home);
+    let env_text = crate::host_env::read_text(&st.data_home);
     let user = env_or_file("DUNE_COMPOSIO_USER_ID", &env_text);
     Composio {
         key,

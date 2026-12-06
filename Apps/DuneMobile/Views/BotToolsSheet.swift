@@ -557,7 +557,7 @@ struct BotToolsSheet: View {
         busy.insert(skill.name)
         failure = nil
         do {
-            try await model.setSkill(skill.name, enabled: enabled, for: bot.id, using: current)
+            try await model.setSkill(skill.name, enabled: enabled, for: bot.id)
         } catch {
             description = current
             failure = error.localizedDescription
@@ -575,7 +575,7 @@ struct BotToolsSheet: View {
         busy.insert(server.name)
         failure = nil
         do {
-            try await model.setMCPServer(server.name, enabled: enabled, for: bot.id, using: current)
+            try await model.setMCPServer(server.name, enabled: enabled, for: bot.id)
         } catch {
             description = current
             failure = error.localizedDescription
@@ -596,22 +596,6 @@ struct BotToolsSheet: View {
         failure = nil
         do {
             var described = try await model.describeBot(bot.id)
-            // The hub's index is the engine's; with none, the bot's own folder is all there is and
-            // `emptySentence` says why it is empty.
-            if kind == .skills, model.isAvailable(.skillsManage) {
-                // `profiles.describe` only knows the skills sitting in the bot's own folder — one or
-                // two on this host. The full index is the hub's list, which the host has already
-                // filtered by what is disabled and by what this platform can run.
-                let available = Set(try await model.availableSkills(bot.id))
-                var merged: [ProfileSkill] = described.skills
-                let known = Set(merged.map(\.name))
-                merged.append(contentsOf: available.subtracting(known)
-                    .sorted()
-                    .map { ProfileSkill(name: $0, enabled: true) })
-                described.skills = merged.map { skill in
-                    ProfileSkill(name: skill.name, enabled: available.contains(skill.name))
-                }.sorted { $0.name < $1.name }
-            }
             description = described
         } catch {
             failure = error.localizedDescription

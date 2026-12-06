@@ -149,16 +149,6 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_the_routines_path_answers_from_the_host():
-    """The apps ask `/v1/bots/{bot}/routines`; answering engine_only hid 33 rows on the owner's host."""
-    routines = (ROOT / "duned" / "src" / "routines.rs").read_text(encoding="utf-8")
-    start = routines.index("pub async fn list_routines")
-    body = routines[start:start + 1200]
-    assert "routines_host" in body and "snapshot()" in body, (
-        "the per-bot routines path does not answer from this host's own scheduler"
-    )
-    assert "engine_host" not in body, "the routines path still asks whether an engine owns the host"
-    assert "cron.manage" not in body, "the routines list still asks the engine's cron store"
 
 
 def test_the_app_asks_for_rooms_on_a_host_with_no_engine():

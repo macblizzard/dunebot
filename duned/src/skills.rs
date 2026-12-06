@@ -71,7 +71,7 @@ pub struct Script {
 /// Every skill duned bundles, each a directory under `assets/agent-skills/`.
 ///
 /// One instruction is not enough: the Mac skill teaches a bot how to drive the owner's laptop, and
-/// `bot-desktop` teaches it which X display is its own. A bot with only the first lands on whatever
+/// `bot-computer` teaches it which screen is its own. A bot with only the first lands on whatever
 /// display it finds — on this host a bot picked the owner's personal `:10` session, opened a
 /// browser there, exited 0 and reported success, while the owner's viewer showed an empty screen.
 pub const BUNDLED_SKILLS: &[Skill] = &[
@@ -79,9 +79,12 @@ pub const BUNDLED_SKILLS: &[Skill] = &[
         name: SKILL_NAME,
         template: include_str!("../assets/agent-skills/mac-local-computer/SKILL.md"),
     },
+    // The bot's own computer — the desktop and Chromium this host runs for it, driven through
+    // `bot_browser.rs`'s routes. It replaced the shared-desktop skill, whose scripts needed an
+    // agent runtime this host does not install.
     Skill {
-        name: "bot-desktop",
-        template: include_str!("../assets/agent-skills/bot-desktop/SKILL.md"),
+        name: "bot-computer",
+        template: include_str!("../assets/agent-skills/bot-computer/SKILL.md"),
     },
     Skill {
         name: "signin",
@@ -125,14 +128,6 @@ pub const BUNDLED_SKILLS: &[Skill] = &[
         name: "file-share",
         template: include_str!("../assets/agent-skills/file-share/SKILL.md"),
     },
-    // The bot's **own** computer: the desktop and Chromium inside this image, driven by
-    // `bot_browser.rs`. Separate from `bot-desktop`, which teaches the engine install's shared screen
-    // (a different machine, a different browser, a different set of files) — a bot that conflated the
-    // two drove the wrong screen, which is the failure that skill already documents.
-    Skill {
-        name: "bot-computer",
-        template: include_str!("../assets/agent-skills/bot-computer/SKILL.md"),
-    },
     // A bot that believes a message ends its turn stops between stages and leaves the task
     // unfinished — the owner's own report. The host already streams mid-turn text into the same
     // reply; this skill says so, so the habit has a written rule to point at. It needs no script.
@@ -142,19 +137,11 @@ pub const BUNDLED_SKILLS: &[Skill] = &[
     },
 ];
 
-/// Every script the bundled skills name, byte for byte as the bridge ships it.
+/// Every script the bundled skills name, byte for byte as this daemon ships it.
 pub const BUNDLED_SCRIPTS: &[Script] = &[
     Script {
         name: CLI_SCRIPT,
         bytes: include_bytes!("../assets/agent-skills/bin/local_computer.py"),
-    },
-    Script {
-        name: "dune_browser.py",
-        bytes: include_bytes!("../assets/agent-skills/bin/dune_browser.py"),
-    },
-    Script {
-        name: "dune_desktop.py",
-        bytes: include_bytes!("../assets/agent-skills/bin/dune_desktop.py"),
     },
     Script {
         name: "dune_integrations.py",
@@ -506,7 +493,7 @@ pub fn render(skill: &Skill, cli: Option<&Path>, endpoints: &Endpoints) -> Strin
         None => {
             // A host that cannot write the scripts still gets this skill — the separation the owner
             // asked for. The command cannot work there, so say that rather than leaving a literal
-            // placeholder in a bot's instructions and letting it run "<placeholder>/dune_desktop.py".
+            // placeholder in a bot's instructions and letting it run "<placeholder>/dune_signin.py".
             body = body.replace(BIN_PLACEHOLDER, NO_SCRIPTS_NOTE);
         }
     }
@@ -722,13 +709,13 @@ fn external_dirs(config: &Path) -> Vec<PathBuf> {
 /// Order matters and mirrors the bridge: an explicit `DUNE_SKILLS_DIR`, then the engine's
 /// `skills.external_dirs`, then — the stock install, and this host — the engine home's shared root
 /// followed by every profile's own `skills/` directory.
-pub fn targets(engine_home: &Path) -> Vec<(String, PathBuf)> {
+pub fn targets(data_home: &Path) -> Vec<(String, PathBuf)> {
     if let Ok(explicit) = std::env::var("DUNE_SKILLS_DIR") {
         if !explicit.trim().is_empty() {
             return vec![("shared".to_string(), expand_home(explicit.trim()))];
         }
     }
-    let configured = external_dirs(&engine_home.join("config.yaml"));
+    let configured = external_dirs(&data_home.join("config.yaml"));
     if !configured.is_empty() {
         return configured
             .into_iter()
@@ -736,8 +723,8 @@ pub fn targets(engine_home: &Path) -> Vec<(String, PathBuf)> {
             .collect();
     }
 
-    let mut out = vec![("shared".to_string(), engine_home.join("skills"))];
-    let profiles = engine_home.join("profiles");
+    let mut out = vec![("shared".to_string(), data_home.join("skills"))];
+    let profiles = data_home.join("profiles");
     let mut names: Vec<String> = std::fs::read_dir(&profiles)
         .map(|entries| {
             entries
@@ -809,8 +796,8 @@ pub fn bot_targets(state_home: &Path) -> Vec<(String, PathBuf)> {
 /// This is the **read** view — [`inspect`] reports this set, so the Computer row counts the same
 /// bots the boot install writes. The install itself does not walk this list: it asks
 /// [`install_for_bot`] for each bound bot, so that boot and creation share one per-bot path.
-pub fn all_targets(engine_home: &Path, state_home: &Path) -> Vec<(String, PathBuf)> {
-    let mut out = targets(engine_home);
+pub fn all_targets(data_home: &Path, state_home: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = targets(data_home);
     for (label, dir) in bot_targets(state_home) {
         if out.iter().any(|(_, existing)| existing == &dir) {
             continue;
@@ -854,7 +841,7 @@ pub fn loopback_url(bind: &str, port: u16) -> String {
 /// Best effort on purpose, exactly as in the bridge: a skills directory this process cannot write
 /// must not stop the service from serving, and the next start simply tries again.
 pub fn install(
-    engine_home: &Path,
+    data_home: &Path,
     state_home: &Path,
     host_os: &str,
     endpoints: &Endpoints,
@@ -874,7 +861,7 @@ pub fn install(
 
     let cli = report.cli.clone();
     let mut seen: Vec<PathBuf> = Vec::new();
-    for (label, root) in targets(engine_home) {
+    for (label, root) in targets(data_home) {
         let results = install_into(&root, BUNDLED_SKILLS, host_os, cli.as_deref(), endpoints);
         seen.push(root.clone());
         record_target(&mut report, label, root, results);
@@ -1121,7 +1108,7 @@ pub fn install_for_bot(
 /// `current`, our marker with older content is `stale`, no marker is `foreign` and stays the
 /// owner's, and a platform the template excludes is skipped rather than "missing".
 pub fn inspect(
-    engine_home: &Path,
+    data_home: &Path,
     state_home: &Path,
     host_os: &str,
     endpoints: &Endpoints,
@@ -1146,7 +1133,7 @@ pub fn inspect(
         cli_present,
         targets: Vec::new(),
     };
-    for (profile, dir) in all_targets(engine_home, state_home) {
+    for (profile, dir) in all_targets(data_home, state_home) {
         let path = dir.join(SKILL_NAME).join("SKILL.md");
         let state = if !applies_on(skill.template, host_os) {
             TargetState::NotApplicable
@@ -1362,13 +1349,13 @@ mod tests {
         assert_eq!(again, 0);
 
         let results = install_into(&root.join("skills"), BUNDLED_SKILLS, "linux", Some(&cli), &endpoints());
-        let desktop = std::fs::read_to_string(
-            root.join("skills").join("bot-desktop").join("SKILL.md"),
+        let signin = std::fs::read_to_string(
+            root.join("skills").join("signin").join("SKILL.md"),
         )
         .unwrap();
         let bin = cli.parent().unwrap().to_string_lossy().to_string();
-        assert!(desktop.contains(&format!("{bin}/dune_desktop.py")), "sibling path not rendered");
-        assert!(!desktop.contains(BIN_PLACEHOLDER));
+        assert!(signin.contains(&format!("{bin}/dune_signin.py")), "sibling path not rendered");
+        assert!(!signin.contains(BIN_PLACEHOLDER));
         assert!(results.iter().all(|r| r.outcome == Outcome::Written));
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1380,11 +1367,18 @@ mod tests {
 
         assert_eq!(outcome(&results, SKILL_NAME), &Outcome::NoCli);
         assert!(!root.join("skills").join(SKILL_NAME).join("SKILL.md").exists());
-        for name in ["bot-desktop", "signin", "integrations"] {
+        for name in ["signin", "integrations"] {
             assert_eq!(outcome(&results, name), &Outcome::Written, "{name}");
             let text = std::fs::read_to_string(root.join("skills").join(name).join("SKILL.md")).unwrap();
             assert!(text.contains(NO_SCRIPTS_NOTE), "{name} kept a literal placeholder");
         }
+        // The bot-computer skill has no script placeholder at all: it drives the host over HTTP,
+        // so a host that cannot write the scripts still documents a working screen.
+        assert_eq!(outcome(&results, "bot-computer"), &Outcome::Written);
+        let computer =
+            std::fs::read_to_string(root.join("skills").join("bot-computer").join("SKILL.md")).unwrap();
+        assert!(!computer.contains(BIN_PLACEHOLDER));
+        assert!(!computer.contains(NO_SCRIPTS_NOTE));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1459,7 +1453,7 @@ mod tests {
         let results = install_into(&skills, BUNDLED_SKILLS, "linux", Some(&cli), &endpoints());
 
         assert!(matches!(outcome(&results, "signin"), Outcome::Failed(_)), "{results:?}");
-        for name in [SKILL_NAME, "bot-desktop", "integrations"] {
+        for name in [SKILL_NAME, "bot-computer", "integrations"] {
             assert_eq!(outcome(&results, name), &Outcome::Written, "{name}");
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -1504,7 +1498,7 @@ mod tests {
                 script.name
             );
         }
-        for name in ["dune_browser.py", "dune_signin.py", "dune_integrations.py", "local_computer.py"] {
+        for name in ["dune_signin.py", "dune_integrations.py", "local_computer.py"] {
             let text = std::str::from_utf8(
                 BUNDLED_SCRIPTS.iter().find(|s| s.name == name).expect("bundled").bytes,
             )
@@ -1528,10 +1522,10 @@ mod tests {
         assert!(mac.contains("http://127.0.0.1:8788"), "the Mac skill must name the API");
         assert!(mac.contains("/var/lib/dune/local.token"), "the Mac skill must name the token file");
         assert!(mac.contains("Authorization: Bearer"), "the Mac skill's curl must send the bearer");
-        let desktop = render(&BUNDLED_SKILLS[1], Some(&cli), &endpoints());
+        let computer = render(&BUNDLED_SKILLS[1], Some(&cli), &endpoints());
         assert!(
-            desktop.contains("http://127.0.0.1:8790/v1/browser/act"),
-            "the desktop skill's probe must use the browser channel"
+            computer.contains("http://127.0.0.1:8788") && computer.contains("/v1/bots/{bot}/browser"),
+            "the computer skill must name the API and the bot's browser routes"
         );
         let signin = render(&BUNDLED_SKILLS[2], Some(&cli), &endpoints());
         assert!(signin.contains("http://127.0.0.1:8788") && signin.contains("http://127.0.0.1:8790"));
@@ -1633,7 +1627,7 @@ print(json.dumps({
             serde_json::from_slice(&out.stdout).expect("probe printed JSON")
         };
 
-        for script in ["dune_browser.py", "dune_signin.py", "dune_integrations.py", "local_computer.py"] {
+        for script in ["dune_signin.py", "dune_integrations.py", "local_computer.py"] {
             let value = probe(script, &[]);
             assert_eq!(value["api"], "http://127.0.0.1:8788", "{script}");
             assert_eq!(value["browser"], "http://127.0.0.1:8790", "{script}");

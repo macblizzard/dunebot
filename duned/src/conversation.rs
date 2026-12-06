@@ -63,8 +63,7 @@ fn valid_bot(bot: &str) -> bool {
 }
 
 /// The gate every route here shares: a bot name in the path, and a bot this host actually runs on a
-/// harness. An engine bot answers 404 with the same sentence the transcript route uses, because its
-/// conversation is `session.*` over the relay and this daemon must not pretend to own it.
+/// harness.
 fn require_harness_bot(st: &AppState, bot: &str) -> Result<(), Fail> {
     if !valid_bot(bot) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
@@ -72,10 +71,7 @@ fn require_harness_bot(st: &AppState, bot: &str) -> Result<(), Fail> {
     if !binding::has_binding_file(&st.home, bot) {
         return Err(bad(
             StatusCode::NOT_FOUND,
-            format!(
-                "`{bot}` runs on the engine; its conversation is `session.*` over the socket, \
-                 not this host's"
-            ),
+"no such bot",
         ));
     }
     Ok(())
@@ -386,7 +382,7 @@ async fn summarise(
         &bound,
         &summary_prompt(transcript),
         &[],
-        &st.engine_home,
+        &st.data_home,
         &ctx,
         &mut emit,
         None,

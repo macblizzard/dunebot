@@ -350,8 +350,6 @@ struct TranscriptScroll: View {
                           faces: faces,
                           onSelectText: { selectionText = $0 },
                           onReply: { model.reply(to: $0) },
-                          onEditAndResend: { model.requestEditAndResend($0) },
-                          onDelete: { model.requestDelete($0) },
                           turnRunning: model.isStreaming,
                           onOpenPair: { peer in pairPeer = peer },
                           fetchCard: { id, session, message in

@@ -70,7 +70,7 @@ thing they suppress, so the next sweep's output is already triaged.
       repository has one (an allowlist the sweep ignores is an allowlist nobody audits).
 - [x] **bandit — build the test harness out of the report.** `.bandit` excludes two *paths*,
       `Tests/` and `duned/assets/agent-skills/`, and disables no rule: `assert`, `subprocess` and
-      `try/except/pass` are how a test asserts and how a fake engine is launched, and neither path
+      `try/except/pass` are how a test asserts and how a test fixture is launched, and neither path
       runs as host behaviour. A rule switched off would have been switched off for `duned/src`
       too, which is the code that handles credentials. 189 findings → 45, all of them in `Tools/`
       and `scripts/`.
@@ -87,11 +87,12 @@ Nothing critical or high remains. What the sweep still prints, and why each line
 
 - **semgrep `detect-insecure-websocket` (regex rule, `ERROR`).** It matches the plaintext WebSocket
   scheme anywhere, including in a comment, and cannot see where an address came from. Every
-  remaining site is a loopback socket: `duned/src/relay.rs` and `duned/src/routes.rs` tests dial
-  a listener the test itself bound on `127.0.0.1` (one note at the top of each test module, a
-  `nosemgrep` at each construction), and `scripts/smoke-relay.py` targets `DUNED`, default
-  `127.0.0.1:8788`. None of them is suppressed at file level, so a plaintext URL built anywhere else
-  in those files is still reported.
+  remaining site is a loopback URL in a comment, a test fixture or a test: `duned/src/cdp.rs`'s
+  parser comment, the fixture hosts in `browser.rs`, `cards.rs`, `credentials.rs`, `reactions.rs`,
+  `secrets.rs` and `vault.rs`, `bot_browser/tests.rs` dialing a listener the test itself bound on
+  `127.0.0.1`, and `scripts/smoke-relay.py` targeting `DUNED`, default `127.0.0.1:8788`. None of
+  them is suppressed at file level, so a plaintext URL built anywhere else in those files is still
+  reported.
 - **bandit `B310` — `urlopen` on a URL that is not a literal (10 sites, `Tools/` and `scripts/`).**
   Each is an operator tool fetching either the host's own loopback API or a constant `https://`
   endpoint (GitHub API, the Pages feed); none takes a URL from a document it fetched.

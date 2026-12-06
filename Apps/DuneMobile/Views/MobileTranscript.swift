@@ -405,9 +405,8 @@ struct MobileTranscriptRow: View {
                     showingActions = false
                 }
             }
-            // The owner's own words go back into the composer; Delete takes any message. Both are
-            // withheld while a turn is answering, and both raise a confirmation before anything
-            // reaches the host (`AppModel.requestEditAndResend` / `.requestDelete`).
+            // The owner's own words go back into the composer. Both verbs are withheld while a
+            // turn is answering, and the caller decides whether the host offers them at all.
             if entry.role == .user, entry.botMessage == nil, BotMessageLabel.parse(entry.text) == nil,
                !turnRunning, entry.rowID != nil, let onEditAndResend {
                 actionRow("Edit and resend", systemImage: "square.and.pencil") {
@@ -1466,7 +1465,7 @@ struct MobileTranscriptEmpty: View {
         VStack(alignment: .leading, spacing: 14) {
             MobileReasoningBlock(text: "The vault is large; a dry-run first keeps the diff small. Then rsync with --delete only after the diff is reviewed.")
             MobileToolRow(name: "read_file",
-                          summary: "Sources/DuneKit/GatewayClient.swift",
+                          summary: "Sources/DuneKit/ClientModels.swift",
                           output: "public struct Bot: Identifiable, Hashable, Sendable { … }",
                           durationMS: 240)
             MobileToolRow(name: "bash",

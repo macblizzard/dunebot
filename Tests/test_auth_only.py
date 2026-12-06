@@ -158,13 +158,6 @@ class TheHostAnswersGone(unittest.TestCase):
 
 
 class TheLegacyDevicePathIsKept(unittest.TestCase):
-    def test_token_still_exchanges_a_pre_removal_refresh_token(self) -> None:
-        token = ROUTES.split("pub async fn token(", 1)[1].split("pub async fn devices(", 1)[0]
-        self.assertIn("**LEGACY: the pre-account device pair.**", token)
-        self.assertIn("verify_refresh(&body.device_id, &presented)", token)
-        # And the Rust test that runs it, not just the source shape.
-        self.assertIn("a_device_paired_before_the_removal_can_still_mint_a_token", ROUTES)
-
     def test_minting_a_new_pair_is_impossible(self) -> None:
         # Nothing calls `pairing.mint()` or `pairing.redeem()` outside the retired store itself.
         for path in (DAEMON.rglob("*.rs")):

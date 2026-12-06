@@ -106,9 +106,10 @@ class TheGroupListIsSplicedNotRebuilt(unittest.TestCase):
 
 class NothingOnTheMainActorWalksTheWholeTranscriptPerPage(unittest.TestCase):
     def test_the_page_merge_does_not_hash_every_row(self) -> None:
-        # `Set(transcript.map(\\.id))` was 6,400 string hashes on the main actor per 400-row page.
+        # `Set(transcript.map(\.id))` was 6,400 string hashes on the main actor per 400-row page.
+        # The id set is maintained by the splice, and each incoming row is checked against it.
         self.assertNotIn("let known = Set(transcript.map(\\.id))", MODEL)
-        self.assertIn("page.entries.filter { !transcriptIDs.contains($0.id) }", MODEL)
+        self.assertIn(".filter { !transcriptIDs.contains($0.id) }", MODEL)
 
     def test_the_visible_list_comes_from_the_cache(self) -> None:
         visible = body(MODEL, "public var visibleTranscript: [TranscriptEntry] {")

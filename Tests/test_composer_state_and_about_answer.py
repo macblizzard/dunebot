@@ -66,7 +66,7 @@ def between(text: str, start: str, end: str) -> str:
 PILL = read("Sources", "DuneUI", "ComposerModelPill.swift")
 ROW = read("Sources", "DuneUI", "ComposerSessionRow.swift")
 MODEL = read("Sources", "DuneAppKit", "AppModel.swift")
-CLIENT = read("Sources", "DuneKit", "GatewayClient.swift")
+CLIENT = read("Sources", "DuneKit", "ClientModels.swift")
 POINTER = read("Sources", "DuneKit", "EndlessSessionPointer.swift")
 KIT_UPDATE = read("Sources", "DuneKit", "HostUpdate.swift")
 ABOUT = read("Apps", "DuneMac", "Views", "AboutSettingsTab.swift")
@@ -320,7 +320,7 @@ class TheVersionPinsAgree(unittest.TestCase):
         return found.group(1)
 
     def test_the_version_is_the_one_we_shipped(self) -> None:
-        self.assertEqual(self.cargo_version(), "0.11.19",
+        self.assertEqual(self.cargo_version(), "0.11.20",
                          "the About row reads this number, so it is the release's number")
 
     def test_every_pin_is_that_number(self) -> None:
@@ -341,7 +341,7 @@ class TheVersionPinsAgree(unittest.TestCase):
 
     def test_the_guard_that_pinned_the_old_number_moved_with_it(self) -> None:
         guard = read("Tests", "test_host_self_update.py")
-        self.assertIn('self.assertIn(\'version = "0.11.19"\'', guard)
+        self.assertIn('self.assertIn(\'version = "0.11.20"\'', guard)
         self.assertNotIn('version = "0.10.1"', guard)
 
 

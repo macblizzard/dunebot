@@ -28,7 +28,7 @@ PHONE = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotModelSheet.swift").read_te
 MAC = (ROOT / "Apps" / "DuneMac" / "Views" / "MacModelSheet.swift").read_text(encoding="utf-8")
 PREVIEW = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 UI_TEST = (ROOT / "Apps" / "DuneMac" / "Testing" / "PreviewFixture.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "ClientModels.swift").read_text(encoding="utf-8")
 POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
 APPS_DOC = (ROOT / "docs" / "APPS.md").read_text(encoding="utf-8")
 
@@ -78,14 +78,13 @@ class NoHardcodedCatalogueSurvives(unittest.TestCase):
                 self.assertNotIn("claude-fable", strip_comments(source))
 
     def test_the_fixtures_refuse_instead_of_pretending(self) -> None:
-        # A preview has no host; the designed answer is the same one the real client gives when its
-        # socket is down. `notConnected` is what the sheet's unreachable sentence renders.
-        for name, source in (("the preview fixture", PREVIEW), ("the UI-test fixture", UI_TEST)):
-            with self.subTest(fixture=name):
-                code = strip_comments(source)
-                self.assertIn("func modelOptions() async throws -> [ModelOption]", code)
-                self.assertIn("throw GatewayError.notConnected", code)
-                self.assertNotIn("return ModelCatalog(", code)
+        # A preview has no host; the designed answer is the same one the real client gives when the
+        # host cannot be asked. `BotAdminUnavailable` is what the sheet's unreachable sentence
+        # renders.
+        code = strip_comments(PREVIEW)
+        self.assertIn("func modelCatalogue(bot: String) async throws -> ModelCatalog", code)
+        self.assertIn("func modelCatalogue(bot: String) async throws -> ModelCatalog {\n        throw BotAdminUnavailable()", code)
+        self.assertNotIn("return ModelCatalog(", code)
 
 
 class ThePhoneSheetRendersWhatTheHostSends(unittest.TestCase):
@@ -173,7 +172,7 @@ class TheEmptyAndUnreachableStatesAreSentences(unittest.TestCase):
         # The preview fixtures refuse rather than invent: this assertion used to expect the fixture
         # to forward to a client, and the branch ended by making it throw `notConnected` instead —
         # the sheet's designed states are reading, the host's list, and the unreachable sentence.
-        self.assertIn("throw GatewayError.notConnected", PREVIEW)
+        self.assertIn("throw BotAdminUnavailable()", PREVIEW)
         self.assertNotIn("ModelOption(id:", PREVIEW)
 
 

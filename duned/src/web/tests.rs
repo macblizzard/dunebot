@@ -33,11 +33,7 @@ fn state(dir: &PathBuf) -> Arc<AppState> {
         limiter: crate::auth::RateLimiter::new(60, 60.0),
         salt: "salt-".repeat(8),
         public_host: "localhost".to_string(),
-        engine_ws: "ws://127.0.0.1:9121/api/ws".to_string(),
-        engine_token_file: dir.join("engine.token"),
-        engine_auth: crate::engine_auth::EngineAuth::Required,
-        engine_probe: Default::default(),
-        engine_home: dir.join("engine"),
+        data_home: dir.join("engine"),
         home: dir.clone(),
         attachments_dir: dir.join("attachments"),
         local_token: Arc::new(crate::local_token::LocalToken::from_value(
@@ -46,12 +42,10 @@ fn state(dir: &PathBuf) -> Arc<AppState> {
         )),
         local_computers: Default::default(),
         browsers: Default::default(),
-        display: crate::display::DisplayHub::spawn("ws://127.0.0.1:9121/api/ws".to_string(), None),
-        display_backend: crate::display_host::default_backend("ws://127.0.0.1:9121/api/ws"),
+        display_backend: crate::display_host::Backend::Host,
         // No desktop sidecar in this test's host: the routes answer 503 naming the
         // variable, which is exactly the standalone container's behaviour.
         desktop: None,
-        relay_sockets: Default::default(),
         reactions: crate::reactions::Registry::in_dir(dir),
         routines_host: crate::routines_host::RoutineStore::in_dir(dir),
         audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
@@ -194,7 +188,7 @@ const SETUP_PASSWORD: &str = "a-good-password";
 fn boot_dir(tag: &str) -> (PathBuf, Arc<AppState>) {
     let dir = scratch(tag);
     let app = state(&dir);
-    std::fs::create_dir_all(app.engine_home.join("profiles")).expect("engine home");
+    std::fs::create_dir_all(app.data_home.join("profiles")).expect("engine home");
     (dir, app)
 }
 
@@ -1473,7 +1467,7 @@ async fn each_panel_row_writes_through_the_hosts_own_route() {
     let (mut browser, _web, app, dir) = boot("panel-writes").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
     // A memory document, a skill and an MCP server, in the places the host's handlers read.
-    let profile = app.engine_home.join("profiles").join("aria");
+    let profile = dir.join("bots").join("aria");
     let memories = profile.join("memories");
     std::fs::create_dir_all(&memories).expect("profile");
     std::fs::write(memories.join("MEMORY.md"), "old memory").expect("memory");
@@ -2317,7 +2311,7 @@ async fn the_new_bot_form_creates_a_bot_and_returns_to_the_list() {
             ("_csrf", csrf.as_str()),
             ("name", "aria"),
             ("harness", "opencode"),
-            ("model", "test/model"),
+            ("model", "test-model"),
             ("persona", "You are Aria."),
         ])
         .send()
@@ -2332,7 +2326,7 @@ async fn the_new_bot_form_creates_a_bot_and_returns_to_the_list() {
 
     let body = browser.get("/app/bots").send().await.expect("list").text().await.expect("body");
     assert!(body.contains("aria"), "the new bot is the first row: {body}");
-    assert!(body.contains("test/model"), "with the model it was given");
+    assert!(body.contains("test-model"), "with the model it was given");
     no_duplicate_attributes("/app/bots", &body);
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -2623,14 +2617,13 @@ mod providers_page {
         for driver in ["opencode", "omp", "codex", "dsh"] {
             assert!(body.contains(&format!("data-harness-version=\"{driver}\"")), "{driver}: {body}");
         }
-        // No pin is published in this test process, so every row says there is nothing to compare —
-        // never "up to date", and nothing to press.
-        assert!(body.contains("No image version to compare against"), "{body}");
-        assert!(!body.contains("Up to date"), "{body}");
-        assert!(!body.contains("data-harness-update"), "nothing to compare, nothing to press: {body}");
-        // No row is behind, so no row carries an origin sentence either — npm or image.
-        assert!(!body.contains("not installed from npm"), "{body}");
-        assert!(!body.contains("comes with this image"), "{body}");
+        // Every card carries the row's own marker (unknown, current, or available): the board is
+        // read on this page, not assumed. Which one depends on the host's installed CLI and on
+        // whether the vendor's newest release could be reached, so the state itself is not pinned
+        // here — the wiring is.
+        for driver in ["opencode", "omp", "codex", "dsh"] {
+            assert!(body.contains(&format!("data-harness-marker=\"{driver}\"")), "{driver}: {body}");
+        }
         // Nothing that looks like a stored key appears in the page.
         assert!(!body.contains("sk-ant-"), "{body}");
         std::fs::remove_dir_all(&dir).ok();
@@ -3568,35 +3561,6 @@ async fn the_categories_page_creates_renames_moves_and_deletes() {
 
 /// On a host whose engine owns the groups the page is one sentence, and a form post is refused with
 /// the same sentence — nothing is written for a host that answers `501 engine_only`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_engine_owned_host_draws_one_sentence_and_refuses_the_write() {
-    let (mut browser, _web, app, dir) = boot("web-categories-engine").await;
-    std::fs::create_dir_all(app.engine_home.join("profiles").join("aria")).expect("a profile");
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    let csrf = browser.sign_in(&app).await;
-
-    let body = browser.get("/app/categories").send().await.expect("page").text().await.expect("body");
-    assert!(body.contains("belong to this host's engine"), "{body}");
-    for action in ["/app/categories", "/app/categories/rename", "/app/categories/delete", "/app/categories/move"] {
-        assert!(
-            !body.contains(&format!("action=\"{action}\"")),
-            "an engine-owned host must draw no control that could only be refused: {action} in {body}"
-        );
-    }
-    no_duplicate_attributes("/app/categories", &body);
-
-    let refused = browser
-        .post("/app/categories")
-        .form(&[("_csrf", csrf.as_str()), ("name", "work")])
-        .send()
-        .await
-        .expect("create");
-    assert_eq!(refused.status(), reqwest::StatusCode::SEE_OTHER);
-    let location = refused.headers()["location"].to_str().unwrap().to_string();
-    assert!(location.contains("error="), "the refusal is a sentence: {location}");
-    assert!(!crate::categories::path(&dir).exists(), "an engine-owned host wrote categories.json");
-    std::fs::remove_dir_all(&dir).ok();
-}
 
 /// The routines page adds, edits, pauses and deletes through `routines_host`'s own handlers, and says
 /// plainly that a routine fires only while the host is up.

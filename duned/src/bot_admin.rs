@@ -438,10 +438,10 @@ fn no_such_bot(bot: &str) -> BotError {
 
 /// Whether the name is taken. A bot's directory and an engine profile are the same alias to the
 /// apps (they merge the two lists), so both refuse the name.
-fn name_taken(home: &FsPath, engine_home: &FsPath, name: &str) -> bool {
+fn name_taken(home: &FsPath, data_home: &FsPath, name: &str) -> bool {
     binding::has_binding_file(home, name)
         || binding::bot_root(home, name).exists()
-        || engine_home.join("profiles").join(name).exists()
+        || data_home.join("profiles").join(name).exists()
 }
 
 /// Create one harness bot: validate, choose a driver, write the binding and the home its turn needs.
@@ -453,12 +453,12 @@ fn name_taken(home: &FsPath, engine_home: &FsPath, name: &str) -> bool {
 /// has no engine to dial, and a create must not depend on one existing.
 pub fn create(
     home: &FsPath,
-    engine_home: &FsPath,
+    data_home: &FsPath,
     path_env: Option<&OsStr>,
     new: &NewBot,
 ) -> Result<Value, BotError> {
     let name = check_name(&new.name)?;
-    if name_taken(home, engine_home, &name) {
+    if name_taken(home, data_home, &name) {
         return Err(BotError::new(
             StatusCode::CONFLICT,
             "bot_exists",
@@ -480,13 +480,10 @@ pub fn create(
         aux_model: None,
         auto_continue: None,
     };
-    let bound = match write_binding_and_prepare(home, &name, &binding_file) {
-        Ok(bound) => bound,
-        Err(error) => {
-            discard(home, &name);
-            return Err(error);
-        }
-    };
+    if let Err(error) = write_binding_and_prepare(home, &name, &binding_file) {
+        discard(home, &name);
+        return Err(error);
+    }
     // The instructions this bot needs to reach the owner's Mac, written for its own harness home
     // now rather than at the next restart. Best effort, like the boot pass: a skill that cannot be
     // written must not undo a bot that was created successfully.
@@ -834,7 +831,7 @@ pub async fn create_route(
     require_device(&st, &headers)?;
     let new: NewBot = parse_body(&body)?;
     let path_env = std::env::var_os("PATH");
-    let value = create(&st.home, &st.engine_home, path_env.as_deref(), &new)?;
+    let value = create(&st.home, &st.data_home, path_env.as_deref(), &new)?;
     Ok((StatusCode::CREATED, Json(value)))
 }
 
@@ -956,7 +953,7 @@ pub async fn purge(
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid profile name"));
     }
 
-    let root = st.engine_home.join("profiles");
+    let root = st.data_home.join("profiles");
     let directory = root.join(&profile);
     // A symlink named like a bot must not become the thing we tar up and rmtree: it is refused
     // rather than followed, the same rule the backup routes apply to every profile file.
@@ -1086,13 +1083,13 @@ mod tests {
             name: "aria".to_string(),
             persona: Some("You are Aria. Be brief.".to_string()),
             harness: Some("opencode".to_string()),
-            model: Some("anthropic/claude".to_string()),
+            model: Some("claude-sonnet-4".to_string()),
         };
         let value = create(&dir, &engine, None, &new).expect("create");
         assert_eq!(value["bot"], "aria");
         assert_eq!(value["name"], "aria");
         assert_eq!(value["harness"], "opencode");
-        assert_eq!(value["model"], "anthropic/claude");
+        assert_eq!(value["model"], "claude-sonnet-4");
         assert_eq!(value["persona"], "You are Aria. Be brief.");
         assert_eq!(value["bound"], true);
         assert_eq!(value["live"], false);
@@ -1105,7 +1102,7 @@ mod tests {
         )
         .expect("json");
         assert_eq!(written["harness"], "opencode");
-        assert_eq!(written["model"], "anthropic/claude");
+        assert_eq!(written["model"], "claude-sonnet-4");
         assert_eq!(written["persona"], "You are Aria. Be brief.");
 
         // The two directories a turn needs, and the model in the driver's own config.
@@ -1116,7 +1113,7 @@ mod tests {
             .expect("a config path");
         let config: Value =
             serde_json::from_str(&std::fs::read_to_string(&config).expect("config")).expect("json");
-        assert_eq!(config["model"], "anthropic/claude");
+        assert_eq!(config["model"], "claude-sonnet-4");
 
         // The roster the apps read sees the bot immediately, in the shape it already returns.
         let store = Store::open(&dir.join("bridge.db")).expect("store");
@@ -1125,7 +1122,7 @@ mod tests {
             &crate::categories::read(&dir).unwrap_or_default());
         assert_eq!(roster["bot"], "aria");
         assert_eq!(roster["harness"], "opencode");
-        assert_eq!(roster["model"], "anthropic/claude");
+        assert_eq!(roster["model"], "claude-sonnet-4");
         assert_eq!(roster["persona"], "You are Aria. Be brief.");
         assert_eq!(roster["bound"], true);
         assert!(roster["problem"].is_null(), "{roster}");
@@ -1410,9 +1407,9 @@ mod tests {
             &BotEdit {
                 harness: None,
                 persona: Some(Some("be brief".to_string())),
-                model: Some(Some("anthropic/claude".to_string())),
+                model: Some(Some("claude-sonnet-4".to_string())),
                 effort: Some(Some("high".to_string())),
-                aux_model: Some(Some("openai/gpt-5".to_string())),
+                aux_model: Some(Some("gpt-5".to_string())),
                 auto_continue: None,
                 // The category is a field of the bot too; an absent one changes nothing, and these
                 // fixtures name every field so a new one cannot slip in silently.
@@ -1421,9 +1418,9 @@ mod tests {
         )
         .expect("edit");
         assert_eq!(edited["persona"], "be brief");
-        assert_eq!(edited["model"], "anthropic/claude");
+        assert_eq!(edited["model"], "claude-sonnet-4");
         assert_eq!(edited["effort"], "high");
-        assert_eq!(edited["aux_model"], "openai/gpt-5");
+        assert_eq!(edited["aux_model"], "gpt-5");
 
         // `null` clears: the model goes out of the file and out of the driver's config, so the
         // driver decides again rather than the binding pinning the last value forever.
@@ -1584,10 +1581,10 @@ mod tests {
         let aux = edit(
             &dir,
             "aria",
-            &BotEdit { aux_model: Some(Some("openai/gpt-5".to_string())), ..Default::default() },
+            &BotEdit { aux_model: Some(Some("gpt-5".to_string())), ..Default::default() },
         )
         .expect("aux model");
-        assert_eq!(aux["aux_model"], "openai/gpt-5");
+        assert_eq!(aux["aux_model"], "gpt-5");
         // Read back from the file, not from the answer: a PATCH that reports what it meant to write
         // and not what landed is how a setting silently fails to stick.
         let written: Value = serde_json::from_str(
@@ -1595,7 +1592,7 @@ mod tests {
                 .expect("binding"),
         )
         .expect("json");
-        assert_eq!(written["aux_model"], "openai/gpt-5");
+        assert_eq!(written["aux_model"], "gpt-5");
         assert!(written.get("effort").is_none(), "an absent effort is the driver's default");
 
         // `inherit` is the sheet's `Inherit the bot's model` row: the field goes, it does not become

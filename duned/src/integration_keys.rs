@@ -181,7 +181,7 @@ pub fn resolve(st: &AppState, id: &str) -> Option<(String, &'static str)> {
             return Some((value, "environment"));
         }
     }
-    let env_text = crate::host_env::read_text(&st.engine_home);
+    let env_text = crate::host_env::read_text(&st.data_home);
     if let Some(value) = from_env_file(&env_text, entry.env) {
         return Some((value, "env-file"));
     }

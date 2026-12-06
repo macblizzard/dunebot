@@ -66,18 +66,19 @@ class TheHostSearchesTranscripts(unittest.TestCase):
         self.assertIn("search::search", APP_PY)
         self.assertIn("pub async fn search(", SEARCH)
 
-    def test_it_reads_each_profile_read_only(self) -> None:
-        # A search must never block a bot's own writes, and must not need write access at all.
-        self.assertIn("OpenFlags::SQLITE_OPEN_READ_ONLY", SEARCH)
-        self.assertIn('"state.db"', SEARCH)
+    def test_it_reads_the_hosts_own_transcripts(self) -> None:
+        # One store reader for the API and the browser page; no per-profile database to open.
+        self.assertIn("st.store.search_harness(&needle", SEARCH)
+        self.assertNotIn('"state.db"', SEARCH)
 
     def test_one_character_is_not_a_search(self) -> None:
         self.assertIn("const MIN_QUERY: usize = 2", SEARCH)
         self.assertIn("if needle.chars().count() < MIN_QUERY", SEARCH)
 
-    def test_a_bot_cannot_fill_the_page_by_itself(self) -> None:
-        self.assertIn("const PER_BOT: usize = 20", SEARCH)
-        self.assertIn("LIMIT ?2", SEARCH)
+    def test_the_page_is_bounded(self) -> None:
+        # The store's query carries the LIMIT; the route clamps the client's request on top of it.
+        self.assertIn("search_harness(&needle, (offset + limit) as i64)", SEARCH)
+        self.assertIn("const MAX_LIMIT: usize = 100", SEARCH)
 
     def test_the_answer_is_a_snippet_not_a_transcript(self) -> None:
         self.assertIn("const SNIPPET_PAD: usize = 80", SEARCH)
@@ -86,10 +87,11 @@ class TheHostSearchesTranscripts(unittest.TestCase):
 
 class TheAppsAskForFindings(unittest.TestCase):
     def test_the_client_has_the_two_verbs(self) -> None:
+        # One client now: `HostHTTPClient` declares both verbs and implements them over the host's
+        # `/v1/search` and `/v1/bot-transfers` routes.
         for token in ("func searchTranscripts", "func botTransfers"):
-            self.assertIn(token, POINTER)
-            self.assertIn(token, (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8"))
-            self.assertIn(token, (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8"))
+            self.assertGreaterEqual(POINTER.count(token), 2,
+                                    f"{token} is declared and implemented on the one client")
 
     def test_a_typed_query_is_percent_encoded(self) -> None:
         self.assertIn("addingPercentEncoding(withAllowedCharacters: .alphanumerics)", POINTER)

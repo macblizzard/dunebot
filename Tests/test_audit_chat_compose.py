@@ -1,8 +1,13 @@
-"""The chat/compose audit's five fixes, each as the wiring it stands on.
+"""The chat/compose audit's fixes, each as the wiring it stands on.
 
-The two high findings are also covered behaviourally in Swift
-(`TranscriptDecorationTests`, `TranscriptDecorationAdoptTests`, `SendDoubleFireTests`); these
-shape tests hold the exact wiring so a later refactor cannot quietly unwire it.
+The transcript-generation, send-double-fire and slash-command findings are covered behaviourally in
+Swift too (`TranscriptDecorationTests`, `TranscriptDecorationAdoptTests`, `SendDoubleFireTests`);
+these shape tests hold the exact wiring so a later refactor cannot quietly unwire it.
+
+The paged-retire half of the audit (an edited or deleted row leaving both halves of the screen) is
+gone with the engine's message-retire route: `MessageRetire.swift`, `deleteMessage`,
+`reloadAfterRetire` and `truncateMessages` were removed with the gateway client, so there is no
+half-deleted page left to test.
 """
 from __future__ import annotations
 
@@ -76,16 +81,16 @@ class SendDoubleFireTests(unittest.TestCase):
     """`send()` claims the turn synchronously and releases it on every exit."""
 
     def test_the_claim_precedes_the_first_await(self) -> None:
-        send_body = body(APP, "public func send() async {", "let attachedNames =")
-        # The ordinary send's claim, which is the one the truncate below follows: the correction
-        # path above it claims too, and has no truncate to lose a race with.
+        send_body = body(APP, "public func send() async {", "private func submitTurn")
+        # The ordinary send's claim, which is the one the upload/store below follows: the correction
+        # path above it claims too, and has no round trip to lose a race with.
         claims = [at for at in range(len(send_body))
                   if send_body.startswith("sending = true", at)]
         self.assertTrue(claims, "send() claims the turn")
         claim = claims[-1]
-        truncate = send_body.index("await client.truncateMessages")
-        self.assertLess(claim, truncate,
-                        "a second Send during the truncate round-trip re-enters while "
+        first_await = send_body.index("await ", claim)
+        self.assertLess(claim, first_await,
+                        "a second Send during the first round-trip re-enters while "
                         "`sending` is still false")
         self.assertIn("defer { sending = false }", send_body)
 
@@ -93,7 +98,7 @@ class SendDoubleFireTests(unittest.TestCase):
         # Two paths claim the turn — the correction sent into the running turn, and the ordinary
         # send — and each one is released by its own `defer`. There is no explicit release left, so
         # no exit path can leave `sending` claimed.
-        send_body = body(APP, "public func send() async {", "private func announce(")
+        send_body = body(APP, "public func send() async {", "private func submitTurn")
         claims = [at for at in range(len(send_body))
                   if send_body.startswith("sending = true", at)]
         self.assertEqual(len(claims), 2,
@@ -129,25 +134,6 @@ class BareSlashCommandTests(unittest.TestCase):
         self.assertIn("HostCommandGate.allowed([.help, .newSession, .resetConversation,", PHONE)
         self.assertIn(".compact],", PHONE)
         self.assertIn("presentation: model.presentation)", PHONE)
-
-
-class PagedHalfDeleteTests(unittest.TestCase):
-    """A retired row leaves both halves of the screen, not only the resumed page."""
-
-    def test_a_delete_drops_the_row_before_the_resume_merges(self) -> None:
-        delete_body = body(APP, "public func deleteMessage(rowID: Int64) async {",
-                           "public func reloadAfterRetire()")
-        self.assertIn("transcript.removeAll { $0.rowID == rowID }", delete_body)
-        self.assertLess(delete_body.index("transcript.removeAll { $0.rowID == rowID }"),
-                        delete_body.index("await reloadAfterRetire()"),
-                        "the merge joins at the incoming page's first row and keeps everything "
-                        "above it — the row must be gone from the kept half first")
-
-    def test_an_edit_truncate_drops_everything_from_the_row_on(self) -> None:
-        send_body = body(APP, "public func send() async {", "let attachedNames =")
-        self.assertIn("transcript.removeSubrange(start...)", send_body)
-        self.assertLess(send_body.index("transcript.removeSubrange(start...)"),
-                        send_body.index("await reloadAfterRetire()"))
 
 
 if __name__ == "__main__":

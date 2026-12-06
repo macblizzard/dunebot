@@ -145,12 +145,13 @@ class OneSharedShape(unittest.TestCase):
                      "public func setMCPServer(", "public func addMCPServer(",
                      "public func deleteMCPServer("):
             self.assertIn(verb, APPKIT_CODE)
-        # And each is guarded by the same capability the pane is: a bot the host does not serve is
-        # refused here, not by a route that would answer 404.
+        # Each is guarded by the host client the app holds: with none there is no route to try, and
+        # the refusal is the model's rather than a request that could only fail.
+        no_host = "guard let events = botEvents else { throw BotEventsError.notHarnessBacked }"
         add = block(APPKIT_CODE, "public func addMCPServer(", "public func deleteMCPServer(")
-        self.assertIn("guard case .host = path(for: .skillsManage, bot: bot)", add)
+        self.assertIn(no_host, add)
         delete = block(APPKIT_CODE, "public func deleteMCPServer(", "public func saveInstruction(")
-        self.assertIn("guard case .host = path(for: .skillsManage, bot: bot)", delete)
+        self.assertIn(no_host, delete)
 
     def test_the_transport_request_is_built_in_the_client_layer(self) -> None:
         # The body, the verb and the URL: one place each.

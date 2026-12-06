@@ -223,33 +223,26 @@ re-initialised. The app says so in one sentence and asks for a username and pass
 now. A record from before the credential split that stored a one-use ticket (no `device_id`) is
 recognised (`PairingAddress.isLegacyTicketBearer`) and asks for a sign-in instead of dialling it.
 
-## A message to a harness bot travels over HTTP
+## A message to a bot travels over HTTP
 
-A harness-bound bot — one with a `harness/binding.json` on the host — is not the relay's. Its turn
-is the daemon's own: the app `POST`s to `/v1/bots/{bot}/messages`, which answers `accepted` in
+A bot is a `harness/binding.json` on the host. Its turn is the daemon's own: the app `POST`s to `/v1/bots/{bot}/messages`, which answers `accepted` in
 milliseconds, and the reply arrives on `GET /v1/bots/{bot}/events` as server-sent events — deltas
 as the model writes them, then one `message.done`. Stopping it is `POST /v1/bots/{bot}/stop`,
 addressed to the bot: the host ends whatever that bot is running, and the app does not need the id
 `message.start` announced (the old `POST /v1/bots/{bot}/messages/{turn_id}/cancel` still works for
 an older client).
 
-**The relay socket is the engine's channel.** It is dialled for engine bots only: `session.*`,
-`profiles.list`, `rooms.list`, `bots.categories` and every attach route are its calls. A harness
-bot's turn is never written to it, and the app never switches transports mid-turn — a stream that
-drops is re-dialled on the same events route, and a turn that ends clears the working state even if
-its `message.done` was on the connection that dropped.
+**There is one transport.** Every bot is a binding on the host, every turn is an ACP session the
+daemon runs, and the app never switches transports mid-turn — a stream that drops is re-dialled on
+the same events route, and a turn that ends clears the working state even if its `message.done` was
+on the connection that dropped.
 
-**A host with no engine is a supported shape, not a degraded one.** The daemon answers
-`GET /v1/health`, `GET /v1/bots`, `GET /v1/bots/{bot}/messages` and the turn, events and cancel
-routes with no engine behind it, so a bot on such a host lists, opens, sends, streams, stops and
-takes attachments exactly as it does anywhere else. Its roster answers `harness: true` and every
-bot the roster names is the daemon's, whatever the engine turns out to be. When the host reports
-no engine — an engine route answers `502 engine unreachable`, or the relay closes with that same
-reason — the app stops dialling the relay, schedules no reconnect, and skips the engine-only reads
-(`rooms.list`, `bots.categories`, `profiles.list`, `session.list`) quietly, once, and remembers
-that host for the next launch.
+**The host is not a degraded shape.** The daemon answers `GET /v1/health`, `GET /v1/bots`,
+`GET /v1/bots/{bot}/messages` and the turn, events and cancel routes itself, so a bot lists, opens,
+sends, streams, stops and takes attachments with nothing else installed. Its roster is the binding
+list, so every bot the roster names is the daemon's.
 
-**Creating a bot on that host is the host's write, not the engine's.** Add bot posts to
+**Creating a bot is the host's write.** Add bot posts to
 `POST /v1/bots` with the name the sheet normalised, the description as the binding's `persona`, and
 the driver and model the new bot will run — the first driver the host reports as installed
 (`GET /v1/harness/providers`), with the driver's own model when the app has no preference. A `201`
@@ -257,11 +250,9 @@ answers with the bot itself, so the row is in the sidebar the moment the sheet c
 refresh button, and opening it lands on an empty conversation whose first prompt is the ordinary
 `POST /v1/bots/{bot}/messages`. A refusal is the host's own sentence, verbatim — `409` "a bot called
 `aria` already exists on this host", `422` a name it will not take or a driver it cannot run — shown
-under the fields with the sheet still open. Nothing here asks whether a relay socket is open: on an
-engine host the same path is the fallback when the socket happens to be down. Editing a harness bot's
-description is `PATCH /v1/bots/{bot}` (`persona`), deleting it is `DELETE /v1/bots/{bot}`, and the
-engine-only verbs that have no route on such a host — the Active switch, the archived purge — are not
-drawn rather than offered and refused.
+under the fields with the sheet still open. Editing a bot's
+description is `PATCH /v1/bots/{bot}` (`persona`); turning it off and on is
+`POST /v1/bots/{bot}/state`; deleting it is `DELETE /v1/bots/{bot}`.
 
 **A conversation gets updated by three doors, and a manual refresh is never one of them.** While a
 turn runs, `message.delta` frames append to the live bubble as they arrive and `message.done`
@@ -278,9 +269,8 @@ transcript to the newest message — so a catch-up is invisible unless it has so
 
 ## The conversation's own verbs
 
-A Dunebot host keeps **one endless conversation per bot**, and the daemon now serves what used to be
-the engine's session menu from its own store (`docs/CONVERSATIONS.md`). The apps call those routes for
-any bot the host serves, and keep the engine's RPCs for a bot the engine holds:
+A Dunebot host keeps **one endless conversation per bot**, and the daemon serves the whole session
+menu from its own store (`docs/CONVERSATIONS.md`):
 
 | Verb | Route | What the app does with it |
 | --- | --- | --- |
@@ -300,8 +290,7 @@ writes two stores, and says which route each field uses: the **persona** is
 the next turn reads), and the **soul** is `GET`/`PUT` `/v1/bots/{bot}/instructions/soul`
 (`bots/{bot}/harness/instructions/soul.md`). **Memory** is the `memory` instruction document
 (`/v1/bots/{bot}/instructions/memory`, with `user` beside it), which the route replays into every
-turn's context. Both are `HostRoute` capabilities (`botSoul`, `botMemory`), so a host with no engine
-never reaches `profiles.configure`, and a refusal reaches the sheet verbatim.
+turn's context. Both are `HostRoute` capabilities (`botSoul`, `botMemory`), and a refusal reaches the sheet verbatim.
 
 **Steering is the composer's default, not a question it asks.** ACP has no steering notification,
 so whether a driver queues a second `session/prompt` is a property of the CLI rather than of the
@@ -313,11 +302,9 @@ the route and shows the answer. Only a driver the table says cannot steer — or
 
 ## One table for every route
 
-Which of a capability's two paths the app takes — the daemon's HTTP route or the engine's
-socket — is not decided per screen any more. `docs/APP_ROUTING.md` lists every capability with
-its host route, the engine RPC it used to be, and whether a host with no engine can serve it; the
-table itself is `HostRoute` in `Sources/DuneKit/HostRoute.swift`, and adding a capability there is
-what makes it routable.
+Which route a capability takes is not decided per screen. `docs/APP_ROUTING.md` lists every
+capability with its host route and support state; the table itself is `HostRoute` in
+`Sources/DuneKit/HostRoute.swift`, and adding a capability there is what makes it routable.
 
 ## The model pill, the picker and the token counter
 
@@ -395,9 +382,8 @@ it (`model_catalogue::check_model`). A pick is the same write in every state:
 
 ## Skills, MCP and Library: three sheets, one host
 
-The drawer's **Skills**, **MCP** and **Library** rows each open a sheet, and on a Dunebot host each one
-is answered by that host rather than by an engine. They are three different resources, so they read as
-three different sheets:
+The drawer's **Skills**, **MCP** and **Library** rows each open a sheet, and the host answers each one.
+They are three different resources, so they read as three different sheets:
 
 - **Skills** — one list, one route: what the bot's harness loads (`GET /v1/bots/<bot>/skills`), one
   directory per skill under `bots/<bot>/harness/.claude/skills`, with the line its `SKILL.md` says
@@ -442,8 +428,7 @@ file and renamed into place, so a crash mid-write cannot leave half a list).
 
 - **The ＋** is on both sheets — the phone's Routines sheet and the Mac's Routines panel — and opens
   **New Routine**: a name (optional; the schedule stands in for it when it is blank), the prompt, the
-  schedule, and the timezone. It is drawn only where the host can create one: an engine-only answer
-  takes the ＋ away with the rest of the list.
+  schedule, and the timezone. It is drawn wherever the host can create one, which is every host.
 - **Run now** is a row action (long-press on the phone, right-click on the Mac). It fires one turn at
   the bot immediately, on the same path the scheduler uses, and the outcome lands back in the row:
   `POST /v1/routines/<id>/run` answers `202` and the result appears in `last_result`. One run at a
@@ -498,10 +483,9 @@ schedules advance past the window that has gone, and a one-shot that ran at all 
 it ran late. A bot that is disabled, or already answering a turn, is skipped for that tick with the
 reason stored in `last_result` rather than a turn stacked on top of the one in flight.
 
-**Engine bots keep the engine.** The per-bot route (`GET|POST /v1/bots/<bot>/routines`, the engine's
-`cron.manage` through the bridge's proxy) is still there for an engine profile, and it is what the app
-falls back to *only* when the host answers `engine_only` or `404` — an older daemon, or a host whose
-routines live in an engine. Every other refusal is the host's own answer and travels unchanged.
+**The roster is the host's.** The app calls `GET|POST /v1/routines` (and `PATCH`/`DELETE`
+`/v1/routines/{id}`, `POST /v1/routines/{id}/run`); there is no second route to fall back to, and
+every refusal is the host's own answer and travels unchanged.
 
 ## Adding a skill and an MCP server
 
@@ -579,8 +563,8 @@ ACP entry handed to the bot's own child process, the consumer that needs it (`do
 | The phone's *Add skill* ＋, the Mac's *Add skill*, and *Add server* on both | forms that fill the draft and call the model; neither builds a path or a body |
 
 So the phone and the Mac add the same entry, and a change to the rule, the body or the route is one
-edit in one file. The **＋** on the phone and the button on the Mac appear only for a bot this host
-serves: an engine-held bot's skills are its profile, and `skills.manage` is that bot's route.
+edit in one file. The **＋** on the phone and the button on the Mac appear whenever `skillsManage`
+is a host route, which is every bot this host serves.
 
 ## The bell, and what is waiting
 
@@ -918,9 +902,7 @@ written atomically — and a bot's group is a field of the bot itself (`GET /v1/
 `category`). Creating a group, renaming one, rearranging the list (`PATCH /v1/categories` with the
 whole order), deleting one (its bots fall back to **Uncategorized**; no bot is deleted) and filing a
 bot (`PATCH /v1/bots/{bot}` with `{"category": …}`, `null` to clear) all go to that file, so the Mac
-and the phone draw one grouping and a change on either is what the other reads next. A host that has
-an engine answers `501 engine_only` on those routes and the apps keep using the engine's
-`bots.categories` — the fallback lives in `Sources/DuneAppKit/BotCategoryRoutes.swift`.
+and the phone draw one grouping and a change on either is what the other reads next.
 
 The arrangement is the host's, not the window's: it is stored beside the categories and both apps
 read it, so a group moved on the Mac is in the same place on the phone. Until you move something the
@@ -940,7 +922,7 @@ transcript is the one place a name change does not look like it belongs.
 - **iPhone/iPad:** long-press the room in the list → **Rename group chat…**
 - **Mac:** right-click the room in the sidebar → **Rename group chat…**
 
-The new name is sent to the host (`POST /v1/rooms/{id}/rename`, an engine `groups.rename`), so it is
+The new name is sent to the host (`POST /v1/rooms/{id}/rename`), so it is
 the room's name everywhere, not a label this device keeps.
 
 ## Unpairing and revocation
@@ -1001,9 +983,8 @@ screen — that is what makes "sign in once, then let the bot continue" work.
 
 ### The bot's computer on a Dunebot host
 
-A Dunebot host is the machine; the bot's computer is a screen **on it**. On a host with no engine —
-harness bots only, nothing listening on the engine socket — `duned` starts that screen itself, one per
-bot, when the pane is first opened or the bot asks for it:
+A Dunebot host is the machine; the bot's computer is a screen **on it**. `duned` starts that screen
+itself, one per bot, when the pane is first opened or the bot asks for it:
 
 - `Xvfb :90 … -screen 0 1440x900x24 -noreset` is the display. `-noreset` is what makes *resume* a
   resume: the desktop survives the last viewer leaving, so reopening the pane finds the windows where
@@ -1028,7 +1009,7 @@ bot, when the pane is first opened or the bot asks for it:
 **What the host needs.** `Xvfb` and `x11vnc` for the screen; `openbox tint2 pcmanfm lxterminal
 xwallpaper xprop xwininfo xdotool` for the desktop; `chromium` for the browser (`apk add …` on Alpine,
 `apt-get install …` on Debian). The published full image ships all of it, and the slim image ships
-none of it. Without the screen the pane does not fail silently and does not mention an engine: it shows
+none of it. Without the screen the pane does not fail silently: it shows
 one sentence — *"this host has no display: Xvfb and x11vnc are not installed — install the screen
 packages …"* — and `POST /v1/display/start` refuses with the same words. Without Chromium,
 `GET /v1/bots/{bot}/browser` says so the same way (`installed: false`, one sentence naming
@@ -1038,9 +1019,9 @@ packages …"* — and `POST /v1/display/start` refuses with the same words. Wit
 the fill-from-the-vault rule and its masking rule, and what this browser does and does not do about
 anti-bot services. Every bot also gets a bundled skill, `bot-computer`, that teaches it all of it.
 
-**Turning it on and off.** Nothing to switch: the backend is chosen at boot from whether an engine
-answers, and printed in the boot line (`display: host (no engine on ws://…; Xvfb + x11vnc run here)`).
-`DUNE_DISPLAY_BACKEND=host|engine|container` forces one; `DUNE_BOTDESKTOP_GEOMETRY` (default
+**Turning it on and off.** Nothing to switch: the backend is chosen at boot (the host's own Xvfb +
+x11vnc, or one container per bot) and printed in the boot line (`display: host (Xvfb + x11vnc run
+here)`). `DUNE_DISPLAY_BACKEND=host|container` forces one; `DUNE_BOTDESKTOP_GEOMETRY` (default
 `1440x900`) sets the screen's size; logs for one bot's screen are `<state>/display/<bot>.{xvfb,vnc,wm}.log`.
 A screen that is already up after a `duned` restart is adopted from `<state>/display/<bot>.json` rather
 than duplicated.

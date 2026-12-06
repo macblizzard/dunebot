@@ -34,8 +34,6 @@ WEB_RS = ROOT / "duned" / "src" / "web" / "mod.rs"
 DOC = ROOT / "docs" / "HARNESS.md"
 
 POINTER_SWIFT = ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift"
-CLIENT_SWIFT = ROOT / "Sources" / "DuneKit" / "GatewayClient.swift"
-ACTOR_SWIFT = ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift"
 MODEL_SWIFT = ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
 PHONE_LIST = ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift"
 MAC_ROOT = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift"
@@ -48,8 +46,6 @@ SOURCES = {
     "bots_index.rs": ROSTER_RS,
     "web/mod.rs": WEB_RS,
     "EndlessSessionPointer.swift": POINTER_SWIFT,
-    "GatewayClient.swift": CLIENT_SWIFT,
-    "GatewayClientActor.swift": ACTOR_SWIFT,
     "AppModel.swift": MODEL_SWIFT,
     "BotListScreen.swift": PHONE_LIST,
     "WorkspaceRoot.swift": MAC_ROOT,
@@ -160,7 +156,7 @@ class TheTurnFallsBackWhenAWarmSessionExpired(unittest.TestCase):
         self.assertTrue("async fn run_turn_attempt(" in harness, "the attempt seam is gone")
         self.assertTrue("use_warm: bool" in harness)
         self.assertTrue(
-            "run_turn_attempt(bot, prompt, attached, engine_home, ctx, emit, approver, false)"
+            "run_turn_attempt(bot, prompt, attached, data_home, ctx, emit, approver, false)"
             in harness,
             "the cold retry is not forced cold",
         )
@@ -193,15 +189,6 @@ class TheAppsAskForItWhenAConversationIsOpened(unittest.TestCase):
         self.assertTrue("prewarmConversation(botID)" in opened,
                         "opening a conversation does not warm it")
 
-    def test_the_call_is_harness_only(self) -> None:
-        """An engine bot has no child: the route would 404 and the call would be wasted."""
-        model = read(MODEL_SWIFT)
-        warm = block(model, "public func prewarmConversation(_ botID: String)",
-                     "/// The app came back to the foreground")
-        self.assertTrue(warm, "`prewarmConversation` is gone")
-        self.assertTrue("guard harnessOwns(botID) else { return }" in warm,
-                        "the warm is not limited to the harness path")
-
     def test_the_client_builds_the_route_it_names(self) -> None:
         pointer = read(POINTER_SWIFT)
         self.assertTrue("func prewarm(profile: String) async throws" in pointer,
@@ -219,11 +206,12 @@ class TheAppsAskForItWhenAConversationIsOpened(unittest.TestCase):
         self.assertTrue("timeout: 45" in call,
                         "a child boot does not fit the ordinary read timeout")
 
-    def test_the_gateway_client_passes_it_through(self) -> None:
-        self.assertTrue("func prewarmBot(_ profile: String) async throws" in read(CLIENT_SWIFT))
-        actor = block(read(ACTOR_SWIFT), "public func prewarmBot(_ profile: String)", "\n    }")
-        self.assertTrue("sessionPointer.prewarm(profile: profile)" in actor,
-                        "the actor never reaches the bridge with it")
+    def test_the_model_passes_it_through(self) -> None:
+        # One client, no actor hop: the model asks `HostHTTPClient` directly and never composes a
+        # URL of its own.
+        model = read(MODEL_SWIFT)
+        self.assertTrue("try await self.client.prewarm(profile: botID)" in model,
+                        "the model never reaches the bridge with the warm")
 
 
 class BothShellsAskOnForeground(unittest.TestCase):

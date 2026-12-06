@@ -322,8 +322,14 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
         app_model = read(ROOT / "Sources" / "DuneAppKit" / "AppModel.swift")
         self.assertIn("public private(set) var modelLabel: String?", app_model)
         self.assertIn("public private(set) var modelProvider: String?", app_model)
-        self.assertIn("if case .applied = change, botID == selectedBotID {", app_model)
-        self.assertIn("await loadModelLabel()", app_model)
+        picker = between(app_model,
+                         "public func configureModel(botID: String, model: String, provider: String,",
+                         "// MARK: Per-bot description")
+        self.assertIn("try await client.editBot(botID, persona: nil, model: model, driver: nil)",
+                      picker, "a pick is the same PATCH the Model sheet saves through")
+        self.assertIn("if botID == selectedBotID {", picker)
+        self.assertIn("modelLabel = model", picker)
+        self.assertIn("modelProvider = provider.isEmpty ? nil : provider", picker)
 
 
 class TheBotRowHasNoOverflowButton(unittest.TestCase):

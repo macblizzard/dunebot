@@ -7,27 +7,23 @@
 //!
 //! * A query shorter than two characters answers empty instead of erroring — the app fires this as
 //!   the person types, and one keystroke is not a search.
-//! * Per bot there is a cap, so one busy profile cannot fill the page; the page is then assembled and
-//!   paged globally, newest first.
-//! * Every database is opened **read-only**: the engine owns these files and may be writing now, so an
-//!   unreadable or mid-migration profile contributes nothing rather than failing the whole search.
+//! * The store does the scan (`Store::search_harness` over `harness_messages`, current conversations
+//!   only), so the API and the browser's search page read one implementation.
+//! * Paging is global and newest first: the store answers a bounded page, and the offsets here are
+//!   over that page.
 
 use crate::routes::{require_device, AppState};
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
-use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 type Fail = (StatusCode, Json<Value>);
 
 const MIN_QUERY: usize = 2;
 const MAX_QUERY: usize = 120;
-const PER_BOT: usize = 20;
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 100;
 const SNIPPET_PAD: usize = 80;
@@ -70,62 +66,6 @@ fn snippet(text: &str, needle: &str) -> (String, String) {
     (out, matched)
 }
 
-fn search_one(db: &Path, profile: &str, needle: &str) -> Vec<Value> {
-    let Ok(conn) = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
-        return vec![];
-    };
-    let _ = conn.busy_timeout(Duration::from_millis(400));
-    let Ok(mut stmt) = conn.prepare(
-        "SELECT session_id, role, content, timestamp FROM messages \
-         WHERE role IN ('user','assistant') AND content IS NOT NULL AND content LIKE ?1 \
-         ORDER BY timestamp DESC, id DESC LIMIT ?2",
-    ) else {
-        return vec![];
-    };
-    let pattern = format!("%{needle}%");
-    let rows = stmt.query_map((pattern, PER_BOT as i64), |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, f64>(3)?,
-        ))
-    });
-    let Ok(rows) = rows else { return vec![] };
-
-    let mut found = Vec::new();
-    for row in rows.flatten() {
-        let (session_id, role, content, at) = row;
-        let trimmed: String = content.chars().take(MAX_CONTENT_CHARS).collect();
-        let (snip, matched) = snippet(&trimmed, needle);
-        found.push(json!({
-            "profile": profile,
-            "session_id": session_id,
-            "role": role,
-            "at": at,
-            "snippet": snip,
-            "match": matched,
-        }));
-    }
-    found
-}
-
-fn profile_dirs(st: &AppState) -> Vec<(String, std::path::PathBuf)> {
-    let root = st.engine_home.join("profiles");
-    let mut out: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&root)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.path().is_dir())
-                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-                .map(|e| (e.file_name().to_string_lossy().to_string(), e.path().join("state.db")))
-                .filter(|(_, db)| db.is_file())
-                .collect()
-        })
-        .unwrap_or_default();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    out
-}
-
 pub async fn search(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -139,21 +79,31 @@ pub async fn search(
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let offset = q.offset.unwrap_or(0);
 
-    let mut results: Vec<Value> = Vec::new();
-    for (profile, db) in profile_dirs(&st) {
-        results.extend(search_one(&db, &profile, &needle));
-    }
-    results.sort_by(|a, b| {
-        let key = |v: &Value| v.get("at").and_then(|x| x.as_f64()).unwrap_or(0.0);
-        key(b).partial_cmp(&key(a)).unwrap_or(std::cmp::Ordering::Equal)
-    });
+    // One bounded page from the store, newest first, then the requested slice of it.
+    let hits = st.store.search_harness(&needle, (offset + limit) as i64);
+    let total = hits.len();
+    let results: Vec<Value> = hits
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(|hit| {
+            let trimmed: String = hit.row.content.chars().take(MAX_CONTENT_CHARS).collect();
+            let (snip, matched) = snippet(&trimmed, &needle);
+            json!({
+                "profile": hit.bot,
+                "session_id": hit.row.session_id,
+                "role": hit.row.role,
+                "at": hit.row.timestamp,
+                "snippet": snip,
+                "match": matched,
+            })
+        })
+        .collect();
 
-    let total = results.len();
-    let page: Vec<Value> = results.into_iter().skip(offset).take(limit).collect();
     Ok(Json(json!({
         "query": needle,
         "total": total,
         "more": offset + limit < total,
-        "results": page,
+        "results": results,
     })))
 }

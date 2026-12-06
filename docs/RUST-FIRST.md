@@ -68,7 +68,7 @@ temporary".
 
 `duned harness run` spawns a coding-agent CLI and speaks ACP to it. Those CLIs are other people's
 products — `opencode` and `omp` (Oh My Pi) are both TypeScript programs — and we supervise them, so
-their runtime is their business. The gateway cannot make them Rust, and pretending otherwise would
+their runtime is their business. The host cannot make them Rust, and pretending otherwise would
 mean not supporting harnesses at all.
 
 **What "a harness binary" is allowed to be.** Both are shipped as **one compiled executable** with
@@ -120,7 +120,6 @@ Three rules keep "build-time only" true:
 
 | Tempting | Why it is still refused |
 |---|---|
-| "The engine is Python, so the image needs Python anyway" | The engine is a **separate program** this repository supervises and does not own. It is the single largest hole in this policy and the reason the harness path exists — see below. It is not a licence to add a second one. |
 | "Python's in the base image, so a script costs nothing" | A script costs an interpreter in the image, an execution path from a model, and a second thing to audit. If the base image has Python, that is a fact to remove, not to rely on. |
 | "There is no crate for it" | Then vendor the algorithm, or the capability does not ship. `duned` already hand-rolls a QR matrix and embeds a PDF writer to avoid a dependency it did not want. |
 | "It is a throwaway" | Throwaways get installed. `Tools/` is where throwaways live, and `Tools/` never ships. |
@@ -130,36 +129,25 @@ Three rules keep "build-time only" true:
 
 Stated plainly, because a policy that opens with a clean sheet is a policy nobody trusts.
 
-1. **The container needs `python3`.** At boot, `duned` writes five Python programs into
-   `<state>/bin/` (`skills::install_scripts`, called from `main.rs` immediately after the state dir
-   exists) and renders six bundled skills, four of which name those programs — one through
-   `@@CLI@@`, three through `@@BIN@@`. The skills tell a model to run
+1. **The container needs `python3`.** At boot, `duned` writes three Python programs and one shell
+   helper into `<state>/bin/` (`skills::install_scripts`, called from `main.rs` immediately after
+   the state dir exists) and renders the bundled skills, three of which name a program through
+   `@@BIN@@` and one through `@@CLI@@`. The skills tell a model to run
    `python3 <state>/bin/dune_signin.py …`; the model does, because that is the instruction. A host
    without Python does not fail at install — it fails mid-task, inside a chat, with
    `python3: not found`.
-2. **Two of those five also need the engine's Python package tree.** `dune_browser.py` and
-   `dune_desktop.py` do not merely *call* Python: they set `PYTHONPATH` to the engine's install root
-   and `import tools.bot_desktop` inside a child process, because browser resolution and Xvfb
-   lifecycle live there. Those two scripts therefore depend on the engine being installed, not just
-   on an interpreter being present — the strongest coupling in this list.
-3. **The install ends by starting a Python process.** `setup/install.sh` finishes with
-   `Start the engine this service relays to:` and prints the engine's own command. The engine is the
-   agent loop, it is Python, and `duned` refuses to double-run a gateway for the same home
-   (`gateway_guard.rs` recognises three spellings of it, one of them
-   `<venv>/bin/python -I -m <module> gateway run`). Until the harness path replaces the engine for a
-   given bot, the container is Rust + Python + a harness.
-4. **The tests that prove the scripts still work can silently skip.** `duned/src/skills.rs` runs the
+2. **The tests that prove the scripts still work can silently skip.** `duned/src/skills.rs` runs the
    bundled scripts under `python3` and prints `skipping: python3 is not on PATH on this build host`
    when it cannot. On a Rust-only CI image those tests stop testing anything and the suite stays
    green — which is exactly how a broken asset ships.
-5. **`duned` shells out to `tar`, `hostname` and (on the container display backend) `docker`.** Not
+3. **`duned` shells out to `tar`, `hostname` and (on the container display backend) `docker`.** Not
    interpreters, so not the rule — but they are non-Rust runtime dependencies, so they are in the
    inventory with verdicts.
 
 Everything else in the container is already Rust, and it is worth saying what that looks like:
-pairing, devices, tickets, the WS relay, attachments, genui, cards, office documents, voice proxying,
-push, previews, rooms, search, credentials, integrations, local computers, the browser channel, the
-display routes and the whole harness gateway are `duned/src/*.rs`.
+accounts and devices, tickets, attachments, genui, cards, office documents, voice, push, previews,
+rooms, search, credentials, integrations, local computers, the browser channel, the display routes
+and the harness supervisor are `duned/src/*.rs`.
 
 ## How to add a capability
 
@@ -173,11 +161,11 @@ The default is a Rust module in `duned`. Read the shape off the caller, not off 
 | another host process | none — it is already Rust | — |
 
 **1. Name the capability by what it does, not by the script it replaces.** `bot_browser` and
-`screen_observe` are capabilities; `dune_browser` is a filename.
+`screen_observe` are capabilities; `dune_integrations` is a filename.
 
 **2. Put the decision in a pure function and the I/O beside it.** Every module in `duned/src/` does
 this, which is why the behaviour is pinned by `#[test]` functions in the same file as the decision:
-`gateway_guard::decide`, `mcp_host`'s path confinement and `credentials`' card state machine are all
+`harness::images`' `ImageRoute::decide`, `mcp_host`'s path confinement and `credentials`' card state machine are all
 testable without a socket, a browser or a Mac.
 
 **3. Expose it to the harness as an MCP tool when an agent needs it.** Five tools exist today —
@@ -241,42 +229,39 @@ Verdicts:
 | Path | What it is | Runs in | Verdict | Why |
 |---|---|---|---|---|
 | `duned/assets/agent-skills/bin/local_computer.py` | 421-line stdlib HTTP client for the local-computer routes: `execute`, `observe`, `act`, `browser`, `files`, `ask`, `resume` | container, run by an agent | PORT_TO_RUST | Seven entry points over `/v1/local-computers/*`, which are already Rust; the port is mechanical (`duned tool computer`) |
-| `duned/assets/agent-skills/bin/dune_signin.py` | 945-line stdlib client: card lifecycle, page fill, OTP, vault store/use | container, run by an agent | PORT_TO_RUST | Largest of the five. `/v1/credentials/cards/*` and `/v1/browser/act` already exist; the work is the fill/verify state machine and keeping "no verb prints a secret" |
-| `duned/assets/agent-skills/bin/dune_browser.py` | 297-line client that launches the bot browser | container, run by an agent | PORT_TO_RUST | The one port that needs a *new* Rust module: browser resolution, profile dir, `systemd-run` detach. Today it imports the engine's `tools.bot_desktop` |
-| `duned/assets/agent-skills/bin/dune_desktop.py` | 71-line client that starts/stops the bot desktop | container, run by an agent | PORT_TO_RUST | Small, but it imports the engine's `tools.bot_desktop.runtime`; `/v1/display/start`, `/stop` and `/status` already exist, so the port should call its own routes instead |
-| `duned/assets/agent-skills/bin/dune_integrations.py` | 230-line stdlib client for the integrations routes | container, run by an agent | PORT_TO_RUST | Pure client of four existing Rust routes; the cheapest of the five (`duned tool integrations`) |
+| `duned/assets/agent-skills/bin/dune_signin.py` | 945-line stdlib client: card lifecycle, page fill, OTP, vault store/use | container, run by an agent | PORT_TO_RUST | Largest of the three. `/v1/credentials/cards/*` and `/v1/browser/act` already exist; the work is the fill/verify state machine and keeping "no verb prints a secret" |
+| `duned/assets/agent-skills/bin/dune_integrations.py` | 230-line stdlib client for the integrations routes | container, run by an agent | PORT_TO_RUST | Pure client of four existing Rust routes; the cheapest of the three (`duned tool integrations`) |
 | `duned/src/bot_admin.rs` | shells out to `tar -czf` to archive a deleted bot | container | PORT_TO_RUST | The only use of an external archive binary; the `tar` crate writes the same gzipped archive with no PATH dependency |
 | `duned/src/backup.rs` | shells out to `hostname` to name an export | container | PORT_TO_RUST | `libc::gethostname` is already linked (`libc` is a dependency); a shell-out for one string is how `PATH` becomes a runtime requirement |
 | `duned/assets/genui/app.mjs` | 223 KB bundled React shell served to `/v1/genui/host` | the app's `WKWebView` | KEEP_RUNTIME | Embedded in the binary with `include_bytes!` and executed by the client's JavaScript engine, which every app already has. There is no interpreter in the container |
 | `duned/assets/genui/jsx.mjs` | the JSX runtime the shell imports | the app's `WKWebView` | KEEP_RUNTIME | Same client-side bundle; nothing executes it on the host |
-| `duned/assets/genui/sdk.mjs` | the plugin SDK slice the shell re-exports | the app's `WKWebView` | KEEP_RUNTIME | Same. It re-exports the engine plugin SDK's surface, which the plugin bundle imports by specifier |
+| `duned/assets/genui/sdk.mjs` | the plugin SDK slice the shell re-exports | the app's `WKWebView` | KEEP_RUNTIME | Same. It is the surface the plugin bundle imports by specifier, mapped to this file by the host page's import map |
 | `duned/assets/genui/host.html` | the board host page, with the import map | the app's `WKWebView` | KEEP_RUNTIME | It is a page. Serving Rust instead of HTML is not a thing |
 | `duned/assets/web/blocks.js` | the block-card renderer: every type in `docs/BLOCKS.md`, the formula grammar, and the interactions — served from the binary at `GET /app/assets/blocks.js` | the reader's browser, from the `/app` page | KEEP_RUNTIME | A page is drawn by the browser that has one; nothing on the host executes it, exactly as with the genui shell. It lives in `duned/assets/` rather than in a Rust string because it is the file a new block type is added to, and `include_str!` still embeds it in the binary |
-| `setup/plugins/dune-genui/desktop/plugin.js` | the card plugin, installed into the engine home and read live | the app's `WKWebView` | KEEP_RUNTIME | Deliberately live so a plugin update needs no app rebuild; it is imported by the shell, never run by `duned` |
+| `setup/plugins/dune-genui/desktop/plugin.js` | the card plugin source, compiled into `duned` | the app's `WKWebView` | KEEP_RUNTIME | A newer bundle dropped at `<data home>/plugins/dune-genui/desktop/plugin.js` wins, so a plugin update needs no app rebuild; it is imported by the shell, never run by `duned` |
 | `browser-extension/background.js` | the sign-in extension that dials `/v1/browser/ws` | the bot's Chromium | KEEP_RUNTIME | Its other end is a browser; the JS is the client of a Rust route, and the browser is the thing being driven |
 | `browser-extension/popup.js` | the extension's popup UI | the bot's Chromium | KEEP_RUNTIME | Same |
 | `Apps/DuneMac/Resources/novnc/` | 54 vendored noVNC files (the bot-computer viewer) | the app's `WKWebView` | KEEP_RUNTIME | Third-party vendor code shipped inside the app bundle, not the container. Replacing it would mean rewriting a VNC client for no gain |
 | `Apps/DuneMobile/Resources/novnc/` | the same 54 files for iOS | the app's `WKWebView` | KEEP_RUNTIME | Same |
-| — | the agent engine: bots, sessions, transcripts, 47 tools | host, beside `duned` | KEEP_RUNTIME | Supervised, not owned. It is the hole in this policy and the reason the harness path exists; it is not one this repository can close by porting a file |
 | — | harness binaries (`opencode`, `omp`) | host, spawned per turn | KEEP_RUNTIME | Third-party ACP agents we do not build; opt-in per bot, never required to boot. In the full image each is **one checksum-pinned release binary** with its runtime embedded (opencode: Node; omp: bun) — a harness is never a `node_modules` tree on the image. (The full image carries Node and npm for `codex`/`dsh`, which are npm packages installed globally at build time; npm is also how those two update.) |
 | — | `libstdc++` (both harness binaries link it) | full image only | KEEP_RUNTIME | The one shared object either binary needs, and a C++ runtime rather than an interpreter: it is the reason the full image is not distroless, and it is absent from the slim image |
 | `duned/src/display_host.rs` | spawns `Xvfb`, `x11vnc` and a window manager per bot | host, one process tree per screen | KEEP_RUNTIME | The display *is* those two programs: there is no X server to link against without them, and writing one is not on the table. Frames and input do not shell out — `rfb.rs` reads a framebuffer and writes `PointerEvent`/`KeyEvent` over loopback, so no screenshot binary and no X client are in the image |
 | `duned/src/display_container.rs` | shells out to the `docker` CLI | container display backend only | KEEP_RUNTIME | Docker *is* the runtime being asked for; a Rust daemon API client would still need the daemon. Only reached when `DUNE_DISPLAY_BACKEND=container` |
 | `Tests/` | the Python suite, 193 files | build/test host | KEEP_BUILD_ONLY | Never installed by `setup/install.sh`, never named by a skill, never reachable from a route |
 | `Tools/` | 18 Python + 3 Node helpers: release, CI, docs site, fixtures | build/release host, operator's machine | KEEP_BUILD_ONLY | Signing, publishing, icon rendering, doc building. They talk to GitHub and Xcode, not to a running product |
-| `scripts/smoke-relay.py` | end-to-end relay smoke test | operator's machine, by hand | KEEP_BUILD_ONLY | Needs the third-party `websockets` package and a live engine; it is a QA tool, and `docs/QA.md` is where it belongs |
-| `duned/tests/fixtures/fake_acp.pl` | a fake ACP agent the gateway tests spawn | build/test host | KEEP_BUILD_ONLY | It is the thing under test in `duned/tests/harness.rs`; a Rust fixture would be a second ACP implementation |
+| `scripts/smoke-relay.py` | end-to-end smoke test for the retired `/v1/ws` socket | operator's machine, by hand | DELETE | It dials `/v1/ws`, which this host no longer serves, and needs the third-party `websockets` package to do it. Delete it with the socket it tested |
+| `duned/tests/fixtures/fake_acp.pl` | a fake ACP agent the ACP tests spawn | build/test host | KEEP_BUILD_ONLY | It is the thing under test in `duned/tests/harness.rs`; a Rust fixture would be a second ACP implementation |
 | `setup/install.sh` | 942-line POSIX shell installer | install time, once | KEEP_BUILD_ONLY | Not in the container's steady state. Verified: it invokes no interpreter — only `curl`/`wget`, `sha256sum`, `tar`, `install`, `systemctl`/`launchctl`, `tailscale` |
 | `.github/workflows/` | 3 workflows (CI, release matrix, store sync) | GitHub runners | KEEP_BUILD_ONLY | Build and publish only |
 | `Tools/local_computer.py` | a second copy of the bundled computer CLI | operator's machine | DELETE | Byte-identical to the bundled copy and pinned that way by a test; after the port there is one implementation and no copy to keep in sync |
 | `Tests/test_bundled_cli_matches_repo_copy.py` | the test whose only subject is that duplication | build/test host | DELETE | It exists to stop two copies drifting. Delete it in the same commit as the copy |
 
-Counts: **7 PORT_TO_RUST · 15 KEEP_RUNTIME · 6 KEEP_BUILD_ONLY · 2 DELETE** (30 rows).
+Counts: **5 PORT_TO_RUST · 14 KEEP_RUNTIME · 5 KEEP_BUILD_ONLY · 3 DELETE** (27 rows).
 
 ## Migration backlog
 
-Ordered in three groups: the five ports that remove the interpreter (cheapest first), the two tools
-that make them usable without a shell, then the clean-up and the work that lets the engine go.
+Ordered in three groups: the three ports that remove the interpreter (cheapest first), the two tools
+that make them usable without a shell, then the clean-up that lets the container drop Python.
 Effort is a working-day estimate for one person who knows the code: S ≤ 2 h, M ≤ 1 d, L ≤ 3 d,
 XL > 3 d.
 
@@ -284,23 +269,21 @@ XL > 3 d.
 |---|---|---|---|---|
 | 1 | `duned tool integrations` | Port `dune_integrations.py` to one subcommand over the four existing `/v1/integrations` routes | No — needs a new tool (`integrations_run`) or a `shell_exec` to the subcommand | M |
 | 2 | `duned tool computer` | Port `local_computer.py` to one subcommand with `execute`, `observe`, `act`, `browser`, `files`, `ask`, `resume` | **Partly** — `shell_exec` covers execute; `observe` (screenshot) is not reachable at all | L |
-| 3 | `duned tool desktop` | Port `dune_desktop.py` to start/stop/status over its own `/v1/display/*` routes, removing the engine import | No — new tool (`screen_start`) | S |
-| 4 | `bot_browser` module | New Rust module: resolve the browser, the profile dir, launch detached (`systemd-run`, `Popen` fallback), wait for the extension to connect; then `duned tool browser open` and `duned tool browser status` | No — new tool (`browser_open`) | L |
-| 5 | `duned tool signin` | Port `dune_signin.py`: card lifecycle, fill into the live page, OTP, vault store/use, `login` orchestration | No — new tool (`ask_owner`), because a card is an app surface, not a shell command | XL |
-| 6 | `screen_observe` MCP tool | One JPEG of the bot's own screen as a tool result, so computer-use stops being a script | No — new tool; this is the computer-use gap | M |
-| 7 | `fs_write` MCP tool | Write one text file inside the workspace; today a harness can read but not write | No — new tool; the file gap | S |
-| 8 | Delete the scripts | `BUNDLED_SCRIPTS`, `install_scripts`, the `@@BIN@@` renderer branch, `Tools/local_computer.py` and its duplication test, and the four skill bodies that name a script | — | S |
-| 9 | Replace the `python3` tests | `duned/src/skills.rs`'s script tests become `duned`-CLI tests, so nothing skips when there is no interpreter | — | S |
-| 10 | Push without the engine | `push.rs` watches each bot's engine `state.db`; a harness turn writes no such row, so a harness bot gets no banner. Needs a turn-complete hook the gateway can call | **Yes** for delivery (`/v1/push/*` is Rust), no for the trigger | M |
-| 11 | Voice for a harness | `/v1/voice/transcribe` and `/v1/voice/synthesize` are Rust; the *agent-side* STT/TTS tool is the engine's. Add `transcribe`/`speak` MCP tools over the existing routes | No — new tools | M |
-| 12 | `tar` crate | Replace the `tar -czf` shell-out in `bot_admin.rs` | — | S |
-| 13 | `libc::gethostname` | Replace the `hostname` shell-out in `backup.rs` | — | S |
-| 14 | Harness default | Make a harness binding the default for new bots so the engine becomes optional, and the container can ship without an interpreter | — | XL |
+| 3 | `duned tool signin` | Port `dune_signin.py`: card lifecycle, fill into the live page, OTP, vault store/use, `login` orchestration | No — new tool (`ask_owner`), because a card is an app surface, not a shell command | XL |
+| 4 | `screen_observe` MCP tool | One JPEG of the bot's own screen as a tool result, so computer-use stops being a script | No — new tool; this is the computer-use gap | M |
+| 5 | `fs_write` MCP tool | Write one text file inside the workspace; today a harness can read but not write | No — new tool; the file gap | S |
+| 6 | Delete the scripts | `local_computer.py`, `dune_integrations.py`, `dune_signin.py`, `share_file`, `BUNDLED_SCRIPTS`, `install_scripts`, the `@@BIN@@` renderer branch, `Tools/local_computer.py` and its duplication test, and the skill bodies that name a script | — | S |
+| 7 | Replace the `python3` tests | `duned/src/skills.rs`'s script tests become `duned`-CLI tests, so nothing skips when there is no interpreter | — | S |
+| 8 | Push with a working trigger | `push.rs` watches each bot's `state.db`; a harness turn never writes that database, so a harness bot gets no banner. Needs a turn-complete hook in `harness_turn` that calls the delivery path | **Yes** for delivery (`/v1/push/*` is Rust), no for the trigger | M |
+| 9 | Voice for a harness | `/v1/voice/transcribe` and `/v1/voice/synthesize` are Rust, but a bot has no agent-side STT/TTS tool. Add `transcribe`/`speak` MCP tools over the existing routes | No — new tools | M |
+| 10 | `tar` crate | Replace the `tar -czf` shell-out in `bot_admin.rs` | — | S |
+| 11 | `libc::gethostname` | Replace the `hostname` shell-out in `backup.rs` | — | S |
 
-Items 1–5 are the interpreter. Items 6–7 are what makes 1–5 usable *without* a shell, which is the
+Items 1–3 are the interpreter. Items 4–5 are what makes them usable *without* a shell, which is the
 point: a harness that can only reach the host through `shell_exec` has the scripts' shape with none
-of their error messages. Item 14 is the only one that lets the container drop Python entirely, and it
-is the reason 10 and 11 are on the list at all.
+of their error messages. Items 6–7 remove the scripts once nothing needs them. Items 8–9 are the two
+capabilities that lived only in the removed agent process, so a harness bot has no version of them
+yet.
 
 ## Enforcement
 
@@ -323,7 +306,7 @@ is the reason 10 and 11 are on the list at all.
 
 What it cannot see, and where a reviewer has to look:
 
-* Anything outside the repository — the engine, the harness binaries, a Python in the base image.
+* Anything outside the repository — the harness binaries, an interpreter in the base image.
 * Whether an allowlisted file is *still* build-time only. The entry says why it was; if
   `setup/install.sh` starts installing it, the test does not know.
 * Code hidden in a string (`include_bytes!` of a script) or fetched at runtime.

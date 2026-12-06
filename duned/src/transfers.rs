@@ -13,7 +13,7 @@
 //! That is not where this service keeps its own state. It reads `$DUNE_HOME/bridge.db` while the
 //! bridge read `DUNE_BRIDGE_DB` — on a host that ran the bridge first those are different
 //! directories (`/var/lib/dune` vs `var/duned`), and the old reader looked for `transfers.jsonl`
-//! under `engine_home.parent()`, which matched neither name nor place. The page was empty on a host
+//! under `data_home.parent()`, which matched neither name nor place. The page was empty on a host
 //! with 41 real exchanges in it.
 //!
 //! So the reader now searches every layout that has been seen in the field (the bridge's state dir,
@@ -97,10 +97,10 @@ fn candidate_dirs(st: &AppState) -> Vec<PathBuf> {
     }
     // The engine home and its parent: the old reader's guess, still worth a look on a development
     // box where `var/dune` holds both.
-    if let Some(parent) = st.engine_home.parent() {
+    if let Some(parent) = st.data_home.parent() {
         push(parent.to_path_buf());
     }
-    push(st.engine_home.clone());
+    push(st.data_home.clone());
     if let Some(home) = std::env::var_os("HOME") {
         push(PathBuf::from(home).join(".dune"));
     }

@@ -11,21 +11,20 @@ Tapping a bot opens that bot's conversation. Leaving the conversation returns to
 
 ## 2. One endless conversation per bot
 
-There is **no session list** in the UI. Per bot there is exactly one session, and it is shared by
-every paired device *and by the engine itself*.
+There is **no session list** in the UI. Per bot there is exactly one conversation, and it is shared
+by every paired device *and by the host itself*.
 
-**The host owns the identity.** The engine keeps exactly one canonical session per profile: the row
-titled exactly `Bot Chat`, born hidden, resolved by name on every open, and shared by Desktop, the
-TUI, the engine's own CLI (`-p <bot> chat -c "Bot Chat"`), cron `bot-chat` delivery, `message_agent` between bots and
-the official mobile app. Dunebot opens **that** session, so the conversation here is the same
-conversation everywhere — a routine's report or another bot's DM lands in the chat the user reads.
+**The host owns the identity.** `duned` keeps exactly one current conversation per bot — the
+`conversations` row with `archived = 0` — and every open reads it from the host. Both apps, routines,
+room turns and `message_agent` between bots write into that conversation, so a routine's report or
+another bot's message lands in the chat the user reads.
 
 On open (`CanonicalBotChat.plan`, carrying out by `AppModel.endlessSession(for:)`):
 
 - ask the host: `profiles.list` with `include_sessions`, read `canonical_session.resolved_id` — the
   **live compression tip**, because rotation compaction can leave the registry title on a row that
-  is no longer the one moving. Resume it (always with `profile`; a multiplexed gateway cannot
-  resolve a stored id without it);
+  is no longer the one moving. Resume it; the id is the host's own, so there is no second
+  identity to reconcile;
 - the host has no Bot Chat but this bot already has a conversation (session pointer, else the local
   cache) → resume it and `session.title` it `Bot Chat`: the history the user already has becomes the
   shared chat instead of being stranded behind a fresh empty one;
@@ -85,9 +84,9 @@ So at a ceiling the conversation is **rolled over**, and nothing is deleted:
   the record).
 - **How**, in this order (`AppModel.rollBotChat`): `session.archive` the old row, then
   `session.set_hidden` (the host frees the unique title `Bot Chat` only for an archived **and
-  hidden** conflict — the engine's own `_resolve_title_conflict`), then `session.create` with
+  hidden** conflict — the host's own title-conflict rule), then `session.create` with
   `title: "Bot Chat"` and a per-roll idempotency key (`bot-chat:<profile>:<archived id>`, so the
-  gateway's 300 s dedupe cannot hand back the row just archived). Then one read confirms the archived
+  host's create cannot hand back the row just archived). Then one read confirms the archived
   chat is no longer the bot's chat. Only then is the old id recorded in **Previous conversations**,
   the local key written and the bridge pointer published. A failure anywhere before that confirmation
   un-archives the old row and leaves the bot exactly where it was; the archive is journalled first
@@ -106,22 +105,14 @@ So at a ceiling the conversation is **rolled over**, and nothing is deleted:
 
 ## 3. Compaction
 
-**The host owns it.** The engine compacts at the *start* of a turn when the context crosses
-`compression.threshold` (a fraction of the model's own window), so a conversation arrives here
-already summarised. The app does not second-guess that: there is no client-side threshold, no
-`dune.autoCompactTokens` default, and no trigger after a turn. A second threshold was an opinion
-nobody asked for, and it could compact a thread the host was about to.
+**The host owns it.** Compaction is `POST /v1/bots/{bot}/conversation/compress`: rows older than the
+newest four are folded, the driver summarises the unfolded transcript, and the next turn starts from
+that summary. The app does not second-guess it — there is no client-side threshold and no automatic
+trigger after a turn.
 
-What the app still owns is the manual verb — "Compact now" — because a user who wants the context
-summarised *before* the host gets to it should not have to wait for the next turn:
-
-1. call `session.compress` (params `{"session_id": <runtime id>}`),
-2. re-`session.resume` to refresh the transcript,
-3. surface a one-line notice ("conversation compacted"), never a blocking spinner.
-
-`message.complete` still carries real usage (`usage.context_used`, `usage.context_max`,
-`usage.context_percent`), and the conversation header always shows `context_used / context_max` so
-the reader can see it approaching the limit.
+"Compact now" is the manual verb over that route. It surfaces a one-line notice ("conversation
+compacted"), never a blocking spinner. The conversation header shows `context_used / context_max`
+from the turn's own usage numbers, so the reader can see it approaching the limit.
 
 ## 4. Settings holds settings, not a device dump
 
@@ -139,7 +130,7 @@ Device management moved off the top level: 20+ rows of device toggles buried the
 
 ## 5. Bugs this batch must also fix
 
-These are wire-verified; the payload shapes below are from the live gateway.
+These are wire-verified; the payload shapes below are from the host's own event stream.
 
 | Bug | Cause | Correct source |
 |---|---|---|

@@ -798,12 +798,11 @@ fn a_stalled_turn_heartbeats_then_leaves_one_reason_row() {
     );
 }
 
-/// The engine path must answer exactly as it did: a bot with no binding is proxied to the engine,
-/// which is down in the test container — so the route must answer 503 `engine_unavailable`, never
-/// a harness turn.
+/// A bot with no binding has nowhere to run a turn. There is no engine to hand it to, so the send
+/// is `404 no such bot` — not a proxy that cannot answer.
 #[test]
-fn a_bot_without_a_binding_still_takes_the_engine_path() {
-    let (server, home) = serve("engine-path", "turn");
+fn a_bot_without_a_binding_is_no_such_bot() {
+    let (server, home) = serve("no-binding", "turn");
     let server = server;
     // Deliberately no binding.json for "ghost".
     let (status, answer) = request(
@@ -813,14 +812,9 @@ fn a_bot_without_a_binding_still_takes_the_engine_path() {
         &server.token,
         Some(&serde_json::json!({"text": "is anyone there?"})),
     );
-    // No stored conversation yet → the same 409 the app knows; that is the engine path's own
-    // answer, proving the request never reached the harness.
-    assert_eq!(status, 409, "{answer}");
-    assert!(
-        answer["detail"].as_str().unwrap_or_default().contains("has no conversation yet"),
-        "{answer}"
-    );
-    assert!(home.join("bots").join("ghost").join("harness").join("binding.json").is_file() == false);
+    assert_eq!(status, 404, "{answer}");
+    assert_eq!(answer["detail"], "no such bot", "{answer}");
+    assert!(!home.join("bots").join("ghost").join("harness").join("binding.json").is_file());
     let _ = std::fs::remove_dir_all(&home);
 }
 

@@ -11,8 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AuditHardening(unittest.TestCase):
     def test_history_limit_travels_to_the_host(self) -> None:
-        actor = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text()
-        self.assertIn('"limit": .int(Int64(limit)),', actor)
+        # The paged transcript is the daemon's own route now (`GET /v1/bots/{bot}/messages`), and
+        # the page size is a query item on it, not an engine RPC field.
+        client = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text()
+        self.assertIn('URLQueryItem(name: "limit", value: String(limit))', client)
 
     def test_recent_transcripts_are_bounded_and_byte_free(self) -> None:
         app = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
@@ -100,25 +102,30 @@ class AuditHardening(unittest.TestCase):
 
     def test_compaction_guard_is_set_before_the_first_await(self) -> None:
         app = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
-        start = app.index("public func compressNow() async")
-        end = app.index("private func finishCompaction()", start)
+        # The spinner is claimed inside the host call, before its first await; a second Compress on
+        # the way in sees it (`compressNow` guards on `!isCompressing`).
+        start = app.index("private func compressHostConversation(")
+        end = app.index("private func liveHostTurn(", start)
         body = app[start:end]
+        self.assertIn("guard !isCompressing", app)
         self.assertIn("isCompressing = true", body)
-        # `select: true` is the B2 classification (Compress acts on the conversation on screen).
-        self.assertIn("_ = await endlessSession(for: bot, select: true)", body)
         self.assertLess(body.index("isCompressing = true"),
-                        body.index("_ = await endlessSession(for: bot, select: true)"))
+                        body.index("try await events.compressConversation(bot: bot)"))
 
     def test_approval_answers_report_send_failures(self) -> None:
         # Shape updated 2026-11-30 (harness turn stream): the answer now goes through one seam,
         # `deliver`, because a harness turn has no socket request to answer and posts to the
-        # daemon's own route instead. The words are unchanged, and a real failure still reaches
-        # the banner; only `409 request_not_waiting` is the neutral acknowledgement, not an error.
+        # daemon's own route instead. With the engine gone that is the only answer path; a real
+        # failure still reaches the banner, and only `409 request_not_waiting` is neutral.
         app = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
         self.assertIn('lastSendError = "\\(failure): \\(error.localizedDescription)"', app)
         self.assertIn('failure: "could not send the answer"', app)
         self.assertIn('failure: "could not send the answers"', app)
-        self.assertIn('lastSendError = "could not withdraw the request:', app)
+        # There is no `-32601` withdraw route left: an unrenderable card is dropped and the turn's
+        # ask timeout withdraws it with `request.cancel`, so nothing is sent to fail. A stale card
+        # (`409 request_not_waiting`) is the neutral acknowledgement, not an error banner.
+        self.assertIn("catch BotEventsError.notWaiting", app)
+        self.assertIn("announceNote(BotEventsError.notWaiting.message)", app)
 
     def test_visible_transcript_is_cached_until_the_transcript_changes(self) -> None:
         # Shape updated 2026-11-25 (scroll freeze): the cache is no longer a tuple invalidated by

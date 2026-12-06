@@ -1,48 +1,44 @@
 # A2UI migration — and how to go back
 
-Native agent-driven UI replacing the `::blocks` WebView path. Three pieces, none of them
+Native agent-driven UI replacing the `::blocks` WebView path. Client-side only, none of it
 irreversible, and a rollback that is configuration only.
 
 ## What is where
 
 | Layer | Piece | Rollback |
 |---|---|---|
-| Agent | `dune-a2ui` plugin (`~/.dune/plugins/dune-a2ui`) — compiles A2UI Express with the pinned SDK, validates against the Basic catalog, writes `::a2ui{…}` markers | remove it from `plugins.enabled` |
-| Agent | `dune-genui` plugin — **untouched and still enabled** | nothing to do |
 | Client | `Sources/DuneA2UI` — decodes the inline surface, draws it with `A2UISwiftUI` | `defaults write <bundle-id> a2ui.surfaces.disabled -bool YES` |
 | Client | transcript both platforms — A2UI branch first, `::blocks` branch still compiled | same defaults key |
 | Client | `DuneKit/GenUIBlocks.swift` — the `::blocks` + WebView card path | **kept**; it is the fallback while A2UI coverage grows |
+
+The surface arrives in the bot's reply as `::a2ui{…}`. Nothing on the host is installed or enabled
+for it.
 
 The surface rides inside the message (`::a2ui{"surface":…,"messages":[…]}`), so a transcript
 reopened later still draws: no card session, no round trip, nothing to expire.
 
 ## Turning A2UI on
 
-1. Ship a client built after the wiring (macOS + iOS both compile with `DuneA2UI`; CI's Apps
-   job is the proof). An older build shows the marker as raw text, so the order matters.
-2. The engine's `config.yaml` → `plugins.enabled`: add `dune-a2ui`, remove `dune-genui`.
-3. Restart the engine (the plugin registers a tool and a hook at startup).
-4. The engine's `plugins list` shows `dune-a2ui`; a drawing turn carries `::a2ui{ … }`.
+Ship a client built after the wiring (macOS + iOS both compile with `DuneA2UI`; CI's Apps job is the
+proof). A drawing turn then carries `::a2ui{ … }` and the client draws it. An older build shows the
+marker as raw text, so the order matters.
 
 ## Rolling back (target: under a minute, no data loss)
 
 Either half alone is a complete rollback of drawing:
 
-- **Client only, no rebuild:** `defaults write <bundle-id> a2ui.surfaces.disabled -bool YES`
+- **In a shipped build, no rebuild:** `defaults write <bundle-id> a2ui.surfaces.disabled -bool YES`
   — every reply falls back to the `::blocks` WebView card.
-- **Server only:** `plugins.enabled`: remove `dune-a2ui`, add `dune-genui` back; restart.
-- **Both:** as above, and `git checkout genui-baseline-20261121` for the client.
+- **In the source:** `git checkout genui-baseline-20261121` for the client.
 
 Nothing in SQLite, no migration, no board data touched.
 
 ## Verified so far
 
-- Plugin: 13 behavioural checks against the real SDK (`tests/test_plugin.py`), including a
-  validator refusal naming the allowed values.
-- Loading: the engine's own `plugins validate` passes (capability probe ran `register()`), and the
-  plugin manager reports `tools: 1, hooks: 1, error: None`.
-- Hook dispatch through `PluginManager.invoke_hook`: `local` → inline wire JSON,
-  `telegram` → Markdown, no marker left behind.
+- Decoder: `Tests/DuneA2UITests` pins one surface in a reply, two in order, escaped quotes and stray
+  braces, a malformed surface skipped rather than thrown, the marker removed from the text, and a
+  prose-only reply left untouched.
+- Drawing: both apps build with `DuneA2UI` in CI's Apps job.
 
 ## Known gaps before this can replace genui
 

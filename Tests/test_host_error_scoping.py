@@ -14,8 +14,9 @@ The fix has two halves that must agree, and neither suite can see the other:
   `session`. The conversation on screen is not silenced, and a failed send is still reported to the
   person who pressed send — that path is a `catch`, not this event.
 
-The Swift sources are read as text; the behaviour itself is pinned by
-`Tests/DuneAppKitTests/HostErrorScopeTests.swift`.
+The Swift sources are read as text. The executable half lived in
+`Tests/DuneAppKitTests/HostErrorScopeTests.swift`, which drove the app through the deleted gateway's
+`emit`; `AppModel.apply` is private now, so the arm itself is the guard.
 """
 
 from __future__ import annotations
@@ -25,9 +26,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-KIT = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
-DECODER = (ROOT / "Sources" / "DuneKit" / "GatewayEventDecoder.swift").read_text(encoding="utf-8")
-ACTOR = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+KIT = (ROOT / "Sources" / "DuneKit" / "ClientModels.swift").read_text(encoding="utf-8")
+DECODER = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 BEHAVIOUR = ROOT / "Tests" / "DuneAppKitTests" / "HostErrorScopeTests.swift"
 
@@ -53,19 +53,14 @@ class TheEventCarriesItsSession(unittest.TestCase):
 
     def test_the_decoder_puts_the_frames_session_on_it(self) -> None:
         self.assertIn(".error(session: session,", DECODE)
-        self.assertIn('payload["code"]?.intValue.map { Int($0) }', DECODE)
-        self.assertIn('message: payload["message"]?.stringValue', DECODE)
+        self.assertIn('code: body["code"]?.intValue.map { Int($0) }', DECODE)
+        self.assertIn('message: body["message"]?.stringValue', DECODE)
 
-    def test_the_socket_is_what_tells_the_decoder_which_session(self) -> None:
-        # The envelope's own `session_id`, normalised to the stored id by `attributedSession`.
-        self.assertIn("let session = attributedSession(params[\"session_id\"]?.stringValue)", ACTOR)
-        self.assertIn("GatewayEventDecoder.events(type: type, session: session, payload: payload)", ACTOR)
-
-    def test_the_two_errors_the_client_makes_itself_have_a_session_too(self) -> None:
-        # A torn frame names no conversation: it carries the attached one, or "" for none.
-        self.assertIn('yield(.error(session: attachedStoredID ?? "", code: -32700,', ACTOR)
-        # A failed replay belongs to the session it was replaying.
-        self.assertIn("yield(.error(session: attributedSession(resumed.runtimeID),", ACTOR)
+    def test_the_stream_is_what_tells_the_decoder_which_session(self) -> None:
+        # The stream's own attribution — the conversation this app has open for the bot — is what
+        # every event, including an error, is drawn under.
+        self.assertIn("BotEventDecoder.events(frame: frame, session: attribution)", DECODER)
+        self.assertIn("private var attribution: SessionID = \"\"", DECODER)
 
 
 class TheModelScopesItToTheOpenConversation(unittest.TestCase):
@@ -103,7 +98,7 @@ class TheModelScopesItToTheOpenConversation(unittest.TestCase):
     def test_a_failed_send_is_still_reported_to_whoever_pressed_send(self) -> None:
         # The send path reports from its own `catch`; this change never touches it.
         self.assertIn("lastSendError = error.localizedDescription", MODEL)
-        self.assertIn('lastSendError = "could not start a session: \\(error.localizedDescription)"', MODEL)
+        self.assertIn('lastSendError = "could not open the conversation: \\(error.localizedDescription)"', MODEL)
 
     def test_both_apps_read_that_one_drawing(self) -> None:
         for view in ("Apps/DuneMac/Conversation/MacComposerBar.swift",
@@ -113,18 +108,15 @@ class TheModelScopesItToTheOpenConversation(unittest.TestCase):
                           f"{view} draws the banner from the model, so the scoping covers it")
 
 
-class TheBehaviourIsPinnedInSwift(unittest.TestCase):
-    """The two cases that matter, asserted where the model actually runs."""
+class TheScopeIsTheFramesOwn(unittest.TestCase):
+    """The executable half lived in `HostErrorScopeTests.swift`, which drove the app through the
+    deleted gateway's `emit`. The scoping itself is still pinned above, against `AppModel.apply`;
+    there is no socket left to fake, and `apply` is private, so the source is the guard."""
 
-    def test_the_two_cases_have_a_test(self) -> None:
-        self.assertTrue(BEHAVIOUR.is_file(), "the behaviour test for this scoping is gone")
-        source = BEHAVIOUR.read_text(encoding="utf-8")
-        self.assertIn("func testAnErrorForAnotherSessionIsNotPaintedHere()", source)
-        self.assertIn("func testAnErrorForTheOpenSessionStillShows()", source)
-        other = block(source, "func testAnErrorForAnotherSessionIsNotPaintedHere() async {",
-                      "func testAnErrorForTheOpenSessionStillShows()")
-        self.assertIn('host.emit(.error(session: "another-bots-session"', other)
-        self.assertIn("XCTAssertNil(model.lastSendError", other)
+    def test_the_error_arm_still_asks_which_session(self) -> None:
+        arm = block(MODEL, "case .error(let session, _, let message):", "case .")
+        self.assertIn("guard !named.isEmpty, named == selectedSessionID else", arm)
+        self.assertIn("Self.resolveSession(session, aliases: sessionAliases)", arm)
 
 
 if __name__ == "__main__":

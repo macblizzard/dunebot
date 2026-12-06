@@ -1,10 +1,9 @@
 # The harness gateway
 
-`duned` can host a coding-agent CLI directly: spawn it as a supervised child, speak **ACP v1** to it
-over stdio, and give it the host's own tools over a **loopback MCP server**. This is the first vertical
-slice — one harness (`opencode`) proven end to end — and it is *additive*: the engine path (bots,
-sessions, transcripts over a token) is untouched, and no existing subcommand, route or listener
-changed.
+`duned` hosts a coding-agent CLI directly: it spawns it as a supervised child, speaks **ACP v1** to it
+over stdio, and gives it the host's own tools over a **loopback MCP server**. This is how every bot
+runs — a bot is a binding plus a harness home, every turn is an ACP session, and the transcript is
+this daemon's own store. There is no second transport beside it.
 
 ## What runs, in order
 
@@ -76,8 +75,8 @@ background jobs die with its process group) and the bot goes idle.
 ## Asking the owner
 
 A harness turn can now **stop and ask the person behind the bot**. The tool is `ask_owner`; the
-answer comes back through the same server-request contract the apps already render for engine
-turns, so no app changed and no parallel contract was invented.
+answer comes back through the `server_request` contract the apps render, so no parallel contract was
+invented for the ask.
 
 ### The tool contract
 
@@ -90,13 +89,12 @@ ask_owner {
 }
 ```
 
-`kind` is exactly one of the server-request methods the relay already forwards and both apps
-already answer (`relay.rs: SERVER_REQUEST_METHODS`, `GatewayClientActor.answerableServerRequests`).
-Anything else is refused with an error that names the list — a seventh kind would be a card no app
-can draw.
+`kind` is exactly one of the server-request methods both apps already answer
+(`duned/src/harness/owner.rs`, `Sources/DuneAppKit/AppModel.swift`). Anything else is refused with an
+error that names the list — a seventh kind would be a card no app can draw.
 
 **It blocks.** The tool call does not return until the owner answers or the wait expires. The
-request crosses to the app as the same JSON-RPC frame the engine's requests use — id `srq-<12 hex>`,
+request crosses to the app as a JSON-RPC frame — id `srq-<12 hex>`,
 `method` = the kind, `params` = `{prompt, command, detail?, choices?, allow_once, allow_permanent}`
 (the field names the cards read, with the same array in both `choices` and `options`). `OwnerEvent::frame`
 builds it once for every surface, so no two surfaces can drift. On the HTTP turn's event stream
@@ -107,9 +105,8 @@ event: server_request
 data: {"jsonrpc":"2.0","id":"srq-9f2c1a4b77e0","method":"approval","params":{…}}
 ```
 
-A relay-style socket forwards `id`/`method`/`params` verbatim; an HTTP app posts the answer to
-`POST /v1/bots/{bot}/messages/{turn_id}/answer` (device-authenticated, the same credential as
-`…/cancel`) with the JSON-RPC response it already sends the engine:
+The app posts the answer to `POST /v1/bots/{bot}/messages/{turn_id}/answer` (device-authenticated,
+the same credential as `…/cancel`) with the JSON-RPC response:
 
 ```
 {"id": "srq-9f2c1a4b77e0", "result": {"choice": "once"}}
@@ -130,7 +127,7 @@ waiting call by request id:
 | withdrawn | an `isError` result: `the request was withdrawn before an answer arrived` |
 
 A timed-out request is withdrawn to the app as `{"type":"request.cancel","id":…,"method":…,
-"reason":"timed out after Ns without an answer"}` — the same withdrawal event the engine sends — and
+"reason":"timed out after Ns without an answer"}` — and
 it is **logged without its payload** (a stderr line names the id, kind and timeout; the prompt is
 not quoted). The turn stays resumable: the refusal is a tool result the model reads, the pending
 entry is removed, and the turn token is untouched.
@@ -138,7 +135,7 @@ entry is removed, and the turn token is untouched.
 A **second** ask while one is pending is parked beside the first, not deadlocked and not refused:
 both cards appear and either can be answered first. After `MAX_PENDING_ASKS` (8) unanswered asks the
 tool fails immediately instead of queueing forever. The wait is `DUNE_HARNESS_ASK_TIMEOUT` seconds
-(default 300, capped at 3600) — the same five-minute budget the engine gives a clarify, and the same
+(default 300, capped at 3600) — the same five-minute budget a clarify has always had, and the same
 one the browser app uses, because it is read from `owner::ask_timeout()` in both places.
 
 ### Which surfaces can answer
@@ -191,7 +188,7 @@ clarify card.
 
 The agent's own permission requests take the same route. When an owner is attached, the ACP
 request's options become the card's `choices` (`allow_once`→`once`, `allow_always`→`always`,
-`reject_*`→`deny`, in the engine's order; no `session` choice, because a harness grant is per-turn
+`reject_*`→`deny`, in that order; no `session` choice, because a harness grant is per-turn
 by construction), the request carries the agent's `title`/`kind`/`toolCallId`, and the owner's
 answer maps back to **the exact option id the agent offered**. A withdrawn or timed-out card
 answers the agent with `cancelled` — a withdrawal is not consent and not a refusal. Without an
@@ -508,7 +505,7 @@ harnesses and their updates, not for building `omp`.
 ## Images the model can see
 
 A picture a device attaches is stored **on the host**, and the stored message carries a *reference*
-to it — `@image:<path>` on its own line, or a `📎 @file:<path> (mime, size)` line inside the engine's
+to it — `@image:<path>` on its own line, or a `📎 @file:<path> (mime, size)` line inside the
 `📎 … — Attached Context —` block. `Sources/DuneKit/MessageAttachments.swift` is the Swift parser for
 that shape; `duned/src/harness/images.rs` is the gateway's parser for the same shape. `run` accepts
 both the references already inside the prompt text and explicit `--attach PATH` flags (repeatable),
@@ -555,7 +552,7 @@ answer, not an assumption; `duned harness probe <driver>` prints what it negotia
 
 ## The model catalogue
 
-A model is a name in a bot's binding, and the host serves the list to choose from itself — no engine
+A model is a name in a bot's binding, and the host serves the list to choose from itself — no
 involved. Two routes, one body:
 
 ```
@@ -659,7 +656,7 @@ there so the day a driver grows the knob there is one place to translate it.
 **Effort and the aux/vision model are in the binding, beside `model`**, and the sheet's two reads are
 answered by the host itself: `GET /v1/bots/{bot}/model-settings` answers `{effort, efforts[],
 vision_provider, vision_model, vision: {provider, model}, aux_model}` from `binding.json` (`effort`,
-`aux_model`; no engine, no `config.yaml` read) and its `PUT` writes through the same
+`aux_model`; no `config.yaml` read) and its `PUT` writes through the same
 `bot_admin::edit` that `PATCH /v1/bots/{bot}` calls. `aux_model` is `null` — the apps' `auto` — for
 "Inherit the bot's model", else a `provider/model` id the catalogue accepts; an unknown level is
 refused with `` `turbo` is not an effort level (one of: minimal, low, medium, high, xhigh, max, ultra,
@@ -944,7 +941,7 @@ yet — update it" instead of showing a status code.
 
 ## Creating the first bot on a fresh container
 
-A freshly installed Dunebot container has **no engine**, so it has no `profiles/` directory — and
+A freshly installed Dunebot host has no `profiles/` directory at all — and
 until this route existed that meant `GET /v1/bots` answered with an empty list forever. Bots are now
 created on the host itself. One bot is one binding file plus one home:
 
@@ -985,7 +982,7 @@ curl -sS -X DELETE http://127.0.0.1:8788/v1/bots/aria -H "Authorization: Bearer 
 | `harness` | a driver id from the table (`opencode`, `omp`). An unknown one is `422 unknown_driver` and the message lists the ids that exist. `driver` is accepted as the same field. |
 | `model` | optional. Omitted or `null` means **the driver decides** — nothing is written into its config, and the roster shows `null`. |
 | `persona` | optional; at most 32 KiB. Stored in the binding, which is where every turn reads it. |
-| a name already taken | `409 bot_exists` — including a name an engine profile already uses. |
+| a name already taken | `409 bot_exists`. |
 
 `PATCH` takes the same fields; an absent field is left alone and an explicit `null` clears it. Edits
 and deletes are refused with `409 turn_running` while the bot is answering.
@@ -1126,7 +1123,7 @@ carries a binding, on the same routes the apps already call.
 ```
 POST /v1/bots/BOTID/messages {"text": …}
   │ 422 bad text · 409 disabled · 409 turn_running (one turn per bot)
-  ├─ no binding.json → prompt.submit proxied to the engine (the engine path, unchanged)
+  ├─ no binding.json → 404 no such bot (there is no engine to hand the turn to)
   └─ binding.json    → 200 {bot, turn_id, session_id:"harness-BOTID", status:"accepted"}
       binding::load → model merged into the driver's config
       user row persisted · assistant row opened (id known while deltas stream)
@@ -1250,7 +1247,7 @@ Two different questions live in that block, and the field names keep them apart.
 was billed for and what the conversation has been billed for over its whole life.
 
 **`context_used` / `context_max` are occupancy** — the composer's row, and it means the context of the
-request in flight, from the engine's `usage_update` when it sends one, else the prompt size — never
+request in flight, from the agent's `usage_update` when it sends one, else the prompt size — never
 the session total. In order:
 
 1. A `session/update` with `sessionUpdate: "usage_update"` carries the agent's own `used` and `size`
@@ -1258,7 +1255,7 @@ the session total. In order:
    too). The **last** one seen during the turn is recorded on the outcome and becomes
    `context_used` / `context_max`. A usage update is a measurement, not an answer: it is classified
    `Usage`, it never carries `text`, and it never reaches the transcript or the reply.
-2. With no usage update, `context_used` is `input_tokens` **alone** — the prompt the engine was
+2. With no usage update, `context_used` is `input_tokens` **alone** — the prompt the agent was
    handed. It is never `input + output`: the answer is the generation, not the context. That sum is
    what made a 149k request print as `263k/1M`, and it is the bug this field order fixes.
 3. `context_max` is the usage update's `size` when there is one, else the model's own context window
@@ -1362,10 +1359,9 @@ permission request, or a reply that already claims completion.
 
 The harness child holds no database. Every row — the user's words, the assistant's own words — is
 written to `bridge.db` (`harness_messages`), and **history, paging, the bot list's previews and
-the unread counts read that table** for a harness-backed bot. A conversation therefore survives an
-engine swap and never touches the engine's SQLite. The engine-backed branches of those routes are
-byte for byte what they were: the binding file is the opt-in, one bot at a time, and a bot without
-one keeps `prompt.submit` proxied exactly as the relay delivers it.
+the unread counts read that table**. A conversation therefore survives a driver change and is never
+anything but this store's. A bot with no binding is not a bot this host has: its routes answer
+`404 no such bot`.
 
 ### Session continuity, and the persona
 
@@ -1501,14 +1497,12 @@ in, a `POST` out, an answer back.
 
 ### One bot, one path
 
-A bot's turns come from exactly one place, and the host says which: `GET /v1/bots/{bot}/turn`
-answers `200` for a bot that carries `harness/binding.json` and `404` for one that does not. The
-apps ask that question once per bot per launch, remember the answer
-(`AppModel.turnRoutes`, `BotTurnRoute.harness` / `.relay`) and then keep to it:
+A bot's turns come from one place: its binding. `GET /v1/bots/{bot}/turn` answers `200` with the
+turn registry for a bot that carries `harness/binding.json` and `404` for one that does not, so the
+app can tell "this bot is idle" from "this host does not have this bot" without guessing.
 
-* `.harness` — the bot's prompt goes to `POST /v1/bots/{bot}/messages`, its reply and its cards
-  arrive on `GET /v1/bots/{bot}/events`.
-* `.relay` — nothing changed: the socket, `prompt.submit`, `session.resume`.
+The prompt goes to `POST /v1/bots/{bot}/messages`, and its reply and cards arrive on
+`GET /v1/bots/{bot}/events`.
 
 The rule is enforced in code, not by convention. `AppModel.apply(_:from:)` drops any frame that
 shapes a turn — delta, completion, tool card, context, server request, withdrawal, error — when its
@@ -1606,7 +1600,7 @@ against the driver — one bot's process can never answer another bot's turn.
 
 ### Answering a request
 
-`server_request` carries the exact JSON-RPC frame the relay forwards for an engine turn
+`server_request` carries the exact JSON-RPC frame the app renders for a turn
 (`{jsonrpc, id, method, params}`), so the card is the one that already existed. The answer goes to
 
 ```
@@ -1624,71 +1618,47 @@ other device, withdrawn after its ask timeout, or never this turn's — so the r
 composer says **"that request is no longer waiting"**; it is not an error, and nothing is sent to
 the agent. A real transport failure keeps the card and shows the banner, as before.
 
-### A harness bot needs no engine
+### The only transport
 
-Everything above assumes a turn exists. The rest of the app used to assume an **engine** existed
-too: the bot list, the connection chip, the open, the interrupt and the attach call all spoke the
-relay socket, so a host running harness bots only (`relay: engine unreachable at
-ws://127.0.0.1:9121`) showed no bots, borrowed the host's name as a bot name, said "Not connected",
-and answered every action with "There was a bad response from the server". None of that needed an
-engine. What each surface uses now:
+Everything above assumes a turn exists. It is the same pipeline for every bot, and the rest of the
+app follows it: the host answers its own health, lists its own bindings, serves the stored
+transcript and streams the turn over SSE. There is no socket beside the HTTP surface and no second
+store to disagree with. What each surface uses:
 
-| Surface | Before | Now, for a harness bot |
-|---|---|---|
-| Connection | `gateway.ready` on the relay | `GET /v1/health` answering `200 {"status":"ok"}`. The socket is a second channel; its failure is logged, not painted. |
-| Bot list | `profiles.list` only | `GET /v1/bots` merged with `profiles.list`: engine order kept, harness-only bots appended, the binding supplying `harness`, `model`, `persona`, `last`, `unread`. |
-| Which transport | guessed from the reply | `GET /v1/bots/{bot}/turn` (`200` harness / `404` engine), primed by the roster and remembered per bot. |
-| Open | `session.resume` | `GET /v1/bots/{bot}/messages` (the daemon's stored transcript) + `GET /v1/bots/{bot}/events`. |
-| Send | `prompt.submit` | `POST /v1/bots/{bot}/messages`. |
-| Interrupt | `session.interrupt` | `POST /v1/bots/{bot}/stop` — no turn id: the hub ends whatever this bot is running (`session/cancel`, SIGTERM the process group, 5 s, SIGKILL). `stopped: false` means nothing was running, which is a successful press, not an error. The old `…/messages/{turn_id}/cancel` remains, through the same ladder. |
-| Attachments | `image.attach_bytes` / `file.attach` (engine RPC) | `POST /v1/bots/{bot}/attachments`, which stores the bytes in the bot's own `profiles/<bot>/images|attachments` and answers with the `@image:` / `@file:` reference this module's parser resolves. The prompt then carries the reference, exactly as a stored engine message does. |
-| Persona / model | `profiles.describe` / `model.options` | the binding, through the roster. `AppModel.describeBot` composes a `ProfileDescription` from it, and the model chip reads `Bot.model`. |
-| Unread + preview | `bots.previews` (engine state.db) | the roster's `last`/`unread`, counted against this device's read marks (`?since=bot:seconds,…`). The 25 s sweep reads the roster when the relay is not up. |
-| Paging | `session.history` | `GET /v1/bots/{bot}/messages?before=<id>`. |
+| Surface | Route |
+|---|---|
+| Connection | `GET /v1/health` answering `200 {"status":"ok"}`. |
+| Bot list | `GET /v1/bots` — one row per binding, carrying `harness`, `model`, `persona`, `last`, `unread`. |
+| Which turn route | `GET /v1/bots/{bot}/turn`, primed by the roster and remembered per bot. |
+| Open | `GET /v1/bots/{bot}/messages` (the daemon's stored transcript) + `GET /v1/bots/{bot}/events`. |
+| Send | `POST /v1/bots/{bot}/messages`. |
+| Interrupt | `POST /v1/bots/{bot}/stop` — no turn id: the hub ends whatever this bot is running (`session/cancel`, SIGTERM the process group, 5 s, SIGKILL). `stopped: false` means nothing was running, which is a successful press, not an error. The old `…/messages/{turn_id}/cancel` remains, through the same ladder. |
+| Attachments | `POST /v1/bots/{bot}/attachments`, which stores the bytes in the bot's own media folders and answers with the `@image:` / `@file:` reference this module's parser resolves. The prompt then carries the reference. |
+| Persona / model | the binding, through the roster. `AppModel.describeBot` composes a `ProfileDescription` from it, and the model chip reads `Bot.model`. |
+| Unread + preview | the roster's `last`/`unread`, counted against this device's read marks (`?since=bot:seconds,…`). |
+| Paging | `GET /v1/bots/{bot}/messages?before=<id>`. |
 
-`AppModel.turnRoute(for:)` is still the single switch: a bot whose route is `.relay` goes down the
-socket exactly as before, and the relay's symbols (`GatewayClientActor`, `GatewayTransport`,
-`prompt.submit`, `session.resume`, `image.attach_bytes` / `file.attach`) are untouched for it. The merging rule is what
-makes a mixed host work: neither list replaces the other, and only the roster's bots are
-HTTP-served.
-
-**Connection state comes from host health, not from the engine relay.** `AppModel.start()` asks
-`GET /v1/health` first, and a `200 {"status":"ok"}` sets `connection = .connected` — the same answer
-for a host with an engine and a host with none. From then on `hostReachable` is the authority:
-`applyRelayState(_:)` is the *only* place a `TransportState` may write `connection`, and every arm
-defers to it, so a socket that is dialling, backing off or dead never repaints a host that answered
-as "not connected". `.open` is the one transition that wins over health, because an open wire is
-itself proof the process is up. Two consequences, both deliberate:
-
-* **No reconnect banner on a host with no engine.** The relay ladder still runs (it is a second
-  channel), but its `attempt n` lines stay in the log, not on screen. Nothing in the app offers
-  `Retry` for a host whose roster has already loaded.
-* **A genuinely unreachable host still says so.** Health is the only thing that can take the
-  connection back: when the socket reports `failed`/`reconnecting` while health had answered, one
-  re-probe (at most every 10 s) decides. Health fails → `connection = .failed("<host> is not
-  answering…")`, the banner appears and Retry reconnects. Health answers → nothing changes, because
-  the socket's trouble is the socket's.
+**Connection state comes from host health.** `AppModel.start()` asks `GET /v1/health` first, and a
+`200 {"status":"ok"}` sets `connection = .connected`; `hostReachable` is the authority from then on,
+so a stream that is dialling, backing off or dead never repaints a host that answered as "not
+connected". A genuinely unreachable host still says so: health failing is the one thing that can
+take the connection back, and `Retry` reconnects.
 
 A third state is its own message rather than a failure: health ok and the roster empty is
 **"No bots yet — create one in this host's web app"**, with a button to the paired origin at
-`/app/bots` (`PairingAddress.webAppURL`, `PairedHost.webAppURL`). A failed `session.list` is likewise
-the engine's list failing, not the connection's, and no longer paints the app as disconnected when
-the host is answering. Every one of these sentences names the paired host (or "this host"); none
-names the engine.
+`/app/bots` (`PairingAddress.webAppURL`, `PairedHost.webAppURL`). Every one of these sentences names
+the paired host (or "this host").
 
-Two routes this client calls are the daemon's own and must be served for the table above to hold on
-a host with no engine — `GET /v1/bots` and `POST /v1/bots/{bot}/attachments`. A host that answers
-`404` for them is an older daemon: the engine's list stands alone (no invented bots), and an
-attachment send says why instead of posting a reference the host cannot resolve.
+Two routes this client calls are the daemon's own and must be served for the table above to hold —
+`GET /v1/bots` and `POST /v1/bots/{bot}/attachments`. A host that answers `404` for them is an older
+daemon, and the app says so rather than inventing a bot list.
 
 ### What is deliberately not here
 
 Reading a harness bot's transcript is `GET /v1/bots/{bot}/messages`, and the panes call it on open
-and for "load earlier" (`before=<id>`). What a harness pane still does not have is the engine's
-conversation cache: a cold open reads the host's newest page, so the first frame is the round trip
-rather than a snapshot from the previous launch. Editing a sent message (`truncate`) and minting a
-second session are engine features and are refused with a sentence on a harness bot rather than
-failing halfway.
+and for "load earlier" (`before=<id>`). A cold open reads the host's newest page, so the first frame is
+the round trip rather than a snapshot from the previous launch. Editing a sent message and minting a
+second session do not exist: one endless conversation per bot, archived rather than closed.
 
 ## What this slice does not do (yet)
 

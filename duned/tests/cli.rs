@@ -2,7 +2,7 @@
 //!
 //! These run the real executable, because the bug they exist for lives in `main`: `duned --help`
 //! used to fall through to boot — creating the state dir, minting a salt and a local token,
-//! installing skills, probing the engine and binding the port. A unit test of the parser would not
+//! installing skills and binding the port. A unit test of the parser would not
 //! have caught that; a child process with a temp `DUNE_HOME` and a spare port does.
 
 use std::fs;
@@ -104,7 +104,7 @@ fn help_exits_zero_and_does_not_boot_the_daemon() {
 
     assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
     assert!(stdout.contains("USAGE"), "usage text missing:\n{stdout}");
-    for needle in ["duned pair", "duned status", "--version", "--gateway-check"] {
+    for needle in ["duned pair", "duned status", "--version"] {
         assert!(stdout.contains(needle), "usage does not mention {needle}:\n{stdout}");
     }
     // The old failure, stated as an assertion: a boot banner, a token line or a skills line on the
@@ -112,7 +112,6 @@ fn help_exits_zero_and_does_not_boot_the_daemon() {
     assert!(!stdout.contains("DUNED_READY"), "help booted the service:\n{stdout}");
     assert!(!stdout.contains("DUNED_BROWSER_READY"), "help booted the service:\n{stdout}");
     assert!(!stderr.contains("local token"), "help minted a token:\n{stderr}");
-    assert!(!stderr.contains("gateway-check:"), "help probed a gateway:\n{stderr}");
 
     // Nothing was written: no salt, no token, no database, not even a log dir.
     assert!(listing(&home).is_empty(), "help wrote state: {:?}", listing(&home));
@@ -425,231 +424,6 @@ fn child_with_env(
         command.env(key, value);
     }
     command
-}
-
-/// A loopback server that answers as both halves at once: an engine (whose `/api/ws` either accepts
-/// a tokenless upgrade or refuses it, chosen by `wants_token`) and the duned service `status`
-/// talks to. One port, no live install, and the decision under test is the one the binary actually
-/// reads — a real WebSocket handshake in one case, a real 403 in the other.
-///
-/// The request is *peeked* at, never consumed: the accepted path hands the same stream to
-/// `accept_async`, which must read the upgrade request itself.
-fn fake_engine_and_service(wants_token: bool, devices: u16, devices_body: &'static str) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("bind fake engine");
-    let port = listener.local_addr().expect("fake addr").port();
-    listener.set_nonblocking(true).expect("non-blocking listener");
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("tokio runtime");
-        runtime.block_on(async move {
-            use tokio::io::AsyncWriteExt;
-            let listener = tokio::net::TcpListener::from_std(listener).expect("tokio listener");
-            loop {
-                let Ok((mut stream, _)) = listener.accept().await else { continue };
-                let mut buffer = [0u8; 4096];
-                let n = match stream.peek(&mut buffer).await {
-                    Ok(n) => n,
-                    Err(_) => continue,
-                };
-                let request = String::from_utf8_lossy(&buffer[..n]).into_owned();
-                let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
-                if path.starts_with("/api/ws") {
-                    if wants_token {
-                        let _ = stream
-                            .write_all(
-                                b"HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\n\
-                                  content-length: 2\r\nconnection: close\r\n\r\n{}",
-                            )
-                            .await;
-                    } else if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
-                        let _ = ws.close(None).await;
-                    }
-                    continue;
-                }
-                let (code, body): (u16, String) = match path.as_str() {
-                    // Still the flag a *dashboard* gate reports; the probe must not read it as a
-                    // statement about the socket credential (that is the regression these tests
-                    // pin: `false` here next to a refusing `/api/ws` is the live engine's shape).
-                    "/api/health" => (200, "{\"ok\":true,\"auth_required\":false}".to_string()),
-                    "/v1/health" => (200, "{\"protocol_version\":1,\"ws\":true}".to_string()),
-                    "/v1/pair/host" => (200, "{\"host\":\"dune.example.ts.net\"}".to_string()),
-                    "/v1/devices" => (devices, devices_body.to_string()),
-                    _ => (404, "{}".to_string()),
-                };
-                let response = format!(
-                    "HTTP/1.1 {code} ANSWER\r\ncontent-type: application/json\r\n\
-                     content-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(response.as_bytes()).await;
-                let _ = stream.flush().await;
-            }
-        });
-    });
-    port
-}
-
-/// `status` asks the engine's socket the same question boot does. A socket that accepts a tokenless
-/// upgrade needs no token, so the line reads `ok engine auth not required` — and the token file,
-/// which is not there at all, does not turn into a warning.
-#[test]
-fn status_reports_that_the_engine_needs_no_token() {
-    let home = scratch("status-auth-off");
-    fs::create_dir_all(&home).unwrap();
-    fs::write(home.join("local.token"), "x".repeat(43)).unwrap();
-    // No engine.token anywhere: with `auth_required: false` that is the expected state.
-    let port = fake_engine_and_service(false, 200, "[]");
-
-    let out = child_with_env(
-        &home,
-        &home.join("engine"),
-        port,
-        free_port(),
-        &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
-        &["status"],
-    )
-    .output()
-    .expect("run status");
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}");
-
-    let line = stdout
-        .lines()
-        .find(|line| line.contains("engine auth"))
-        .unwrap_or_else(|| panic!("no engine auth line:\n{stdout}"));
-    assert!(line.starts_with("ok"), "a token nobody needs is not a warning: {line}");
-    assert!(line.contains("not required"), "{line}");
-    assert!(
-        line.contains("a tokenless upgrade was accepted"),
-        "the evidence must be named: {line}"
-    );
-
-    // The same fact in the object a script reads, where `false` and "unknown" must stay different.
-    let out = child_with_env(
-        &home,
-        &home.join("engine"),
-        port,
-        free_port(),
-        &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
-        &["status", "--json"],
-    )
-    .output()
-    .expect("run status --json");
-    let facts: serde_json::Value =
-        serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).expect("JSON");
-    assert_eq!(facts["engine"]["auth"]["decision"], serde_json::json!("not-required"));
-    assert_eq!(facts["engine"]["auth"]["required"], serde_json::json!(false));
-    fs::remove_dir_all(&home).ok();
-}
-
-/// The other side: an engine that does require a token gets the file named, and the decision is
-/// `required` — not `ok, nothing to see`.
-#[test]
-fn status_reports_that_the_engine_needs_the_token() {
-    let home = scratch("status-auth-on");
-    fs::create_dir_all(&home).unwrap();
-    fs::write(home.join("local.token"), "x".repeat(43)).unwrap();
-    let port = fake_engine_and_service(true, 200, "[]");
-
-    let out = child_with_env(
-        &home,
-        &home.join("engine"),
-        port,
-        free_port(),
-        &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
-        &["status"],
-    )
-    .output()
-    .expect("run status");
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-
-    let line = stdout
-        .lines()
-        .find(|line| line.contains("engine auth"))
-        .unwrap_or_else(|| panic!("no engine auth line:\n{stdout}"));
-    assert!(line.starts_with("ok"), "{line}");
-    assert!(line.contains("token "), "{line}");
-    assert!(line.contains("engine.token"), "the file it will send is named: {line}");
-
-    let facts: serde_json::Value = serde_json::from_str(
-        &String::from_utf8_lossy(
-            &child_with_env(
-                &home,
-                &home.join("engine"),
-                port,
-                free_port(),
-                &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
-                &["status", "--json"],
-            )
-            .output()
-            .unwrap()
-            .stdout,
-        ),
-    )
-    .expect("JSON");
-    assert_eq!(facts["engine"]["auth"]["decision"], serde_json::json!("required"));
-    assert_eq!(facts["engine"]["auth"]["required"], serde_json::json!(true));
-    // The *engine's* token file, never this service's own `local.token`: the two are different
-    // credentials in different directories, and naming the wrong one sends an operator to the file
-    // that was never in question.
-    assert_eq!(
-        facts["engine"]["auth"]["token_file"],
-        serde_json::json!(home.join("engine.token").display().to_string()),
-        "{facts}"
-    );
-    fs::remove_dir_all(&home).ok();
-}
-
-/// Inconclusive is not permission. An engine that is down cannot say `auth_required: false`, so the
-/// token stays required and `status` says it could not tell — a `warn`, never an `ok`.
-#[test]
-fn status_says_unknown_when_the_engine_cannot_be_probed() {
-    let home = scratch("status-auth-unknown");
-    fs::create_dir_all(&home).unwrap();
-    fs::write(home.join("local.token"), "x".repeat(43)).unwrap();
-    // The service answers; the engine port nothing listens on.
-    let port = fake_engine_and_service(false, 200, "[]");
-    let dead = free_port();
-
-    let out = child_with_env(
-        &home,
-        &home.join("engine"),
-        port,
-        free_port(),
-        &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{dead}/api/ws"))],
-        &["status"],
-    )
-    .output()
-    .expect("run status");
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-
-    let line = stdout
-        .lines()
-        .find(|line| line.contains("engine auth"))
-        .unwrap_or_else(|| panic!("no engine auth line:\n{stdout}"));
-    assert!(line.starts_with("warn"), "an unanswered probe is not ok: {line}");
-    assert!(line.contains("unknown"), "{line}");
-    assert!(line.contains("as before"), "the fallback must be stated: {line}");
-    assert!(line.contains("engine.token"), "{line}");
-    fs::remove_dir_all(&home).ok();
-}
-
-/// The installer and every script depend on this: `--gateway-check` still exits 0 when no other
-/// gateway owns the home, and 75 when one does. Only the wording was allowed to change.
-#[test]
-fn gateway_check_keeps_its_exit_codes() {
-    let base = scratch("gateway-exit");
-    let home = base.join("state");
-    let engine = base.join("engine");
-    fs::create_dir_all(&home).unwrap();
-
-    let out = duned(&home, &engine, free_port(), &["--gateway-check"]);
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert_eq!(out.status.code(), Some(0), "nothing ticks this home; stderr:\n{stderr}");
-    assert!(stderr.contains("gateway-check: clear"), "{stderr}");
-    fs::remove_dir_all(&base).ok();
 }
 
 // ---------------------------------------------------------------------------------------------

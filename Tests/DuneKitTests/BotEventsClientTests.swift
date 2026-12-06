@@ -120,8 +120,8 @@ final class BotEventsClientTests: XCTestCase {
         XCTAssertEqual(request.id, .string("srq-9f2c1a4b77e0"))
         XCTAssertEqual(request.method, "approval")
         XCTAssertEqual(request.params["prompt"]?.stringValue, "Run the release?")
-        XCTAssertTrue(GatewayClient.answerableServerRequests.contains(request.method),
-                      "the daemon only asks kinds both apps can draw")
+        XCTAssertEqual(request.params["choices"], .array([.string("once"), .string("deny")]),
+                       "the frame's own choices reach the card unchanged")
     }
 
     /// A withdrawal is a dismissal. Reading it as a deny would tell the agent the person refused,

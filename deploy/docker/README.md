@@ -2,7 +2,7 @@
 
 One plain Docker container that runs Dunebot's host service, `duned` — account sign-in, the device
 registry, short-lived WS tickets and the relay front door — on Linux, macOS and Windows, on **amd64** and
-**arm64**. Nothing has to be installed on the host: no Rust, no Python, no engine toolchain, no
+**arm64**. Nothing has to be installed on the host: no Rust, no Python, no agent toolchain, no
 `tailscale` binary.
 
 | | `duned` host install | this container |
@@ -15,7 +15,7 @@ registry, short-lived WS tickets and the relay front door — on Linux, macOS an
 Two tags:
 
 * **`slim`** — `duned` only, on `distroless/static`. **19 MB on disk, 4.8 MB to pull.** Use it when the
-  engine and the harness already run somewhere you trust (this is the normal Dunebot shape: the engine
+  harness already runs somewhere you trust (this is the normal Dunebot shape: the host service
   on your Mac, `duned` in a container on a small always-on box).
 * **`full`** — `duned` + the first harness, `opencode`, on `alpine`. **461 MB on disk, 120 MB to pull**,
   and 262 MB of that is the harness's own single binary. Use it when you want the container to be the
@@ -78,20 +78,19 @@ docker run -d --name duned \
   -p 127.0.0.1:8788:8788 \
   -v duned-data:/data \
   -e DUNED_PUBLIC_HOST=my-host.example.ts.net \
-  -e DUNED_ENGINE_WS=ws://host.docker.internal:9121/api/ws \
-  --add-host host.docker.internal:host-gateway \
-  ghcr.io/macblizzard/dunebot:slim
+  ghcr.io/macblizzard/dunebot:full
 ```
 
-`--add-host host.docker.internal:host-gateway` is what makes an engine running on the host reachable
-from inside the container on Linux; Docker Desktop (macOS/Windows) has that name built in.
+The `full` image bundles OpenCode, so a turn can start with no other process on the host. The `slim`
+image is the host service alone: bots, accounts, conversations and the web app work, but a turn
+needs a harness CLI inside the container.
 
 ### On each platform
 
 | Host | amd64 | arm64 | Notes |
 |---|---|---|---|
-| **Linux** | `docker compose up -d` | same | Any distro. On a NAS/CloudHome (arm64) the `linux/arm64` image runs natively. `--add-host …host-gateway` is needed for a host-side engine. |
-| **macOS** | builds under emulation | native (Apple silicon) | Docker Desktop or Colima. An engine on the *host* is reachable at `host.docker.internal`; keep `DUNED_ENGINE_WS` pointing there. |
+| **Linux** | `docker compose up -d` | same | Any distro. On a NAS/CloudHome (arm64) the `linux/arm64` image runs natively. |
+| **macOS** | builds under emulation | native (Apple silicon) | Docker Desktop or Colima; use the `full` image so the harness travels with the service. |
 | **Windows** | native | native (WSL2) | Docker Desktop with the WSL2 backend. Keep the volume on the Linux side (`duned-data`), not a bind mount into `C:\`. |
 
 The image is multi-arch: `docker pull ghcr.io/macblizzard/dunebot:slim` on an arm64 host gets the
@@ -161,9 +160,8 @@ Requirements:
 
   With the port published on host loopback (the compose default), `tailscale serve` is reachable and
   nothing else is.
-* **The engine is separate.** `DUNED_ENGINE_WS` must point at its WebSocket API (`9121` by default).
-  If the engine runs on the host, use `ws://host.docker.internal:9121/api/ws`; if it runs in another
-  container, use that container's service name.
+* **The harness runs in the container.** Use the `full` image, or add the CLI to the `slim` one; the
+  service spawns it per turn and it must be on the service user's `PATH`.
 
 Signed-in devices appear in the account's device list (`GET /v1/account/sessions`) and can be revoked
 from the apps as usual; the container changes nothing about that flow. A device paired before this
@@ -316,7 +314,7 @@ CI; see "Building"). "On disk" is what `docker images` reports; "to pull" is the
 
 | Tag | Base (on disk) | `docker images` size | Compressed (pull) | Notes |
 |---|---|---|---|---|
-| `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.11.19, 8.5 MB stripped |
+| `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.11.20, 8.5 MB stripped |
 | `full` | `docker.io/library/alpine:3.22` (12.9 MB) | **461 MB** | **120 MB** | + `opencode` 2.4.3 (musl, 262 MB single binary) + `bash`, `git`, `libstdc++`, `tini` |
 | sidecar (tailnet profile, not an image of this repo) | `tailscale/tailscale:v1.104.7` (alpine) | **64 MB** | **~60 MB** | official Tailscale image, added as a second container by `compose.tailnet.yaml`; userspace networking (no `NET_ADMIN`, no `/dev/net/tun`, no kernel changes); ~30 MB idle RSS |
 

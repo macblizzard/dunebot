@@ -417,20 +417,6 @@ public enum ShortcutRegistry {
             group: .message,
             defaultCombo: ShortcutCombo("c", .command, .shift),
             menuItemTitles: ["Copy Last Message"]),
-        ShortcutAction(
-            id: "message.editLast",
-            title: "Edit Last Message",
-            detail: "Put the last message you sent back in the composer, to send again.",
-            group: .message,
-            defaultCombo: ShortcutCombo("e", .command, .option),
-            menuItemTitles: ["Edit Last Message"]),
-        ShortcutAction(
-            id: "message.deleteLast",
-            title: "Delete Last Message",
-            detail: "Retire the newest message from the conversation, after a confirmation.",
-            group: .message,
-            defaultCombo: ShortcutCombo("delete", .command),
-            menuItemTitles: ["Delete Last Message"]),
     ]
 
     private static let window: [ShortcutAction] = [

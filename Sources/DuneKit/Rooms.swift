@@ -111,7 +111,7 @@ public struct RoomPage: Sendable {
 /// The bridge's room routes (`/v1/rooms…`), defaulted onto the session-pointer store because it is
 /// the one object that already knows the bridge endpoint and mints the single-use ticket each HTTP
 /// request needs.
-public extension BotSessionPointerStore {
+public extension HostClientProtocol {
     func rooms() async throws -> [RoomSummary] { [] }
     func createRoom(name: String, members: [String]) async throws -> RoomSummary {
         throw BotAdminUnavailable()
@@ -126,7 +126,7 @@ public extension BotSessionPointerStore {
     func renameRoom(_ roomID: String, name: String) async throws {}
 }
 
-extension BridgeBotSessionPointer {
+extension HostHTTPClient {
     /// `GET /v1/rooms`.
     public func rooms() async throws -> [RoomSummary] {
         let data = try await bridgeGET("v1/rooms")
@@ -183,7 +183,7 @@ extension BridgeBotSessionPointer {
     /// part of the room's log.
     ///
     /// This has to be declared on the *concrete* store. The protocol's default is a no-op
-    /// (`func renameRoom(…) async throws {}` in `public extension BotSessionPointerStore`), so a
+    /// (`func renameRoom(…) async throws {}` in `public extension HostClientProtocol`), so a
     /// store that merely forgets this one inherits "succeed and do nothing": the app renames
     /// locally, re-reads the list from the host, and shows the old name with no error anywhere.
     public func renameRoom(_ roomID: String, name: String) async throws {

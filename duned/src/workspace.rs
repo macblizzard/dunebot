@@ -31,7 +31,7 @@ fn valid_profile(profile: &str) -> bool {
 }
 
 fn source_dir(st: &AppState, profile: &str, source: &str) -> Option<PathBuf> {
-    let root = st.engine_home.join("profiles").join(profile);
+    let root = st.data_home.join("profiles").join(profile);
     match source {
         "workspace" => Some(root.join("workspace")),
         "attachments" => Some(root.join("attachments")),
@@ -276,7 +276,7 @@ mod tests {
     async fn a_file_a_bot_wrote_is_served_with_its_type() {
         let dir = scratch("serve");
         let st = test_state(&dir);
-        let workspace = st.engine_home.join("profiles").join("cody").join("workspace");
+        let workspace = st.data_home.join("profiles").join("cody").join("workspace");
         std::fs::create_dir_all(workspace.join("reports")).unwrap();
         std::fs::write(workspace.join("reports").join("q4.xlsx"), b"PK\x03\x04").unwrap();
         std::fs::write(workspace.join("notes.md"), b"# notes").unwrap();
@@ -289,7 +289,7 @@ mod tests {
         // With no source named, the same relative path is found in `workspace` first.
         assert!(resolve_file(&st, "cody", &query("notes.md", None)).is_ok());
         // And in `attachments` when that is where it is.
-        let attachments = st.engine_home.join("profiles").join("cody").join("attachments");
+        let attachments = st.data_home.join("profiles").join("cody").join("attachments");
         std::fs::create_dir_all(&attachments).unwrap();
         std::fs::write(attachments.join("sent.pdf"), b"%PDF-1.4").unwrap();
         let found = resolve_file(&st, "cody", &query("sent.pdf", Some("attachments"))).unwrap();
@@ -316,7 +316,7 @@ mod tests {
     async fn a_path_outside_the_workspace_is_refused() {
         let dir = scratch("traversal");
         let st = test_state(&dir);
-        let workspace = st.engine_home.join("profiles").join("cody").join("workspace");
+        let workspace = st.data_home.join("profiles").join("cody").join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::write(dir.join("secret.txt"), b"not yours").unwrap();
 
@@ -341,7 +341,7 @@ mod tests {
     async fn a_symlink_cannot_carry_a_download_out_of_the_folder() {
         let dir = scratch("symlink");
         let st = test_state(&dir);
-        let workspace = st.engine_home.join("profiles").join("cody").join("workspace");
+        let workspace = st.data_home.join("profiles").join("cody").join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
         std::fs::write(dir.join("secret.txt"), b"not yours").unwrap();
 
@@ -372,7 +372,7 @@ mod tests {
 
         // A directory is not a file, however neatly it is named.
         std::fs::create_dir_all(
-            st.engine_home.join("profiles").join("cody").join("workspace").join("folder"),
+            st.data_home.join("profiles").join("cody").join("workspace").join("folder"),
         )
         .unwrap();
         let error = resolve_file(&st, "cody", &query("folder", Some("workspace"))).unwrap_err();

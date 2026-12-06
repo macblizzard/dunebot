@@ -19,7 +19,7 @@ ROOMS = (ROOT / "Sources" / "DuneKit" / "Rooms.swift").read_text(encoding="utf-8
 APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
 MOBILE_LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
 
 
 class TheClientSendsTheRename(unittest.TestCase):
@@ -31,9 +31,11 @@ class TheClientSendsTheRename(unittest.TestCase):
         self.assertTrue('"name": name' in ROOMS or '"name": trimmed' in ROOMS,
                         "the body must carry the new name")
 
-    def test_the_actor_delegates_to_the_pointer(self) -> None:
+    def test_the_client_protocol_and_the_model_agree(self) -> None:
+        # The client is one HTTP store now: the protocol declares the call and the model is the
+        # door that makes it, so nothing between them can drop the name.
         self.assertIn("func renameRoom(_ roomID: String, name: String) async throws", CLIENT)
-        self.assertIn("sessionPointer.renameRoom(roomID, name: name)", CLIENT)
+        self.assertIn("try await client.renameRoom(roomID, name: trimmed)", APP_MODEL)
 
 
 class BothPlatformsOfferIt(unittest.TestCase):

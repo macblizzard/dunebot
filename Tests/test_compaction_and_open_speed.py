@@ -35,11 +35,17 @@ class CompactionIsTheHostsJob(unittest.TestCase):
         self.assertNotIn("autoCompact", CLIENT)
 
     def test_manual_compaction_is_still_here(self) -> None:
-        # The verb, the retry on an unknown session, and the notice are untouched.
+        # The verb, the daemon's own route, and the notice are untouched.
         self.assertIn("public func compressNow() async", APP)
-        self.assertIn("client.compress(session: sid)", APP)
+        self.assertIn("events.compressConversation(bot: bot)", APP)
         self.assertIn('compactionNotice = "conversation compacted"', APP)
         self.assertIn("private func finishCompaction()", APP)
+
+    def test_a_failure_is_visible_in_the_header(self) -> None:
+        body = between("private func compressHostConversation(_ bot: BotID) async {",
+                       "/// The running turn a second send")
+        self.assertIn('compactionNotice = "could not compact', body,
+                      "`lastSendError` is rendered nowhere; the notice is")
 
     def test_neither_settings_screen_offers_a_threshold(self) -> None:
         phone = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
@@ -56,49 +62,24 @@ class CompactionIsTheHostsJob(unittest.TestCase):
 
     def test_the_doc_describes_the_host_as_the_compactor(self) -> None:
         doc = (ROOT / "docs" / "ENDLESS-CHAT.md").read_text(encoding="utf-8")
-        # The doc may name the key it says goodbye to; it may not present it as a setting.
+        # The doc may say the host owns it; it may not present a client threshold as a setting.
         self.assertNotIn("default 200_000", doc)
-        self.assertIn("compression.threshold", doc)
+        self.assertIn("The host owns it.", doc)
         self.assertIn("no client-side threshold", doc)
         self.assertIn("Compact now", doc)
 
 
-class CompactionOpensTheSessionFirst(unittest.TestCase):
-    def test_an_unknown_session_is_opened_and_the_call_retried(self) -> None:
-        body = between("public func compressNow()", "private func finishCompaction()")
-        self.assertIn("isUnknownSession", body)
-        # It resumes — but through `refreshTranscript`, because a compaction is not a re-open: `select`
-        # empties the transcript first, which would blank the chat while the host is rewriting it.
-        self.assertIn("await refreshTranscript(sid)", body, "the mapping comes from a resume, so resume")
-        self.assertEqual(body.count("client.compress(session: sid)"), 2,
-                         "one call, one retry — not a loop")
-
-    def test_both_unknown_session_codes_are_recognised(self) -> None:
-        body = between("private static func isUnknownSession", "\n    }")
-        self.assertIn("4001", body)
-        self.assertIn("4007", body)
-
-    def test_a_failure_is_visible_in_the_header(self) -> None:
-        body = between("public func compressNow()", "private func finishCompaction()")
-        self.assertIn('compactionNotice = "could not compact', body,
-                      "`lastSendError` is rendered nowhere; the notice is")
-
-    def test_the_host_sentence_is_preferred_over_a_generic_error(self) -> None:
-        body = between("private static func compactionReason", "\n    }")
-        self.assertIn("rpc.message", body)
-
-
 class AChatPaintsBeforeTheHostAnswers(unittest.TestCase):
-    def test_the_cache_is_read_before_the_resume(self) -> None:
-        body = APP[SELECT_AT:APP.index("private func adopt(", SELECT_AT)]
-        self.assertLess(body.index("recentTranscripts[id]"), body.index("resumeSession"),
-                        "the cached rows must be on screen before the 4-second resume starts")
+    def test_the_cache_is_read_before_the_host(self) -> None:
+        body = APP[SELECT_AT:APP.index("/// Re-derive state after the app comes back", SELECT_AT)]
+        self.assertLess(body.index("recentTranscripts[id]"), body.index("refreshHarnessTranscript"),
+                        "the cached rows must be on screen before the host read starts")
 
     def test_the_host_still_wins(self) -> None:
-        body = APP[SELECT_AT:APP.index("private func adopt(", SELECT_AT)]
-        # The resume is adopted through the one helper that also keeps the pages already loaded —
-        # the host's copy replaces the cached paint from the join onwards, it is not skipped.
-        self.assertIn("adoptResume(resumed.entries", body)
+        body = APP[SELECT_AT:APP.index("/// Re-derive state after the app comes back", SELECT_AT)]
+        # The host's page replaces the cached paint when it arrives; it is not skipped.
+        self.assertIn("_ = await refreshHarnessTranscript(bot)", body)
+        self.assertIn("transcript = rows + pending", APP)
 
     def test_a_finished_turn_updates_the_cache(self) -> None:
         body = between("case .messageComplete", "case .contextUsage")
@@ -120,7 +101,8 @@ MAC_HEADER = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationHeader.s
 IOS_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
 # The chat's verbs are a page swiped in from the trailing edge now, not a bar menu.
 IOS_VERBS = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationDrawer.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+CLIENT = ((ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+          + (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8"))
 
 
 class ACompactionSaysItIsRunning(unittest.TestCase):
@@ -164,37 +146,6 @@ class ACompactionSaysItIsRunning(unittest.TestCase):
         # Nothing on the page is gated on the session id the chat learns late.
         self.assertNotIn("sessionID", IOS_VERBS,
                          "the drawer must not be gated on an id the chat learns late")
-
-
-class IdenticalReadsShareOneFlight(unittest.TestCase):
-    """One launch asked the host for the same things repeatedly.
-
-    Measured on the live bridge: `profiles.list` ×2, `session.list` ×5, `model.options` ×3 within
-    three seconds (the last answering after 3.7 s), repeated on every reconnect — and the host
-    answers them one at a time, so the transcript queues behind them.
-    """
-
-    def test_the_client_has_a_coalescer(self) -> None:
-        for symbol in ("performRead(", "struct ReadKey", "struct ReadFlight", "func forgetReads"):
-            self.assertIn(symbol, CLIENT)
-        self.assertIn("if let inFlight = entry.task { return try await inFlight.value }", CLIENT)
-
-    def test_the_catalogue_is_the_one_that_ages(self) -> None:
-        self.assertIn("performRead(.modelOptions", CLIENT)
-        self.assertIn("freshFor: 120", CLIENT,
-                      "1-4 s of host work, unchanged until the model changes")
-
-    def test_a_write_drops_what_it_invalidates(self) -> None:
-        body = CLIENT.split("private static func readsExpire", 1)[1].split("\n    }", 1)[0]
-        # The writes this client actually sends, named as the table's tokens: a literal wire name
-        # here would be a second place that knows what `profiles.configure` is called.
-        for method in (".profilesConfigure", ".profilesCreate", ".sessionCompress"):
-            self.assertIn(method, body,
-                          "a remembered catalogue must not outlive the change that invalidated it")
-
-    def test_a_refusal_is_never_remembered(self) -> None:
-        body = CLIENT.split("private func performRead", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("reads.removeValue(forKey: key)", body)
 
 
 if __name__ == "__main__":

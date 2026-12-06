@@ -375,7 +375,7 @@ async fn sweep(st: &AppState, primed: bool) -> Option<()> {
     }
     for profile in profile_dirs(st) {
         let db = st
-            .engine_home
+            .data_home
             .join("profiles")
             .join(&profile)
             .join("state.db");
@@ -395,7 +395,7 @@ async fn sweep(st: &AppState, primed: bool) -> Option<()> {
 }
 
 fn profile_dirs(st: &AppState) -> Vec<String> {
-    let root = st.engine_home.join("profiles");
+    let root = st.data_home.join("profiles");
     let mut names: Vec<String> = std::fs::read_dir(&root)
         .map(|rd| {
             rd.flatten()

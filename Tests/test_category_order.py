@@ -29,7 +29,7 @@ STATE = (ROOT / "Sources" / "DuneKit" / "BotCategories.swift").read_text()
 CLIENT = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text()
 SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").read_text()
 SESSION = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text()
-PROTOCOL = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text()
+PROTOCOL = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text()
 
 
 class TheHostKeepsTheArrangement(unittest.TestCase):
@@ -88,19 +88,20 @@ class TheMenuMovesOneStep(unittest.TestCase):
         self.assertIn("ids.swapAt(from, to)", MODEL)
 
     def test_it_sends_the_arrangement_rather_than_a_swap(self) -> None:
-        # The host write, and the engine's old verb kept as the fallback behind it.
+        # The host write, and only it: the engine's fallback died with the engine.
         self.assertIn("host: { try await $0.reorder(names: ids) }", MODEL)
-        self.assertIn("engine: { [client] in try await client.reorderBotCategories(ids: ids) }", MODEL)
+        self.assertNotIn("engine: { [client] in try await client.reorderBotCategories", MODEL)
         self.assertIn('bridgePUT("v1/bot-categories/order"', CLIENT)
 
     def test_every_layer_declares_the_call(self) -> None:
-        """AppModel holds `GatewayClientProtocol`, not the actor: the actor alone is not enough.
+        """AppModel holds `HostClientProtocol`, not the concrete client.
 
-        Pinned because it cost a build — the method went on the actor and on the inner session
+        Pinned because it cost a build — the method went on the client and on the inner session
         pointer while the protocol AppModel actually holds said nothing about it.
         """
         signature = "func reorderBotCategories(ids: [String]) async throws -> BotCategoryState"
-        self.assertIn(signature, PROTOCOL, "GatewayClientProtocol is what AppModel calls")
+        self.assertIn("public protocol HostClientProtocol: Sendable", PROTOCOL)
+        self.assertIn(signature, PROTOCOL, "HostClientProtocol is what AppModel calls")
         self.assertIn(signature, SESSION, "the inner pointer needs the same member")
         self.assertIn("throw BotAdminUnavailable()", PROTOCOL)
 

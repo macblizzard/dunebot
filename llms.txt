@@ -1,7 +1,7 @@
 # Dunebot
 
 > DuneBot is a self-hosted agent platform with web, iOS, and macOS clients. Its Rust host service
-> runs agent harnesses directly or connects to an existing agent engine.
+> runs agent harnesses directly: bots, conversations, routines and devices all live on that host.
 
 - Brand: the mark is a dune with a face and two ember eyes that double as the status light.
   Palette, type, motion and voice in [docs/brand/brand.md](docs/brand/brand.md); clear space,
@@ -9,8 +9,8 @@
 
 ## Install
 
-- Docker: see [Docker deployment](deploy/docker/README.md) for a standalone harness host or an existing engine.
-- Native Linux and macOS: see [installation](docs/INSTALL.md) for deployment alongside an existing engine.
+- Docker: see [Docker deployment](deploy/docker/README.md) for a standalone harness host.
+- Native Linux and macOS: see [installation](docs/INSTALL.md).
 - Create the first account at `/setup` or run `duned user add <name>` on a headless host. Open
   `/app` in a browser or sign in from a native client with the host address and that account.
 - Private remote access: see the Tailscale configuration for your deployment in the Docker or native install guide.
@@ -36,7 +36,7 @@
 - [docs/DESKTOP-PETS.md](docs/DESKTOP-PETS.md): the design the pets were built from — the invisible
   window, the decisions worth stating, and the corrections the build forced.
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): symptom, cause, fix, with real log strings.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how `duned` relays the engine's WebSocket; the protocol.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the two apps, the host service, and the protocols between them.
 - [docs/RUST-FIRST.md](docs/RUST-FIRST.md): the Rust-first rule for the container, every non-Rust
   runtime dependency with a verdict, and the ordered migration backlog.
 - [docs/WEB-APP.md](docs/WEB-APP.md): the browser app `duned` serves at `/app` — why it is
@@ -45,7 +45,7 @@
 - [SECURITY.md](SECURITY.md): threat model, what is and is not protected, reporting a vulnerability.
 - [docs/CREDENTIALS.md](docs/CREDENTIALS.md): login cards — a bot signs in without ever seeing the secret.
 - [docs/agent-cards.md](docs/agent-cards.md): agent cards — `::card` + `card.v1`, four kinds (approval, task, draft-email, infographic), and the rule that a question with options is always a card.
-- [setup/SKILL.md](setup/SKILL.md): the same install packaged as an engine skill.
+- [setup/SKILL.md](setup/SKILL.md): the same install packaged as an agent skill.
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test and release from source.
 
 ## Facts a tool needs
@@ -59,12 +59,12 @@
 - Tailnet front door: `tailscale serve --bg http://127.0.0.1:8788` — serve-root, so host URLs carry
   no port (real certificate; the apps refuse self-signed).
 - Units: `duned.service` (Linux) or `dev.dunebot.duned` (macOS launchd).
-- Engine: `DUNED_ENGINE_HOME` (contains `profiles/`), `DUNED_ENGINE_WS` (default
-  `ws://127.0.0.1:9121/api/ws`), `DUNED_ENGINE_TOKEN_FILE`. Start it with `serve --isolated`:
-  one gateway per engine home. `duned --gateway-check` exits 75 on a duplicate.
-- Plugin: `dune-genui` ships with this repo and is installed into `<engine>/plugins/dune-genui`;
-  the upstream engine does not have it, and cards answer 503 without it.
-- Office files: `POST /v1/office/extract` (bearer) takes a base64 document and returns the text block a prompt would carry — content-sniffed `pdf`/`docx`/`xlsx`, 8 MiB, bounded by pages/sheets/characters. The apps attach the same bytes through `file.attach`; `GET /v1/attachments/{profile}/{name}` serves them back, and a bot hands a file over by linking its workspace path.
+- Data: `DUNED_DATA_HOME` (default `<state>/data`) holds what the bots share — `profiles/`,
+  `skills/`, `cards/`. On the first boot after an upgrade, a legacy `$STATE/engine/` tree is copied
+  in once.
+- Plugin: the `dune-genui` bundle is compiled into `duned`; `<data home>/plugins/dune-genui/desktop/plugin.js`
+  overrides it without a rebuild.
+- Office files: `POST /v1/office/extract` (bearer) takes a base64 document and returns the text block a prompt would carry — content-sniffed `pdf`/`docx`/`xlsx`, 8 MiB, bounded by pages/sheets/characters. The apps attach the same bytes with `POST /v1/bots/{bot}/attachments`; `GET /v1/attachments/{profile}/{name}` serves them back, and a bot hands a file over by linking its workspace path.
 - Bot states: eight words, one table — `Idle`, `Thinking`, `Reading`, `Working`, `Using the computer`,
   `Waiting for you`, `Blocked`, `Done` (`Sources/DuneKit/BotStateWord.swift`). The bot list's badge,
   the desktop pet, the chat header and the iOS Live Activity all print that word, so the surfaces cannot
@@ -81,8 +81,8 @@
   tint the rim (`blocked` calms the tint rather than turning it red). Twelve starting shapes, plus a
   Random pick of shape, material and colour. It draws in the bot list row, the chat header and the
   desktop pet.
-- Requirements: Linux with systemd or macOS, engine installed, the service account sharing the
-  engine's UID, Tailscale (or your own TLS proxy).
+- Requirements: Linux with systemd or macOS, a harness CLI installed for the service account,
+  Tailscale (or your own TLS proxy).
 - Versions: the apps are `0.1.<run>` (tag `v0.1.N`); `duned` has its own series
   (`duned-vX.Y.Z`) and moves only when `duned/src/` or its bundled skills change. A client
   release does not bump it; CI enforces that.

@@ -12,7 +12,7 @@
 //!                                       -> 409 {"detail": "MEMORY.md would hold … of a …-character budget …"}
 //! ```
 //!
-//! Read straight off the engine's profile directory — these files *are* the agent's memory, so a copy
+//! Read straight off the bot's own directory — these files *are* the agent's memory, so a copy
 //! anywhere else would be a second truth. Guards that matter: the profile name must be a plain name
 //! (no traversal), the document name must be one of exactly two literals (never a path), and a symlink
 //! is refused rather than followed (a link named MEMORY.md must not be able to hand a device any host
@@ -80,16 +80,7 @@ fn profile_dir(st: &AppState, profile: &str) -> Result<PathBuf, Fail> {
     if !ok {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot name"));
     }
-    // Two layouts, and the bot's documents live in whichever one this host has.
-    //
-    // An engine-configured host keeps a bot at `<engine home>/profiles/<bot>`. A host running on its own
-    // (`direct`, the default install) keeps it at `<state>/bots/<bot>` — so looking only in the first
-    // place made every note write answer 404 "no such bot" on a direct host, which is every install
-    // made from `dunebot.app/install`. Reads hid it: GET tolerates a missing file.
-    let engine = st.engine_home.join("profiles").join(profile);
-    if engine.is_dir() {
-        return Ok(engine);
-    }
+    // A bot lives at `<state>/bots/<bot>`: notes and memory are the bot's own documents.
     Ok(st.home.join("bots").join(profile))
 }
 
@@ -474,8 +465,6 @@ mod tests {
     }
 
     fn state(dir: &FsPath) -> Arc<AppState> {
-        let engine_ws = "ws://127.0.0.1:9121/api/ws".to_string();
-        let token_file = dir.join("engine.token");
         Arc::new(AppState {
             store: crate::store::Store::open(&dir.join("bridge.db")).expect("store"),
             pairing: crate::pairing::Pairing::new(600.0),
@@ -484,11 +473,7 @@ mod tests {
             limiter: crate::auth::RateLimiter::new(30, 60.0),
             salt: "salt-".repeat(8),
             public_host: "localhost".to_string(),
-            engine_ws: engine_ws.clone(),
-            engine_token_file: token_file.clone(),
-            engine_auth: crate::engine_auth::EngineAuth::Required,
-            engine_probe: Default::default(),
-            engine_home: dir.join("engine"),
+            data_home: dir.join("engine"),
             home: dir.to_path_buf(),
             attachments_dir: dir.join("attachments"),
             local_token: Arc::new(crate::local_token::LocalToken::from_value(
@@ -497,12 +482,10 @@ mod tests {
             )),
             local_computers: Default::default(),
             browsers: Default::default(),
-            display: crate::display::DisplayHub::spawn(engine_ws, Some(token_file)),
-            display_backend: crate::display_host::default_backend("ws://127.0.0.1:9121/api/ws"),
+            display_backend: crate::display_host::Backend::Host,
             // No desktop sidecar in this test's host: the routes answer 503 naming the
             // variable, which is exactly the standalone container's behaviour.
             desktop: None,
-            relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
@@ -516,9 +499,9 @@ mod tests {
         headers
     }
 
-    /// A profile with a memories directory, as the engine makes one.
+    /// A bot's own directory with a memories directory under it.
     fn bot(dir: &FsPath, profile: &str) -> PathBuf {
-        let home = dir.join("engine").join("profiles").join(profile);
+        let home = dir.join("bots").join(profile);
         std::fs::create_dir_all(home.join("memories")).unwrap();
         home
     }
@@ -637,7 +620,7 @@ mod tests {
             assert_eq!(fail.0, StatusCode::UNPROCESSABLE_ENTITY, "`{name}`");
         }
         // A traversal attempt created nothing anywhere.
-        assert!(!dir.join("engine").join("MEMORY.md").exists());
+        assert!(!dir.join("bots").join("MEMORY.md").exists());
         assert!(!dir.join("MEMORY.md").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -922,7 +905,7 @@ mod tests {
         .await
         .expect_err("no such bot");
         assert_eq!(fail.0, StatusCode::NOT_FOUND);
-        assert!(!dir.join("engine").join("profiles").join("ghost").exists());
+        assert!(!dir.join("bots").join("ghost").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

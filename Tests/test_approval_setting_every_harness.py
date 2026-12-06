@@ -115,7 +115,7 @@ class TheHostServesTheTruth(unittest.TestCase):
         bridge = read(BRIDGE)
         self.assertIn("fn host_bots(", bridge)
         self.assertIn('home.join("bots")', bridge)
-        self.assertIn('engine_home.join("profiles")', bridge)
+        self.assertNotIn('engine_home.join("profiles")', bridge)
         self.assertIn('"bots": bots.len()', bridge)
 
     def test_the_saved_mode_is_the_only_source(self) -> None:

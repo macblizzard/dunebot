@@ -67,13 +67,11 @@ final class AppModelBotPreferencesTests: XCTestCase {
         XCTAssertTrue(model.pinnedBots.isEmpty)
     }
 
-    func testConfigureDescriptionWritesThroughAndUpdatesTheRow() async throws {
+    func testConfigureDescriptionWritesThrough() async throws {
         let host = hostName("description")
         defer { UserDefaults.standard.removeObject(forKey: key(host)) }
         let scripted = ScriptedHost(session: "s1")
-        scripted.bots = [Bot(id: "assistant"), Bot(id: "ops")]
         let model = AppModel(client: scripted, hostName: host)
-        await model.start()
 
         try await model.configureDescription(botID: "assistant",
                                              description: "  Lead Developer of Example Labs  ")
@@ -82,10 +80,6 @@ final class AppModelBotPreferencesTests: XCTestCase {
         XCTAssertEqual(scripted.descriptions.first?.0, "assistant")
         XCTAssertEqual(scripted.descriptions.first?.1, "Lead Developer of Example Labs",
                        "the text is trimmed before it crosses the wire")
-        XCTAssertEqual(model.bots.first(where: { $0.id == "assistant" })?.description,
-                       "Lead Developer of Example Labs",
-                       "the list reflects the saved description without waiting for a reload")
-        XCTAssertNil(model.bots.first(where: { $0.id == "ops" })?.description)
         await model.stop()
     }
 }

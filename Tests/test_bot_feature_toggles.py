@@ -1,19 +1,22 @@
-"""What a bot may reach for: its skills, and its MCP servers — the panels, and the replace rule.
+"""What a bot may reach for: its skills, and its MCP servers — one row per route write.
 
-The host already had both features; what was missing was a client surface and a place to tap. The trap
-this file exists to catch is the *replace* semantics: `profiles.configure` overwrites `skills.disabled`
-and `enabled_mcp_servers` wholesale, so a call that sends one item silently switches off every other
-skill, or every other server, the bot had.
+The engine's hub and its wholesale `profiles.configure` write (`skills.disabled`,
+`enabled_mcp_servers`) went with the engine. On this host each list has its own route
+(`GET /v1/bots/{bot}/skills`, `GET /v1/bots/{bot}/mcp-servers`) and each switch writes **that row**:
+`PATCH …/skills/{name}` renames one marker file, `PATCH …/mcp-servers/{name}` changes one entry in the
+bot's record. A write that sent the whole set could still silently switch off every other row, so this
+file pins that neither the model nor the client sends one.
 """
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-KIT = ROOT / "Sources" / "DuneKit" / "GatewayClient.swift"
-ACTOR = ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift"
+CLIENT = ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift"
+MODELS = ROOT / "Sources" / "DuneKit" / "ClientModels.swift"
 MODEL = ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
 SHEET = ROOT / "Apps" / "DuneMobile" / "Views" / "BotToolsSheet.swift"
 SCREEN = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
@@ -22,6 +25,12 @@ DRAWER = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationDrawer.swift"
 
 def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
+
+
+def code(text: str) -> str:
+    """A source without its `//` comments: a guard about code must not read prose."""
+    without_blocks = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return "\n".join(line.split("//", 1)[0] for line in without_blocks.splitlines())
 
 
 class TheMenuHasBothPanels(unittest.TestCase):
@@ -38,60 +47,63 @@ class TheMenuHasBothPanels(unittest.TestCase):
 
 
 class TheHostContractIsTheOneWeRead(unittest.TestCase):
-    def test_describe_is_where_the_lists_come_from(self) -> None:
-        # One call gives both lists with their current state; a second source would be able to disagree.
-        actor = read(ACTOR)
-        self.assertIn('result["skills"]?.arrayValue', actor)
-        self.assertIn('result["mcp_servers"]?.arrayValue', actor)
-        self.assertIn('"enabled"', actor)
+    def test_each_list_is_read_from_its_own_route(self) -> None:
+        # One route per list, each carrying its rows' current state: two routes rather than a second
+        # source that could disagree with them.
+        client = read(CLIENT)
+        self.assertIn('object["skills"] as? [Any]', client)
+        self.assertIn('object["servers"] as? [Any]', client)
+        self.assertIn('body: ["enabled": enabled]', client)
+        self.assertIn("Self.skillsURL(bot: name, base: endpoint.baseURL)", client)
+        self.assertIn("Self.mcpServersURL(bot: name, base: endpoint.baseURL)", client)
 
-    def test_the_fields_match_the_gateway_payload(self) -> None:
-        kit = read(KIT)
-        self.assertIn("public struct ProfileSkill", kit)
-        self.assertIn("public struct ProfileMCPServer", kit)
-        self.assertIn("let transport: String", kit)
+    def test_the_fields_match_the_hosts_rows(self) -> None:
+        client, models = read(CLIENT), read(MODELS)
+        self.assertIn("public struct HostSkill", client)
+        self.assertIn("public struct HostMCPServer", client)
+        self.assertIn("public let transport: String", client)
+        # The engine's describe shape survives for the unreachable engine branch of a sheet.
+        self.assertIn("public struct ProfileSkill", models)
+        self.assertIn("public struct ProfileMCPServer", models)
 
 
 class TheListIsTheWholeIndex(unittest.TestCase):
-    def test_the_hub_list_is_merged_with_the_profiles_own(self) -> None:
-        sheet = read(SHEET)
-        self.assertIn("model.availableSkills(bot.id)", sheet,
-                      "describe alone reports one or two skills on this host")
-        self.assertIn("available.subtracting(known)", sheet)
-        self.assertIn("enabled: available.contains(skill.name)", sheet)
-
-    def test_a_client_without_a_hub_reports_none(self) -> None:
-        kit = read(KIT)
-        default = kit.split("func availableSkills(profile: String) async throws -> [String] {", 1)[1].split("}", 1)[0]
-        self.assertIn("[]", default)
-
-    def test_the_hub_call_is_read_only(self) -> None:
-        actor = read(ACTOR)
-        body = actor.split("public func availableSkills(", 1)[1].split("/// `profiles.configure`", 1)[0]
-        self.assertIn('"action": .string("list")', body)
-        self.assertNotIn("install", body)
+    def test_the_engine_hub_is_not_a_second_list(self) -> None:
+        # `availableSkills` was the engine's hub index, merged over `describe`. The engine is gone,
+        # and the host's own route is the list — no sheet may grow a second one again.
+        for name, source in (("the model", read(MODEL)), ("the sheet", read(SHEET))):
+            with self.subTest(source=name):
+                self.assertNotIn("availableSkills", code(source))
 
 
-class ItReplacesInsteadOfPatching(unittest.TestCase):
-    def test_a_skill_toggle_sends_the_whole_disabled_set(self) -> None:
-        model = read(MODEL)
-        body = model.split("public func setSkill(", 1)[1].split("/// Turn one MCP server", 1)[0]
-        self.assertIn("description.skills.filter { !$0.enabled }", body,
-                      "start from the host's own list, not from an empty one")
-        self.assertIn("disabledSkills: Array(disabled).sorted()", body)
-        self.assertIn("enabledMCPServers: nil", body, "a skill tap must not rewrite the servers")
+class ItReplacesNothingButTheRowTapped(unittest.TestCase):
+    def test_a_skill_toggle_sends_only_that_skill(self) -> None:
+        model = code(read(MODEL))
+        body = model.split("public func setSkill(", 1)[1].split("/// `POST /v1/bots/{bot}/skills`", 1)[0]
+        self.assertIn("events.setSkillEnabled(bot: bot, name: name, enabled: enabled)", body)
+        for wholesale in ("disabledSkills", "enabledMCPServers", "description.skills"):
+            self.assertNotIn(wholesale, body, f"a skill tap must not send {wholesale}")
 
-    def test_a_server_toggle_sends_the_whole_enabled_set(self) -> None:
-        model = read(MODEL)
-        body = model.split("public func setMCPServer(", 1)[1].split("/// Replace a bot's SOUL.md", 1)[0]
-        self.assertIn("description.mcpServers.filter(\\.enabled)", body)
-        self.assertIn("enabledMCPServers: Array(servers).sorted()", body)
-        self.assertIn("disabledSkills: nil", body)
+    def test_a_server_toggle_sends_only_that_server(self) -> None:
+        model = code(read(MODEL))
+        body = model.split("public func setMCPServer(", 1)[1].split("/// `POST /v1/bots/{bot}/mcp-servers`", 1)[0]
+        self.assertIn("events.setMCPServerEnabled(bot: bot, name: name, enabled: enabled)", body)
+        for wholesale in ("disabledSkills", "enabledMCPServers", "description.mcpServers"):
+            self.assertNotIn(wholesale, body, f"a server tap must not send {wholesale}")
+        # And the client's request is the one-row PATCH, not a config rewrite.
+        client = code(read(CLIENT))
+        patch = client.split("public func setMCPServerEnabled(", 1)[1].split("/// `POST", 1)[0]
+        self.assertIn('body: ["enabled": enabled]', patch)
 
     def test_an_unauthorised_client_refuses_rather_than_pretending(self) -> None:
-        kit = read(KIT)
-        default = kit.split("func configureFeatures(profile: String, disabledSkills: [String]?,", 1)[1].split("}", 1)[0]
-        self.assertIn("throw", default)
+        model = code(read(MODEL))
+        for verb in ("public func setSkill(", "public func setMCPServer(",
+                     "public func addSkill(", "public func addMCPServer(",
+                     "public func deleteMCPServer("):
+            with self.subTest(verb=verb):
+                body = model.split(verb, 1)[1].split("\n    }", 1)[0]
+                self.assertIn("guard let events = botEvents else { throw BotEventsError.notHarnessBacked }",
+                              body)
 
 
 class TheSheetIsHonest(unittest.TestCase):

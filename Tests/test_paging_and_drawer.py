@@ -1,6 +1,6 @@
 """Paging that survives a reconnect, and a drawer that belongs to the theme.
 
-Both bugs were invisible from the code alone: the tap reached the bridge and the bridge answered,
+Both bugs were invisible from the code alone: the tap reached the host and the host answered,
 so the failure had to be in what the app did with the answer — and the drawer looked wrong only
 because it used a card's colour for a whole panel.
 """
@@ -19,26 +19,23 @@ PANEL = DRAWER[DRAWER.index("private func panel"):]
 
 class PagingTests(unittest.TestCase):
     def test_a_resume_never_replaces_the_pages_already_loaded(self) -> None:
-        # Every place that adopts a host resume goes through one helper, so no call site can
-        # quietly assign over the transcript again: one definition, seven call sites — the last
-        # being the retry after a socket that dropped under the open — plus the one that *follows a
-        # moved conversation*, which empties the transcript first on purpose because the rows there
-        # belong to a different conversation rather than to an earlier page of this one, plus the
-        # read that finishes a turn the host says is over (`finishTurn`), which merges the host's
-        # page over the rows on screen and appends the words it had already streamed.
-        self.assertEqual(MODEL.count("adoptResume("), 8)
-        self.assertEqual(MODEL.count("decorate(resumed.entries"), 0)
-        self.assertIn("TranscriptPaging.merge(keeping: transcript", MODEL)
+        # One read serves the open, the turn's end and a foreground: it asks the host for at least
+        # what is already loaded, and the rows the page predates stay at the end of the transcript
+        # rather than being assigned away.
+        body = MODEL.split("private func refreshHarnessTranscript", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("limit: max(Self.harnessTranscriptPage, transcript.count)", body)
+        self.assertIn("transcript = rows + pending", body)
 
     def test_the_join_is_the_incoming_pages_first_row(self) -> None:
         self.assertIn("old.firstIndex(where: { $0.id == first.id })", PAGING)
         self.assertIn("return (Array(old[0..<join]) + incoming, oldCursor)", PAGING)
 
     def test_a_page_with_nothing_new_is_not_a_dead_button(self) -> None:
-        # A stale cursor moves the page on; an exhausted one takes the row away.
-        self.assertIn("for attempt in 1...2 {", MODEL)
-        self.assertIn("earlierCursor = nil", MODEL)
-        self.assertIn("earlier page: asked at", MODEL)
+        # The host answers with the cursor for the *next* older page, so a page that brought
+        # nothing new still moves the reader on; an exhausted one (`nil`) takes the row away.
+        body = MODEL.split("public func loadEarlierHistory", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("earlierCursor = page.cursor.map { Int($0) }", body)
+        self.assertIn("guard !fresh.isEmpty else { return }", body)
 
     def test_the_page_numbers_are_logged(self) -> None:
         self.assertIn('category: "paging"', MODEL)

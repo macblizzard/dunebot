@@ -201,7 +201,7 @@ class CTheInstallReachesEveryBot(unittest.TestCase):
         self.assertIn("install_for_bot(state_home, &bot, host_os, endpoints)", loop)
         # ...instead of building a second target list that contains bot roots: that list is how
         # boot and creation could disagree about a driver's folder without either reporting it.
-        self.assertNotIn("all_targets(engine_home, state_home)", install)
+        self.assertNotIn("all_targets(data_home, state_home)", install)
         self.assertNotIn("bot_targets(state_home)", install)
         # One resolver for "where a bot's skills go", one per-bot install.
         self.assertEqual(skills.count("pub fn harness_skills_root("), 1)
@@ -213,7 +213,7 @@ class CTheInstallReachesEveryBot(unittest.TestCase):
         self.assertIn("no usable binding", per_bot)
         # The read-only status keeps the combined view, so its count is the set boot writes.
         inspect = block(skills, "pub fn inspect(", "#[cfg(test)]")
-        self.assertIn("all_targets(engine_home, state_home)", inspect)
+        self.assertIn("all_targets(data_home, state_home)", inspect)
 
     def test_the_boot_guard_covers_every_driver_and_a_missing_skill(self) -> None:
         skills = text(SKILLS_RS)

@@ -45,10 +45,10 @@ PILL = (ROOT / "Sources" / "DuneUI" / "ComposerModelPill.swift").read_text(encod
 TOKENS = (ROOT / "Sources" / "DuneUI" / "TokenCount.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 CLIENT = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-# The catalogue's one decode lives on `ModelCatalog` itself (`GatewayClient.swift`), shared by
+# The catalogue's one decode lives on `ModelCatalog` itself (`ClientModels.swift`), shared by
 # `GET /v1/models?bot=` and `GET /v1/providers/{id}/models`.
-GATEWAY = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
-CATALOGUE = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+GATEWAY = (ROOT / "Sources" / "DuneKit" / "ClientModels.swift").read_text(encoding="utf-8")
+CATALOGUE = (ROOT / "Sources" / "DuneKit" / "ClientModels.swift").read_text(encoding="utf-8")
 
 MAC_BAR = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
 PHONE_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
@@ -158,7 +158,7 @@ class AllThreeSurfacesPrintTheSameGauge(unittest.TestCase):
         # `GET /v1/bots/{bot}/usage` now answers `context: {used, window}`; the catalogue answers the
         # window for the model itself, which is what draws `0/1M` before the first turn.
         self.assertIn("ContextOccupancy.decode(object[\"context\"])", CLIENT)
-        self.assertIn("contextWindow: (object[\"context_window\"] as? Int)", GATEWAY)
+        self.assertIn('(object["context_window"] as? Int)', GATEWAY)
         self.assertIn("claimContextUsage(used: occupancy.used,", MODEL)
         self.assertIn("applyCatalogueWindow(catalogue)", MODEL)
         self.assertIn("contextMax = window", MODEL)
@@ -300,8 +300,10 @@ class TheHostAnswersBothColumnsFromTheBinding(unittest.TestCase):
         self.assertIn("pub aux_model: Option<String>", binding)
 
     def test_the_model_settings_route_reads_and_writes_the_binding(self) -> None:
-        # The read: a bot with a binding answers from it before the engine is consulted.
-        self.assertIn("if let Some(bound) = load_binding_bot(&st, &profile)? {", SETTINGS_RS)
+        # The read: a bot with a binding answers from it; a bot without one is not a bot this
+        # host runs, and the route says so instead of falling back to a deleted engine.
+        self.assertIn("let bound = load_binding_bot(&st, &profile)?", SETTINGS_RS)
+        self.assertIn(".ok_or_else(|| bad(StatusCode::NOT_FOUND, \"no such bot\"))?", SETTINGS_RS)
         self.assertIn("return Ok(Json(binding_view(&bound)))", SETTINGS_RS)
         # The write: the same function `PATCH /v1/bots/{bot}` calls — one file, one set of checks.
         self.assertIn("if binding::has_binding_file(&st.home, &profile) {", SETTINGS_RS)

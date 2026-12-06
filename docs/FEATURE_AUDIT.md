@@ -12,7 +12,7 @@ Status: ⏳ reviewing · ✅ clean · ⚠️ findings
 | attachments — upload, host route, rendering | ⏳ | – | – | – |
 | updates — feed, offer, prompt, appcast, host self-update | ⏳ | – | – | – |
 | chat — paging, scroll, clamp, archive/roll, cache | ⏳ | – | – | – |
-| relay — sessions, pairing, bot-chat ownership | ⏳ | – | – | – |
+| relay (retired) — sessions, pairing, bot-chat ownership | ⏳ | – | – | – |
 | faces — avatars, glass, pets, live activity, widgets | ⏳ | – | – | – |
 | compose — composer, shortcuts, settings, cards/genui | ⏳ | – | – | – |
 
@@ -30,8 +30,9 @@ _(append below)_
 ### chat
 _(append below)_
 
-### relay
-_(append below)_
+### relay (retired)
+_(Audited 2026-11-27 against the WebSocket relay and pairing claim that were live then; both
+were removed with the engine. Kept as the record of that pass.)_
 
 ### faces
 _(append below)_
@@ -47,7 +48,7 @@ _(append below)_
 | attachments | 1 | 4 | 10 | disk cache keyed by bare file name: same name in two profiles serves the wrong bytes |
 | updates | 1 | 6 | 10 | iOS feed dies whenever a `duned` release is newest (`releases/latest` has no altstore.json), so the check degrades silently |
 | chat | 1 | 3 | 6 | the generation guard is dead code, so a decorated transcript is classified unchanged and sent pictures never appear |
-| relay | 1 | 4 | 6 | `pair_start`/`pair_claim` gate on loopback only, which is true for every request through `tailscale serve` — a remote peer with tailnet access can mint and claim a pairing code |
+| relay (retired) | 1 | 4 | 6 | `pair_start`/`pair_claim` gate on loopback only, which is true for every request through `tailscale serve` — a remote peer with tailnet access can mint and claim a pairing code |
 | faces | 2 | 3 | 4 | the desktop pet's drawn avatar is frozen at the rest pose (no SwiftUI scene → `scenePhase` reads `.background`) |
 | compose | 1 | 4 | 12 | `send()` sets `sending` only after a truncate round-trip, so a second ⌘↩ duplicates the message |
 
@@ -75,7 +76,7 @@ Ordered by severity; each fix lands with a test that fails without it.
 | 11 | updates: manual check hid behind Settings | `fix/audit-updates` | joins in-flight check and surfaces its card |
 | 12 | host: state write after binary swap | `fix/audit-updates` | state written first, refuses to swap otherwise |
 | 13 | relay: proxied pairing could mint a code | `fix/audit-relay` | proxy headers refused for mint, attack-chain test |
-| 14 | relay: engine token in the dial log | `fix/audit-relay` | scrubbed, test asserts absence |
+| 14 | relay: upstream token in the dial log | `fix/audit-relay` | scrubbed, test asserts absence |
 | 15 | relay: socket racing a revoke stayed open | `fix/audit-relay` | revoked registry, closes 4403 |
 | 16 | attachments: byte cache keyed by name | `fix/audit-relay` | keyed by profile + reference |
 | 17 | faces: pet avatar frozen at rest pose | `fix/audit-faces` | motion gate by host, pet passes it |

@@ -46,7 +46,7 @@ public struct ComposerVoiceButton {
 /// It owns no state but its focus: the draft is the caller's binding, so a screen can
 /// restore it per session and keep a failed send in place. `onSend` fires only when the
 /// field has something to send; the screen clears the draft on success. While a turn is
-/// running the send control becomes an interrupt, which is the contract `GatewayClient`
+/// running the send control becomes an interrupt, which is the contract the turn client
 /// exposes (`submit` / `interrupt`, never both at once).
 public struct Composer: View {
     @Binding private var text: String

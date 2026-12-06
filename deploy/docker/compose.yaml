@@ -17,7 +17,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile
       args:
-        DUNED_VERSION: "0.11.19"
+        DUNED_VERSION: "0.11.20"
 
     container_name: duned
     restart: unless-stopped
@@ -35,15 +35,8 @@ services:
       # The name the apps dial. Set it to this host's tailnet name; `localhost` only pairs devices
       # on the same machine.
       DUNED_PUBLIC_HOST: ${DUNED_PUBLIC_HOST:-localhost}
-      # Where the engine's WebSocket API is. The engine runs on the host (or in another container);
-      # `host.docker.internal` is mapped below for Linux, and exists natively on Docker Desktop.
-      DUNED_ENGINE_WS: ${DUNED_ENGINE_WS:-ws://host.docker.internal:9121/api/ws}
       # Set by the image already, repeated here so `docker compose config` shows the whole contract:
       #   DUNE_HOME=/data  DUNED_HOME=/data  DUNED_BIND=0.0.0.0  DUNED_ALLOW_NON_LOOPBACK=1
-
-    extra_hosts:
-      # Linux only (harmless elsewhere): lets the container reach the engine on the host.
-      - "host.docker.internal:host-gateway"
 
     healthcheck:
       # The image's own probe, stated here so `docker compose ps` shows the status without an
@@ -63,7 +56,7 @@ services:
     #     context: ../..
     #     dockerfile: deploy/docker/Dockerfile.full
     #     args:
-    #       DUNED_VERSION: "0.11.19"
+    #       DUNED_VERSION: "0.11.20"
     #       OPENCODE_VERSION: "2.4.3"
     #
     # The full image also needs the model provider's credentials in the volume (`/data/.env`) or in

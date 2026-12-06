@@ -5,7 +5,7 @@
 //! lack of one — travels back to the waiting call. Everything here rides contracts that already
 //! exist; nothing was invented for this module:
 //!
-//! * The **method names** are the relay's [`crate::relay::SERVER_REQUEST_METHODS`] — `approval`,
+//! * The **method names** are [`SERVER_REQUEST_METHODS`] — `approval`,
 //!   `clarify`, `sudo`, `secret`, `vault.code`, `terminal.read`. Those are the names both apps' UIs
 //!   switch on (`GatewayClientActor.answerableServerRequests`, `ServerRequestPresentation`), and a
 //!   seventh name here would be a card no app knows how to draw.
@@ -41,8 +41,20 @@
 //! withdrawal is logged without its payload — a prompt that timed out is not a prompt that must be
 //! quoted forever.
 
+
+/// The server requests an app can answer, in one list: a kind here is a card every client knows how
+/// to draw, and a seventh name would be one it does not. The MCP `ask_owner` tool offers exactly
+/// these, and the apps' switch is the other half of this contract.
+pub const SERVER_REQUEST_METHODS: [&str; 6] = [
+    "approval",
+    "clarify",
+    "sudo",
+    "secret",
+    "vault.code",
+    "terminal.read",
+];
+
 use crate::harness::acp::PermissionRequest;
-use crate::relay::SERVER_REQUEST_METHODS;
 use rand::RngCore;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};

@@ -4,9 +4,9 @@ Two reports from the phone, 2026-11-12:
 
 1. "every time i minimize the app and open it again, it shows chat as blank for a second then loads
    the chat, and it starts from somewhere within the chat instead of the end of it" — a foreground
-   sends `gateway.ready` again, and the answer used to be `select(sid)`, which empties `transcript`
-   before it asks the host anything and then replaces the rows after a fresh layout pass, so the
-   scroll view kept its offset. Host read measured at ~4 s on a 2,500-row thread.
+   used to answer with `select(sid)`, which empties `transcript` before it asks the host anything
+   and then replaces the rows after a fresh layout pass, so the scroll view kept its offset. It now
+   asks the host's turn registry and re-reads the transcript in place, keeping the rows on screen.
 2. "change the 3dot menu into a full page upon swiping from right … then dont need the 3dot menu on
    chats anymore, just on main screen should be fine".
 """
@@ -118,19 +118,21 @@ class AnEdgeSwipeOpensIt(unittest.TestCase):
 class AForegroundDoesNotBlankTheChat(unittest.TestCase):
     def test_a_ready_re_reads_in_place_rather_than_reselecting(self) -> None:
         body = MODEL.split("private func reconcile(afterReconnect", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("await refreshTranscript(sid)", body)
+        self.assertIn("refreshHarnessTurnState(bot)", body)
+        self.assertIn("await refreshHarnessTranscript(bot)", body)
         self.assertNotIn("await select(sid)", body,
                          "select() empties the transcript first — that is the blank pane")
 
     def test_the_refresh_never_empties_what_is_on_screen(self) -> None:
-        body = MODEL.split("private func refreshTranscript", 1)[1].split("\n    }\n", 1)[0]
+        body = MODEL.split("private func refreshHarnessTranscript", 1)[1].split("\n    }\n", 1)[0]
         self.assertNotIn("transcript = []", body)
-        self.assertIn("adopt(resumed, session: sid)", body)
+        self.assertIn("transcript = rows + pending", body,
+                      "the host's page is merged with the rows it predates, never assigned over them")
         self.assertIn("transcriptReloads += 1", body,
                       "the shell needs the signal to land at the newest message")
 
     def test_a_failed_refresh_keeps_the_rows(self) -> None:
-        body = MODEL.split("private func refreshTranscript", 1)[1].split("\n    }\n", 1)[0]
+        body = MODEL.split("private func refreshHarnessTranscript", 1)[1].split("\n    }\n", 1)[0]
         failure = body.split("catch {", 1)[1]
         self.assertNotIn("transcript = []", failure,
                          "a failed re-read must not invent a data loss")

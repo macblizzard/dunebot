@@ -19,12 +19,12 @@
 //!   * **a paired device is not bound to a profile.** Devices pair host-wide (`pairing.rs` records
 //!     no profile) and the apps legitimately show several profiles' conversations on one device, so
 //!     a paired device may read *any* profile's `images/`/`attachments/` — including the
-//!     host-level `<engine_home>/images|attachments` candidates `parity_gaps.rs` keeps. That is the
+//!     host-level `<data_home>/images|attachments` candidates `parity_gaps.rs` keeps. That is the
 //!     chosen rule (2026-11 audit): binding a device token to a profile would invalidate every
 //!     pairing and break the cross-profile transcript views. What bounds the route is instead the
 //!     pair above — a device bearer plus a reference that cannot leave the two folders of one
 //!     profile. The rule is pinned by `a_paired_device_reads_any_profile_it_has_a_row_for`;
-//!   * the file that is finally opened is the one inside `<engine_home>/profiles/<profile>/<folder>`
+//!   * the file that is finally opened is the one inside `<data_home>/profiles/<profile>/<folder>`
 //!     with the reference's last component as its name: the reference is a *pointer*, and the path
 //!     is rebuilt from parts this module validated, never from the string that arrived;
 //!   * a symlink is refused rather than followed, and both the folder and the file are
@@ -329,7 +329,7 @@ pub async fn attachment_by_reference(
         ));
     };
 
-    let profiles_root = st.engine_home.join("profiles");
+    let profiles_root = st.data_home.join("profiles");
     let resolved = resolve(&profiles_root, profile, path)?;
     let bytes = open(&resolved, &profiles_root, profile)?;
 
@@ -619,7 +619,7 @@ mod tests {
     async fn a_picture_and_a_workbook_come_back_byte_for_byte() {
         let dir = scratch("ref-route");
         let st = Arc::new(test_state(&dir));
-        let profile = st.engine_home.join("profiles").join("cody");
+        let profile = st.data_home.join("profiles").join("cody");
         std::fs::create_dir_all(profile.join("images")).unwrap();
         std::fs::create_dir_all(profile.join("attachments")).unwrap();
 
@@ -680,7 +680,7 @@ mod tests {
     async fn a_paired_device_reads_any_profile_it_has_a_row_for() {
         let dir = scratch("ref-cross-profile");
         let st = Arc::new(test_state(&dir));
-        let profiles_root = st.engine_home.join("profiles");
+        let profiles_root = st.data_home.join("profiles");
         std::fs::create_dir_all(profiles_root.join("cody").join("images")).unwrap();
         std::fs::create_dir_all(profiles_root.join("jason").join("images")).unwrap();
         std::fs::write(profiles_root.join("jason/images/upload_mine.png"), b"jason-bytes").unwrap();

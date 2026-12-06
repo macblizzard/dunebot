@@ -1,7 +1,7 @@
 """Both apps can arrange categories, and neither one can arrange them alone.
 
-The host keeps the arrangement (`PUT /v1/bot-categories/order`), `AppModel.moveBotCategory` sends
-the whole order, and both surfaces are supposed to be nothing but a door onto that call. What this
+The host keeps the arrangement (`PATCH /v1/categories` with the whole order), `AppModel.moveBotCategory`
+sends it whole, and both surfaces are supposed to be nothing but a door onto that call. What this
 pins is the UI end of that chain, which is where the regression lived:
 
 * the Mac's heading menu shipped, but its two actions were `Task { try? await … }` — a refused move
@@ -61,7 +61,8 @@ class TheCallPathIsTheOneThatAlreadyExisted(unittest.TestCase):
             self.assertNotIn(".map(", body, f"{name}'s move must not assemble the arrangement")
 
     def test_the_order_is_sent_whole_by_the_model(self) -> None:
-        self.assertIn("client.reorderBotCategories(ids: ids)", MODEL)
+        # The host's own categories route takes the whole arrangement, never a swap of two ids.
+        self.assertIn("writeBotCategories(host: { try await $0.reorder(names: ids) })", MODEL)
         self.assertIn("filter { !$0.isPinned && !$0.isUncategorized }", MODEL)
 
 

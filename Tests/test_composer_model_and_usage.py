@@ -34,7 +34,7 @@ PHONE_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swi
 MAC_SHEET = (ROOT / "Apps" / "DuneMac" / "Views" / "MacModelSheet.swift").read_text(encoding="utf-8")
 PHONE_SHEET = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotModelSheet.swift").read_text(encoding="utf-8")
 DECODER = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "ClientModels.swift").read_text(encoding="utf-8")
 POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
 
 WEB_MOD = (ROOT / "duned" / "src" / "web" / "mod.rs").read_text(encoding="utf-8")
@@ -87,13 +87,10 @@ class ThePickerIsOnAllThreeSurfaces(unittest.TestCase):
         # engine-only route on its own.
         for source, name in ((MAC_SHEET, "the Mac's sheet"), (PHONE_SHEET, "the phone's sheet")):
             self.assertIn("model.modelCatalog(for: bot.id)", source, name)
-        # …and that call is the one that dispatches on the routing table.
+        # …and that call is the host's own catalogue route, not `model.options`.
         catalog = between(MODEL, "public func modelCatalog(for botID: String) async throws -> ModelCatalog {",
-                         "\n    /// What this bot and its conversation have spent")
-        self.assertIn("case .host:", catalog)
-        self.assertIn("client.hostModelCatalogue(bot: botID)", catalog,
-                      "a host bot's list is the host's route, not `model.options`")
-        self.assertIn("case .engine:", catalog)
+                         "\n    /// Take the catalogue's context window")
+        self.assertIn("client.modelCatalogue(bot: botID)", catalog)
 
     def test_the_web_page_has_the_same_picker(self) -> None:
         # The picker is the composer's pill now: the pill names the model, its disclosure holds one
@@ -121,9 +118,8 @@ class ChoosingAModelPatchesTheBot(unittest.TestCase):
     def test_the_host_route_the_apps_already_use_is_the_write(self) -> None:
         # The picker does not get a second write route: `PATCH /v1/bots/{bot}` is the pin.
         configure = between(MODEL, "public func configureModel(botID: String", "// MARK: Per-bot description")
-        host = between(configure, "if case .host = path(for: .botEdit, bot: botID) {", "let change =")
-        self.assertIn("client.editBot(botID, persona: nil, model: model, driver: nil)", host)
-        self.assertIn("bots[index] = bots[index].withModel(model)", host,
+        self.assertIn("try await client.editBot(botID, persona: nil, model: model, driver: nil)", configure)
+        self.assertIn("bots[index] = bots[index].withModel(model)", configure,
                       "the roster row the pill reads must show the new pin immediately")
 
     def test_the_daemon_validates_the_name_against_the_drivers_catalogue(self) -> None:
