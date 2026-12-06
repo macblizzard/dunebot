@@ -1345,6 +1345,12 @@ async fn run_turn(
     // without the boundary the paragraphs are glued together (`…the brief.Scrape finished…`), which
     // is the wall of text the owner reported.
     let mut last_assistant_message: Option<String> = None;
+    // ACP sends a tool call's `title` and `kind` on the opening `tool_call` and omits them from
+    // every `tool_call_update` after it. A client that attaches mid-call therefore saw a frame
+    // with a `tool_call_id` and no name, and drew "unknown tool" (2026-12-06). The host remembers
+    // the label for the turn, so every frame it publishes carries one.
+    let mut tool_labels: std::collections::HashMap<String, (String, String)> =
+        std::collections::HashMap::new();
     let mut emit = move |event: Value| {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
         if !kind.is_empty() {
@@ -1412,24 +1418,46 @@ async fn run_turn(
                         // `tool_call` and `tool_call_update` (`TOOL_RESULT`) both land here.
                         // `update` is only the flattened extras, so the kind comes from the event.
                         let raw = event.get("update");
-                        let title = raw
-                            .and_then(|r| r.get("title"))
+                        let call_id = raw
+                            .and_then(|r| r.get("toolCallId"))
                             .and_then(Value::as_str)
                             .unwrap_or("");
+                        let field = |key: &str| {
+                            raw.and_then(|r| r.get(key))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                        };
+                        // `title` is what a person reads; `name` is the fallback for a driver that
+                        // labels the call only by the tool it runs.
+                        let given_title = match field("title") {
+                            "" => field("name"),
+                            title => title,
+                        };
+                        let given_kind = field("kind");
+                        let (title, kind) = match tool_labels.get(call_id) {
+                            Some((known_title, known_kind)) => (
+                                if given_title.is_empty() { known_title.clone() } else { given_title.to_string() },
+                                if given_kind.is_empty() { known_kind.clone() } else { given_kind.to_string() },
+                            ),
+                            None => (given_title.to_string(), given_kind.to_string()),
+                        };
+                        if !call_id.is_empty() && (!title.is_empty() || !kind.is_empty()) {
+                            tool_labels.insert(call_id.to_string(), (title.clone(), kind.clone()));
+                        }
                         activity.observe(if title.is_empty() {
                             "tool.update".to_string()
                         } else {
-                            format!("tool.update ({})", fit_chars(title, 48))
+                            format!("tool.update ({})", fit_chars(&title, 48))
                         });
                         hub().publish(
                             &emit_bot,
                             "tool.update",
                             &json!({
                                 "bot": emit_bot, "turn_id": emit_turn,
-                                "tool_call_id": raw.and_then(|r| r.get("toolCallId")).and_then(Value::as_str).unwrap_or(""),
-                                "title": raw.and_then(|r| r.get("title")).and_then(Value::as_str).unwrap_or(""),
-                                "kind": raw.and_then(|r| r.get("kind")).and_then(Value::as_str).unwrap_or(""),
-                                "status": raw.and_then(|r| r.get("status")).and_then(Value::as_str).unwrap_or(""),
+                                "tool_call_id": call_id,
+                                "title": title,
+                                "kind": kind,
+                                "status": field("status"),
                             }),
                         );
                     }
