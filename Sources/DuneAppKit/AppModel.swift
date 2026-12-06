@@ -6742,7 +6742,7 @@ public final class AppModel: ObservableObject {
             }
             guard !pendingRequests.contains(where: { $0.id == request.id }) else { return }
             pendingRequests.append(request)
-            if source == .harness, let bot = botFor(request) {
+            if let bot = botFor(request) {
                 harnessPending[bot, default: []].removeAll { $0.id == request.id }
                 harnessPending[bot, default: []].append(request)
             }
