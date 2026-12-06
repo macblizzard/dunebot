@@ -48,5 +48,27 @@ class TheFeedIsPublic(unittest.TestCase):
             self.assertIn(asset, text, f"{asset} would be missing from the public release")
 
 
+class TheFeedIsCheckedAgainstWhatShipped(unittest.TestCase):
+    """A per-repository sync check compares a repository with itself and cannot see this drift.
+
+    0.1.747 was released into `macblizzard/dunebot` while the feed devices read still offered
+    0.1.746: both repositories were "in sync", every job was green, and the only wrong thing was the
+    one nobody compared.
+    """
+
+    def test_the_nightly_run_compares_the_public_feed_with_the_release(self) -> None:
+        workflow = (ROOT / ".github" / "workflows" / "store-sync.yml").read_text()
+        self.assertIn("--feed-repo macblizzard/dunebot-releases", workflow)
+        self.assertIn("--check", workflow)
+
+    def test_the_check_reads_both_documents_a_device_reads(self) -> None:
+        store = (ROOT / "Tools" / "release" / "sync_store.py").read_text()
+        self.assertIn('parser.add_argument("--feed-repo"', store)
+        feed = store.split("def verify_feed(", 1)[1]
+        self.assertIn('"mac.json"', feed)
+        self.assertIn('"altstore.json"', feed)
+        self.assertIn("releases/latest/download/", feed)
+
+
 if __name__ == "__main__":
     unittest.main()

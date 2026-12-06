@@ -404,6 +404,12 @@ def main() -> int:
     parser.add_argument("--readme-branch", default="main",
                         help="branch whose README carries the visible build line")
     parser.add_argument("--token", default=None)
+    # The feed the *installed* apps read. It is not `--repo`: a release lands in this repository and
+    # the devices ask another one, so the two can disagree while every per-repository check passes.
+    # 0.1.747 shipped exactly that way — this repo's release was current, the public feed was still
+    # 0.1.746, and the nightly repair reported "in sync" because it only compared this repo with
+    # itself.
+    parser.add_argument("--feed-repo", help="owner/name whose release feed the apps read")
     parser.add_argument("--notes", default="Native iOS and macOS client for your own Dune agent.")
     args = parser.parse_args()
 
@@ -471,7 +477,9 @@ def main() -> int:
     for name, _sha, why in dead:
         print(f"stale     gh-pages:{name} — {why}")
 
-    drift = manifest_drift or bool(broken) or page_drift or readme_drift or bool(dead)
+    feed_drift = verify_feed(args.feed_repo, version, build) if args.feed_repo else False
+
+    drift = manifest_drift or bool(broken) or page_drift or readme_drift or bool(dead) or feed_drift
 
     if args.check:
         return 1 if drift else 0
@@ -539,6 +547,32 @@ def main() -> int:
         time.sleep(10)
         return main_verify_only(args.repo, version, build)
     return 1 if failures else 0
+
+
+def verify_feed(repo: str, version: str, build: str) -> bool:
+    """Whether the feed the apps read advertises this release. Reported, never repaired.
+
+    Repair belongs to the publisher: this check runs with a token for one repository, and the feed
+    lives in another, so a run that tried to fix it here would only fail differently.
+    """
+    documents = (("feed mac", "mac.json", ("build",)),
+                 ("feed ipa", "altstore.json", ("apps", 0, "versions", 0, "buildVersion")))
+    drift = False
+    for label, name, path in documents:
+        url = f"https://github.com/{repo}/releases/latest/download/{name}?cb={int(time.time())}"
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                document = json.loads(response.read())
+            for key in path:
+                document = document[key]
+            ok = str(document) == str(build)
+            print(f"{label:<9} {'ok' if ok else 'STALE'}  build {document} "
+                  f"— the apps read {version} ({build}) from {repo}")
+        except Exception as error:  # noqa: BLE001 — an unreadable feed is the failure being reported
+            print(f"{label:<9} unreadable — {error}")
+            ok = False
+        drift = drift or not ok
+    return drift
 
 
 def main_verify_only(repo: str, version: str, build: str) -> int:

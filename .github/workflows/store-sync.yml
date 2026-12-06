@@ -3,6 +3,17 @@ name: Store sync
 # The side-load source is the one artefact nobody notices going stale: the release page shows the new
 # build, CI is green, and every AltStore/SideStore client keeps installing the old one. This runs the
 # repair on a schedule and after any change to the script, so a hand-cut release cannot rot.
+#
+# It checks, one repository at a time. `--repo` compares a release with the manifest served from that
+# same repository, which cannot see the failure that actually happened: 0.1.747 was released into
+# `macblizzard/dunebot` while the feed every device reads — `macblizzard/dunebot-releases` — still
+# advertised 0.1.746, and each repository was "in sync" with itself. `--feed-repo` is that second
+# repository, read the way a device reads it, so the nightly run compares what shipped with what a
+# phone is offered.
+#
+# It no longer repairs. A repair commits with a token for *this* repository, and the feed lives in
+# another one, so the run that tried was red every night on a Pages site this repository no longer
+# publishes — while the feed it was not looking at went stale.
 
 on:
   schedule:
@@ -15,7 +26,7 @@ on:
       - .github/workflows/store-sync.yml
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: store-sync
@@ -27,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Sync the AltStore source with the latest release
+      - name: Check the release, the source it serves, and the feed devices read
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 Tools/release/sync_store.py --repo "$GITHUB_REPOSITORY"
+        run: python3 Tools/release/sync_store.py --check --repo "$GITHUB_REPOSITORY" --feed-repo macblizzard/dunebot-releases
