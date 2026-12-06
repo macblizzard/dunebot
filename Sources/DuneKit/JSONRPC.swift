@@ -32,6 +32,18 @@ public enum RPCID: Hashable, Sendable, Codable {
     }
 }
 
+extension RPCID {
+    /// The id an event frame carries: a number or a string, and nothing else. `nil` for a frame
+    /// with no usable id, which is what the callers treat as "this event is not about a request".
+    public init?(json: JSONValue?) {
+        switch json {
+        case .int(let value): self = .int(value)
+        case .string(let value): self = .string(value)
+        default: return nil
+        }
+    }
+}
+
 extension RPCID: CustomStringConvertible {
     public var description: String {
         switch self {
@@ -103,6 +115,11 @@ public enum JSONValue: Hashable, Sendable, Codable {
 
     public var objectValue: [String: JSONValue]? {
         if case .object(let v) = self { return v }
+        return nil
+    }
+
+    public var arrayValue: [JSONValue]? {
+        if case .array(let v) = self { return v }
         return nil
     }
 }
