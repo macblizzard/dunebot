@@ -1008,8 +1008,8 @@ itself, one per bot, when the pane is first opened or the bot asks for it:
 
 **What the host needs.** `Xvfb` and `x11vnc` for the screen; `openbox tint2 pcmanfm lxterminal
 xwallpaper xprop xwininfo xdotool` for the desktop; `chromium` for the browser (`apk add …` on Alpine,
-`apt-get install …` on Debian). The published full image ships all of it, and the slim image ships
-none of it. Without the screen the pane does not fail silently: it shows
+`apt-get install …` on Debian). The published image ships all of it. Without the screen the pane
+does not fail silently: it shows
 one sentence — *"this host has no display: Xvfb and x11vnc are not installed — install the screen
 packages …"* — and `POST /v1/display/start` refuses with the same words. Without Chromium,
 `GET /v1/bots/{bot}/browser` says so the same way (`installed: false`, one sentence naming

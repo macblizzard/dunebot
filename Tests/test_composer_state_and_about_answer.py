@@ -78,7 +78,6 @@ HARNESS_DOC = read("docs", "HARNESS.md")
 
 CARGO = read("duned", "Cargo.toml")
 LOCK = read("duned", "Cargo.lock")
-DOCKER = read("deploy", "docker", "Dockerfile")
 DOCKER_FULL = read("deploy", "docker", "Dockerfile.full")
 COMPOSE = read("deploy", "docker", "compose.yaml")
 DEPLOY_README = read("deploy", "docker", "README.md")
@@ -327,16 +326,14 @@ class TheVersionPinsAgree(unittest.TestCase):
         version = self.cargo_version()
         pins = {
             "duned/Cargo.lock": re.search(r'name = "duned"\nversion = "([^"]+)"', LOCK),
-            "deploy/docker/Dockerfile": re.search(r"ARG DUNED_VERSION=([\w.]+)", DOCKER),
             "deploy/docker/Dockerfile.full": re.search(r"ARG DUNED_VERSION=([\w.]+)", DOCKER_FULL),
-            "deploy/docker/README.md": re.search(r"one static binary: `duned` ([\w.]+)", DEPLOY_README),
         }
         for name, found in pins.items():
             self.assertIsNotNone(found, f"{name} has no version pin")
             self.assertEqual(found.group(1), version, f"{name} disagrees with Cargo.toml")
-        # Both spellings in the compose file: the live service and the commented tailscale example.
+        # Compose passes the same version to the full image build.
         compose = re.findall(r'DUNED_VERSION: "([\w.]+)"', COMPOSE)
-        self.assertEqual(len(compose), 2, COMPOSE)
+        self.assertEqual(len(compose), 1, COMPOSE)
         self.assertEqual(set(compose), {version}, "the compose file disagrees with Cargo.toml")
 
     def test_the_guard_that_pinned_the_old_number_moved_with_it(self) -> None:

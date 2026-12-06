@@ -73,9 +73,9 @@ mean not supporting harnesses at all.
 
 **What "a harness binary" is allowed to be.** Both are shipped as **one compiled executable** with
 their runtime *embedded*: `opencode`'s musl single binary and `omp`'s bun-compiled standalone. The
-slim image has no interpreter at all. The full image adds Node — and the npm that travels with it —
-because `codex` and `dsh` are npm packages, and a package has to be updatable from Settings without
-a new image; it also adds `python3` for the bot's own scripts. None of that is a compiler, and
+image adds Node — and the npm that travels with it — because `codex` and `dsh` are npm packages, and
+a package has to be updatable from Settings without a new image; it also adds `python3` for the
+bot's own scripts. None of that is a compiler, and
 `Tests/test_container_assets.py` checks that the runtime stage installs no build tool. Their one
 shared runtime dependency is a C++ library, `libstdc++`, which is in the inventory below because it
 is a non-Rust runtime dependency even though it is not an interpreter.
@@ -244,7 +244,7 @@ Verdicts:
 | `Apps/DuneMac/Resources/novnc/` | 54 vendored noVNC files (the bot-computer viewer) | the app's `WKWebView` | KEEP_RUNTIME | Third-party vendor code shipped inside the app bundle, not the container. Replacing it would mean rewriting a VNC client for no gain |
 | `Apps/DuneMobile/Resources/novnc/` | the same 54 files for iOS | the app's `WKWebView` | KEEP_RUNTIME | Same |
 | — | harness binaries (`opencode`, `omp`) | host, spawned per turn | KEEP_RUNTIME | Third-party ACP agents we do not build; opt-in per bot, never required to boot. In the full image each is **one checksum-pinned release binary** with its runtime embedded (opencode: Node; omp: bun) — a harness is never a `node_modules` tree on the image. (The full image carries Node and npm for `codex`/`dsh`, which are npm packages installed globally at build time; npm is also how those two update.) |
-| — | `libstdc++` (both harness binaries link it) | full image only | KEEP_RUNTIME | The one shared object either binary needs, and a C++ runtime rather than an interpreter: it is the reason the full image is not distroless, and it is absent from the slim image |
+| — | `libstdc++` (both harness binaries link it) | full image only | KEEP_RUNTIME | The one shared object either binary needs, and a C++ runtime rather than an interpreter: it is the reason the image is not distroless |
 | `duned/src/display_host.rs` | spawns `Xvfb`, `x11vnc` and a window manager per bot | host, one process tree per screen | KEEP_RUNTIME | The display *is* those two programs: there is no X server to link against without them, and writing one is not on the table. Frames and input do not shell out — `rfb.rs` reads a framebuffer and writes `PointerEvent`/`KeyEvent` over loopback, so no screenshot binary and no X client are in the image |
 | `duned/src/display_container.rs` | shells out to the `docker` CLI | container display backend only | KEEP_RUNTIME | Docker *is* the runtime being asked for; a Rust daemon API client would still need the daemon. Only reached when `DUNE_DISPLAY_BACKEND=container` |
 | `Tests/` | the Python suite, 193 files | build/test host | KEEP_BUILD_ONLY | Never installed by `setup/install.sh`, never named by a skill, never reachable from a route |

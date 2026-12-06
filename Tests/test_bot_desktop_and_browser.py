@@ -33,7 +33,6 @@ ROOT = Path(__file__).resolve().parent.parent
 DUNED = ROOT / "duned" / "src"
 ASSETS = ROOT / "duned" / "assets"
 FULLFILE = ROOT / "deploy" / "docker" / "Dockerfile.full"
-SLIMFILE = ROOT / "deploy" / "docker" / "Dockerfile"
 COMPOSE = ROOT / "deploy" / "docker" / "compose.yaml"
 DOC = ROOT / "docs" / "BOT-COMPUTER.md"
 MATRIX = ROOT / "docs" / "FEATURE_MATRIX.md"
@@ -211,19 +210,6 @@ class TheImageStaysRustFirst(unittest.TestCase):
         for package in packages:
             with self.subTest(package=package):
                 self.assertIn(package, install.split(), f"{package} is not installed in the image")
-
-    def test_the_slim_image_is_untouched(self) -> None:
-        code = "\n".join(
-            line for line in read(SLIMFILE).splitlines() if not line.lstrip().startswith("#")
-        )
-        for needle in ["chromium", "openbox", "tint2", "pcmanfm", "lxterminal", "xvfb"]:
-            self.assertNotIn(needle, code, f"the slim image must not gain {needle}")
-
-    def test_the_slim_image_still_prints_its_size(self) -> None:
-        # The slim image's size is a promise to the operator; the docs name it.
-        readme = read(ROOT / "deploy" / "docker" / "README.md")
-        self.assertRegex(readme, r"slim[^\n]*\d+\s?MB", "the slim image's measured size is gone")
-
 
 class TheWallpaperIsShippedNotFetched(unittest.TestCase):
     def test_the_wallpaper_is_a_real_png_of_desktop_size(self) -> None:

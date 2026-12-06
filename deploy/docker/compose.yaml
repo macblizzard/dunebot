@@ -12,10 +12,10 @@ name: dunebot
 
 services:
   duned:
-    image: ghcr.io/macblizzard/dunebot:latest
+    image: ghcr.io/macblizzard/dunebot:full
     build:
       context: ../..
-      dockerfile: deploy/docker/Dockerfile
+      dockerfile: deploy/docker/Dockerfile.full
       args:
         DUNED_VERSION: "0.11.20"
 
@@ -40,27 +40,12 @@ services:
 
     healthcheck:
       # The image's own probe, stated here so `docker compose ps` shows the status without an
-      # inspect of the image. There is no shell in the slim image — this is a subcommand, not a script.
+      # inspect of the image.
       test: ["CMD", "/usr/local/bin/duned", "healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
-
-    # --- the full image: duned + the opencode harness, one container that can run a bot -----------
-    # Replace the two lines above with these (and drop the `build:` block, or point it at
-    # Dockerfile.full) to run a bot without anything on the host:
-    #
-    #   image: ghcr.io/macblizzard/dunebot:full
-    #   build:
-    #     context: ../..
-    #     dockerfile: deploy/docker/Dockerfile.full
-    #     args:
-    #       DUNED_VERSION: "0.11.20"
-    #       OPENCODE_VERSION: "2.4.3"
-    #
-    # The full image also needs the model provider's credentials in the volume (`/data/.env`) or in
-    # `environment:`; see "Adding a harness" in the README.
 
 volumes:
   duned-data:
