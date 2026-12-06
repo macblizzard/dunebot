@@ -307,7 +307,7 @@ fn profile_dirs(st: &AppState) -> Vec<String> {
 }
 
 /// The profile's `state.db`, read-only and bounded: a locked database is a miss, not an error.
-fn open_readonly(path: &Path) -> Option<Connection> {
+fn open_readonly(path: &FsPath) -> Option<Connection> {
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     conn.busy_timeout(std::time::Duration::from_millis(400)).ok()?;
     Some(conn)
