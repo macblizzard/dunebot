@@ -1241,6 +1241,20 @@ fn reasoning_streams_beside_the_answer_and_never_into_it() {
     assert!(thoughts.contains("THOUGHT-TWO"), "{thoughts}");
     assert!(thoughts.contains("THOUGHT-THREE"), "{thoughts}");
 
+    // 2b. Every `tool.update` names the call, including the follow-up ACP sends without a title:
+    // a client that attaches mid-call draws a row from it, and an unnamed row is "unknown tool"
+    // (the owner's screenshot, 2026-12-06).
+    let tool_frames: Vec<&Value> = seen
+        .iter()
+        .filter(|(name, _)| name == "tool.update")
+        .map(|(_, value)| value)
+        .collect();
+    assert!(tool_frames.len() >= 2, "the open and the close both stream: {seen:?}");
+    for frame in &tool_frames {
+        assert_eq!(frame["title"], "fake count", "a tool frame lost its title: {frame}");
+        assert_eq!(frame["kind"], "read", "a tool frame lost its kind: {frame}");
+    }
+
     // 3. The turn's final text is exactly what the model said, with no coalescing.
     assert_eq!(done["stop_reason"], "end_turn", "{done}");
     assert_eq!(done["text"], "1, 2, 3, 4, 5", "the completion is the answer: {done}");
