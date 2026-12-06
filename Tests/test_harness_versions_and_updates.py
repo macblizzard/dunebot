@@ -129,7 +129,7 @@ class TheRoutesAreWired(unittest.TestCase):
 
     def test_the_update_refuses_plainly_when_npm_is_absent(self) -> None:
         # The full image ships npm, so this branch is unreachable on a normal install — but a host
-        # that genuinely lacks it (the slim image, a hand-built container) still gets one sentence
+        # that genuinely lacks it (a hand-built container) still gets one sentence
         # naming the tool, not a stack trace.
         self.assertIn('pub const PACKAGE_MANAGER: &str = "npm";', UPDATE)
         self.assertIn('this host has no `npm`', UPDATE)

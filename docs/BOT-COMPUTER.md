@@ -53,7 +53,7 @@ The refusal, when the image has none of it:
 
 ## The browser: what is baked in, and how it is driven
 
-`chromium` is installed in the `full` image only (the slim image is untouched). One instance per bot,
+`chromium` is installed in the published image. One instance per bot,
 on that bot's own screen, with:
 
 | flag | why |

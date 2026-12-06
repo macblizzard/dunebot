@@ -318,7 +318,7 @@ and a package with a native addon still cannot be installed (which is why `omp` 
 The pins in `Dockerfile.full` are what a fresh container starts with, not a ceiling.
 
 Two refusals are sentences, not errors in a log: a host that genuinely has no `npm` says so for the
-npm drivers (the slim image and a hand-built container — not a normal full install), and a release
+npm drivers (a container built by hand), and a release
 driver with no binary for this architecture says which architecture. An update is an optional
 action, never a requirement for the image to run.
 

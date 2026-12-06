@@ -78,7 +78,6 @@ HARNESS_DOC = read("docs", "HARNESS.md")
 
 CARGO = read("duned", "Cargo.toml")
 LOCK = read("duned", "Cargo.lock")
-DOCKER = read("deploy", "docker", "Dockerfile")
 DOCKER_FULL = read("deploy", "docker", "Dockerfile.full")
 COMPOSE = read("deploy", "docker", "compose.yaml")
 DEPLOY_README = read("deploy", "docker", "README.md")
@@ -327,9 +326,7 @@ class TheVersionPinsAgree(unittest.TestCase):
         version = self.cargo_version()
         pins = {
             "duned/Cargo.lock": re.search(r'name = "duned"\nversion = "([^"]+)"', LOCK),
-            "deploy/docker/Dockerfile": re.search(r"ARG DUNED_VERSION=([\w.]+)", DOCKER),
             "deploy/docker/Dockerfile.full": re.search(r"ARG DUNED_VERSION=([\w.]+)", DOCKER_FULL),
-            "deploy/docker/README.md": re.search(r"one static binary: `duned` ([\w.]+)", DEPLOY_README),
         }
         for name, found in pins.items():
             self.assertIsNotNone(found, f"{name} has no version pin")

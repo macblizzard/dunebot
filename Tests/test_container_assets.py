@@ -8,12 +8,9 @@ built, a doc that only describes the machine the author had. Those are the lines
 
 The one thing that cannot be asserted from text — that the runtime image really carries the four
 harnesses, the npm that updates the two npm ones, and no compiler — is a real check, run against a
-real image, and skipped when there is none. Set `DUNEBOT_DOCKER_IMAGE` (slim) and/or
-`DUNEBOT_DOCKER_IMAGE_FULL` to run it:
+real image, and skipped when there is none. Set `DUNEBOT_DOCKER_IMAGE_FULL` to run it:
 
-    docker build -f deploy/docker/Dockerfile      -t dunebot:slim .
     docker build -f deploy/docker/Dockerfile.full -t dunebot:full .
-    DUNEBOT_DOCKER_IMAGE=dunebot:slim \
     DUNEBOT_DOCKER_IMAGE_FULL=dunebot:full python3 -m pytest Tests/test_container_assets.py -q
 """
 
@@ -30,7 +27,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCKER_DIR = ROOT / "deploy" / "docker"
-SLIMFILE = DOCKER_DIR / "Dockerfile"
 FULLFILE = DOCKER_DIR / "Dockerfile.full"
 COMPOSE = DOCKER_DIR / "compose.yaml"
 WORKFLOW = ROOT / ".github" / "workflows" / "container.yml"
@@ -93,63 +89,6 @@ class TheHostCanReachTheOwnerLab(unittest.TestCase):
 
     def test_the_tailnet_is_a_sidecar_not_a_bundled_daemon(self) -> None:
         self.assertNotIn("apk add --no-cache tailscale", FULLFILE.read_text(encoding="utf-8"))
-
-
-class SlimImage(unittest.TestCase):
-    """`deploy/docker/Dockerfile` — duned alone, on a static base."""
-
-    def setUp(self) -> None:
-        self.text = read(SLIMFILE)
-        self.runtime = final_stage(self.text)
-
-    def test_it_has_a_healthcheck_that_needs_no_shell(self) -> None:
-        # The runtime is distroless/static: no shell, so the probe must be the binary itself, and
-        # `duned healthcheck` is what main.rs wires up for exactly that.
-        self.assertIn("HEALTHCHECK", self.runtime, "the image lost its HEALTHCHECK")
-        self.assertRegex(self.runtime, r'HEALTHCHECK[^\n]*\n?[^\n]*duned"?,\s*"healthcheck',
-                          "the HEALTHCHECK must run `duned healthcheck`, not a shell script")
-
-    def test_it_exposes_the_service_port(self) -> None:
-        self.assertRegex(self.runtime, r"(?m)^EXPOSE\s+8788\b", "EXPOSE 8788 is gone")
-
-    def test_it_runs_as_non_root(self) -> None:
-        users = re.findall(r"(?m)^USER\s+(\S+)", self.runtime)
-        self.assertTrue(users, "no USER: the container would run as root")
-        user = users[-1]
-        self.assertNotIn(user.lower(), {"root", "0", "0:0"}, f"running as {user}")
-
-    def test_state_is_a_volume_at_slash_data(self) -> None:
-        self.assertRegex(self.runtime, r'VOLUME\s+\[?"?/data"?\]?', "VOLUME /data is gone")
-        self.assertRegex(self.runtime, r"(?m)^ENV\b[^\n]*DUNE_HOME=/data", "DUNE_HOME=/data is gone")
-
-    def test_the_entrypoint_runs_the_service(self) -> None:
-        self.assertRegex(self.runtime, r'ENTRYPOINT\s+\[[^\]]*"serve"',
-                          "ENTRYPOINT should run `duned serve`")
-
-    def test_it_is_a_static_musl_build_on_a_distroless_base(self) -> None:
-        self.assertIn("distroless/static", self.runtime, "the runtime base is no longer static")
-        self.assertIn("rust:1-alpine", self.text, "the builder is no longer a musl (alpine) builder")
-        self.assertIn("strip=symbols", self.text, "the binary is no longer stripped")
-
-    def test_oci_labels_are_present(self) -> None:
-        for key in [
-            "org.opencontainers.image.title",
-            "org.opencontainers.image.source",
-            "org.opencontainers.image.version",
-            "org.opencontainers.image.licenses",
-        ]:
-            self.assertIn(key, self.runtime, f"missing OCI label {key}")
-
-    def test_the_architecture_is_a_build_argument_not_a_fixed_platform(self) -> None:
-        self.assertIn("ARG TARGETARCH", self.text, "TARGETARCH is no longer declared")
-        self.assertNotRegex(self.text, r"(?m)^FROM\s+--platform=linux/(amd64|arm64)",
-                            "a hard-coded --platform defeats one file for both architectures")
-
-    def test_nothing_installs_python_or_node(self) -> None:
-        # The owner's rule: Rust end to end. No Python, no Node, not even as a "just for the probe".
-        code = instructions(SLIMFILE)
-        for needle in ["python3", "python-slim", "pip install", "npm ", "npm@", "node:", "nodejs"]:
-            self.assertFalse(needle in code, f"the slim image must not involve {needle!r}")
 
 
 class FullImage(unittest.TestCase):
@@ -236,7 +175,7 @@ class FullImage(unittest.TestCase):
         into `/data/harness`, so the runtime also links the npm that travelled with that tree onto
         `PATH` — the alternative, `apk add npm`, would pull a second Node. What must never appear is
         a compiler or a build tool: npm fetches harness packages, nothing in the image is built with
-        it, and the slim image has no Node and no npm at all.
+        it.
 
         The interpreter rule is narrower than it looks: `python3` and `pip` **are** installed, for the
         bot's own scripts, which is the same reason Node is here
@@ -382,39 +321,6 @@ class RuntimeImage(unittest.TestCase):
         return subprocess.run(
             ["docker", "run", "--rm", *args], capture_output=True, text=True, timeout=180
         )
-
-    def test_the_slim_image_is_static_and_has_no_python_or_node(self) -> None:
-        image = os.environ.get("DUNEBOT_DOCKER_IMAGE")
-        if not image:
-            self.skipTest("set DUNEBOT_DOCKER_IMAGE to a built slim image")
-        version = self._run("--entrypoint", "/usr/local/bin/duned", image, "--version")
-        self.assertEqual(version.returncode, 0, version.stderr)
-        self.assertRegex(version.stdout, r"^duned \d+\.\d+\.\d+", version.stdout)
-
-        # No shell at all is the strongest form of "no python, no node": there is nothing to run them
-        # with. Assert the shell is absent *and* the filesystem carries no interpreter.
-        shell = self._run("--entrypoint", "/bin/sh", image, "-c", "true")
-        self.assertNotEqual(shell.returncode, 0, "a shell appeared in the slim image")
-
-        created = subprocess.run(
-            ["docker", "create", "--name", "dunebot-asset-probe", image],
-            capture_output=True, text=True, timeout=120,
-        )
-        self.assertEqual(created.returncode, 0, created.stderr)
-        try:
-            exported = subprocess.run(
-                ["docker", "export", "dunebot-asset-probe"],
-                capture_output=True, timeout=300,
-            )
-            names = tarfile.open(fileobj=io.BytesIO(exported.stdout)).getnames()
-            interpreters = [
-                name for name in names
-                if re.fullmatch(r"(?:\./)?(?:usr/)?(?:local/)?bin/(?:python3?(?:\.\d+)?|node|nodejs)", name)
-            ]
-            self.assertEqual(interpreters, [], f"interpreters in the image: {interpreters}")
-        finally:
-            subprocess.run(["docker", "rm", "-f", "dunebot-asset-probe"],
-                           capture_output=True, timeout=60)
 
     def test_the_full_image_carries_the_four_harnesses_and_npm(self) -> None:
         image = os.environ.get("DUNEBOT_DOCKER_IMAGE_FULL")

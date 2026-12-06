@@ -13,9 +13,8 @@ that it stays fixed, and it checks the four things that were wrong:
 * **The panel says what `omp` reads.** Its row is drawn from the facts (`models.yml`, `agent.db`,
   the provider variables, the login command), and the placeholder sentence is gone from all three
   renderers.
-* **The image and the docs agree.** `omp` is baked into the full image as the checksum-pinned
-  standalone binary, the slim image does not mention it at all, and the docs name the real config
-  paths rather than a file that does not exist.
+* **The image and the docs agree.** `omp` is baked into the image as the checksum-pinned
+  standalone binary, and the docs name the real config paths rather than a file that does not exist.
 
 The Rust side of the same claims is tested in `drivers.rs` and `model_catalogue.rs`; this file is
 here because two of the three renderers are Swift, which the Rust suite cannot see and this host
@@ -42,7 +41,6 @@ RUST_FIRST = ROOT / "docs" / "RUST-FIRST.md"
 FEATURE_MATRIX = ROOT / "docs" / "FEATURE_MATRIX.md"
 FIXTURE = ROOT / "fixtures" / "omp-models.json"
 DOCKER_FULL = ROOT / "deploy" / "docker" / "Dockerfile.full"
-DOCKER_SLIM = ROOT / "deploy" / "docker" / "Dockerfile"
 
 #: The sentence that must never come back. It claimed there was nowhere to put a login, which is not
 #: true of `omp` — there is a file and a command, they are just not this host's to write.
@@ -247,16 +245,6 @@ class TheImageAndTheDocs(unittest.TestCase):
         self.assertIn("/harness/bin/omp --version", text,
                       "a corrupt download must fail the build, not the first turn")
         self.assertIn("COPY --from=harness /harness/bin/omp /usr/local/bin/omp", text)
-
-    def test_the_slim_image_is_untouched(self) -> None:
-        text = read(DOCKER_SLIM)
-        # Word-boundary `omp`, because "compose" is in the header and is not a harness.
-        self.assertIsNone(re.search(r"\bomp\b", text), "the slim image gained the omp harness")
-        self.assertNotIn("opencode", text, "the slim image gained a harness")
-        self.assertNotIn("npm", text, "the slim image gained a package manager")
-        self.assertNotIn("node:", text, "the slim image gained a Node base")
-        self.assertIn("gcr.io/distroless/static-debian12:nonroot", text,
-                      "the slim runtime is still the distroless static image")
 
     def test_the_docs_name_the_real_paths(self) -> None:
         text = read(HARNESS_DOC)

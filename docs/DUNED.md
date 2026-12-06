@@ -90,9 +90,8 @@ DUNED_HOME=../var/duned ./target/release/duned
 
 ## Container
 
-`deploy/docker/` ships the same daemon as one plain container: `slim` (a static musl binary on
-`distroless/static`, no shell, no Python, no Node) and `full` (the same daemon plus the pinned
-`opencode` harness, so one container can run a bot). Install, state, backups and sizes:
+`deploy/docker/` ships the same daemon as one plain container: the static musl binary plus the
+pinned harnesses, so one container can run a bot. Install, state, backups and sizes:
 [`deploy/docker/README.md`](../deploy/docker/README.md).
 
 Two things in the binary exist for that image, and both are harmless on a host:

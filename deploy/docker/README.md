@@ -2,8 +2,8 @@
 
 One plain Docker container that runs Dunebot's host service, `duned` — account sign-in, the device
 registry, short-lived WS tickets and the relay front door — on Linux, macOS and Windows, on **amd64** and
-**arm64**. Nothing has to be installed on the host: no Rust, no Python, no agent toolchain, no
-`tailscale` binary.
+**arm64**. Nothing has to be installed on the host: no Rust, no agent toolchain, no harness to add,
+no `tailscale` binary.
 
 | | `duned` host install | this container |
 |---|---|---|
@@ -341,7 +341,7 @@ docker run --rm --entrypoint sh ghcr.io/macblizzard/dunebot:full \
 ```
 
 `Tests/test_container_assets.py` asserts the same properties statically (and, with
-`DUNEBOT_DOCKER_IMAGE`/`DUNEBOT_DOCKER_IMAGE_FULL` set, runs the image checks above).
+`DUNEBOT_DOCKER_IMAGE_FULL` set, runs the image checks above).
 
 ---
 
