@@ -262,7 +262,7 @@ class NoRelayWhenTheHostHasNoEngine(unittest.TestCase):
     """Rule 3: a host with no engine is never dialled, retried or logged at."""
 
     def test_the_relay_is_not_dialled(self) -> None:
-        start = function(MODEL, "public func start() async {")
+        start = function(MODEL, "private func performStart() async {")
         self.assertIn("if enginePresence != .absent {", start)
         dial = start.index("try await client.connect()")
         gate = start.index("if enginePresence != .absent {")
@@ -373,7 +373,7 @@ class TheRosterArrivesBeforeTheEmptyState(unittest.TestCase):
     """Rule 4: the ordering bug behind `bots=0` at launch."""
 
     def test_the_roster_is_read_before_the_socket_is_dialled(self) -> None:
-        start = function(MODEL, "public func start() async {")
+        start = function(MODEL, "private func performStart() async {")
         roster = start.index("await loadHarnessRoster()")
         dial = start.index("try await client.connect()")
         self.assertLess(roster, dial,

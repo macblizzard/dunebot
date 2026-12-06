@@ -477,7 +477,11 @@ final class WorkspaceStore: ObservableObject {
         // made the list feel dead after opening a group chat.
         let wasShowingRoom = model.activeRoom != nil
         model.closeRoom()
-        guard id != model.selectedBotID || wasShowingRoom else { return }
+        // A bot whose resume never landed is selected but not open (a cold start, or a launch
+        // against a host that was not up yet). The row is the only door back to it, so "same bot"
+        // must mean "same open conversation", not just the same name.
+        let isOpen = model.selectedSessionID != nil
+        guard id != model.selectedBotID || wasShowingRoom || !isOpen else { return }
         parkDraft()
         model.draft = ""
         Task { [weak self] in

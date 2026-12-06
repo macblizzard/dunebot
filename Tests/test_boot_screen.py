@@ -258,7 +258,7 @@ class TheGateHasRealSignals(unittest.TestCase):
 
     def test_a_new_dial_re_asks(self) -> None:
         source = read(APP_MODEL)
-        start = source.split("public func start() async {", 1)[1].split("do {", 1)[0]
+        start = source.split("private func performStart() async {", 1)[1].split("do {", 1)[0]
         self.assertIn("rosterAnswered = false", start)
         self.assertIn("sessionsAnswered = false", start)
 

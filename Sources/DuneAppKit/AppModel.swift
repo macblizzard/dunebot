@@ -1421,11 +1421,50 @@ public final class AppModel: ObservableObject {
 
     // MARK: Lifecycle
 
+    /// The one start pass in flight.
+    ///
+    /// Both shells can ask twice on a cold launch: the shell's own `.task` dials, and iOS then
+    /// delivers the `.active` scene transition that a foreground return also uses, which calls
+    /// `retryConnection`. A second pass clears `rosterAnswered` again and races its failure against
+    /// the first pass's success — one of the ways a reachable host ended a launch as "not
+    /// connected". Joining the pass in flight is the same question already being asked.
+    private var startTask: Task<Void, Never>?
+
+    /// The background probe that heals a launch whose first dial reached nothing.
+    /// See `scheduleLaunchRecovery`.
+    private var launchRecoveryTask: Task<Void, Never>?
+    /// Which probe owns the slot, so a cancelled one finishing late cannot clear the handle of the
+    /// one that replaced it.
+    private var launchRecoveryGeneration = 0
+
+    /// How long a failed launch keeps asking, and one beat between asks.
+    ///
+    /// A phone's first request of a cold start races its own network stack (and any VPN's routes),
+    /// so both the health probe and the socket can fail on a host that answers a second later.
+    /// The window is short on purpose: it is a cold-start heal, not a second poll — a host that is
+    /// really away still says so once and stops.
+    private static let launchRecoveryWindow: TimeInterval = 60
+    private static let launchRecoveryBeat: TimeInterval = 3
+
     /// Connect, then learn the bots, then read the selected bot's sessions.
     ///
     /// The order is the contract: every session row is scoped to one profile, so a list fetched
     /// before the bot is known would have to be thrown away (or worse, shown).
     public func start() async {
+        if let inFlight = startTask {
+            await inFlight.value
+            return
+        }
+        let pass = Task { [weak self] in
+            guard let self else { return }
+            await self.performStart()
+        }
+        startTask = pass
+        await pass.value
+        startTask = nil
+    }
+
+    private func performStart() async {
         connection = .connecting
         // A fresh dial is a fresh set of questions: the launch gate reads these as the app's own
         // "usable yet", and a reconnect that inherited the last session's answer would open the
@@ -1477,6 +1516,10 @@ public final class AppModel: ObservableObject {
                     connection = .failed(error.localizedDescription)
                     ClientLog.note("connect to \(hostName) failed: \(error.localizedDescription)",
                                    level: .error, category: "connection")
+                    // A cold start can lose this race against the phone's own network stack. The
+                    // failure is reported now rather than after a hidden retry loop; the probe
+                    // keeps asking in the background and finishes the boot if the host appears.
+                    scheduleLaunchRecovery()
                     return
                 }
                 if Self.meansNoEngine(error.localizedDescription) {
@@ -1490,6 +1533,19 @@ public final class AppModel: ObservableObject {
         } else {
             ClientLog.note("relay not dialled: this host has no engine, every bot it lists is "
                            + "served over HTTP", level: .info, category: "connection")
+        }
+        // A host that did not answer health has not been reached, whatever channel it would have
+        // used. The engine-free arm never dials a socket, so on that host there is no `catch` to
+        // report the failure — and the launch then read a roster it could not get and left the
+        // chip at "connecting" for the rest of the session. An open socket still wins: it is proof
+        // the process is up, and `applyRelayState(.open)` promotes health as soon as it speaks.
+        if !hostReachable, !connection.isLive {
+            connection = .failed("\(hostName) is not answering. Check that it is reachable, "
+                                 + "then try again.")
+            ClientLog.note("launch reached nothing for \(hostName): /v1/health did not answer",
+                           level: .error, category: "connection")
+            scheduleLaunchRecovery()
+            return
         }
         await observeEvents()
         await loadBots()
@@ -1519,6 +1575,46 @@ public final class AppModel: ObservableObject {
             ClientLog.note("health probe failed: \(error.localizedDescription)",
                            level: .warning, category: "connection")
             return false
+        }
+    }
+
+    /// Keep asking after a launch whose first dial reached nothing, and finish the boot when the
+    /// host answers.
+    ///
+    /// This is the difference between a cold start that recovers and one that needs a force-quit:
+    /// iOS can run the app's first request before its network path (or a VPN's routes) is usable,
+    /// and `performStart` reports that failure instead of pretending the host is gone for the
+    /// session. Nothing else retries a *host* question — the socket's ladder is the relay's own,
+    /// and it is cancelled with the failed dial — so the app used to sit at "not connected" with no
+    /// roster until it was relaunched. One `start()` on a later beat is the whole heal; the window
+    /// is bounded so an unreachable host is not dialled for as long as the window lives.
+    private func scheduleLaunchRecovery() {
+        guard launchRecoveryTask == nil else { return }
+        launchRecoveryGeneration &+= 1
+        let generation = launchRecoveryGeneration
+        launchRecoveryTask = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                // Only the current probe clears the slot. A cancelled one that wakes after its
+                // replacement was scheduled must leave that one its handle.
+                if self.launchRecoveryGeneration == generation { self.launchRecoveryTask = nil }
+            }
+            let deadline = Date().addingTimeInterval(Self.launchRecoveryWindow)
+            while Date() < deadline, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(Self.launchRecoveryBeat))
+                guard !Task.isCancelled else { return }
+                if self.connection.isLive { return }
+                // A pass that began after this probe (a Retry, a foreground return) owns the
+                // question now; do not race it with a second dial.
+                if self.startTask != nil { continue }
+                let reachable = await self.probeHost()
+                // The probe can take seconds; a window that closed or a person who disconnected
+                // while it was out is an answer, and this task must not dial over it.
+                guard !Task.isCancelled else { return }
+                guard reachable else { continue }
+                await self.start()
+                if self.connection.isLive { return }
+            }
         }
     }
 
@@ -1625,6 +1721,11 @@ public final class AppModel: ObservableObject {
         eventTask = nil
         unreadSweepTask?.cancel()
         unreadSweepTask = nil
+        // A window that is closing, and a person who disconnected on purpose, are both answers to
+        // "is this host still the one to dial": the cold-start heal must not undo either.
+        launchRecoveryGeneration &+= 1
+        launchRecoveryTask?.cancel()
+        launchRecoveryTask = nil
         // The host and everything parked on it are gone with this model: the next one may be a
         // different machine, and a window from this launch must not silence its first pre-warm.
         prewarmedAt = [:]

@@ -768,7 +768,11 @@ private struct DriftingFace: View {
         let holdsKeyboardFocus = focusedRow == bot.id
 
         return Button {
-            guard !isSelected else { return }
+            // The row of the bot already on screen is normally a no-op — but a bot selected at
+            // launch whose resume never landed is not open, and this row is the only way back to
+            // it. Treating "selected" as "open" made those rows (a pinned bot is often the one
+            // the app last had) look dead until the app was relaunched.
+            guard !isSelected || model.selectedSessionID == nil else { return }
             Haptics.selection()
             store.selectBot(bot.id)
         } label: {
@@ -903,6 +907,20 @@ private struct DriftingFace: View {
         .help(bot.displayName)
         .accessibilityLabel(accessibilityLabel(for: bot))
         .duneFocusQuiet()
+        // SwiftUI on macOS builds a context menu from the state the row had on its previous
+        // render, so the row of a bot just pinned still offered "Pin to top" the next time it was
+        // opened — and clicking it unpinned the bot the person had only just pinned. A row that
+        // moves between the Pinned heading and its category can also hand the view it replaces to
+        // the bot that moved. Re-identifying the row whenever a fact its menu *renders* changes
+        // makes SwiftUI build a fresh row (and a fresh menu) instead of reusing the old one.
+        .id(rowIdentity(for: bot))
+    }
+
+    /// Everything a row's context menu renders, in one identity. See the call site.
+    private func rowIdentity(for bot: Bot) -> String {
+        let pinned = model.isPinned(botID: bot.id) ? "pinned" : "unpinned"
+        let hidden = model.isHidden(botID: bot.id) ? "hidden" : "shown"
+        return "\(bot.id)|\(pinned)|\(hidden)|\(model.categoryID(for: bot.id) ?? "none")"
     }
 
     /// A hidden bot is not gone: the filter reveals it here, and one click puts it back.

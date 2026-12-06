@@ -87,11 +87,28 @@ FUNNEL = block(MODEL,
                "/// Ask the one question that decides the connection")
 STATE_CASE = block(MODEL, "case .state(let state):", "case .interimMessage")
 REPROBE = block(MODEL, "private func scheduleHostReprobe() {", "public func stop() async {")
-START = block(MODEL, "public func start() async {",
+START = block(MODEL, "private func performStart() async {",
               "/// `GET /v1/health` through the HTTP client's own endpoint.")
 
 
 class HealthDecidesTheConnection(unittest.TestCase):
+    def test_a_failed_launch_keeps_asking_in_the_background(self):
+        # A cold start's first dial can lose a race with the phone's own network stack. The
+        # failure is still reported at once, but the app now heals itself instead of waiting for
+        # a force-quit: a bounded probe re-runs the one start pass when the host answers.
+        wrapper = block(MODEL, "public func start() async {", "private func performStart() async {")
+        self.assertTrue(wrapper, "start() is the single-flight door")
+        self.assertIn("if let inFlight = startTask {", wrapper)
+        self.assertIn("await inFlight.value", wrapper)
+        self.assertIn("scheduleLaunchRecovery()", START,
+                      "a launch that reached nothing must schedule the heal")
+        self.assertIn("private func scheduleLaunchRecovery() {", MODEL)
+        self.assertIn("if self.startTask != nil { continue }", MODEL,
+                      "the probe must not race a pass that already owns the question")
+        self.assertIn("await self.start()", MODEL)
+        self.assertIn("launchRecoveryTask?.cancel()", MODEL,
+                      "a deliberate disconnect stops the heal")
+
     def test_start_asks_health_first_and_a_200_is_connected(self):
         self.assertIn("hostReachable = await probeHost()", START)
         self.assertIn("if hostReachable { connection = .connected }", START)

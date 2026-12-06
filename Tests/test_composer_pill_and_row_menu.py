@@ -370,6 +370,31 @@ class TheBotRowHasNoOverflowButton(unittest.TestCase):
                      "Hide bot", "New category…"):
             self.assertIn(verb, menu, "the context menu lost an entry the ⋯ used to offer")
 
+    def test_a_pin_change_rebuilds_the_row_and_its_menu(self) -> None:
+        # SwiftUI on macOS draws a context menu from the row's previous render, so a pinned row
+        # still offered "Pin to top" (and would unpin the bot). The row's identity carries every
+        # fact its menu renders, which is what makes SwiftUI build a fresh row instead of reusing
+        # the stale one.
+        row = self.mac_row()
+        self.assertIn(".id(rowIdentity(for: bot))", row)
+        identity = between(self.MAC_SOURCE,
+                           "private func rowIdentity(for bot: Bot) -> String {",
+                           "\n    }")
+        self.assertIn("model.isPinned(botID: bot.id)", identity)
+        self.assertIn("model.isHidden(botID: bot.id)", identity)
+        self.assertIn("model.categoryID(for: bot.id)", identity)
+
+    def test_the_selected_bot_still_opens_when_its_conversation_did_not(self) -> None:
+        # "Same bot" used to mean "same name", so a bot selected at launch whose resume never
+        # landed could not be reopened from its row until the app was relaunched.
+        self.assertIn("guard !isSelected || model.selectedSessionID == nil else { return }",
+                      self.mac_row())
+        store = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(
+            encoding="utf-8")
+        self.assertIn("let isOpen = model.selectedSessionID != nil", store)
+        self.assertIn("guard id != model.selectedBotID || wasShowingRoom || !isOpen else { return }",
+                      store)
+
     def test_the_hover_state_itself_is_kept(self) -> None:
         row = self.mac_row()
         # The fill is what says a row is live; only the ⋯ goes. The rule itself is one function
