@@ -312,4 +312,93 @@ final class BotActivityTrackerTests: XCTestCase {
                            "status \(status ?? "nil")")
         }
     }
+
+    // MARK: - The run's clock
+
+    func testTheRunClockStartsOnceAndSpansEveryState() {
+        // One turn changes words several times. The clock beside the word measures the *turn*, so
+        // the start instant must survive `writing` → a tool → `reading`.
+        let clock = TestClock()
+        var tracker = makeTracker(with: clock)
+        tracker.setComposing(true, for: bot)
+        let started = tracker.turnClock(for: bot)?.startedAt
+        XCTAssertEqual(started, clock.now)
+        clock.advance(30)
+        tracker.toolStarted(botID: bot, name: "read_file", callID: "c1")
+        tracker.setComposing(false, for: bot)
+        tracker.toolCompleted(botID: bot, name: "read_file", callID: "c1", ok: true)
+        XCTAssertEqual(tracker.turnClock(for: bot)?.startedAt, started,
+                       "a state change inside one turn restarted the clock")
+        XCTAssertNil(tracker.turnClock(for: bot)?.endedAt, "a running turn has no end")
+    }
+
+    func testTheRunClockFreezesWhenTheTurnEnds() {
+        let clock = TestClock()
+        var tracker = makeTracker(with: clock)
+        tracker.setComposing(true, for: bot)
+        clock.advance(95)
+        tracker.settled(botID: bot)
+        let turn = tracker.turnClock(for: bot)
+        XCTAssertEqual(turn?.endedAt, clock.now)
+        XCTAssertEqual(turn?.elapsed(at: clock.now.addingTimeInterval(600)), 95,
+                       "a finished turn's length kept growing")
+        XCTAssertEqual(turn.map { TurnClock.stamp($0.elapsed(at: clock.now)) }, "00:01:35")
+    }
+
+    func testTheDoneHoldTakesTheClockWithIt() {
+        let clock = TestClock()
+        var tracker = makeTracker(with: clock)
+        tracker.setComposing(true, for: bot)
+        tracker.settled(botID: bot)
+        XCTAssertNotNil(tracker.turnClock(for: bot), "the done hold draws the length")
+        tracker.expireDone(for: bot)
+        XCTAssertNil(tracker.turnClock(for: bot), "an idle face keeps no clock")
+    }
+
+    func testTheNextTurnStartsANewClock() {
+        let clock = TestClock()
+        var tracker = makeTracker(with: clock)
+        tracker.setComposing(true, for: bot)
+        clock.advance(40)
+        tracker.settled(botID: bot)
+        clock.advance(10)
+        tracker.setComposing(true, for: bot)
+        XCTAssertEqual(tracker.turnClock(for: bot)?.startedAt, clock.now)
+        XCTAssertNil(tracker.turnClock(for: bot)?.endedAt)
+    }
+
+    func testTheHostsStartAnchorsAClientThatJoinedLate() {
+        // A resume or a reconnect never saw the turn begin. The host's own `started_at` is earlier
+        // than the client's first frame, and the clock takes it.
+        let clock = TestClock()
+        var tracker = makeTracker(with: clock)
+        tracker.setStreaming(true, for: bot)
+        tracker.anchorRun(botID: bot, startedAt: Date(timeIntervalSince1970: 900))
+        XCTAssertEqual(tracker.turnClock(for: bot)?.startedAt, Date(timeIntervalSince1970: 900))
+        // A late answer from a second route cannot move the clock forward.
+        tracker.anchorRun(botID: bot, startedAt: Date(timeIntervalSince1970: 1_100))
+        XCTAssertEqual(tracker.turnClock(for: bot)?.startedAt, Date(timeIntervalSince1970: 900))
+    }
+
+    func testAFailedSendLeavesNoTurnBehind() {
+        // A send that never left turned the face busy optimistically. It must not leave a clock
+        // counting, and it must not print a zero-length `done` over a message nobody sent.
+        let clock = TestClock()
+        var tracker = makeTracker(with: clock)
+        tracker.setStreaming(true, for: bot)
+        clock.advance(3)
+        tracker.abandonRun(for: bot)
+        XCTAssertEqual(tracker.activity(for: bot), .idle)
+        XCTAssertNil(tracker.turnClock(for: bot))
+    }
+
+    func testAFailedRunKeepsItsLength() {
+        let clock = TestClock()
+        var tracker = makeTracker(with: clock)
+        tracker.setComposing(true, for: bot)
+        clock.advance(12)
+        tracker.hostFailed(botID: bot)
+        XCTAssertEqual(tracker.activity(for: bot), .blocked)
+        XCTAssertEqual(tracker.turnClock(for: bot)?.elapsed(at: clock.now.addingTimeInterval(60)), 12)
+    }
 }

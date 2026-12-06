@@ -1025,7 +1025,8 @@ struct ConversationScreen: View {
                 MobileStreamingBubble(text: model.visibleStreamingText,
                                       bot: model.selectedBot?.id,
                                       color: model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
-                                      activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working)
+                                      activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working,
+                                      clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) })
                     .overlay {
                         if selectedSearchID == Self.streamingSearchID {
                             RoundedRectangle(cornerRadius: 8)
