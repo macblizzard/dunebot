@@ -97,6 +97,7 @@ The host handles accounts, sessions, bot state, file transfers, and requests for
 | Use the clients | [Web app](docs/WEB-APP.md) · [iOS and macOS](docs/APPS.md) · [Desktop pets](docs/PETS.md) |
 | Set up computer use | [Bot-hosted desktop](docs/BOT-COMPUTER.md) · [Paired Mac](docs/LOCAL_COMPUTER.md) |
 | Connect tools and manage credentials | [Integrations](docs/INTEGRATIONS.md) · [Credential cards](docs/CREDENTIALS.md) |
+| Work with the brand | [Brand guide](docs/brand/brand.md) · [Brand assets](docs/BRAND.md) |
 | Develop or automate installation | [Host service reference](docs/DUNED.md) · [Agent setup runbook](docs/FOR-AGENTS.md) · [QA](docs/QA.md) |
 
 ## Contributing
