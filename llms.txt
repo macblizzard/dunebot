@@ -1,11 +1,7 @@
 # Dunebot
 
-> A native iOS and macOS client for your own engine, plus the one command that installs its
-> host-side service. No account, no cloud in the middle: the apps talk to a loopback service on the
-> user's own machine, exposed over their tailnet with a real certificate.
-
-The repo is a client, not a server. Installation is: run one shell command as root on the engine host,
-then install the app on a phone or Mac and pair it with a short code.
+> DuneBot is a self-hosted agent platform with web, iOS, and macOS clients. Its Rust host service
+> runs agent harnesses directly or connects to an existing agent engine.
 
 - Brand: the mark is a dune with a face and two ember eyes that double as the status light.
   Palette, type, motion and voice in [docs/brand/brand.md](docs/brand/brand.md); clear space,
@@ -13,28 +9,19 @@ then install the app on a phone or Mac and pair it with a short code.
 
 ## Install
 
-- Host (root, on a machine already running the engine):
-  `curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh`
-  It downloads the `duned` binary for the platform, verifies the published SHA-256, installs it
-  under `/opt/dune/bin`, and writes `/var/lib/duned`, `/etc/dune/duned.env` and the unit.
-  `latest` means the newest `duned-v*` release; the apps' own `v0.1.N` releases carry no host
-  binary. `--from-source` builds with cargo instead.
-- Then: `duned pair` — prints a 6-digit code, `https://<host>/?code=…` and a QR for the app
-  (`POST /v1/pair/start` is the same route).
-- Publishing: the installer runs `tailscale serve --bg http://127.0.0.1:8788` itself — serve-root, no
-  `:8443` — and prints a pairing URL. `--no-serve` skips it; a missing or logged-out `tailscale`
-  leaves the one command to run.
-- iOS: add `https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json` to
-  AltStore or SideStore.
-- macOS: `Dunebot-macOS-<version>.dmg` from <https://macblizzard.github.io/dunebot-downloads/> (the
-  versioned name is the newest build; `Dunebot-macOS-unsigned.dmg` on the same page is the same bytes
-  under the older name). Right-click → Open on first launch, or
-  `xattr -dr com.apple.quarantine /Applications/Dunebot.app`.
+- Docker: see [Docker deployment](deploy/docker/README.md) for a standalone harness host or an existing engine.
+- Native Linux and macOS: see [installation](docs/INSTALL.md) for deployment alongside an existing engine.
+- Create the first account at `/setup` or run `duned user add <name>` on a headless host. Open
+  `/app` in a browser or sign in from a native client with the host address and that account.
+- Private remote access: see the Tailscale configuration for your deployment in the Docker or native install guide.
+- iOS: add `https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json` to AltStore or SideStore.
+- macOS: download `Dunebot-macOS-<version>.dmg` from <https://github.com/macblizzard/dunebot-releases/releases/latest>.
+  Right-click → Open on first launch, or `xattr -dr com.apple.quarantine /Applications/Dunebot.app`.
 
 ## Agent runbook
 
 - [docs/FOR-AGENTS.md](docs/FOR-AGENTS.md): the installation procedure written for an agent to
-  execute — preflight, install, verification gates, pairing, hard rules, failure playbook.
+  execute — preflight, install, verification gates, account setup, hard rules, failure playbook.
 
 ## Reference
 
@@ -43,7 +30,7 @@ then install the app on a phone or Mac and pair it with a short code.
   and what to check when one does not appear.
 - [docs/APPS.md](docs/APPS.md): iOS and macOS installation, first run, the waiting bell, updating from the
   app, desktop pets, a bot's own face (the Avatar tab), the eight words a bot state prints, the Live
-  Activity, reactions that sync between devices, unpairing and revocation.
+  Activity, reactions that sync between devices, sign-in and revocation.
 - [docs/DUNED.md](docs/DUNED.md): the host's `/v1` contract, route by route — including
   `GET`/`PUT /v1/reactions`, the reaction the host keeps so both apps show the same one.
 - [docs/DESKTOP-PETS.md](docs/DESKTOP-PETS.md): the design the pets were built from — the invisible
@@ -53,7 +40,7 @@ then install the app on a phone or Mac and pair it with a short code.
 - [docs/RUST-FIRST.md](docs/RUST-FIRST.md): the Rust-first rule for the container, every non-Rust
   runtime dependency with a verdict, and the ordered migration backlog.
 - [docs/WEB-APP.md](docs/WEB-APP.md): the browser app `duned` serves at `/app` — why it is
-  server-rendered Rust rather than a WASM SPA, how a browser signs in with a pairing code, what works
+  server-rendered Rust rather than a WASM SPA, how a browser signs in with a host account, what works
   today, and the explicit list of what the native apps have that it does not.
 - [SECURITY.md](SECURITY.md): threat model, what is and is not protected, reporting a vulnerability.
 - [docs/CREDENTIALS.md](docs/CREDENTIALS.md): login cards — a bot signs in without ever seeing the secret.
@@ -69,7 +56,7 @@ then install the app on a phone or Mac and pair it with a short code.
   `<state>/local.token` (mode `0600`, state dir `$DUNED_HOME` or `~/.dune`). The service mints it
   on boot.
   `DUNED_LOCAL_TOKEN` / `DUNED_LOCAL_TOKEN_FILE` override the value and the path.
-- Tailnet front door: `tailscale serve --bg http://127.0.0.1:8788` — serve-root, so pairing URLs carry
+- Tailnet front door: `tailscale serve --bg http://127.0.0.1:8788` — serve-root, so host URLs carry
   no port (real certificate; the apps refuse self-signed).
 - Units: `duned.service` (Linux) or `dev.dunebot.duned` (macOS launchd).
 - Engine: `DUNED_ENGINE_HOME` (contains `profiles/`), `DUNED_ENGINE_WS` (default
