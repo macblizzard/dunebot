@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.748
+
+- **The sidebar ＋ answers every part of its square.** It is drawn in SwiftUI but its press was
+  resolved by a borderless menu's cell through the title rect, so the middle of the square was dead
+  while the corners worked — and the menu's own highlight fought the drawn fill. One transparent
+  view over the drawing is now the target for every pixel and reports both crossings itself; the
+  menu is a real `NSMenu` popped at the press, which owns the mouse-up the way a menu button does.
+
+- **At rest the ＋ is a glyph, not a filled box.** A resting `control` fill on the dark panel read
+  as a permanently hovered button, and the hover it looked stuck in was a separate fault: the
+  tracking area's exit could be lost to the scroll view, leaving it bright after one pass. Hover now
+  adds the fill, the hairline and the full-ink glyph together, and removes all three on the way out,
+  when the window resigns, and when a menu opens over it.
+
 ## 0.1.747
 
 - **A cold start no longer needs a force-quit to find the host.** The phone's first pass can run
