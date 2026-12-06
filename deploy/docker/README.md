@@ -12,18 +12,12 @@ registry, short-lived WS tickets and the relay front door — on Linux, macOS an
 | State | `/var/lib/duned` | the `duned-data` volume, one `/data` directory |
 | Platforms | Linux, macOS | Linux, macOS, Windows — amd64 and arm64 |
 
-Two tags:
+One image, on both **amd64** and **arm64**: `duned` plus the harnesses — OpenCode, Oh My Pi, Codex
+through its ACP adapter, and DeepSeek Harness. Compose uses it directly; releases publish it as
+`full`, `latest` and the bare version.
 
-* **`slim`** — `duned` only, on `distroless/static`. **19 MB on disk, 4.8 MB to pull.** Use it when the
-  harness already runs somewhere you trust (this is the normal Dunebot shape: the host service
-  on your Mac, `duned` in a container on a small always-on box).
-* **`full`** — `duned` + the first harness, `opencode`, on `alpine`. **461 MB on disk, 120 MB to pull**,
-  and 262 MB of that is the harness's own single binary. Use it when you want the container to be the
-  *whole* host: a bot that can read a repo, run a command and answer, with nothing on the machine
-  underneath it.
-
-Both images carry **no Python and no Node**. The daemon is a single static Rust binary
-(`not a dynamic executable`), and the harness is a single self-contained binary.
+The daemon is still one static Rust binary; the image's interpreters (Node, Python) are there for the
+bot's own scripts, never for `duned`.
 
 ---
 
@@ -51,7 +45,7 @@ From a checkout of this repository:
 
 ```sh
 cd deploy/docker
-docker compose up -d          # builds the slim image from this checkout the first time
+docker compose up -d          # starts DuneBot with the bundled harnesses
 docker compose ps             # STATUS: Up (healthy)
 open http://127.0.0.1:8788/setup   # first boot: the owner's account, and how the host is reached
 ```
@@ -81,19 +75,18 @@ docker run -d --name duned \
   ghcr.io/macblizzard/dunebot:full
 ```
 
-The `full` image bundles OpenCode, so a turn can start with no other process on the host. The `slim`
-image is the host service alone: bots, accounts, conversations and the web app work, but a turn
-needs a harness CLI inside the container.
+Every turn runs in the container: `duned` spawns the harness the image carries, so nothing has to be
+installed on the host. Model credentials go in `/data/.env` (§5).
 
 ### On each platform
 
 | Host | amd64 | arm64 | Notes |
 |---|---|---|---|
 | **Linux** | `docker compose up -d` | same | Any distro. On a NAS/CloudHome (arm64) the `linux/arm64` image runs natively. |
-| **macOS** | builds under emulation | native (Apple silicon) | Docker Desktop or Colima; use the `full` image so the harness travels with the service. |
+| **macOS** | builds under emulation | native (Apple silicon) | Docker Desktop or Colima; the harness travels with the service. |
 | **Windows** | native | native (WSL2) | Docker Desktop with the WSL2 backend. Keep the volume on the Linux side (`duned-data`), not a bind mount into `C:\`. |
 
-The image is multi-arch: `docker pull ghcr.io/macblizzard/dunebot:slim` on an arm64 host gets the
+The image is multi-arch: `docker pull ghcr.io/macblizzard/dunebot:full` on an arm64 host gets the
 arm64 image. Building it yourself on the wrong architecture needs buildx (`--platform linux/arm64`
 with QEMU, or a native arm64 machine) — see "Building" below.
 
@@ -101,7 +94,7 @@ with QEMU, or a native arm64 machine) — see "Building" below.
 
 ## 2. Where state lives, and how to back it up
 
-Everything the service owns is inside **`/data`**, which is the `VOLUME` in both images and the
+Everything the service owns is inside **`/data`**, which is the `VOLUME` in the image and the
 `duned-data` volume in compose:
 
 ```
@@ -112,7 +105,7 @@ Everything the service owns is inside **`/data`**, which is the `VOLUME` in both
 /data/audit.jsonl      one bounded JSON-lines file: who did what, how long, how many bytes
 /data/attachments/     files the apps sent and attached
 /data/.env             integration keys (voice, browser, Composio) — only if you add them
-/data/bots/            per-bot harness bindings and working directories (the `full` tag uses this)
+/data/bots/            per-bot harness bindings and working directories
 ```
 
 Back it up by copying the volume while the service is stopped, so the WAL is checkpointed:
@@ -160,8 +153,8 @@ Requirements:
 
   With the port published on host loopback (the compose default), `tailscale serve` is reachable and
   nothing else is.
-* **The harness runs in the container.** Use the `full` image, or add the CLI to the `slim` one; the
-  service spawns it per turn and it must be on the service user's `PATH`.
+* **The harness runs in the container.** The image carries it; the service spawns one per turn and it
+  must be on the service user's `PATH`.
 
 Signed-in devices appear in the account's device list (`GET /v1/account/sessions`) and can be revoked
 from the apps as usual; the container changes nothing about that flow. A device paired before this
@@ -284,20 +277,16 @@ Model credentials go in `/data/.env` (inside the volume, so they survive `docker
 docker exec -it duned sh -c 'umask 077; printf "ANTHROPIC_API_KEY=%s\n" "$KEY" > /data/.env'
 ```
 
-On the **`slim`** tag there is no harness, by design. Two supported ways to add one:
+Every harness the image supports is already inside it. To add one it does not carry, or a version
+newer than the pin, put the binary on the volume and point the service at it:
 
-1. **Use the full tag** (recommended — same daemon, one extra binary).
-2. **Put the binary in the volume** and point the service at it, if you need a different harness or a
-   version newer than the pinned one:
+```sh
+docker cp ./some-harness duned:/data/bin/some-harness
+docker exec duned chmod +x /data/bin/some-harness
+```
 
-   ```sh
-   docker cp ./opencode duned:/data/bin/opencode
-   docker exec duned chmod +x /data/bin/opencode
-   ```
-
-   `duned` looks harnesses up on `PATH`; add `/data/bin` to `PATH` in `compose.yaml`'s
-   `environment:` if you go this route. The slim image has no shell, so this is a `docker cp`, not an
-   install script.
+`duned` looks harnesses up on `PATH`; add `/data/bin` to `PATH` in `compose.yaml`'s `environment:`
+if you go this route.
 
 Nothing about a harness requires the host: the container is the machine the bot runs on.
 
@@ -305,16 +294,12 @@ Nothing about a harness requires the host: the container is the machine the bot 
 
 ## 6. Size and limits
 
-Measured on `linux/amd64`, `docker images` / `docker image inspect` (compressed size is what a pull
-transfers; the numbers below are the uncompressed image as Docker stores it locally):
-
-Measured with Docker 29.1.3 on `linux/amd64` (the `duned` build is `linux/arm64`-capable and built by
-CI; see "Building"). "On disk" is what `docker images` reports; "to pull" is the compressed layers a
+Measured with Docker 29.1.3 on `linux/amd64` (the build is `linux/arm64`-capable and built by CI;
+see "Building"). "On disk" is what `docker images` reports; "to pull" is the compressed layers a
 `docker pull` transfers.
 
 | Tag | Base (on disk) | `docker images` size | Compressed (pull) | Notes |
 |---|---|---|---|---|
-| `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.11.20, 8.5 MB stripped |
 | `full` | `docker.io/library/alpine:3.22` (12.9 MB) | **461 MB** | **120 MB** | + `opencode` 2.4.3 (musl, 262 MB single binary) + `bash`, `git`, `libstdc++`, `tini` |
 | sidecar (tailnet profile, not an image of this repo) | `tailscale/tailscale:v1.104.7` (alpine) | **64 MB** | **~60 MB** | official Tailscale image, added as a second container by `compose.tailnet.yaml`; userspace networking (no `NET_ADMIN`, no `/dev/net/tun`, no kernel changes); ~30 MB idle RSS |
 
@@ -324,10 +309,8 @@ read a repository or run a command, so they stay.
 
 Limits, so nobody is surprised:
 
-* **No shell in `slim`.** `docker exec duned sh` fails by design; use `duned status`/`duned user`
-  (subcommands of the binary) for everything, and `docker logs duned` for the request log.
-* **PID 1 is the daemon** in `slim` (no init) and `tini` in `full`. Both handle SIGTERM: `docker stop`
-  exits 0 promptly instead of waiting ten seconds for SIGKILL.
+* **PID 1 is `tini`.** It reaps the harness a turn spawns, and the daemon handles SIGTERM: `docker
+  stop` exits 0 promptly instead of waiting ten seconds for SIGKILL.
 * **Ports.** `8788` is published; `8790` (the browser/sign-in channel) stays loopback-only *inside*
   the container and is not exposed — those routes carry no device credential.
 * **Architectures.** `linux/amd64` and `linux/arm64` are built and published. `linux/arm/v7` is not:
@@ -344,20 +327,17 @@ Limits, so nobody is surprised:
 These are the checks the owner's constraint is written as — run them against a built image:
 
 ```sh
-# The binary is static: no libc, no interpreter.
-docker run --rm --entrypoint /usr/local/bin/duned ghcr.io/macblizzard/dunebot:slim --version
-docker create --name probe ghcr.io/macblizzard/dunebot:slim
-docker cp probe:/usr/local/bin/duned /tmp/duned && rm -f probe
-file /tmp/duned; ldd /tmp/duned
-#   /tmp/duned: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), statically linked, stripped
-#   ldd: not a dynamic executable
+# The daemon answers.
+docker run --rm --entrypoint /usr/local/bin/duned ghcr.io/macblizzard/dunebot:full --version
 
-# No Python, no Node — the full tag has a shell, so ask it directly:
-docker run --rm --entrypoint sh ghcr.io/macblizzard/dunebot:full -c 'command -v python3 node'
-#   (no output, non-zero exit: neither is installed)
+# The four harnesses and the npm that updates the npm ones are all reachable.
+docker run --rm --entrypoint sh ghcr.io/macblizzard/dunebot:full \
+  -c 'command -v opencode omp codex node npm'
 
-# The slim tag has no shell at all, which is stronger than "no python": list the image instead.
-docker run --rm --entrypoint /usr/local/bin/duned ghcr.io/macblizzard/dunebot:slim --help
+# Interpreters are for the bot; no compiler is in the image.
+docker run --rm --entrypoint sh ghcr.io/macblizzard/dunebot:full \
+  -c 'command -v gcc g++ make rustc cargo'
+#   (no output, non-zero exit: none is installed)
 ```
 
 `Tests/test_container_assets.py` asserts the same properties statically (and, with
@@ -368,17 +348,14 @@ docker run --rm --entrypoint /usr/local/bin/duned ghcr.io/macblizzard/dunebot:sl
 ## 8. Building
 
 ```sh
-# slim, this machine's architecture
-docker build -f deploy/docker/Dockerfile      -t dunebot:slim .
-
-# full, this machine's architecture
+# this machine's architecture
 docker build -f deploy/docker/Dockerfile.full -t dunebot:full .
 
 # both architectures, no push
-docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile -t dunebot:slim .
+docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile.full -t dunebot:full .
 
-# what CI does: multi-arch, pushed to GHCR on main and on a tag
-docker buildx build --platform linux/amd64,linux/arm64 --push -f deploy/docker/Dockerfile ...
+# what CI does: multi-arch, pushed to GHCR on a release tag
+docker buildx build --platform linux/amd64,linux/arm64 --push -f deploy/docker/Dockerfile.full ...
 ```
 
 The build context is the **repository root** in every command above. `.github/workflows/container.yml`
@@ -396,7 +373,7 @@ directory, with a GHCR cache and `linux/amd64` + `linux/arm64`.
 | `docker stop` takes 10s | running an OLD image built before SIGTERM handling | rebuild; new images exit 0 on SIGTERM |
 | `duned user add` says the state directory is not writable | run it as the service user, inside the container | `docker exec -it duned duned user add mo` |
 | Apps cannot connect but health is fine | `DUNED_PUBLIC_HOST` is `localhost`, or no `tailscale serve` in front | set the tailnet name; serve 443 → `127.0.0.1:8788` |
-| Harness turns fail with "spawn opencode" | `slim` tag: no harness by design | use `:full`, or add the binary (§5) |
+| Harness turns fail with "spawn opencode" | the harness is missing from `PATH`, or a `/data/bin` override shadows it | `docker exec duned opencode --version`, then check `PATH` (§5) |
 | `compose` refuses: "required variable TS_AUTHKEY is missing" | the tailnet overlay is in use but no key was set | run with `TS_AUTHKEY=tskey-auth-… ` in front of the command (§4); the default profile needs nothing |
 | `dunebot-tailscale` restarts, logs `invalid key` | the auth key is wrong, expired or already used up | generate a new one and `up -d` again (a reusable key survives restarts only while state exists) |
 | `dunebot-tailscale` unhealthy, `duned` healthy | the certificate is not issued yet (or MagicDNS/HTTPS is off in the tailnet) | wait for `start_period` (60 s); check the tailnet's DNS page; `docker logs dunebot-tailscale` |
