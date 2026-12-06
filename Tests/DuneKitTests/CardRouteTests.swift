@@ -25,13 +25,13 @@ final class CardRouteTests: XCTestCase {
         super.tearDown()
     }
 
-    private func pointer() -> BridgeBotSessionPointer {
+    private func pointer() -> HostHTTPClient {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [CardRouteStub.self]
         // A literal that cannot fail; the assertions below would say so loudly if it did. Held in a
         // local so the `@Sendable` endpoint closure captures a URL, not this test case.
         let baseURL = URL(string: "https://host.example") ?? URL(fileURLWithPath: "/")
-        return BridgeBotSessionPointer(endpoint: { (baseURL: baseURL, bearer: "ticket-1") },
+        return HostHTTPClient(endpoint: { (baseURL: baseURL, bearer: "ticket-1") },
                                        session: URLSession(configuration: configuration))
     }
 

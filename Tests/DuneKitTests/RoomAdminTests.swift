@@ -29,16 +29,16 @@ final class RoomAdminTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func pointer(session: URLSession) -> BridgeBotSessionPointer {
+    private func pointer(session: URLSession) -> HostHTTPClient {
         let base = URL(string: "https://host.example")!
-        return BridgeBotSessionPointer(endpoint: { [weak self] in
-            guard let self else { throw BridgeBotSessionPointer.Failure.noProfile }
+        return HostHTTPClient(endpoint: { [weak self] in
+            guard let self else { throw HostHTTPClient.Failure.noProfile }
             self.issuedTickets += 1
             return (baseURL: base, bearer: "ticket-\(self.issuedTickets)")
         }, session: session)
     }
 
-    private func stubbed(reply: RoomAdminStub.Reply) -> BridgeBotSessionPointer {
+    private func stubbed(reply: RoomAdminStub.Reply) -> HostHTTPClient {
         RoomAdminStub.reply = reply
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [RoomAdminStub.self]
