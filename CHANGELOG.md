@@ -2,6 +2,12 @@
 
 ## 0.1.746
 
+- **A bot's reply is paragraphs, not a wall.** An agent that narrates while it works sends one
+  assistant message per paragraph, and the turn glued them together (`…the brief.Scrape
+  finished…`). A new assistant message now starts a paragraph in both the stream and the stored
+  row, and the host's always-applied rule asks for a short, chat-shaped answer: result first,
+  blank lines between paragraphs, bullets for steps, milestones only.
+
 - **A tool call in flight is work, not silence.** A turn that was running a build or a test run said
   nothing for as long as the tool took, and the silence window read that as a wedged harness: the
   turn was cancelled with `Stopped after 53m30s: harness_stalled: no output for 600s` in the middle of

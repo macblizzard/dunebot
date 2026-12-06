@@ -1339,6 +1339,11 @@ async fn run_turn(
     let emit_conversation = session.clone();
     let emit_state = Arc::clone(&st);
     let emit_cancel = input.cancel.clone();
+    // The assistant message the last text chunk belonged to. An agent that narrates while it works
+    // sends one assistant message per paragraph, and this turn accumulates them all into one row:
+    // without the boundary the paragraphs are glued together (`…the brief.Scrape finished…`), which
+    // is the wall of text the owner reported.
+    let mut last_assistant_message: Option<String> = None;
     let mut emit = move |event: Value| {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
         if !kind.is_empty() {
@@ -1358,9 +1363,21 @@ async fn run_turn(
                         if text.is_empty() {
                             return;
                         }
+                        // ACP names the assistant message each chunk belongs to (`messageId`).
+                        // Paragraphs are separate messages, so a change of id is a paragraph break
+                        // the agent already meant; a driver that sends no id keeps the old shape.
+                        let message_id = assistant_message_id(&event);
+                        let separator = assistant_message_separator(
+                            last_assistant_message.as_deref(),
+                            message_id,
+                        );
+                        if let Some(id) = message_id {
+                            last_assistant_message = Some(id.to_string());
+                        }
+                        let text = format!("{separator}{text}");
                         activity.observe("message.delta");
                         if let Ok(mut words) = publisher_words.lock() {
-                            words.push_str(text);
+                            words.push_str(&text);
                         }
                         hub().publish(
                             &emit_bot,
@@ -1969,6 +1986,32 @@ fn fit_chars(text: &str, max: usize) -> String {
     let mut out: String = text.chars().take(keep).collect();
     out.push('…');
     out
+}
+
+/// The assistant message a text chunk belongs to, from the raw ACP update the turn carries.
+///
+/// opencode's adapter names it `messageId`; `message_id` is the same field written by a driver
+/// that prefers snake case. An update without one is a driver this host cannot split, and it keeps
+/// its old shape rather than guessing a boundary.
+fn assistant_message_id(event: &Value) -> Option<&str> {
+    event
+        .get("update")
+        .and_then(|update| update.get("messageId").or_else(|| update.get("message_id")))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+}
+
+/// What separates two assistant messages that one turn accumulates into one row.
+///
+/// ACP names each assistant message with `messageId`; an agent that narrates while it works sends
+/// one message per paragraph. Those paragraphs are separate blocks in every renderer, but a turn
+/// concatenates them into a single row, so without this boundary the phone draws one wall
+/// (`…the brief.Scrape finished…`). A driver that sends no id keeps the shape it had.
+fn assistant_message_separator(previous: Option<&str>, current: Option<&str>) -> &'static str {
+    match (previous, current) {
+        (Some(previous), Some(current)) if previous != current => "\n\n",
+        _ => "",
+    }
 }
 
 /// The single line a bad ending leaves in the transcript. It is deliberately one sentence and never
@@ -3445,6 +3488,35 @@ mod tests {
     use crate::test_support::scratch;
     use futures_util::StreamExt as _;
     use std::path::Path;
+
+    #[test]
+    fn a_new_assistant_message_starts_a_new_paragraph() {
+        // One message's chunks stay one paragraph: a model writes sentences across chunks.
+        assert_eq!(assistant_message_separator(None, Some("m1")), "");
+        assert_eq!(assistant_message_separator(Some("m1"), Some("m1")), "");
+        // The next message is a new paragraph, which is what a blank line draws.
+        assert_eq!(assistant_message_separator(Some("m1"), Some("m2")), "\n\n");
+        // A driver that names no message keeps the shape it had: no invented boundary.
+        assert_eq!(assistant_message_separator(Some("m1"), None), "");
+        assert_eq!(assistant_message_separator(None, None), "");
+    }
+
+    #[test]
+    fn the_assistant_message_id_is_read_from_the_raw_update() {
+        // The shape `update_event` publishes: the raw ACP update under `update`.
+        let event = json!({
+            "type": "update", "kind": "agent_message_chunk", "text": "hi",
+            "update": {"messageId": "m1"},
+        });
+        assert_eq!(assistant_message_id(&event), Some("m1"));
+        // A driver that spells it snake_case is the same message.
+        let snake = json!({"update": {"message_id": "m2"}});
+        assert_eq!(assistant_message_id(&snake), Some("m2"));
+        // No id, an empty id, or no update at all: no boundary to infer.
+        assert_eq!(assistant_message_id(&json!({"update": {}})), None);
+        assert_eq!(assistant_message_id(&json!({"update": {"messageId": ""}})), None);
+        assert_eq!(assistant_message_id(&json!({"text": "hi"})), None);
+    }
 
     fn state_on(dir: &Path) -> Arc<AppState> {
         Arc::new(AppState {

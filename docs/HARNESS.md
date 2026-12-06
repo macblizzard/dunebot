@@ -1329,6 +1329,14 @@ a whole reply has ended its turn, and the build never runs. Three places state t
 * `instructions::TURN_RULE`, the host's own line prepended to **every** turn ahead of the owner's
   documents — so a bot whose soul the owner replaced wholesale still reads it.
 
+**A reply is read in a chat bubble.** `instructions::REPLY_RULE` rides the same host block and asks
+for the shape both renderers already draw: the outcome first, a short answer, a blank line between
+paragraphs, and short bullet lists for steps or findings. The host also keeps the agent's own
+paragraphs apart. A turn accumulates every `agent_message_chunk` into one assistant row, and an
+agent that narrates while it works sends one assistant message per paragraph; a change of
+`messageId` is therefore a real boundary and becomes a blank line. Without it the paragraphs were
+glued together (`…the brief.Scrape finished…`) — the wall of text the owner reported on the phone.
+
 **The continuation guard.** The host does not rely on wording alone. When a turn ends cleanly
 (`stopReason: end_turn`, no error, no Stop, no permission request) and its final lines still promise
 work — `I'll now`, `Next, I will`, `Let me`, `I'm going to`, `Next step`, `then I'll` — with no

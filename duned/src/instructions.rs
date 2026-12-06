@@ -373,6 +373,18 @@ pub const TURN_RULE: &str = "Host rule: work continues inside one turn. Text you
 working streams into the same reply and never ends it; end the turn only when the work is done or a \
 real decision needs the owner. Never stop just to say what you will do next.";
 
+/// The host's own rule about how a reply is read, injected with [`TURN_RULE`] into **every** turn.
+///
+/// This is a chat bubble on a phone, not a document: the owner reported a turn whose paragraphs ran
+/// together into a wall. The block layer renders a blank line as a paragraph break and `- ` as a
+/// bullet, so the rule asks for the shape the renderer already knows, and for brevity the owner can
+/// read without scrolling. It is host text, not soul text, so replacing a bot's soul cannot remove
+/// it.
+pub const REPLY_RULE: &str = "Host rule: write for a chat screen. When you report back, lead with \
+the result, keep the reply as short as the work allows, separate paragraphs with a blank line, and \
+use short bullet lists for steps, options or findings. Reserve code blocks for code. Narrate a long \
+task at milestones only, not every routine step.";
+
 /// The documents block a turn is injected with — the host rule first, then the owner's documents.
 ///
 /// Read at turn time, not cached: a PUT is what the *next* message sees, which is the promise the route
@@ -383,6 +395,8 @@ pub fn context_block(home: &FsPath, bot: &str) -> String {
     let mut out = String::new();
     out.push_str("Host instructions (always apply, whatever this bot's soul says):\n");
     out.push_str(TURN_RULE);
+    out.push('\n');
+    out.push_str(REPLY_RULE);
     out.push('\n');
     let mut labelled = false;
     let mut omitted: Vec<String> = Vec::new();
@@ -639,6 +653,18 @@ mod tests {
         .expect("clear");
         assert_eq!(cleared.0["persona"]["present"], false);
         assert!(binding::load(&st.home, "aria").unwrap().binding.persona.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_turn_is_told_how_to_shape_its_reply() {
+        // The host block rides every turn, whatever the soul says. A bot with no documents yet
+        // still reads both rules, which is the common case for a freshly created bot.
+        let dir = scratch("instructions-reply-rule");
+        let block = context_block(&dir, "aria");
+        assert!(block.contains(TURN_RULE), "{block}");
+        assert!(block.contains(REPLY_RULE), "{block}");
+        assert!(block.contains("separate paragraphs with a blank line"), "{block}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

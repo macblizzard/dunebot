@@ -98,6 +98,9 @@ class TheRuleSurvivesACustomSoul(unittest.TestCase):
     def test_the_host_rule_is_compiled_in_and_always_pushed(self) -> None:
         self.assertIn("pub const TURN_RULE: &str", INSTRUCTIONS)
         self.assertIn("out.push_str(TURN_RULE);", INSTRUCTIONS)
+        # The reply's shape is host text too: a chat bubble, short, with real paragraphs.
+        self.assertIn("pub const REPLY_RULE: &str", INSTRUCTIONS)
+        self.assertIn("out.push_str(REPLY_RULE);", INSTRUCTIONS)
         # Not behind `if names.is_empty()`: the old early return is what would have skipped it.
         body = INSTRUCTIONS.split("pub fn context_block(", 1)[1]
         head = body.split("let mut omitted", 1)[0]
