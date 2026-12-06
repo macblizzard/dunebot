@@ -498,7 +498,7 @@ fn header_first(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn forwarded_proto(headers: &HeaderMap) -> Option<&'static str> {
+pub(crate) fn forwarded_proto(headers: &HeaderMap) -> Option<&'static str> {
     match header_first(headers, "x-forwarded-proto")
         .map(|value| value.to_ascii_lowercase())
         .as_deref()

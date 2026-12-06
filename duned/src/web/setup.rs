@@ -24,8 +24,8 @@
 //! neither — and the sentence it prints never claims a join that has not happened.
 
 use super::{
-    cookie_header, cookie_value, csrf_for, same_token, shell, shell_plain, shell_plain_with, stamp,
-    Session, Web,
+    cookie_header, cookie_value, csrf_for, same_token, secure_transport, shell, shell_plain,
+    shell_plain_with, stamp, Session, Web,
 };
 use crate::setup::{self, Exposure, Tailnet};
 use axum::extract::{Form, Query, State};
@@ -42,9 +42,11 @@ pub(super) const SETUP_COOKIE: &str = "dune_setup";
 /// abandoned tab's token is worthless by tomorrow.
 const SETUP_COOKIE_MAX_AGE: u64 = 3600;
 
-fn setup_cookie(token: &str) -> String {
+fn setup_cookie(token: &str, secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
     format!(
-        "{SETUP_COOKIE}={token}; Path=/setup; HttpOnly; SameSite=Strict; Max-Age={SETUP_COOKIE_MAX_AGE}"
+        "{SETUP_COOKIE}={token}; Path=/setup; HttpOnly; SameSite=Strict; \
+         Max-Age={SETUP_COOKIE_MAX_AGE}{secure}"
     )
 }
 
@@ -119,7 +121,8 @@ pub(super) async fn page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Res
     let mut response =
         Html(render(&web, &token, &draft)).into_response();
     if minted {
-        if let Ok(value) = header::HeaderValue::from_str(&setup_cookie(&token)) {
+        let secure = secure_transport(web.tailnet.sidecar, &headers);
+        if let Ok(value) = header::HeaderValue::from_str(&setup_cookie(&token, secure)) {
             response.headers_mut().append(header::SET_COOKIE, value);
         }
     }
@@ -398,7 +401,8 @@ pub(super) async fn submit(
     );
 
     let mut response = Redirect::to("/app/bots").into_response();
-    if let Ok(value) = header::HeaderValue::from_str(&cookie_header(&issued.token)) {
+    let secure = secure_transport(web.tailnet.sidecar, &headers);
+    if let Ok(value) = header::HeaderValue::from_str(&cookie_header(&issued.token, secure)) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }
     response.headers_mut().append(header::SET_COOKIE, clear_setup_cookie());

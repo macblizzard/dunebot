@@ -108,7 +108,11 @@ The host's own local token (`<state>/local.token`) is not a browser sign-in; it 
 principal on-host scripts send to `/v1`.
 
 What the browser keeps afterwards is a session cookie, `dune_web`: `HttpOnly`, `SameSite=Strict`,
-`Path=/`, seven days. The session lives in the daemon's memory, so a restart signs everyone out. No
+`Path=/`, seven days. It is also `Secure` when the request came through the trusted HTTPS proxy
+(`tailscale serve`, whose `X-Forwarded-Proto` this process believes only when the deployment says a
+proxy exists), so a plaintext request to the same host cannot present it. Loopback HTTP keeps an
+ordinary cookie: marking it `Secure` there would make signing in at `127.0.0.1` loop back to the
+login page. The session lives in the daemon's memory, so a restart signs everyone out. No
 new credential type was added — the new part is only that a browser may hold the result in a cookie.
 
 **First boot is the exception, and only once.** While the store holds no user, every `/app` page —

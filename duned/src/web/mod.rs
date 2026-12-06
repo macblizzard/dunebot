@@ -254,8 +254,20 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn cookie_header(sid: &str) -> String {
-    format!("{COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}", SESSION_TTL_SECONDS as u64)
+/// Whether this request reached the process over TLS. There is no TLS listener here: the only HTTPS
+/// deployment is the trusted proxy in front of it (`tailscale serve`), so its header is believed only
+/// when the deployment says a proxy exists. A loopback HTTP request keeps an ordinary cookie — a
+/// `Secure` one minted there would never come back and sign-in would loop on itself.
+fn secure_transport(tailnet_sidecar: bool, headers: &HeaderMap) -> bool {
+    tailnet_sidecar && crate::files::forwarded_proto(headers) == Some("https")
+}
+
+fn cookie_header(sid: &str, secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!(
+        "{COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}{secure}",
+        SESSION_TTL_SECONDS as u64
+    )
 }
 
 /// The page's CSRF token for a session whose secret is the cookie itself: a stable, one-way
@@ -711,9 +723,9 @@ async fn login_page(
 }
 
 /// Set the cookie and redirect. One helper, so every way in (password, code, device) lands the same.
-fn signed_in(target: &str, cookie: &str) -> Response {
+fn signed_in(target: &str, cookie: &str, secure: bool) -> Response {
     let mut response = Redirect::to(target).into_response();
-    if let Ok(value) = header::HeaderValue::from_str(&cookie_header(cookie)) {
+    if let Ok(value) = header::HeaderValue::from_str(&cookie_header(cookie, secure)) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }
     response
@@ -769,7 +781,11 @@ async fn login(
         label,
         may_create,
     ) {
-        Ok(issued) => signed_in(&next, &issued.token),
+        Ok(issued) => signed_in(
+            &next,
+            &issued.token,
+            secure_transport(web.tailnet.sidecar, &headers),
+        ),
         Err(crate::accounts::LoginError::Credentials) => (
             StatusCode::UNAUTHORIZED,
             Html(shell_plain_with(

@@ -151,6 +151,30 @@ impl Browser {
     }
 }
 
+#[test]
+fn a_cookie_is_secure_only_over_a_trusted_https_proxy() {
+    let mut https = HeaderMap::new();
+    https.insert("x-forwarded-proto", "https".parse().unwrap());
+    assert!(secure_transport(true, &https));
+    // The header alone is not configuration: a direct client can send it, and this process only
+    // believes it when the deployment says a proxy exists.
+    assert!(!secure_transport(false, &https));
+
+    let mut http = HeaderMap::new();
+    http.insert("x-forwarded-proto", "http".parse().unwrap());
+    assert!(!secure_transport(true, &http));
+    assert!(!secure_transport(true, &HeaderMap::new()), "no header is a loopback request");
+}
+
+#[test]
+fn the_session_cookie_is_httponly_strict_and_secure_only_when_asked() {
+    let plain = cookie_header("sid", false);
+    assert!(plain.contains("; HttpOnly"));
+    assert!(plain.contains("; SameSite=Strict"));
+    assert!(!plain.contains("; Secure"));
+    assert!(cookie_header("sid", true).ends_with("; Secure"));
+}
+
 /// A host with no user shows the setup wizard instead of the app, so a test that is about the
 /// signed-out *app* has to have an account first. This is the smallest way to say "setup is done".
 fn seed_user(app: &AppState) {
@@ -239,6 +263,54 @@ fn no_external_host(path: &str, body: &str) {
             "{path} references {needle:?} — the web app serves everything itself"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_behind_the_tailnet_proxy_mints_a_secure_cookie_and_loopback_does_not() {
+    let tailnet = crate::setup::Tailnet {
+        sidecar: true,
+        authkey: false,
+        dns_name: Some("dune.example.ts.net".to_string()),
+    };
+    let (browser, _web, app, _dir) = boot_fresh_with_tailnet("cookie-secure", tailnet).await;
+    seed_user(&app);
+    let form = [("username", "mo"), ("password", "a-good-password")];
+
+    let proxied = browser
+        .post("/app/login")
+        .header("x-forwarded-proto", "https")
+        .form(&form)
+        .send()
+        .await
+        .expect("proxied login");
+    assert_eq!(proxied.status(), reqwest::StatusCode::SEE_OTHER);
+    let cookie = proxied
+        .headers()
+        .get("set-cookie")
+        .expect("a session cookie")
+        .to_str()
+        .expect("cookie text");
+    assert!(
+        cookie.contains("; Secure"),
+        "an HTTPS deployment must not mint a cookie a plaintext request can send: {cookie}"
+    );
+
+    // The same host on loopback has no proxy header: its cookie must still work over HTTP, or
+    // signing in at 127.0.0.1 would redirect straight back to the login page.
+    let direct = browser
+        .post("/app/login")
+        .form(&form)
+        .send()
+        .await
+        .expect("loopback login");
+    assert_eq!(direct.status(), reqwest::StatusCode::SEE_OTHER);
+    let cookie = direct
+        .headers()
+        .get("set-cookie")
+        .expect("a session cookie")
+        .to_str()
+        .expect("cookie text");
+    assert!(!cookie.contains("; Secure"), "loopback HTTP keeps a usable cookie: {cookie}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

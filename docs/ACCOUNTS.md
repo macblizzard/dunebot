@@ -157,7 +157,8 @@ Same `/v1` prefix and the same `{"detail": "…"}` error shape as every other ro
 
 The sign-in **page** at `/app/login` posts the same credentials to the same handler
 (`accounts::create_or_login`) and sets the same `dune_web` cookie the app already issues — HttpOnly,
-SameSite=Strict, no inline script, the same self-hosted CSS as the rest of the page. A browser that
+SameSite=Strict (and `Secure` when the host is behind the trusted HTTPS proxy), no inline script, the
+same self-hosted CSS as the rest of the page. A browser that
 signs in this way holds a real session row, so it appears in the device list and a revoke from a phone
 logs it out on its next request. There is no pairing card and no code field: an old `/app?code=…` link
 lands here with the sentence that pairing was removed.
