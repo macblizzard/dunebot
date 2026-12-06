@@ -6699,7 +6699,10 @@ public final class AppModel: ObservableObject {
             // they are about to be overwritten by the answer — so they are sealed here.
             sealCommentary()
             if let index = liveTools.firstIndex(where: { $0.id == callID }) {
-                liveTools[index].name = resolved
+                // ACP omits the title on follow-up updates. The host now fills it in, but an older
+                // host sends it empty: an update must not rename a call this client already knows
+                // (`unknown tool` over a known `bash` is the row the owner asked about).
+                if !name.isEmpty { liveTools[index].name = name }
                 liveTools[index].input = input
                 liveTools[index].isRunning = true
             } else {
