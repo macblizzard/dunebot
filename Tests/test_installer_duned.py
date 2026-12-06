@@ -454,22 +454,24 @@ class ItPublishesTheService(InstallerCase):
         done = self.install()
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("serve --bg http://127.0.0.1:8788", self.serve_calls())
-        self.assertIn("https://dune.example.ts.net/?code=250240", done.stdout)
-        self.assertIn("code  250240", done.stdout)
+        self.assertIn("Open /setup at the host address below", done.stdout)
+        self.assertNotIn("?code=", done.stdout)
         self.assertEqual(done.stdout.strip().splitlines()[-1],
                          "Reachable at https://dune.example.ts.net/ from your tailnet.")
 
         env_file = (self.root / "conf" / "duned.env").read_text(encoding="utf-8")
         self.assertIn("DUNED_PUBLIC_HOST=dune.example.ts.net", env_file,
-                      "a pairing URL naming localhost cannot be opened on a phone")
+                      "the advertised address must be reachable by other devices")
 
-    def test_it_pairs_through_the_installed_binary_with_the_right_home(self) -> None:
+    def test_it_prints_account_setup_without_invoking_pair(self) -> None:
         self.set_tailscale(logged_in=True)
         pair_log = self.root / "pair.log"
         done = self.install(PAIR_LOG=str(pair_log))
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertEqual(pair_log.read_text(encoding="utf-8").strip(),
-                         str(self.root / "run" / "state"))
+        self.assertFalse(pair_log.exists())
+        state = self.root / "run" / "state"
+        binary = self.root / "run" / "opt" / "bin" / "duned"
+        self.assertIn(f"DUNED_HOME={state} {binary} user add <name>", done.stdout)
 
     def test_a_public_host_the_owner_chose_earlier_survives_the_upgrade(self) -> None:
         self.set_tailscale(logged_in=True)
@@ -481,7 +483,8 @@ class ItPublishesTheService(InstallerCase):
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("DUNED_PUBLIC_HOST=chosen.example.ts.net",
                       (conf / "duned.env").read_text(encoding="utf-8"))
-        self.assertIn("url   https://chosen.example.ts.net/?code=250240", done.stdout)
+        self.assertIn("configured app address: https://chosen.example.ts.net", done.stdout)
+        self.assertIn("Existing accounts can sign in directly.", done.stdout)
 
     def test_an_already_published_root_is_left_alone_and_says_so(self) -> None:
         self.set_tailscale(
@@ -620,8 +623,9 @@ class NoLiveDocPointsAtTheOldBridge(unittest.TestCase):
 
     def test_the_one_line_install_is_the_same_everywhere_that_quotes_it(self) -> None:
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("releases/latest/download/install.sh", readme)
-        self.assertIn("sudo sh", readme)
+        self.assertIn("(docs/INSTALL.md)", readme)
+        install_doc = (ROOT / "docs" / "INSTALL.md").read_text(encoding="utf-8")
+        self.assertIn("releases/latest/download/install.sh | sudo sh", install_doc)
         self.assertIn("sudo sh", (ROOT / "setup" / "SKILL.md").read_text(encoding="utf-8"))
 
 

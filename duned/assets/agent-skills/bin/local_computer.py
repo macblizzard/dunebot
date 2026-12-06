@@ -27,6 +27,7 @@ import base64
 import json
 import os
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 
@@ -157,6 +158,17 @@ def pick_computer(name: str | None = None) -> dict:
     return next((c for c in computers if "mac" in c["name"].lower()), computers[0])
 
 
+def save_output(data: bytes, save: str | None, *, prefix: str, suffix: str) -> str:
+    if save is not None:
+        with open(save, "wb") as handle:
+            handle.write(data)
+        return save
+
+    with tempfile.NamedTemporaryFile(prefix=prefix, suffix=suffix, delete=False) as handle:
+        handle.write(data)
+        return handle.name
+
+
 def save_observation(observation: dict, save: str | None) -> dict:
     # Swift's JSONEncoder emits camelCase; accept both spellings so older and newer Macs work.
     image_b64 = observation.get("image_base64") or observation.get("imageBase64")
@@ -164,13 +176,11 @@ def save_observation(observation: dict, save: str | None) -> dict:
         raise RuntimeError("the Mac returned no image")
     frame_id = observation.get("frameID") or observation.get("frame_id") or "screen"
     image = base64.b64decode(image_b64)
-    path = save or f"/tmp/dune-observe-{frame_id}.jpg"
-    with open(path, "wb") as handle:
-        handle.write(image)
     width = observation.get("width")
     height = observation.get("height")
     if width is None or height is None:
         raise RuntimeError("the Mac returned no image metadata")
+    path = save_output(image, save, prefix="dune-observe-", suffix=".jpg")
     metadata = {
         "path": path,
         "frame_id": frame_id,
@@ -215,9 +225,8 @@ def do_files(computer_name: str | None, op: str, path: str, local: str | None,
     result = request(f"/v1/local-computers/{device['device_id']}/file", payload)
     if op == "read":
         data = base64.b64decode(result["content_base64"])
-        out = save or f"/tmp/dune-file-{os.path.basename(path)}"
-        with open(out, "wb") as handle:
-            handle.write(data)
+        suffix = os.path.splitext(os.path.basename(path))[1]
+        out = save_output(data, save, prefix="dune-file-", suffix=suffix)
         print(json.dumps({"path": out, "remote": path, "bytes": len(data)}))
     else:
         print(json.dumps(result, ensure_ascii=False))

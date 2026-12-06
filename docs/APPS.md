@@ -11,10 +11,7 @@ The release page carries an unsigned `.ipa`; you sign it with your own certifica
 1. Install **AltStore** ([altstore.io](https://altstore.io)) or **SideStore**
    ([sidestore.io](https://sidestore.io)) following their setup for your device.
 2. Add this source to the app:
-   `https://macblizzard.github.io/dunebot-downloads/altstore.json`
-   (The Pages document is the app feed and is rewritten by every publish. The release-asset URL
-   answers 404 whenever the newest release is a `duned-v*` one — the host's own release series,
-   which carries no `altstore.json` asset — so it is not a source a phone can rely on.)
+   `https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json`
 3. Install **Dunebot** from the source.
 
 If you prefer to install the `.ipa` by hand, any signing tool that accepts an unsigned IPA works
@@ -27,20 +24,8 @@ app itself needs no account, no Apple service and no internet beyond your tailne
 
 ## macOS
 
-1. Download the disk image — a direct link, with no release-CDN redirect in front of it:
-   <https://macblizzard.github.io/dunebot-downloads/>
-   The newest build is published there as `Dunebot-macOS-<version>.dmg`, so the filename tells you
-   which build you have; `Dunebot-macOS-unsigned.dmg` on the same page is the *same bytes* under a
-   name older links use, rewritten every publish.
-   (the same artifact is attached to the
-   [latest release](https://github.com/macblizzard/dunebot/releases/latest), but GitHub's release
-   CDN stalls mid-transfer on some networks). Open the image and drag `Dunebot` onto the
-   `Applications` shortcut in the same window.
-
-   **How current is that page?** The publisher writes and verifies the file in GitHub on every
-   release, but GitHub then builds the Pages site; serve time lags the release by tens of seconds to
-   a few minutes. If the version in the filename is not the newest release, wait a minute and reload
-   — Pages is a mirror of the release, and the release itself is always current.
+1. Download `Dunebot-macOS-<version>.dmg` from the [latest app release](https://github.com/macblizzard/dunebot-releases/releases/latest).
+   Open it and drag **Dunebot** onto the **Applications** shortcut.
 2. The app is unsigned, so macOS quarantines it on first launch. Authorise it once, either way:
 
    ```bash
@@ -618,8 +603,7 @@ it is where the names and counts live.
 
 One checker, `Sources/DuneAppKit/Updates/UpdateChecker.swift`, runs in both apps against the published
 feed: `https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json`, with
-`.../mac.json` as the fallback (the release assets — the source repository is private, so a feed inside
-it answers 404). It checks **at every launch, on every return to the foreground, and every six hours
+`.../mac.json` as the fallback (the dedicated app release feed). It checks **at every launch, on every return to the foreground, and every six hours
 while the app is open**.
 
 - **The phone tells you without being asked.** A newer build puts a row above the bot list — *"0.1.716
