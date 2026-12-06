@@ -59,7 +59,7 @@ class RepoDocTests(unittest.TestCase):
                           "README.md has build markers again — the release tools would rewrite a "
                           "version that the badge already resolves on its own")
         self.assertNotRegex(readme, r"Latest published build")
-        self.assertIn("img.shields.io/github/v/release/macblizzard/dunebot", readme)
+        self.assertIn("https://github.com/macblizzard/dunebot/releases", readme)
 
     def test_no_doc_pins_a_versioned_asset(self):
         # `releases/download/v0.1.66/...` 404s the moment the next build ships; every doc link must
@@ -76,7 +76,7 @@ class RepoDocTests(unittest.TestCase):
         # release; this asserts the docs and the tool still agree about the name.
         publish = (ROOT / "Tools" / "release" / "publish_altstore.py").read_text()
         self.assertIn('"setup" / "install.sh"', publish)
-        self.assertIn("releases/latest/download/install.sh", (ROOT / "README.md").read_text())
+        self.assertIn("releases/latest/download/install.sh", (ROOT / "docs" / "INSTALL.md").read_text())
 
 
 if __name__ == "__main__":

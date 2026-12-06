@@ -63,14 +63,9 @@ class TheDownloadDoesNotStall(unittest.TestCase):
         self.assertIn('"push", "-q", "-f"', PUBLISH,
                       "a fresh single commit each release, or the repo gains 7 MB per version")
 
-    def test_the_docs_name_the_direct_url(self) -> None:
-        # The page, not one hardcoded filename: the publish writes the versioned name beside the
-        # stable alias, so the docs send people to the listing that always shows both.
-        self.assertIn("macblizzard.github.io/dunebot-downloads/", DOCS)
-        self.assertIn("Dunebot-macOS-<version>.dmg", DOCS,
-                      "the filename tells the person which build they downloaded")
-        self.assertIn("Dunebot-macOS-unsigned.dmg", DOCS,
-                      "the stable alias is still explained, for links already in circulation")
+    def test_the_docs_point_to_the_app_release(self) -> None:
+        self.assertIn("github.com/macblizzard/dunebot-releases/releases/latest", DOCS)
+        self.assertIn("Dunebot-macOS-<version>.dmg", DOCS)
 
 
 class TheReleaseCarriesIt(unittest.TestCase):
@@ -95,7 +90,7 @@ class TheReleaseCarriesIt(unittest.TestCase):
 
 class TheDocsSaySo(unittest.TestCase):
     def test_the_mac_instructions_lead_with_the_image(self) -> None:
-        self.assertIn("Dunebot-macOS-unsigned.dmg", DOCS)
+        self.assertIn("Dunebot-macOS-<version>.dmg", DOCS)
 
     def test_the_quarantine_command_is_written_out(self) -> None:
         # An unsigned app that will not open is the first thing a Mac user hits; the command that

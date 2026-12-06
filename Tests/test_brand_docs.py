@@ -62,13 +62,12 @@ def offending_lines(path: Path, pattern: re.Pattern[str]) -> list[str]:
 
 class TheReadmeIsDunebots(unittest.TestCase):
     def test_it_names_the_product(self) -> None:
-        text = read(README)
-        self.assertIn("Dunebot", text)
-        self.assertGreaterEqual(text.count("Dunebot"), 10,
-                                "the README should read as Dunebot's own page, not a stub")
+        self.assertTrue(read(README).startswith("# DuneBot\n"))
 
-    def test_it_carries_the_brand_line(self) -> None:
-        self.assertIn("A dune with a face", read(README))
+    def test_it_describes_the_product(self) -> None:
+        text = read(README)
+        for phrase in ("free, open-source, self-hosted", "macOS", "iOS", "browser"):
+            self.assertIn(phrase, text)
 
     def test_it_links_the_brand_guide_and_the_brand_page(self) -> None:
         text = read(README)

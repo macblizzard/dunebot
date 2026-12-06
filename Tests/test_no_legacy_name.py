@@ -7,9 +7,7 @@ guard walks every tracked file and reports every occurrence of the old name with
 
 Three allowlists, and no fourth:
 
-* `ATTRIBUTION` — files where the old name is somebody else's, or history: the fork's licence, the
-  third-party notices that quote the upstream project, and the changelog, which records releases that
-  shipped under the old name and is not rewritten.
+* `ATTRIBUTION` — the changelog, which preserves historical release notes.
 * `NEEDLES` — `Tests/_legacy.py`, which *defines* the two words this guard searches for. One line,
   because a needle has to be spelled somewhere.
 * `ENGINE` — files that name the **agent engine**, a separate program this repository supervises but
@@ -42,7 +40,6 @@ OLD = LEGACY_NAMES[1]
 
 # Files where the old name is attribution or history rather than a reference.
 ATTRIBUTION = {
-    "THIRD-PARTY-NOTICES.md": "third-party attribution: the upstream project keeps its own name",
     "CHANGELOG.md": "history: releases shipped under the old name, and entries are not rewritten",
 }
 
