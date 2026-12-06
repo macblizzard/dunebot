@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.750
+
+- **The host row proves it checked.** On a host whose answer has not changed, pressing **Check now**
+  left the line exactly as it was, so the button looked dead. A finished press now leaves
+  *checked 23:41* under the line, even when the answer is the same one.
+
+- **A host that updates outside the app says what to do.** When a newer host build is out but the
+  host cannot replace its own binary, the row and its tooltip now say to update its container or
+  service, instead of only "this host does not update itself".
+
 ## 0.1.749
 
 - **The app talks to the host, and only the host.** The separate agent engine is gone: the bot list,

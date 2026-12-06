@@ -180,6 +180,14 @@ struct AboutSettingsTab: View {
                     .font(TypeScale.font(TypeScale.micro))
                     .foregroundStyle(store.model.hostUpdate?.isSettled == true ? Tokens.textMuted : Tokens.textDim)
                     .accessibilityIdentifier("aboutHostState")
+            } else if let checked = store.model.hostCheckedAt {
+                // A press whose answer is the same line it started with must still leave a mark:
+                // without this, "Check now" on a host that is already current looked like a button
+                // that does nothing, which is exactly how it was reported.
+                Text("checked \(checked.formatted(date: .omitted, time: .shortened))")
+                    .font(TypeScale.font(TypeScale.micro))
+                    .foregroundStyle(Tokens.textDim)
+                    .accessibilityIdentifier("aboutHostChecked")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -288,7 +296,7 @@ struct AboutSettingsTab: View {
                 }
                 return status.canSelfUpdate
                     ? "\(status.current) · \(latest) available"
-                    : "\(status.current) · \(latest) is out; this host does not update itself"
+                    : "\(status.current) · \(latest) is out; update this host where it runs"
             }
             if status.hasNoPublishedBuild {
                 // The host answered: nothing is published for this platform. Its `arch` is which
@@ -317,6 +325,10 @@ struct AboutSettingsTab: View {
         if let failure = store.model.hostCheckFailure { return failure }
         guard let status = store.model.hostStatus else { return nil }
         if let error = status.error, !error.isEmpty { return error }
+        if status.canSelfUpdate == false, status.hasNewerRelease {
+            return "This host cannot replace its own binary. Update its container or service, "
+                 + "then the version here follows."
+        }
         return nil
     }
 

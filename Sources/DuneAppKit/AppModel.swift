@@ -1130,6 +1130,14 @@ public final class AppModel: ObservableObject {
     /// press anyone is waiting on.
     @Published public private(set) var hostCheckRunning = false
 
+    /// When a **press** on `Check now` last finished, on this device's clock.
+    ///
+    /// The host's answer is already on screen — the version, and what is published — so when that
+    /// answer does not change, a press that worked is indistinguishable from one that never left.
+    /// The row prints this stamp beside the answer, and the stamp is what makes the press visible.
+    /// Only a manual refresh sets it: a launch or a reconnect is not a press anyone is watching.
+    @Published public private(set) var hostCheckedAt: Date?
+
     private var updateTracker = HostUpdateTracker()
     private var updatePoll: Task<Void, Never>?
 
@@ -1146,7 +1154,9 @@ public final class AppModel: ObservableObject {
         }
         // Cleared on every exit from here, including a thrown request: `defer` must live in the
         // function's scope, not inside the `if` above, or it would run the moment that block ended.
-        defer { if refresh { hostCheckRunning = false } }
+        // The stamp is set whatever the answer — a press that failed still happened, and the row
+        // says "checked …" beside the reason rather than looking like it was never pressed.
+        defer { if refresh { hostCheckRunning = false; hostCheckedAt = Date() } }
 
         // No client is a press that cannot be answered, not a press that never happened. It used to
         // be `return` — a button that says Check now and does and says nothing at all.
