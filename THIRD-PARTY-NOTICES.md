@@ -1,11 +1,11 @@
 # Third-party notices
 
-Hermey is distributed under the licence in `LICENSE`. Parts of it are ported from other
+DuneBot is distributed under the licence in `LICENSE`. Parts of it are ported from other
 open-source projects; those parts remain under their own licences, reproduced or referenced here.
 
 ## Bot avatar system
 
-`Sources/HermeyUI/BotAvatar*.swift` — the eight shipped silhouette paths, the eye geometry, the
+`Sources/DuneUI/BotAvatar*.swift` — the eight shipped silhouette paths, the eye geometry, the
 identity colour resolver and the per-activity motion — is a Swift port of the bot-avatar system in
 **rakazo** (https://github.com/elie222/rakazo), specifically `packages/core/src/bot-avatar-shapes.ts`,
 `packages/core/src/bot-avatar-colors.ts`, `packages/core/src/logo-avatar-activity.ts` and the organic
@@ -25,12 +25,12 @@ borrows from it.
 
 ## Drawn avatars (open-bot-avatar)
 
-`Sources/HermeyUI/OpenBotAvatar/*.swift` — the definition parser and validator, the plane and eye
+`Sources/DuneUI/OpenBotAvatar/*.swift` — the definition parser and validator, the plane and eye
 matrix, the per-state body behaviour and marks, the blink curve, the seeded hash, the material layer
 table and the twelve preset shapes — is a Swift port of **open-bot-avatar**
 (https://github.com/DominikScholz/open-bot-avatar), and the `definition` document a bot stores is that
-project's v1 format unchanged. `Sources/HermesKit/BotAvatarActivity.swift` ports the same project's
-activity precedence rules, and `hermeyd/src/bot_avatar.rs` mirrors its validation.
+project's v1 format unchanged. `Sources/DuneKit/BotAvatarActivity.swift` ports the same project's
+activity precedence rules, and `duned/src/bot_avatar.rs` mirrors its validation.
 
 open-bot-avatar is licensed under the MIT License:
 
