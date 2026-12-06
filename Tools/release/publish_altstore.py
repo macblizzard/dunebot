@@ -500,7 +500,8 @@ def main() -> int:
 
         # Nothing to write is not a failure: re-running a publish to repair the mirror or the release
         # assets leaves the manifest byte-identical, and `git commit` then exits 1.
-        if not staged or not run(["git", "-C", str(work), "status", "--porcelain"]).strip():
+        if not staged or not run(["git", "-C", str(work), "status", "--porcelain",
+                                   "--untracked-files=no"]).strip():
             print("  manifest already published — nothing to commit")
         else:
             run(["git", "-C", str(work), "add", *staged])

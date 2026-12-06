@@ -30,6 +30,18 @@ class PublishWrapperTests(unittest.TestCase):
         self.assertIn("--mirror-base-url", text)
         self.assertNotIn("dune.example.ts.net", text)
 
+    def test_the_public_feed_is_published_and_read_back(self):
+        # The apps read `macblizzard/dunebot-releases`, not the repo the wrapper publishes the release
+        # page to. 0.1.747 shipped to the latter alone: every device was still offered 0.1.746 and the
+        # publish exited 0. The wrapper therefore has to publish the same artifacts there, and then
+        # read the feed anonymously and fail unless it advertises the build inside the IPA.
+        text = WRAPPER.read_text()
+        self.assertIn('PUBLIC_REPO=${PUBLIC_REPO-macblizzard/dunebot-releases}', text)
+        self.assertIn('--repo "$PUBLIC_REPO"', text)
+        self.assertIn('"https://github.com/$PUBLIC_REPO/releases/latest/download/mac.json', text)
+        self.assertIn('[ "$seen" != "$BUILD" ]', text)
+        self.assertIn("exit 1", text.split('[ "$seen" != "$BUILD" ]', 1)[1])
+
 
 if __name__ == "__main__":
     unittest.main()

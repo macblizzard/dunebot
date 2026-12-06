@@ -52,6 +52,14 @@ if [ -n "$DOWNLOADS_REPO" ]; then
   DOWNLOAD_ARGS=(--downloads-repo "$DOWNLOADS_REPO")
 fi
 
+# The feed an *installed* app reads is the public downloads repository, not `$REPO`: the Mac and the
+# phone ask `github.com/macblizzard/dunebot-releases/releases/latest/download/mac.json` and
+# `…/altstore.json`, and a publish that only lands here rewrites neither. That is how 0.1.747 shipped
+# while every device kept being offered 0.1.746: the release page was current and the feed was not,
+# and nothing failed. The second publish is not optional, and it is verified by reading the feed back
+# anonymously — an upload is not a published feed.
+PUBLIC_REPO=${PUBLIC_REPO-macblizzard/dunebot-releases}
+
 # Release notes are the publisher's job: it reads CHANGELOG.md for the version inside the IPA.
 # `--notes` here is an *override* for the rare release the changelog cannot describe, and it used to
 # be `--notes "${NOTES:-Build from CI run $RUN_ID.}"` — a placeholder that was always non-empty, so
@@ -91,6 +99,34 @@ python3 Tools/release/publish_altstore.py \
   ${MIRROR_ARGS[@]+"${MIRROR_ARGS[@]}"} \
   ${DOWNLOAD_ARGS[@]+"${DOWNLOAD_ARGS[@]}"}
 
+if [ -n "$PUBLIC_REPO" ] && [ "$PUBLIC_REPO" != "$REPO" ]; then
+  echo
+  echo "public feed: mirroring into $PUBLIC_REPO"
+  # Same artifacts, same notes, one measurement — but pointed at the repository the apps read. The
+  # host mirror and the Pages downloads repo belong to `$REPO`'s publish only: a public manifest that
+  # named a tailnet host would be a feed no device outside the tailnet could install from.
+  python3 Tools/release/publish_altstore.py \
+    --ipa "$IPA" \
+    ${MAC:+--mac-dmg "$MAC"} \
+    --repo "$PUBLIC_REPO" \
+    ${NOTES_ARGS[@]+"${NOTES_ARGS[@]}"}
+
+  BUILD=$(python3 -c 'import pathlib,sys; sys.path.insert(0, "Tools/release"); import publish_altstore as p; print(p.read_ipa(pathlib.Path(sys.argv[1]))["CFBundleVersion"])' "$IPA")
+  seen=""
+  for _ in $(seq 1 12); do
+    seen=$(curl -fsS -m 30 -H 'Cache-Control: no-cache' -L \
+      "https://github.com/$PUBLIC_REPO/releases/latest/download/mac.json?cb=$(date +%s)" 2>/dev/null \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin).get("build", ""))' 2>/dev/null) || seen=""
+    [ "$seen" = "$BUILD" ] && break
+    sleep 10
+  done
+  if [ "$seen" != "$BUILD" ]; then
+    echo "the public feed advertises '${seen:-nothing}', not build $BUILD — no device can see this release" >&2
+    exit 1
+  fi
+  echo "public feed: $PUBLIC_REPO advertises build $BUILD"
+fi
+
 echo
 echo "add this source once in your sideloading app — later releases appear there as updates:"
-echo "  https://github.com/$REPO/releases/latest/download/altstore.json"
+echo "  https://github.com/${PUBLIC_REPO:-$REPO}/releases/latest/download/altstore.json"
