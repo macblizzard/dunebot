@@ -182,7 +182,7 @@ async fn a_written_blocks_card_comes_back_and_a_broken_one_is_refused() {
     let patched = http
         .patch(format!("{}/v1/bots/aria/conversation", server.base))
         .header("authorization", format!("Bearer {token}"))
-        .json(&serde_json::json!({}))
+        .json(&serde_json::json!({"title": "blocks"}))
         .send()
         .await
         .expect("conversation");
