@@ -1,9 +1,9 @@
 //! Where this host keeps its `.env`.
 //!
 //! The keys duned uses for Composio and voice (`DUNE_COMPOSIO_API_KEY`,
-//! `DUNE_GROQ_API_KEY`, …) live in **the Dunebot home's** `.env`, never in the engine's managed
-//! env and never in the process environment of a normal install. Two places read it, and both used
-//! to *guess* the location the same way: `data_home.parent().join(".env")`.
+//! `DUNE_GROQ_API_KEY`, …) live in **the Dunebot home's** `.env`, never in the process
+//! environment of a normal install. Two places read it, and both used to *guess* the location the
+//! same way: `data_home.parent().join(".env")`.
 //!
 //! That guess is only right for the development layout (`var/dune/engine` next to
 //! `var/dune/.env`). An install whose engine home is `/var/lib/hermes` and whose Dune home is
@@ -29,7 +29,7 @@ pub struct Selection {
     pub path: PathBuf,
     /// Whether that file is actually there.
     pub exists: bool,
-    /// Which rule chose it: `DUNE_HOME`, `engine home`, or `parent`.
+    /// Which rule chose it: `DUNE_HOME`, `data home`, or `parent`.
     pub rule: &'static str,
 }
 
@@ -45,7 +45,7 @@ pub fn candidates(data_home: &Path, dune_home: Option<&Path>) -> Vec<(&'static s
     if let Some(home) = dune_home {
         push("DUNE_HOME", home.join(".env"));
     }
-    push("engine home", data_home.join(".env"));
+    push("data home", data_home.join(".env"));
     if let Some(parent) = data_home.parent() {
         push("parent", parent.join(".env"));
     }
@@ -70,7 +70,7 @@ pub fn select(data_home: &Path, dune_home: Option<&Path>) -> Selection {
             exists: false,
             rule,
         },
-        // No engine home and no DUNE_HOME: a relative name is still better than a panic, and the
+        // No data home and no DUNE_HOME: a relative name is still better than a panic, and the
         // caller reads nothing from it.
         None => Selection {
             path: PathBuf::from(".env"),
@@ -174,7 +174,7 @@ mod tests {
 
         let chosen = select(&engine, None);
         assert_eq!(chosen.path, engine.join(".env"));
-        assert_eq!(chosen.rule, "engine home");
+        assert_eq!(chosen.rule, "data home");
         assert!(chosen.exists);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -227,13 +227,13 @@ mod tests {
             .into_iter()
             .map(|(rule, _)| rule)
             .collect();
-        assert_eq!(rules, vec!["DUNE_HOME", "engine home"]);
+        assert_eq!(rules, vec!["DUNE_HOME", "data home"]);
 
         let rules: Vec<&str> = candidates(&engine, None)
             .into_iter()
             .map(|(rule, _)| rule)
             .collect();
-        assert_eq!(rules, vec!["engine home", "parent"]);
+        assert_eq!(rules, vec!["data home", "parent"]);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

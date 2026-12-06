@@ -220,8 +220,8 @@ token refused with 401 is reported as a failure, naming the file that was sent.
   --json        Print the same facts as one JSON object, for scripts.
 
 ENVIRONMENT
-  DUNED_PORT, DUNED_BROWSER_PORT, DUNED_PUBLIC_HOST, DUNED_ENGINE_HOME,
-  DUNED_ENGINE_WS, DUNED_LOCAL_TOKEN_FILE — same defaults as the service itself.
+  DUNED_PORT, DUNED_BROWSER_PORT, DUNED_PUBLIC_HOST, DUNED_LOCAL_TOKEN_FILE,
+  DUNED_DATA_HOME — same defaults as the service itself.
 "
     )
 }
