@@ -6429,7 +6429,8 @@ public final class AppModel: ObservableObject {
         guard let bot = botFor(request), let events = botEvents else {
             lastSendError = failure
             return
-        }        do {
+        }
+        do {
             try await events.answer(bot: bot, request: request.id, result: result)
             pendingRequests.removeAll { $0.id == request.id }
             harnessPending[bot]?.removeAll { $0.id == request.id }
