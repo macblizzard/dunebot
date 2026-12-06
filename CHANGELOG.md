@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.747
+
+- **A cold start no longer needs a force-quit to find the host.** The phone's first pass can run
+  before its own network (or a VPN's routes) is usable, and when both the health probe and the
+  socket failed the app reported "not connected", never asked for the bot list, and stayed that way
+  until it was closed and reopened. It still reports the failure at once, but now keeps asking for a
+  bounded minute and finishes the launch when the host answers; an explicit Disconnect stops the
+  retry. A host with no relay reports health's failure instead of sitting at "connecting", and a
+  cold start's own pass and a foreground return now share one attempt.
+
+- **A pinned bot's row opens, and its menu says Unpin.** The Mac's right-click menu was drawn from
+  the row's previous render, so a bot just pinned still offered "Pin to top" — pressing it unpinned
+  the bot. The row is now re-identified whenever a fact its menu draws changes, so the menu reads
+  the pin the bot has. A bot selected while its conversation never opened (a launch against a host
+  that was not up yet) can be reopened from its row instead of looking dead.
+
 ## 0.1.746
 
 - **A bot's reply is paragraphs, not a wall.** An agent that narrates while it works sends one
