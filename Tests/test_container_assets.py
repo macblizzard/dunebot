@@ -341,9 +341,11 @@ class Workflow(unittest.TestCase):
         self.assertIn("push:", self.text)
 
     def test_it_publishes_the_tag_names_the_docs_promise(self) -> None:
-        for tag in ["latest", "slim", "full"]:
+        for tag in ["latest", "full"]:
             self.assertIn(f"${{image}}:{tag}", self.text, f"tag `{tag}` is no longer published")
         self.assertRegex(self.text, r"\$\{image\}:\$\{version\}", "the version tag is gone")
+        self.assertNotIn("${image}:slim", self.text, "the retired image must not be published")
+        self.assertEqual(self.text.count("file: deploy/docker/Dockerfile.full"), 2)
 
 
 class Docs(unittest.TestCase):
