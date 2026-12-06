@@ -175,9 +175,11 @@ class TheDocumentedMacLinkIsPublished(unittest.TestCase):
         self.assertIn("def git_blob_sha(", store)
         self.assertIn("GitHub builds and publishes a Pages site", store)
 
-    def test_the_docs_state_the_pages_lag_instead_of_implying_match(self) -> None:
+    def test_the_docs_point_to_the_dedicated_app_release(self) -> None:
         docs = (ROOT / "docs" / "APPS.md").read_text(encoding="utf-8")
-        self.assertIn("Pages is a mirror of the release, and the release itself is always current", docs)
+        macos = docs.split("## macOS", 1)[1].split("### Start at login", 1)[0]
+        self.assertIn("https://github.com/macblizzard/dunebot-releases/releases/latest", macos)
+        self.assertNotIn("macblizzard.github.io/dunebot-downloads", macos)
 
 
 class TheReleaseAssetIsVerified(unittest.TestCase):

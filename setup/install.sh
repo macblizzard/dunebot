@@ -17,7 +17,7 @@
 #
 # It never binds a public interface: duned listens on 127.0.0.1:8788 and 127.0.0.1:8790, and
 # reachability is `tailscale serve`'s job — which this installer does. Once the service answers it
-# publishes 8788 at the serve root and prints a real pairing URL. It declines, naming the command to
+# publishes 8788 at the serve root and reports the HTTPS host address. It declines, naming the command to
 # run, only where it cannot act: --no-serve, no `tailscale` binary, no logged-in node, or a serve
 # root another service already owns.
 #
@@ -52,9 +52,6 @@ TS_BIN=${DUNE_TAILSCALE:-}
 FROM_SOURCE=0
 UNINSTALL=0
 PURGE=0
-PUBLISHED=0
-PAIR_CODE=""
-PAIR_URL=""
 SERVE_LINE=""
 BASE=""
 OS=""
@@ -695,23 +692,6 @@ adopt_public_host() {
     fi
 }
 
-# Mint a code with the installed binary rather than inventing a URL: what is printed here is what
-# the app will open. A service that cannot be paired with (no systemd, so not started) leaves the
-# shape of the URL and says where the live code comes from.
-mint_pairing() {
-    host=$1
-    out=""
-    if [ -x "$BIN" ] && [ -n "$host" ]; then
-        out=$(DUNE_HOME="$STATE" DUNED_PORT="$MAIN_PORT" "$BIN" pair --host "$host" 2>/dev/null || true)
-    fi
-    PAIR_CODE=$(printf '%s' "$out" | sed -n 's/^pairing code  *//p' | head -1)
-    PAIR_URL=$(printf '%s' "$out" | sed -n 's/^pairing URL  *//p' | head -1)
-    if [ -z "$PAIR_URL" ] && [ -n "$host" ]; then
-        PAIR_URL="https://$host/?code=…"
-    fi
-    PUBLISHED=1
-}
-
 publish() {
     want="http://127.0.0.1:$MAIN_PORT"
     SERVE_LINE="Reachable at $want on this host only."
@@ -741,7 +721,7 @@ publish() {
         warn "the tailscale serve root already points at $root — left as it is"
         note "publish beside it instead:"
         note "  tailscale serve --https=$alt $want"
-        note "pairing URLs then carry the port: https://${node:-<host>}:$alt/?code=…"
+        note "the host address includes the port: https://${node:-<host>}:$alt"
         note "and $ENVFILE needs DUNED_PUBLIC_HOST=${node:-<host>}:$alt, then: systemctl restart $UNIT"
         SERVE_LINE="Reachable at $want on this host only — https://${node:-<host>}/ belongs to $root, so nothing published over it. Run the --https=$alt command above to have both."
         return 0
@@ -761,12 +741,10 @@ publish() {
         return 0
     fi
     adopt_public_host "$node"
-    # The host the app dials: the owner's name when there is one, the MagicDNS name otherwise.
-    pair_host=$PUBLIC_HOST
-    if [ -z "$pair_host" ] || [ "$pair_host" = localhost ] || [ "$pair_host" = 127.0.0.1 ]; then
-        pair_host=$node
-    fi
-    mint_pairing "$pair_host"
+    case "$PUBLIC_HOST" in
+        ""|localhost|127.0.0.1|"$node") ;;
+        *) note "configured app address: https://$PUBLIC_HOST" ;;
+    esac
     note "8790 is not published: the browser channel is loopback-only."
     SERVE_LINE="Reachable at https://$node/ from your tailnet."
 }
@@ -812,17 +790,14 @@ next_steps() {
     printf '\n'
     say "Start the engine this service relays to:"
     note "hermes serve --isolated          # one gateway per HERMES_HOME; --isolated is required"
-    if [ "$PUBLISHED" = 1 ]; then
-        printf '\n'
-        say "Pair a device:"
-        if [ -n "$PAIR_CODE" ]; then note "code  $PAIR_CODE"; fi
-        note "url   $PAIR_URL"
-        note "single use, ten minutes. 'duned pair' mints another and prints its QR."
-    fi
+    printf '\n'
+    say "Account setup:"
+    note "Open /setup at the host address below to create the first account."
+    note "On a headless host: sudo DUNED_HOME=$STATE $BIN user add <name>"
+    note "Sign in with the host address and your account. Existing accounts can sign in directly."
     printf '\n'
     say "Verify:"
     note "curl -fsS http://127.0.0.1:$MAIN_PORT/v1/health"
-    note "curl -fsS -X POST http://127.0.0.1:$MAIN_PORT/v1/pair/start   # code for the app"
     printf '\n'
     say "$SERVE_LINE"
 }

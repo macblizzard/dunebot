@@ -40,8 +40,7 @@ What it does — and what it deliberately does not:
 6. Runs `duned --gateway-check`. Exit `75` means another gateway already serves this engine home
    — a warning, with the remedy, not a failure.
 7. Publishes the service with `tailscale serve --bg http://127.0.0.1:8788` — the serve root, so
-   pairing URLs carry no port — sets `DUNED_PUBLIC_HOST` to the node's MagicDNS name, and prints a
-   pairing code and URL. Only where it cannot act does it print the command instead: no `tailscale`,
+   the host address needs no port — sets `DUNED_PUBLIC_HOST` to the node's MagicDNS name, and prints the HTTPS host address. Only where it cannot act does it print the command instead: no `tailscale`,
    no logged-in node, or a serve root another service owns. `--no-serve` skips publishing.
 
 `--from-source` builds with `cargo build --release --locked` from a checkout instead of downloading.
@@ -55,16 +54,15 @@ Three requirements, each of which fails in a way that does not look like setup:
 - **duned and the engine share a UID.**
 - **The `dune-genui` plugin is ours**, not upstream's.
 
-## Pair a device
+## Create the first account
+
+Open `/setup` at the verified host address to create the owner account. On a headless host, run:
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:8788/v1/pair/start
-# {"code":"12345678","host":"…","expires_at":…}
+sudo DUNED_HOME=/var/lib/duned duned user add <name>
 ```
 
-`/v1/pair/start` answers on loopback only. Codes are short-lived, so mint one with the phone in hand.
-In the app: add server → this host's tailnet name → enter the code. Pair as many devices as you like;
-each is individually revocable.
+Sign in with the host address, username, and password. On an existing host, use the existing account.
 
 ## Verify
 
