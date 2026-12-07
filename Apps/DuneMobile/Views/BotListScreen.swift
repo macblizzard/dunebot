@@ -44,6 +44,8 @@ struct BotListScreen: View {
     @State private var showAppSettings = false
     /// Everything waiting, in a sheet — the same list the Mac's bell draws in a popover.
     @State private var showWaiting = false
+    /// What each provider has left, in a sheet: the Mac's header gauge, on the phone.
+    @State private var showUsage = false
     @State private var showGroupChats = false
     @State private var openRoom: RoomSummary?
     @State private var pendingRoomDelete: RoomSummary?
@@ -325,6 +327,13 @@ struct BotListScreen: View {
             // navigation container and SwiftUI drew them disabled.
             SettingsSheet(model: model)
             .duneSheetChrome()
+        }
+        // What each provider has left: the Mac's gauge, behind the same host route. One press is
+        // the whole permission this has — nothing here polls.
+        .sheet(isPresented: $showUsage) {
+            ProviderUsageSheet(model: model)
+                .presentationDetents([.medium, .large])
+                .duneSheetChrome()
         }
         // The same list the Mac's bell shows, in a sheet: a row is read by opening it — the bot is
         // marked read through `markBotRead`, exactly as the pet and the row's own dot do, and then
@@ -1220,6 +1229,23 @@ struct BotListScreen: View {
                                     ? "Nothing waiting"
                                     : "Waiting: \(waitingBots.count) \(waitingBots.count == 1 ? "bot" : "bots")")
                 .accessibilityIdentifier("botList.notifications")
+                .duneFocusQuiet()
+
+                // What each provider has left, beside the bell: the Mac's gauge, and the same host
+                // route. A gauge because the answer is a fraction, and it sits with the bell
+                // because both answer "what do I have to work with right now".
+                Button {
+                    showUsage = true
+                } label: {
+                    Image(systemName: "gauge.with.dots.needle.50percent")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .frame(width: 36, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Provider usage")
+                .accessibilityIdentifier("botList.usage")
                 .duneFocusQuiet()
 
                 // Settings used to be the last row of the menu, which is where an app-level

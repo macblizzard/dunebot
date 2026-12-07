@@ -125,6 +125,13 @@ final class AppEnvironment: ObservableObject {
             let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
             return (creds.host.baseURL, try await credential.bearer())
         })
+        // What each provider has left this period, read on the host where the provider credentials
+        // are: the bot list's usage sheet asks this, and nothing else on the phone does.
+        self.model.providerUsageClient = ProviderUsageClient(endpoint: {
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
+            return (creds.host.baseURL, try await credential.bearer())
+        })
         // Faces before the wire: the icons are the bot list's own look, and waiting for a round
         // trip meant every launch greeted the user with initials for a second or two.
         self.botFaces = Self.cachedBotFaces(host: store.host)

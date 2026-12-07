@@ -6,11 +6,17 @@
 //! * **codex** writes a `rate_limits` snapshot into every session rollout after a turn: the
 //!   rolling five-hour window and the weekly one, each with `used_percent`, `window_minutes` and a
 //!   reset time. The newest snapshot on disk answers without a network call, without a secret and
-//!   without a subprocess — so a host that has used codex at all can answer.
-//! * **opencode** answers its own account usage on `GET /api/experimental/usage/limits`, served by
-//!   the `opencode serve` it can start. That server needs a password (`Basic opencode:<password>`),
-//!   so one is started for the question, asked, and stopped. A host whose opencode is not signed in
-//!   to a plan answers `data: null`: that is reported as *no limits here*, not as a fault.
+//!   without a subprocess — so a host that has used codex at all can answer. Each bot runs codex
+//!   with **its own** `CODEX_HOME` (`bots/<bot>/harness/.codex`), so the walk covers every bot's
+//!   sessions directory as well as the host-level one; a single `$HOME/.codex` found nothing on a
+//!   host whose codex is only ever run per bot.
+//! * **opencode** reports the Go plan's own allowances on `GET /zen/go/v1/usage`, authenticated
+//!   with the `opencode-go` key in its `auth.json`; that answer carries `rolling`, `weekly` and
+//!   `monthly` windows with a used percentage and a reset time. A host that logs in another way
+//!   answers instead on `GET /api/experimental/usage/limits` from the `opencode serve` it can
+//!   start (password `Basic opencode:<password>`), asked and stopped for the question. A host whose
+//!   opencode is not signed in to a plan answers `data: null`: that is *no limits here*, not a
+//!   fault.
 //!
 //! Both sources are third-party shapes, so both parsers are tolerant by construction: any spelling
 //! of the fields (`used_percent`/`usedPercent`, `resets_at`/`resetsAt`/`resets_in_seconds`) is
@@ -210,13 +216,19 @@ fn codex_row(home: &Path) -> Value {
     }
 }
 
-/// Walk `<home>/.codex/sessions` for the newest rollout file. Depth is bounded and a file that
-/// cannot be read is skipped: an unreadable session is not an error to report, it is a file to
-/// ignore on the way to a readable one.
+/// Walk every codex home this host can have for the newest rollout file. Depth is bounded and a
+/// file that cannot be read is skipped: an unreadable session is not an error to report, it is a
+/// file to ignore on the way to a readable one.
+///
+/// The roots are the host-level home (`<dune_home>/.codex`, which is also the legacy layout), the
+/// driver home credentials are written to (`<dune_home>/harness/codex`), and each bot's harness
+/// home (`<dune_home>/bots/<bot>/harness/.codex`) — the only place codex actually runs here, because
+/// duned starts it per bot with `CODEX_HOME` set to that bot's harness directory.
 fn newest_codex_snapshot(home: &Path) -> Option<(Vec<Value>, f64)> {
-    let sessions = home.join(".codex").join("sessions");
     let mut candidates: Vec<(SystemTime, PathBuf)> = Vec::new();
-    collect_rollouts(&sessions, 0, &mut candidates);
+    for root in codex_session_roots(home) {
+        collect_rollouts(&root, 0, &mut candidates);
+    }
     candidates.sort_by(|a, b| b.0.cmp(&a.0));
     for (modified, path) in candidates.into_iter().take(8) {
         if let Some(windows) = windows_from_rollout(&path).filter(|w| !w.is_empty()) {
@@ -228,6 +240,21 @@ fn newest_codex_snapshot(home: &Path) -> Option<(Vec<Value>, f64)> {
         }
     }
     None
+}
+
+/// The `sessions` directories worth walking, in the order they are read. A missing one is not an
+/// error: most hosts have used only one of them.
+fn codex_session_roots(home: &Path) -> Vec<PathBuf> {
+    let mut roots = vec![
+        home.join(".codex").join("sessions"),
+        home.join("harness").join("codex").join("sessions"),
+    ];
+    if let Ok(bots) = std::fs::read_dir(home.join("bots")) {
+        for bot in bots.flatten() {
+            roots.push(bot.path().join("harness").join(".codex").join("sessions"));
+        }
+    }
+    roots
 }
 
 fn collect_rollouts(directory: &Path, depth: usize, out: &mut Vec<(SystemTime, PathBuf)>) {
@@ -368,7 +395,10 @@ async fn opencode_limits(home: &Path) -> Result<Option<(Vec<Value>, f64)>, Strin
             }
         }
     }
-    let answer = ask_opencode(home).await;
+    let answer = match opencode_go_key(home) {
+        Some(key) => opencode_go_windows(&key).await,
+        None => ask_opencode(home).await,
+    };
     if let Ok(mut guard) = opencode_cache().lock() {
         *guard = Some(match &answer {
             Ok(value) => (now, value.clone(), None),
@@ -378,10 +408,122 @@ async fn opencode_limits(home: &Path) -> Result<Option<(Vec<Value>, f64)>, Strin
     answer
 }
 
+// ---------------------------------------------------------------------------------------------
+// opencode's Go plan: its own usage route
+// ---------------------------------------------------------------------------------------------
+
+/// What the Go plan has left, as its own CLI reads it: `rolling`, `weekly` and `monthly` windows,
+/// each a percentage already **used** and the time it turns over. The key is the `opencode-go`
+/// entry of the host-level driver's `auth.json` — the same file the harness signs in to — and it is
+/// never logged or returned.
+const OPENCODE_GO_USAGE: &str = "https://opencode.ai/zen/go/v1/usage";
+
+/// The Go plan key from the host-level driver home, if the owner signed in that way.
+fn opencode_go_key(home: &Path) -> Option<String> {
+    let path = crate::harness::credentials::credentials_path(home, "opencode");
+    let text = std::fs::read_to_string(path).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    value.get("opencode-go")?.get("key")?.as_str().map(str::to_string)
+}
+
+async fn opencode_go_windows(key: &str) -> Result<Option<(Vec<Value>, f64)>, String> {
+    let client = reqwest::Client::new();
+    let response = client
+        .get(OPENCODE_GO_USAGE)
+        .bearer_auth(key)
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await
+        .map_err(|error| format!("opencode's Go plan did not answer ({error})"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("opencode's Go plan answered {}", status.as_u16()));
+    }
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|_| "opencode's Go plan answer was not JSON".to_string())?;
+    Ok(go_windows_from_body(&body).map(|windows| (windows, now_secs())))
+}
+
+/// The `usage` object of one Go plan answer, as windows. An entry whose `status` is not `ok` is
+/// left out rather than drawn as zero: a window the provider could not measure has no number.
+fn go_windows_from_body(body: &Value) -> Option<Vec<Value>> {
+    let usage = body.get("usage").unwrap_or(body);
+    let mut windows = Vec::new();
+    for (key, kind, label, minutes) in [
+        ("rolling", "rolling", "Rolling", None),
+        ("weekly", "weekly", "Week", Some(10_080.0)),
+        ("monthly", "monthly", "Month", Some(43_200.0)),
+    ] {
+        let Some(window) = usage.get(key).filter(|value| value.is_object()) else { continue };
+        let ok = window
+            .get("status")
+            .and_then(Value::as_str)
+            .map(|status| status.eq_ignore_ascii_case("ok"))
+            .unwrap_or(true);
+        if !ok {
+            continue;
+        }
+        let Some(percent) = number(window, &["percent", "used_percent", "usedPercent"]) else {
+            continue;
+        };
+        let resets = window
+            .get("resetsAt")
+            .or_else(|| window.get("resets_at"))
+            .and_then(Value::as_str)
+            .and_then(epoch_from_rfc3339);
+        windows.push(window_value(kind, Some(label.to_string()), Some(percent), minutes, resets));
+    }
+    if windows.is_empty() { None } else { Some(windows) }
+}
+
+/// Epoch seconds from an RFC 3339 UTC timestamp (`2026-12-07T20:00:58.000Z`). Written out rather
+/// than pulling a date crate for one field: every provider that quotes a time quotes it in UTC.
+fn epoch_from_rfc3339(text: &str) -> Option<f64> {
+    let text = text.trim().strip_suffix('Z')?;
+    let (date, clock) = text.split_once('T')?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || !(1970..=9999).contains(&year) {
+        return None;
+    }
+    let (clock, fraction) = match clock.split_once('.') {
+        Some((clock, fraction)) => (clock, fraction),
+        None => (clock, ""),
+    };
+    let mut parts = clock.split(':');
+    let hour: i64 = parts.next()?.parse().ok()?;
+    let minute: i64 = parts.next()?.parse().ok()?;
+    let second: i64 = parts.next()?.parse().ok()?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) || !(0..=60).contains(&second) {
+        return None;
+    }
+    let nanos: f64 = {
+        let digits: String = fraction.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            0.0
+        } else {
+            digits.parse::<f64>().ok()? / 10f64.powi(digits.len() as i32)
+        }
+    };
+    // Howard Hinnant's days-from-civil: days since 1970-01-01, proleptic Gregorian.
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some((days * 86_400 + hour * 3_600 + minute * 60 + second) as f64 + nanos)
+}
+
 /// Start `opencode serve`, read its port and password, ask for the limits, stop it.
 ///
-/// The server prints `server listening on http://127.0.0.1:<port>` and `server password <secret>` on
-/// stdout. The password is used once, in a `Basic` header, and never printed or kept.
+/// This is the answer for a host whose opencode is logged in without a Go plan key. The Go plan
+/// itself answers [`opencode_go_windows`] directly, without a subprocess.
 async fn ask_opencode(home: &Path) -> Result<Option<(Vec<Value>, f64)>, String> {
     let binary = ["/usr/local/bin/opencode", "/opt/homebrew/bin/opencode"]
         .into_iter()
@@ -598,6 +740,61 @@ mod tests {
         assert!(row["windows"].as_array().unwrap().is_empty());
         assert!(row["note"].as_str().unwrap().contains("no codex session"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_bot_harness_home_answers_when_the_host_level_codex_home_is_empty() {
+        // The real layout: duned runs codex per bot with `CODEX_HOME=<bot>/harness/.codex`, so the
+        // host-level `$DUNE_HOME/.codex` holds no sessions at all.
+        let dir = std::env::temp_dir().join(format!("dune-usage-bot-{}", std::process::id()));
+        let sessions = dir.join("bots").join("tinker").join("harness")
+            .join(".codex").join("sessions").join("2026").join("12").join("07");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let rollout = sessions.join("rollout-2026-12-07T10-00-00.jsonl");
+        std::fs::write(
+            &rollout,
+            format!("{}\n", snapshot(
+                json!({"used_percent": 20.0, "window_minutes": 300, "resets_at": 1_796_554_936}),
+                json!({"used_percent": 6.0, "window_minutes": 10080}),
+            )),
+        ).unwrap();
+        let row = codex_row(&dir);
+        assert_eq!(row["state"], json!("available"), "{}", row["note"]);
+        let windows = row["windows"].as_array().unwrap();
+        assert_eq!(windows.len(), 2);
+        assert_eq!(windows[0]["remaining_percent"], json!(80.0));
+        assert_eq!(windows[1]["label"], json!("Week"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_go_plan_answer_becomes_rolling_weekly_and_monthly_windows() {
+        let body = json!({
+            "usage": {
+                "rolling": {"status": "ok", "percent": 2, "resetsAt": "2026-12-07T20:00:58.000Z"},
+                "weekly": {"status": "ok", "percent": 6, "resetsAt": "2026-12-14T00:00:00.000Z"},
+                "monthly": {"status": "error", "percent": 58, "resetsAt": "2026-12-28T00:17:48.000Z"}
+            }
+        });
+        let windows = go_windows_from_body(&body).expect("two usable windows");
+        let labels: Vec<&str> = windows.iter().map(|w| w["label"].as_str().unwrap()).collect();
+        assert_eq!(labels, vec!["Rolling", "Week"], "an unmeasured window is left out");
+        assert_eq!(windows[0]["used_percent"], json!(2.0));
+        assert_eq!(windows[0]["remaining_percent"], json!(98.0));
+        assert_eq!(windows[0]["kind"], json!("rolling"));
+        assert!(windows[0]["resets_at"].as_f64().unwrap() > 1_796_000_000.0);
+        assert_eq!(windows[1]["window_minutes"], json!(10080.0));
+    }
+
+    #[test]
+    fn an_iso_reset_time_is_read_as_epoch_seconds() {
+        assert_eq!(epoch_from_rfc3339("1970-01-01T00:00:00Z"), Some(0.0));
+        let end_of_2026 = epoch_from_rfc3339("2027-01-01T00:00:00Z").unwrap();
+        assert_eq!(end_of_2026, 1_798_761_600.0);
+        assert_eq!(epoch_from_rfc3339("2026-12-07T20:00:58.500Z").unwrap(),
+                   epoch_from_rfc3339("2026-12-07T20:00:58Z").unwrap() + 0.5);
+        assert_eq!(epoch_from_rfc3339("2026-12-07 20:00:58"), None);
+        assert_eq!(epoch_from_rfc3339("2026-13-01T00:00:00Z"), None);
     }
 
     #[test]

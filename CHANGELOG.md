@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.764
+
+- **The usage gauge is on the phone too.** The bot list's header gains the gauge the Mac has, beside
+  the bell: what Codex and opencode have left this period, the reset time, and the host's sentence
+  for a provider it cannot read. Opening it asks the host once — nothing here polls.
+- **The host answers with real numbers.** Codex's allowances are read from each bot's own harness
+  home (where the sessions actually live) instead of `$HOME/.codex` only, and the opencode Go plan's
+  rolling, weekly and monthly windows come from its own usage route. A host running both providers
+  no longer reports "no codex session" and "not signed in".
+
 ## 0.1.763
 
 - **The usage pane answers.** Opening the gauge beside ＋ now draws a card per provider — or the
