@@ -66,6 +66,23 @@ What it does, in order:
 Re-running the same command is the **upgrade** path: same paths, same state, new binary and unit,
 service restarted.
 
+## From the Mac app, without an administrator
+
+The macOS app's sign-in screen asks where the host is first. **This Mac** installs the same
+published binary without `sudo`, from the app:
+
+1. it reads the newest `duned-v*` release and downloads `duned-darwin-arm64` (or `-x86_64`) and
+   `SHA256SUMS`, and verifies the SHA-256 before touching anything;
+2. it installs to `~/Library/Application Support/Dunebot/Host/bin/duned`, with state beside it in
+   `.../Host/state` (`0700`);
+3. it writes `~/Library/LaunchAgents/dev.dunebot.host.plist` and loads it with
+   `launchctl bootstrap gui/$UID`, so the host starts at login and restarts if it exits.
+
+Same loopback listener (`127.0.0.1:8788`), same sign-in. Nothing is published: reach other devices
+with `tailscale serve --bg http://127.0.0.1:8788`, exactly as for a system install. The app installs
+**duned only** — bots still need a harness CLI (`opencode`, `omp`, `codex` or `dsh`) on the Mac's
+`PATH`. Uninstalling is `launchctl bootout gui/$UID/dev.dunebot.host` and deleting the folder.
+
 **First boot.** The installer creates no account, on purpose. Open `http://127.0.0.1:8788/setup` (or
 the tailnet address it printed) and the host asks for one screen: the username and password you will
 sign in with, how the host is reached, and what it is called. That is the only time the wizard is
