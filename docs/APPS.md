@@ -178,8 +178,9 @@ credential switch — nothing is signed out on either host); tapping a signed-ou
 connect page for that address; **Add another host** is the row underneath.
 
 **Signing in.** On the Mac the screen's first question is **where the host is**: *This Mac* offers
-to install the published host build here — a per-user LaunchAgent, checksum-verified, no
-administrator password — and *Another machine* is the address form. Both end in the same form.
+to install the full host here — one Docker container with duned, the four harnesses, the bot desktop
+and the bot browser, published on loopback, no administrator password — and *Another machine* is the
+address form. Both end in the same form.
 The sign-in screen asks for the host, a username and a password, offers the hosts this device has
 used before, and shows the host's own refusal sentence verbatim. The password is a request body and
 nothing else — it is not stored, not logged, and not repeated in the error. On success the session
