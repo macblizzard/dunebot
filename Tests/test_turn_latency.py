@@ -194,7 +194,7 @@ class TheSessionOutlivesTheTurn(unittest.TestCase):
         self.assertIn("None => match ctx.resume.as_deref() {", resumed)
         self.assertIn("timing.session_reuse = true;", HARNESS)
         self.assertIn("session_reuse: false,", HARNESS, "the default is a cold session")
-        self.assertIn("let session_id = match resumed {", HARNESS)
+        self.assertIn("let session_id = match &resumed {", HARNESS)
 
     def test_a_session_is_only_reused_in_its_own_conversation(self) -> None:
         offered = block(HARNESS, "let offered = warm", "\n    let (client, initialized, mcp_host)");
@@ -205,7 +205,8 @@ class TheSessionOutlivesTheTurn(unittest.TestCase):
     def test_the_bearer_is_renewed_not_replaced(self) -> None:
         # ACP cannot change a session's mcpServers, so the token must survive the turn; only its
         # grant is refreshed.
-        self.assertIn("Some((session, token)) if host.store().renew(token, grant.clone()) =>", HARNESS)
+        self.assertIn("Some((session, token, _)) if host.store().renew(token, grant.clone()) =>",
+                      HARNESS)
         self.assertIn("(host.store().issue_value(grant.clone()), None)", HARNESS)
         self.assertIn("pub fn renew(&self, token: &str, grant: Grant) -> bool {", (ROOT / "duned" / "src" / "harness" / "mcp_host.rs").read_text(encoding="utf-8"))
         self.assertIn("pub fn issue_value(self: &Arc<Self>, grant: Grant) -> String {",

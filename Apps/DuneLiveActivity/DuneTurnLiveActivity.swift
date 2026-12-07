@@ -93,7 +93,7 @@ struct DuneTurnLiveActivity: Widget {
         ActivityConfiguration(for: DuneTurnAttributes.self) { context in
             DuneTurnLockScreen(state: context.state,
                                  botName: context.attributes.botName,
-                                 face: context.attributes.face,
+                                 face: context.state.face ?? context.attributes.face,
                                  isStale: context.isStale)
                 // Glass, not a slab: the Lock Screen's own material stays, and a barely-there white
                 // lift keeps it from reading as solid black over a dark wallpaper. It is a tint,
@@ -107,7 +107,7 @@ struct DuneTurnLiveActivity: Widget {
                 // avatar falls back to the app's mark inside `DuneTurnAvatar`.
                 DynamicIslandExpandedRegion(.leading) {
                     DuneTurnAvatar(state: context.state,
-                                     face: context.attributes.face,
+                                     face: context.state.face ?? context.attributes.face,
                                      isStale: context.isStale,
                                      size: 28)
                         .padding(.leading, DuneTurnGlass.islandInset)
@@ -134,9 +134,13 @@ struct DuneTurnLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                // A glyph and a handful of letters: enough to answer "which bot" at a glance,
-                // small enough that the island keeps the status bar to itself.
-                DuneTurnCompactLead(phase: context.state.phase,
+                // The bot's own face and a handful of letters: enough to answer "which bot" at a
+                // glance, small enough that the island keeps the status bar to itself. The face is
+                // drawn at 16 pt — the same renderer as the card, so the compact pill and the
+                // expanded island cannot show two different bots.
+                DuneTurnCompactLead(state: context.state,
+                                      face: context.state.face ?? context.attributes.face,
+                                      isStale: context.isStale,
                                       botName: context.attributes.botName)
                     .fixedSize()
             } compactTrailing: {
@@ -146,9 +150,13 @@ struct DuneTurnLiveActivity: Widget {
                 DuneTurnWord(phase: context.state.phase)
                     .fixedSize()
             } minimal: {
-                // Minimal is the glyph only: the island leaves room for nothing else, and the
-                // symbol already carries the state (working, needs you, finished).
-                DuneTurnMark(phase: context.state.phase, size: 15)
+                // Minimal is the bot's face when it has one, so the smallest presentation still
+                // says *which* bot; a bot with no drawn avatar keeps the phase's symbol, which is
+                // the only thing that fits the sensor housing on its own.
+                DuneTurnAvatar(state: context.state,
+                                 face: context.state.face ?? context.attributes.face,
+                                 isStale: context.isStale,
+                                 size: 15)
                     .fixedSize()
             }
             .keylineTint(DuneTurnAccent.amber)
@@ -267,12 +275,17 @@ private struct DuneTurnWord: View {
 /// stack to its ideal size is what keeps the island at the width of its notch plus a few letters —
 /// about 60–70 pt for a four-letter name at caption size.
 private struct DuneTurnCompactLead: View {
-    let phase: DuneTurnAttributes.ContentState.Phase
+    let state: DuneTurnAttributes.ContentState
+    let face: DuneTurnAttributes.Face?
+    let isStale: Bool
     let botName: String
 
     var body: some View {
-        HStack(spacing: 3) {
-            DuneTurnMark(phase: phase, size: 13)
+        HStack(spacing: 4) {
+            // The bot's own face at the size the pill can afford. `DuneTurnAvatar` falls back to
+            // the phase's mark for a bot with no drawn avatar, so this slot never regresses to a
+            // blank disc; the 16 pt frame is the intrinsic width the compact region reports.
+            DuneTurnAvatar(state: state, face: face, isStale: isStale, size: 16)
             let label = DuneTurnNames.compact(botName)
             if !label.isEmpty {
                 Text(label)

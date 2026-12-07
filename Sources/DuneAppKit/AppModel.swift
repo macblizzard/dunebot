@@ -5925,6 +5925,19 @@ public final class AppModel: ObservableObject {
         try await client.setApprovalMode(mode)
     }
 
+    /// The host's Settings → Chat switch: run every harness without thinking.
+    ///
+    /// Not a `@Published` preference: the host owns the answer, so the settings views read it when
+    /// they appear and write it through, exactly as the approval mode is handled. A local copy
+    /// would let one device show "off" while the host still thinks.
+    public func reasoningDisabled() async throws -> Bool {
+        try await client.reasoningDisabled()
+    }
+
+    public func setReasoningDisabled(_ disabled: Bool) async throws -> Bool {
+        try await client.setReasoningDisabled(disabled)
+    }
+
 
     /// The bot's effort level and aux/vision model, read from its own config on the host.
     public func modelSettings(for profile: String) async throws -> BotModelSettings {

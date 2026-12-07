@@ -535,6 +535,33 @@ class TheIslandStaysSmall(unittest.TestCase):
         self.assertNotIn("Spacer", island)
         self.assertNotIn("maxWidth", code(island))
 
+    def test_the_bot_face_is_drawn_in_every_island_presentation(self) -> None:
+        # The owner's report: the Live Activity showed no bot avatars. The card and the expanded
+        # island already drew one; the compact pill and the minimal slot drew a generic glyph, which
+        # is the surface he sees without expanding. Every presentation now goes through the same
+        # `DuneTurnAvatar`, which falls back to the phase's mark only for a bot with no face.
+        self.assertIn("DuneTurnCompactLead(", compact("compactLeading"))
+        self.assertIn("face: context.state.face ?? context.attributes.face",
+                      compact("compactLeading"))
+        self.assertIn("DuneTurnAvatar(", compact("minimal"))
+        self.assertIn("DuneTurnAvatar(", region("leading"))
+        lead = piece("private struct DuneTurnCompactLead: View")
+        self.assertIn("DuneTurnAvatar(state: state, face: face", lead)
+        self.assertNotIn("DuneTurnMark(phase: phase, size: 13)", lead)
+
+    def test_the_face_travels_in_the_state_and_the_card_prefers_it(self) -> None:
+        # Attributes are immutable after `request`, and the app keeps one card across turns — so a
+        # face stamped only there could never reach an adopted card. The state carries it too.
+        self.assertIn("public var face: Face?", ATTRIBUTES)
+        self.assertIn("case phase, startedAt, finishedAt, replySnippet, step, botState, face",
+                      ATTRIBUTES)
+        self.assertIn("context.state.face ?? context.attributes.face", WIDGET)
+
+    def test_the_coordinator_restates_the_face_on_updates(self) -> None:
+        # begin (request), progress (each step), and finish (the done card) all send the face, so an
+        # avatar that loads after the card was requested still reaches it.
+        self.assertGreaterEqual(COORDINATOR.count("face: faceForSelectedBot()"), 3)
+
     def test_the_expanded_island_balances_its_content(self) -> None:
         # Left: the mark. Centre: the bot and the step. Trailing: the elapsed number. Bottom: the
         # reply, once there is one. Three pieces of content, one at each edge, and nothing that

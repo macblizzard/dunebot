@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.753
+
+- **The Live Activity wears the bot's face everywhere.** The card and the expanded island already
+  drew the bot's own avatar, but the compact pill and the minimal slot drew a generic glyph — the
+  two surfaces that are visible without expanding. All five presentations now use the same
+  `DuneTurnAvatar`. The face also travels in every activity update, not only the attributes, so a
+  card kept from an earlier turn (or requested before the avatar map loaded) still gets its face.
+
+- **Settings → Chat: Disable reasoning.** One host-wide switch (`duned` 0.11.23) that turns the
+  model's thinking off before it answers, for every bot. `omp` gets its own `--thinking off` at
+  spawn, and any harness that advertises a `thought_level` option is set to `off` on each turn —
+  including a warm session, which is why a change also closes the parked children. A harness that
+  advertises no off value (opencode's `effort` for a reasoning model) keeps its own thinking; the
+  switch does not pretend a level is "off". The toggle is drawn on both apps and reads the host's
+  answer, so two devices cannot disagree.
+
 ## 0.1.752
 
 - **The context counter is the request again, not the conversation's lifetime spend.** The turn's

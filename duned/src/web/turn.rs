@@ -533,9 +533,10 @@ async fn run(
     let ctx = harness::TurnContext {
         auto_approve: crate::bridge_routes::auto_approve(&registry.app.store),
         // The browser turn carries the same two things every other turn does: the switch the loop
-        // polls, and the live-child handle a Stop signals.
+        // polls, and the live-child handle a Stop signals — plus the host's reasoning switch.
         cancel: turn.cancel.clone(),
         handle: turn.handle.clone(),
+        reasoning_off: crate::bridge_routes::reasoning_disabled(&registry.app.store),
         ..harness::TurnContext::default()
     };
     match harness::run_turn_with(

@@ -376,6 +376,8 @@ async fn summarise(
         // The slot's own switch and child handle: a Stop aimed at the bot ends a compaction too.
         cancel,
         handle,
+        // The same host-wide switch a chat turn obeys: summarising does not need to deliberate.
+        reasoning_off: crate::bridge_routes::reasoning_disabled(&st.store),
         ..harness::TurnContext::default()
     };
     let outcome = harness::run_turn_with(

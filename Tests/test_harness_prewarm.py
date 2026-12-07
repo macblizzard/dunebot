@@ -113,7 +113,7 @@ class TheRouteIsOnTheDaemonsOwnSurface(unittest.TestCase):
     def test_the_daemon_warms_and_does_not_prompt(self) -> None:
         """A pre-warm is the opening of a turn, not a turn: no `session/prompt`, no words."""
         code = read(PREWARM_RS).split("#[cfg(test)]", 1)[0]
-        self.assertTrue("session_new(" in code, "the pre-warm opens no session")
+        self.assertTrue("session_new_info(" in code, "the pre-warm opens no session")
         self.assertTrue("client.initialize(" in code, "the pre-warm does not initialize the child")
         self.assertTrue("session_prompt" not in code,
                         "a pre-warm must never prompt the model")

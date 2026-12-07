@@ -69,6 +69,9 @@ pub struct SessionLink {
     pub host: Arc<McpHost>,
     pub token: String,
     pub session: String,
+    /// The session's `configOptions` as its `session/new` reply carried them. A warm turn sets the
+    /// owner's reasoning switch on the reused session, and this is the only list of what it accepts.
+    pub config_options: Vec<serde_json::Value>,
     /// The conversation the session is speaking in (`harness-<bot>`, or `conversation-<token>` after
     /// a reset). A turn only reuses a link whose conversation is its own.
     pub conversation: String,

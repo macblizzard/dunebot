@@ -325,8 +325,8 @@ async fn open(
     let mcp_servers = json!(mcp_servers);
 
     let opening = Instant::now();
-    let session = match client
-        .session_new(&bound.workspace, mcp_servers, system_prompt, SESSION_TIMEOUT)
+    let (session, config_options) = match client
+        .session_new_info(&bound.workspace, mcp_servers, system_prompt, SESSION_TIMEOUT)
         .await
     {
         Ok(session) => session,
@@ -351,6 +351,7 @@ async fn open(
             host: Arc::clone(&host),
             token: token.clone(),
             session,
+            config_options,
             conversation: conversation.to_string(),
         }),
     );

@@ -948,6 +948,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/bots/approvals",
             get(bridge_routes::get_approvals).put(bridge_routes::put_approvals),
         )
+        // The owner's Settings → Chat switch: one answer for every harness and every bot, read by
+        // each turn and applied at spawn and on the session's own thought-level option.
+        .route(
+            "/v1/settings/reasoning",
+            get(bridge_routes::get_reasoning).put(bridge_routes::put_reasoning),
+        )
         .route(
             "/v1/bots/{profile}/state",
             post(bridge_routes::post_bot_state),
