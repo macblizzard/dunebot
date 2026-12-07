@@ -6713,14 +6713,13 @@ public final class AppModel: ObservableObject {
             claimContextUsage(used: used, max: max, session: session, botID: selectedBotID)
         case .turnUsage(let session, _, _, let total, let sessionTotal):
             // The daemon's counter, on the frame that ended the turn. It is a *sum*, not a window:
-            // the conversation's running total in the number the row has room for, and this turn's
-            // own tokens beside it. Nothing is derived — both came off the frame.
+            // the conversation's running total and this turn's own tokens. Both stay what they are —
+            // the tooltip's spend — and neither is ever written into the context gauge. The gauge is
+            // the `context_used`/`context_max` pair on the same frame, claimed by `.contextUsage`
+            // just above; a session total there is what made the row read `over 1M` after a turn.
             guard session == selectedSessionID, sessionTotal > 0 else { return }
             sessionTokens = sessionTotal
             turnTokens = total > 0 ? total : nil
-            // The same number feeds the context pair the header and the row already print: a harness
-            // host has no window to report, so the running total is the honest fill it can give.
-            claimContextUsage(used: sessionTotal, max: 0, session: session, botID: selectedBotID)
         case .toolStart(let session, let name, let callID, let input):
             guard session == selectedSessionID else { return }
             beginLiveTurn()

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.752
+
+- **The context counter is the request again, not the conversation's lifetime spend.** The turn's
+  final frame carries both: `context_used` / `context_max` (the request and the window) and the
+  session totals (the spend). The decoder read only the spend, so every finished turn wrote the
+  running total into the composer's gauge — a chat that had spent 43M tokens read `over 1M` beside a
+  1M window. The gauge now takes the frame's own pair, the spend stays in the tooltip, and the row
+  reads what the engine was actually handed, e.g. `10.3k/1M`.
+
+- **A window the engine never states now comes from the driver's own answer.** `duned` 0.11.22 reads
+  the per-model `context` the driver already cached (`models.cache.json`) when the registry does not
+  name a window, so a fresh open shows `10.3k/1M` instead of a count with no denominator — on the
+  apps and on the web page.
+
 ## 0.1.751
 
 - **The bot list scrolls without a face moving in every row.** Idle rows on the Mac were drifting

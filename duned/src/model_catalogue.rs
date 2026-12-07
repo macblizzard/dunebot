@@ -547,11 +547,27 @@ fn contexts_from(document: &Value) -> std::collections::HashMap<String, u64> {
     out
 }
 
-/// One model's context window on this host, read from the driver's registry and nothing else — no
-/// CLI subprocess and no cache, so a usage read can ask without ever spawning a child.
+/// One model's context window on this host, without ever spawning the driver.
+///
+/// Two sources, in the order the catalogue itself prefers them:
+///
+/// 1. the **driver's own cached answer** (`models.cache.json`) — `omp models --json` states
+///    `contextWindow` per model, and that is a statement about this install. `GET
+///    /v1/bots/{bot}/usage` and the turn's final frame read the cache rather than asking the CLI
+///    again, so a composer's gauge has a denominator even when the engine sends no `usage_update`;
+/// 2. the downloaded **registry** (models.dev), which may predate the model.
+///
+/// A window is a property of the model, not of the login, so the CLI cache is read whatever its
+/// `auth_mtime` says: a stale list can only fail to name a model, never misstate one.
 pub fn context_window(dune_home: &FsPath, driver: &str, model: Option<&str>) -> Option<u64> {
     let model = model.map(str::trim).filter(|m| !m.is_empty())?;
-    let contexts = contexts_cached(&driver_dir(dune_home, driver));
+    let dir = driver_dir(dune_home, driver);
+    window_in(&cached_cli_windows(&dir), model)
+        .or_else(|| window_in(&contexts_cached(&dir), model))
+}
+
+/// One window out of a `provider/model`-keyed map, exact first and then by bare model name.
+fn window_in(contexts: &std::collections::HashMap<String, u64>, model: &str) -> Option<u64> {
     if let Some(window) = contexts.get(model) {
         return Some(*window);
     }
@@ -560,6 +576,25 @@ pub fn context_window(dune_home: &FsPath, driver: &str, model: Option<&str>) -> 
         .iter()
         .find(|(id, _)| split_model(id).1 == bare)
         .map(|(_, window)| *window)
+}
+
+/// The windows the driver's own command stated, as `provider/model` and bare name.
+///
+/// `models.cache.json` is written by [`discover_cli`]'s caller; an absent, unreadable or older file
+/// (one written before `context` existed) is an empty map, never a guess.
+fn cached_cli_windows(dir: &FsPath) -> std::collections::HashMap<String, u64> {
+    let mut out = std::collections::HashMap::new();
+    let Some(text) = std::fs::read_to_string(cache_path(dir)).ok() else { return out };
+    let Ok(cache) = serde_json::from_str::<CliCache>(&text) else { return out };
+    for model in cache.models {
+        let Some(window) = model.context else { continue };
+        if model.provider.is_empty() || model.label.is_empty() {
+            continue;
+        }
+        out.insert(format!("{}/{}", model.provider, model.label), window);
+        out.entry(model.label).or_insert(window);
+    }
+    out
 }
 
 /// Pay the driver's cold-start cost at boot instead of in the owner's face.
@@ -1703,6 +1738,28 @@ mod tests {
     fn write(path: &FsPath, text: &str) {
         std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
         std::fs::write(path, text).expect("write");
+    }
+
+    #[test]
+    fn the_free_window_reads_the_drivers_own_cached_answer() {
+        // `omp models --json` states a window per model; the usage route must not need the CLI to
+        // find it, or a composer paints a count with no denominator on every fresh open.
+        let home = scratch("window");
+        let dir = driver_dir(&home, "omp");
+        write(
+            &dir.join(CLI_CACHE_FILE),
+            r#"{"fetched_at": 1, "auth_mtime": null, "models": [
+                {"provider": "opencode-go", "label": "deepseek-v4.1-flash", "context": 1000000},
+                {"provider": "opencode-go", "label": "glm-5.3"}
+            ]}"#,
+        );
+        assert_eq!(context_window(&home, "omp", Some("opencode-go/deepseek-v4.1-flash")),
+                   Some(1_000_000));
+        assert_eq!(context_window(&home, "omp", Some("deepseek-v4.1-flash")), Some(1_000_000),
+                   "a bare model name matches the model half of the id");
+        assert_eq!(context_window(&home, "omp", Some("opencode-go/glm-5.3")), None,
+                   "a model the driver stated no window for has no denominator");
+        assert_eq!(context_window(&home, "omp", None), None);
     }
 
     #[test]

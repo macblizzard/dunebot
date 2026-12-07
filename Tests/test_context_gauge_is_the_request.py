@@ -195,10 +195,16 @@ class TheSnapshotRouteCountsThePromptToo(unittest.TestCase):
 
 class BothAppsDrawTheHostsPair(unittest.TestCase):
     def test_the_apps_draw_the_context_pair_and_format_it_the_same(self) -> None:
-        # The host fix covers both surfaces: neither app computes a context, they draw the pair the
-        # daemon reported — the turn's running total, against the registry's window.
-        self.assertIn('usage["session_total_tokens"]', DECODER)
-        self.assertIn("claimContextUsage(used: sessionTotal, max: 0", MODEL)
+        # Neither app computes a context: they draw the pair the daemon reported on the turn's own
+        # frame — `context_used` / `context_max` — and the session total stays spend.
+        self.assertIn('usage["context_used"]', DECODER)
+        self.assertIn(".contextUsage(session: session,", DECODER)
+        turn = MODEL.split("case .turnUsage(let session, _, _, let total, let sessionTotal):", 1)[1]
+        turn = turn.split("\n        case ", 1)[0]
+        self.assertNotIn("claimContextUsage", turn,
+                         "the spend is not the gauge: a session total there read `over 1M`")
+        self.assertIn("claimContextUsage(used: used, max: max, session: session, botID: selectedBotID)",
+                      MODEL)
         self.assertIn("contextMax = window", MODEL)
         for source, name in ((MAC_BAR, "the Mac's composer bar"),
                              (PHONE_SCREEN, "the phone's screen")):
