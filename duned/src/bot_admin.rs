@@ -1236,8 +1236,12 @@ mod tests {
                 .expect("a fresh host seeds the built-in soul");
             assert_eq!(written, crate::bridge_routes::BUILTIN_SOUL.trim_end(), "{tag}");
             assert!(
-                written.contains("Never work silently"),
-                "{tag}: the owner's opening promise is in the seeded text"
+                written.contains("The fleet's shared rules arrive with every turn"),
+                "{tag}: the built-in soul says where the shared rules come from"
+            );
+            assert!(
+                !written.contains("Never work silently"),
+                "{tag}: the fleet rules are host text now, not a second copy in the soul"
             );
             let listed = listed_documents(&dir, "aria").await;
             let soul = listed["documents"]

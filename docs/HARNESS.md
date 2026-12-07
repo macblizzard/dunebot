@@ -1323,18 +1323,33 @@ route" is part of the answer it is already writing, and it does not end anything
 The habit this replaces is the bug the owner reported: a bot that says "I'll now start the build" as
 a whole reply has ended its turn, and the build never runs. Three places state the rule:
 
-* the default soul's "A progress note never ends a turn" bullet (what a new bot is seeded with);
+* the fleet rules' "Report as you work" bullet (`instructions::FLEET_RULES`), the one block every
+  bot is given, whatever its soul says;
 * the `progress-notes` bundled skill, installed for every bot like `file-share`;
 * `instructions::TURN_RULE`, the host's own line prepended to **every** turn ahead of the owner's
   documents — so a bot whose soul the owner replaced wholesale still reads it.
 
-**A reply is read in a chat bubble.** `instructions::REPLY_RULE` rides the same host block and asks
-for the shape both renderers already draw: the outcome first, a short answer, a blank line between
-paragraphs, and short bullet lists for steps or findings. The host also keeps the agent's own
-paragraphs apart. A turn accumulates every `agent_message_chunk` into one assistant row, and an
-agent that narrates while it works sends one assistant message per paragraph; a change of
-`messageId` is therefore a real boundary and becomes a blank line. Without it the paragraphs were
-glued together (`…the brief.Scrape finished…`) — the wall of text the owner reported on the phone.
+**The fleet rules are stated once, not seventeen times.** `instructions::FLEET_RULES` is the whole
+shared policy — reporting, outcome-first brevity, cards for any choice or irreversible action,
+approvals and secure credentials, staying in one's lane, restart notice, file links, the owner's
+timezone, and memory. `context_block` prepends it to every turn, ahead of the bot's documents, so a
+profile's soul keeps only its role and personality and a new bot cannot be born without the rules.
+The cards rule is the owner's own wording and is what makes every bot surface behave the same.
+
+**The owner's timezone arrives with the message, not from the host's clock.**
+`POST /v1/bots/{bot}/messages` accepts an optional `timezone` field (the device's IANA zone, e.g.
+`Europe/Berlin`); `instructions::client_timezone` resolves it against the host's timezone database
+and the block names it for that turn. An absent or unknown zone is never guessed: the block says it
+was not supplied and the bot states times as "local time" and asks once. A queued send carries its
+own zone to the turn that finally answers it.
+
+**A reply is read in a chat bubble.** The fleet block asks for the shape both renderers already
+draw: the outcome first, a short answer, a blank line between paragraphs, and short bullet lists for
+steps or findings. The host also keeps the agent's own paragraphs apart. A turn accumulates every
+`agent_message_chunk` into one assistant row, and an agent that narrates while it works sends one
+assistant message per paragraph; a change of `messageId` is therefore a real boundary and becomes a
+blank line. Without it the paragraphs were glued together (`…the brief.Scrape finished…`) — the wall
+of text the owner reported on the phone.
 
 **The continuation guard.** The host does not rely on wording alone. When a turn ends cleanly
 (`stopReason: end_turn`, no error, no Stop, no permission request) and its final lines still promise

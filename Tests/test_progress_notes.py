@@ -5,7 +5,7 @@ stages and never finishing. Under ACP that belief is false — text emitted duri
 into the same assistant message and only `stopReason` ends the turn — so the rule is taught in
 three places, and the host also refuses to be fooled:
 
-* the default soul (what a new bot is seeded with) carries the bullet;
+* the fleet rules (`instructions::FLEET_RULES`, the one block every bot gets) carry the bullet;
 * `progress-notes` ships as a bundled skill, installed by the one install path every skill uses;
 * `instructions::TURN_RULE` is prepended to **every** turn, so a custom soul cannot remove it;
 * `auto_continue.rs` continues a turn that ends on a promise, capped and audited.
@@ -26,6 +26,7 @@ SOUL = (ASSETS / "default-soul.md").read_text(encoding="utf-8")
 SKILL = (ASSETS / "agent-skills" / "progress-notes" / "SKILL.md").read_text(encoding="utf-8")
 SKILLS_RS = (DUNED / "src" / "skills.rs").read_text(encoding="utf-8")
 INSTRUCTIONS = (DUNED / "src" / "instructions.rs").read_text(encoding="utf-8")
+FLEET_RULES = INSTRUCTIONS.split('r#"', 1)[1].split('"#;', 1)[0]
 HARNESS = (DUNED / "src" / "harness" / "mod.rs").read_text(encoding="utf-8")
 TURN = (DUNED / "src" / "harness_turn.rs").read_text(encoding="utf-8")
 AUTO = (DUNED / "src" / "auto_continue.rs").read_text(encoding="utf-8")
@@ -36,28 +37,29 @@ DOCS = (ROOT / "docs" / "HARNESS.md").read_text(encoding="utf-8")
 
 
 def bullet_about_progress() -> str:
-    """The one soul bullet about a progress note — found, not assumed by index."""
-    bullets = [line for line in SOUL.splitlines() if line.startswith("- ")]
-    found = [line for line in bullets if "progress note never ends a turn" in line.lower()]
+    """The one fleet bullet about reporting as you work — found, not assumed by index."""
+    bullets = [line for line in FLEET_RULES.splitlines() if line.startswith("- ")]
+    found = [line for line in bullets if "report as you work" in line.lower()]
     assert len(found) == 1, f"expected one progress bullet, found {len(found)}"
     return found[0]
 
 
-class TheDefaultSoulTeachesIt(unittest.TestCase):
-    def test_the_bullet_says_a_note_streams_into_the_same_reply(self) -> None:
-        bullet = bullet_about_progress()
-        self.assertIn("same", bullet.lower())
-        self.assertIn("turn", bullet.lower())
-        self.assertIn("progress-notes", bullet, "the bullet names the skill every bot is given")
+class TheFleetRulesTeachIt(unittest.TestCase):
+    def test_it_asks_for_a_note_as_work_progresses(self) -> None:
+        bullet = bullet_about_progress().lower()
+        for moment in ("start", "find something", "finish"):
+            self.assertIn(moment, bullet, f"the rule does not name the moment: {moment}")
+        self.assertIn("silent", bullet, "going quiet is named as the failure it is")
 
-    def test_the_bullet_is_a_rule_not_a_paragraph(self) -> None:
-        # The soul is prefill text the owner reads in a text area; a long bullet is a section.
+    def test_it_is_a_rule_not_a_paragraph(self) -> None:
+        # This block rides every turn; a long bullet is a section, not an instruction.
         self.assertLess(len(bullet_about_progress()), 340)
 
-    def test_it_forbids_stopping_to_announce_the_next_step(self) -> None:
-        bullet = bullet_about_progress().lower()
-        self.assertIn("never just to say what comes next", bullet)
-        self.assertIn("done", bullet, "the ending the soul allows is finished work or a decision")
+    def test_the_default_soul_no_longer_repeats_the_fleet_block(self) -> None:
+        # One source: the fleet rules are host text, and a new bot's seeded soul keeps only
+        # identity. A copy here would be the drift the owner asked to remove.
+        self.assertNotIn("Never work silently", SOUL)
+        self.assertNotIn("Cards first", SOUL)
 
 
 class TheSkillShipsLikeEveryOtherOne(unittest.TestCase):
@@ -98,14 +100,15 @@ class TheRuleSurvivesACustomSoul(unittest.TestCase):
     def test_the_host_rule_is_compiled_in_and_always_pushed(self) -> None:
         self.assertIn("pub const TURN_RULE: &str", INSTRUCTIONS)
         self.assertIn("out.push_str(TURN_RULE);", INSTRUCTIONS)
-        # The reply's shape is host text too: a chat bubble, short, with real paragraphs.
-        self.assertIn("pub const REPLY_RULE: &str", INSTRUCTIONS)
-        self.assertIn("out.push_str(REPLY_RULE);", INSTRUCTIONS)
+        # The fleet block is host text too: the same words for every bot, with the reply shape.
+        self.assertIn("pub const FLEET_RULES: &str", INSTRUCTIONS)
+        self.assertIn("out.push_str(FLEET_RULES);", INSTRUCTIONS)
+        self.assertIn("separate paragraphs with a blank line", INSTRUCTIONS)
         # Not behind `if names.is_empty()`: the old early return is what would have skipped it.
         body = INSTRUCTIONS.split("pub fn context_block(", 1)[1]
         head = body.split("let mut omitted", 1)[0]
         self.assertNotIn("return String::new()", head)
-        self.assertIn("Host instructions (always apply", INSTRUCTIONS)
+        self.assertIn("Fleet instructions (every Dunebot follows these", INSTRUCTIONS)
 
     def test_the_rule_is_not_read_from_the_soul_file(self) -> None:
         # A string the host injects cannot be edited by writing a soul; the constant is the source.

@@ -136,11 +136,16 @@ class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
         self.assertIn('include_str!("../assets/default-soul.md")', DEFAULTS)
         self.assertIn("Some(saved.unwrap_or_else(|| BUILTIN_SOUL.trim_end().to_string()))", DEFAULTS)
         self.assertIn(".filter(|text| !text.trim().is_empty())", DEFAULTS)
-        # The shipped text is the owner's, verbatim, in the asset the constant reads.
+        # The shipped soul is identity only: the fleet rules are host text now (one copy for every
+        # bot), so the seeded soul must not carry a second copy that can drift.
         soul = (DAEMON / "assets" / "default-soul.md").read_text(encoding="utf-8")
-        self.assertTrue(soul.startswith("Shared baseline, identical for every bot."), soul[:60])
-        self.assertIn("**Never work silently.**", soul)
-        self.assertIn("never substitute plausible-looking invented output for real results", soul)
+        self.assertTrue(soul.startswith("# A Dunebot"), soul[:60])
+        self.assertNotIn("Never work silently", soul)
+        self.assertNotIn("Cards first", soul)
+        instructions = (DAEMON / "src" / "instructions.rs").read_text(encoding="utf-8")
+        self.assertIn("pub const FLEET_RULES: &str", instructions)
+        self.assertIn("**Report as you work.**", instructions)
+        self.assertIn("**Cards first, every bot, every turn.**", instructions)
         # An explicit empty write still writes nothing through the instruction path.
         self.assertIn("if text.trim().is_empty() {\n        return Seed::Nothing;", self.INSTRUCTIONS)
 

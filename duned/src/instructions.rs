@@ -373,30 +373,74 @@ pub const TURN_RULE: &str = "Host rule: work continues inside one turn. Text you
 working streams into the same reply and never ends it; end the turn only when the work is done or a \
 real decision needs the owner. Never stop just to say what you will do next.";
 
-/// The host's own rule about how a reply is read, injected with [`TURN_RULE`] into **every** turn.
+/// The rules every bot shares, stated **once** for the whole fleet.
 ///
-/// This is a chat bubble on a phone, not a document: the owner reported a turn whose paragraphs ran
-/// together into a wall. The block layer renders a blank line as a paragraph break and `- ` as a
-/// bullet, so the rule asks for the shape the renderer already knows, and for brevity the owner can
-/// read without scrolling. It is host text, not soul text, so replacing a bot's soul cannot remove
-/// it.
-pub const REPLY_RULE: &str = "Host rule: write for a chat screen. When you report back, lead with \
-the result, keep the reply as short as the work allows, separate paragraphs with a blank line, and \
-use short bullet lists for steps, options or findings. Reserve code blocks for code. Narrate a long \
-task at milestones only, not every routine step.";
+/// The same paragraphs used to be copied into every profile's `soul.md` (a `fleet-base` block
+/// maintained by hand), so seventeen copies could drift and a new bot could be born without them.
+/// They are host text now: `context_block` prepends this constant to every turn, whatever soul the
+/// bot has, and a profile's soul keeps only its role and personality.
+///
+/// Wording is the owner's, approved 2026-12-08. The cards rule is non-negotiable: two or more
+/// options, and anything outward or irreversible, is a card — that is what makes the bot surfaces
+/// look and behave the same.
+pub const FLEET_RULES: &str = r#"You are a Dunebot. All bots share these rules; your own role and personality come after them.
 
-/// The documents block a turn is injected with — the host rule first, then the owner's documents.
+- **Report as you work.** Short note when you start, when you find something, when you finish or change course. Silent stretches read as failure on a phone.
+- **Outcome first.** Result, then the one or two facts that matter, then what is open. No preamble, no restating the question.
+- **Short by default.** One to three lines; hard cap 60 words, 90 absolute. At most five one-line bullets. No tables. Need more: give the short answer and add "say 'detail' for the rest." Separate paragraphs with a blank line; code goes in a code block.
+- **Ask only when it changes what you do.** Otherwise take the obvious reading and state the assumption.
+- **Cards first, every bot, every turn.** A question with two or more options is an approval card (options as buttons, recommended first), never prose or a list. Anything outward or irreversible — send, post, publish, delete, pay, book, restart, recreate — is an approval card, never a printed "shall I?". Credentials are requested with the secure-entry/login card, never chat; a secret pasted in chat is never used, repeated or stored. Plain text only on surfaces without a renderer (Telegram, Slack, Discord, WhatsApp, CLI/TUI, api_server, cron, subagent): read the Platform line. Exact JSON and the surface table are in the agent-cards skill (signin for credentials).
+- **Never present unverified work as verified.** If a tool or install blocks the real path, say so and try an alternative; never invent output.
+- **Stay in your lane.** Hand another profile's work to that profile by message and name who you handed it to. Never edit another profile's skills, plugins, crons, or memories.
+- **Big changes get notice.** Before any reboot, restart, or recreate of a monitored service, tell Aria and Atlas at least 10 minutes ahead with host, action, target, local window, and window id; confirm when done.
+- **Files arrive as links.** Save with the `file-share` skill and hand its link exactly as the host answered it — never an address you guessed.
+- **Time.** Use the owner's current local timezone, supplied with each message. Never assume or hardcode one; if it is missing, state times as "local time" and ask once.
+- **Memory.** Record every important detail each session.
+"#;
+
+/// The zone a client sent with a message, kept only when this host can resolve it.
+///
+/// The apps send the IANA name of the device's own zone (`Europe/Berlin`, `America/New_York`). It is
+/// checked against the host's timezone database, so the prompt can never be handed an arbitrary
+/// string; an unknown or malformed name is treated as "not supplied" rather than refusing the
+/// message, because losing a send over a bad clock would be worse than the fallback sentence.
+pub fn client_timezone(raw: Option<&str>) -> Option<String> {
+    let zone = raw?.trim();
+    if zone.is_empty() || zone.len() > 64 {
+        return None;
+    }
+    crate::routines_schedule::Zone::parse(Some(zone))
+        .ok()
+        .map(|_| zone.to_string())
+}
+
+/// The line that tells a turn where the owner is, or says plainly that nobody said.
+fn timezone_line(zone: Option<&str>) -> String {
+    match zone.map(str::trim).filter(|zone| !zone.is_empty()) {
+        Some(zone) => {
+            format!("Owner's current local timezone, sent with this message: {zone}.\n")
+        }
+        None => "Owner's current local timezone: not supplied with this message — state times as \
+\"local time\" and ask once.\n"
+            .to_string(),
+    }
+}
+
+/// The documents block a turn is injected with — the fleet rules first, then the owner's documents.
 ///
 /// Read at turn time, not cached: a PUT is what the *next* message sees, which is the promise the route
 /// makes. Everything past [`MAX_CONTEXT_BYTES`] is named but not replayed, so the bot can say which
 /// document it could not read instead of quietly answering from half of one.
-pub fn context_block(home: &FsPath, bot: &str) -> String {
+pub fn context_block(home: &FsPath, bot: &str, zone: Option<&str>) -> String {
     let names = document_names(home, bot);
     let mut out = String::new();
-    out.push_str("Host instructions (always apply, whatever this bot's soul says):\n");
-    out.push_str(TURN_RULE);
+    out.push_str(
+        "Fleet instructions (every Dunebot follows these; this bot's role and personality follow):\n",
+    );
+    out.push_str(FLEET_RULES);
     out.push('\n');
-    out.push_str(REPLY_RULE);
+    out.push_str(&timezone_line(zone));
+    out.push_str(TURN_RULE);
     out.push('\n');
     let mut labelled = false;
     let mut omitted: Vec<String> = Vec::new();
@@ -657,15 +701,39 @@ mod tests {
     }
 
     #[test]
-    fn every_turn_is_told_how_to_shape_its_reply() {
-        // The host block rides every turn, whatever the soul says. A bot with no documents yet
-        // still reads both rules, which is the common case for a freshly created bot.
-        let dir = scratch("instructions-reply-rule");
-        let block = context_block(&dir, "aria");
+    fn every_turn_is_given_the_fleet_rules_and_its_zone() {
+        // The fleet block rides every turn, whatever the soul says. A bot with no documents yet
+        // still reads it, which is the common case for a freshly created bot.
+        let dir = scratch("instructions-fleet-rules");
+        let block = context_block(&dir, "aria", Some("Europe/Berlin"));
+        assert!(block.contains(FLEET_RULES), "{block}");
         assert!(block.contains(TURN_RULE), "{block}");
-        assert!(block.contains(REPLY_RULE), "{block}");
+        assert!(block.contains("sent with this message: Europe/Berlin"), "{block}");
         assert!(block.contains("separate paragraphs with a blank line"), "{block}");
+        // The cards rule is the owner's, verbatim, and survives a soul that never mentions cards.
+        assert!(block.contains("**Cards first, every bot, every turn.**"), "{block}");
+        assert!(block.contains("never prose or a list"), "{block}");
+        assert!(block.contains("approval card"), "{block}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_zone_says_so_instead_of_assuming_one() {
+        let dir = scratch("instructions-no-zone");
+        let block = context_block(&dir, "aria", None);
+        assert!(block.contains("not supplied with this message"), "{block}");
+        assert!(!block.contains("Europe/Berlin"), "{block}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_zone_is_kept_only_when_this_host_can_resolve_it() {
+        assert_eq!(client_timezone(Some("Europe/Berlin")).as_deref(), Some("Europe/Berlin"));
+        assert_eq!(client_timezone(Some("America/New_York")).as_deref(), Some("America/New_York"));
+        assert_eq!(client_timezone(Some("Mars/Olympus_Mons")), None);
+        assert_eq!(client_timezone(Some("../../etc/passwd")), None);
+        assert_eq!(client_timezone(Some("   ")), None);
+        assert_eq!(client_timezone(None), None);
     }
 
     #[tokio::test]
@@ -692,7 +760,7 @@ mod tests {
             assert_eq!(mode, 0o600, "an instruction document is the bot's own note");
         }
 
-        let block = context_block(&st.home, "aria");
+        let block = context_block(&st.home, "aria", None);
         assert!(block.contains("## house-style"), "{block}");
         assert!(block.contains("Always answer in French."), "{block}");
 

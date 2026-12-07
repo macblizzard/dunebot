@@ -206,6 +206,9 @@ struct Queued {
     row: i64,
     text: String,
     conversation_id: String,
+    /// Where the sender was when these words were sent, so the turn that finally answers them
+    /// knows the owner's clock. `None` when the sender is not a person (a bot, a routine).
+    zone: Option<String>,
 }
 
 /// How many mid-turn messages one conversation may have waiting behind a turn it cannot steer.
@@ -303,6 +306,7 @@ struct QueuedTurn {
     owner: Arc<OwnerHub>,
     steered: harness::SteerReceiver,
     conversation_id: String,
+    zone: Option<String>,
 }
 
 /// What the end of a turn leaves behind: a free bot, or a message that is now the next turn.
@@ -631,6 +635,9 @@ impl TurnHub {
             row,
             text,
             conversation_id: conversation,
+            // A correction carries no clock of its own; the running turn already has the zone the
+            // message that started it arrived with.
+            zone: None,
         });
         Ok(SteerHand::Queued { position: queue.len(), at: unix_now() })
     }
@@ -654,6 +661,7 @@ impl TurnHub {
         turn_id: &str,
         text: String,
         conversation_id: &str,
+        zone: Option<String>,
     ) -> Result<SteerHand, SteerRefused> {
         let mut running = match self.running.lock() {
             Ok(running) => running,
@@ -688,6 +696,7 @@ impl TurnHub {
             row,
             text,
             conversation_id: conversation_id.to_string(),
+            zone,
         });
         Ok(SteerHand::Queued { position: queue.len(), at: unix_now() })
     }
@@ -723,6 +732,7 @@ impl TurnHub {
             row,
             text: prompt,
             conversation_id: conversation_id.to_string(),
+            zone: None,
         });
         Ok(queue.len())
     }
@@ -785,6 +795,7 @@ impl TurnHub {
             owner,
             steered: Arc::new(tokio::sync::Mutex::new(steered)),
             conversation_id: next.conversation_id,
+            zone: next.zone,
         })
     }
 
@@ -1098,6 +1109,10 @@ struct TurnInput {
     /// turn: the owner's message was written the moment they sent it, so the turn that finally
     /// answers it claims that row instead of writing the same words a second time.
     user_row: Option<i64>,
+    /// The IANA zone the sending client was in, when it sent one. The prompt says where the owner is
+    /// so the bot never has to assume a zone; absent means the client has not been updated yet and
+    /// the fleet rules' own fallback applies.
+    zone: Option<String>,
 }
 
 /// How often a running turn says "still working" on the event stream.
@@ -1302,7 +1317,7 @@ async fn run_turn(
         .filter(|id| !id.is_empty())
         .unwrap_or_default();
     let base = conversation.base_context.clone().unwrap_or_default();
-    let documents = crate::instructions::context_block(&st.home, &bot);
+    let documents = crate::instructions::context_block(&st.home, &bot, input.zone.as_deref());
     let recent = st.store.harness_recent_in(&bot, &session, harness::CONTEXT_MESSAGES);
     let mut context = String::new();
     if !base.trim().is_empty() {
@@ -1931,6 +1946,7 @@ fn settle_or_drain(st: &Arc<AppState>, bot: &str, turn_id: &str) {
             headless: false,
             steered: next.steered,
             conversation_id: next.conversation_id,
+            zone: next.zone,
             user_row: Some(next.row),
         },
     ));
@@ -2169,6 +2185,9 @@ pub async fn post_message(
             "text longer than 32000 characters",
         ));
     }
+    // Where the owner is, as the device knows it. Optional on purpose: an app that predates this
+    // field sends no zone and the fleet rules' fallback applies, so the rollout cannot break a send.
+    let zone = crate::instructions::client_timezone(value.get("timezone").and_then(Value::as_str));
 
     if !binding::has_binding_file(&st.home, &bot) {
         return Err(bad(StatusCode::NOT_FOUND, "no such bot"));
@@ -2198,7 +2217,7 @@ pub async fn post_message(
     // that started in between (whose id the next pass reads).
     for _ in 0..4 {
         if let Some((running, _, _)) = hub().running_turn(&bot) {
-            let hand = hub().hand_send(&st.store, &bot, &running, text.clone(), &conversation.id);
+            let hand = hub().hand_send(&st.store, &bot, &running, text.clone(), &conversation.id, zone.clone());
             match take_mid_turn(&bot, &running, &text, hand).await? {
                 MidTurn::Answered(mut answer) => {
                     answer["session_id"] = json!(conversation.id.clone());
@@ -2226,6 +2245,7 @@ pub async fn post_message(
                 steered: claimed.steered,
                 conversation_id: conversation.id.clone(),
                 user_row: None,
+                zone: zone.clone(),
             },
         ));
 
@@ -2290,7 +2310,7 @@ pub(crate) async fn forward_bot_message(
             let Some(row) = user_row else {
                 // No structured row to carry (a cron delivery, the pet): the message becomes an
                 // ordinary mid-turn send, exactly as it would on `POST …/messages`.
-                match hub().hand_send(&st.store, bot, &running, prompt.to_string(), conversation_id) {
+                match hub().hand_send(&st.store, bot, &running, prompt.to_string(), conversation_id, None) {
                     Ok(hand) => match take_mid_turn(bot, &running, prompt, Ok(hand)).await? {
                         MidTurn::Answered(_) => return Ok(Forwarded { reply: None }),
                         MidTurn::Retry(_) => continue,
@@ -2328,6 +2348,7 @@ pub(crate) async fn forward_bot_message(
                 steered: claimed.steered,
                 conversation_id: conversation_id.to_string(),
                 user_row,
+                zone: None,
             },
         ));
         let deadline = tokio::time::Instant::now() + wait;
@@ -3337,6 +3358,7 @@ fn claim_and_spawn(
             steered: claimed.steered,
             conversation_id: conversation_id.to_string(),
             user_row: None,
+            zone: None,
         },
     ));
     Ok(RoutineFire { turn_id, receiver })
@@ -4533,6 +4555,7 @@ mod tests {
                 steered: Arc::new(tokio::sync::Mutex::new(steer_rx)),
                 conversation_id: transcript_session("failbot"),
                 user_row: None,
+                zone: None,
             },
         )
         .await;
