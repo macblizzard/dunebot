@@ -510,6 +510,7 @@ mod tests {
                 host: Arc::clone(&host),
                 token: token.clone(),
                 session: "sess-live".into(),
+                config_options: Vec::new(),
                 conversation: "harness-aria".into(),
             }),
         );
