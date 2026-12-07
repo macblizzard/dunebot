@@ -310,7 +310,7 @@ ours.</p>
 <h2 id="start-here">Start here</h2>
 <div class="cards">
   <a class="card" href="prerequisites.html"><span class="card-kicker">Start</span><strong>Getting started</strong>
-    <span>What Dune has to be doing first, then install, reach it, pair.</span></a>
+    <span>What Dunebot has to be doing first, then install, reach it, pair.</span></a>
   <a class="card" href="install.html"><span class="card-kicker">Host</span><strong>Install the host</strong>
     <span>The command, what it writes, the flags, and how to undo it.</span></a>
   <a class="card" href="apps.html"><span class="card-kicker">Devices</span><strong>The apps</strong>
@@ -444,7 +444,7 @@ by opening Settings — the probes run only when you press a button.</p>
 
 <h2 id="workspace">The workspace</h2>
 <p>File tools are confined to one shared folder under
-<code>~/Library/Application Support/Dune/Computer/Workspace/</code>. Every bot sees the same folder;
+<code>~/Library/Application Support/Dunebot/Computer/Workspace/</code>. Every bot sees the same folder;
 paths that climb out of it are refused and audited.</p>
 
 <h2 id="from-a-bot">How a bot reaches it</h2>
@@ -491,7 +491,7 @@ retired Python bridge. These are the commands a host actually runs; each one is 
   ["Bearer", "<code>/var/lib/duned/local.token</code> (<code>0600</code>, reminted every boot) — what a host-side script sends on <code>8788</code>"],
   ["Tailnet", "serve-root via <code>tailscale serve</code>, real certificate — pairing URLs carry no port"],
   ["Units", "<code>duned.service</code> on Linux; <code>com.duned</code> in launchd on macOS"],
-  ["Never", "a unit named <code>dune-gateway.service</code> — that is Dune' messaging gateway"],
+  ["Never", "any unit name other than <code>duned.service</code> — the installer writes one service, and a second name is drift"],
 ])}
 
 <h2 id="paths">Paths</h2>
@@ -501,7 +501,7 @@ retired Python bridge. These are the commands a host actually runs; each one is 
   ["<code>/etc/dune/duned.env</code>", "configuration, <code>0640</code>, read as an <code>EnvironmentFile</code>"],
   ["<code>/etc/systemd/system/duned.service</code>", "the unit (macOS: <code>/etc/dune/com.duned.plist</code>)"],
   ["<code>&lt;engine&gt;/plugins/dune-genui/</code>", "the card plugin, with its <code>desktop/plugin.js</code> bundle"],
-  ["<code>~/Library/Application Support/Dune/Computer/Workspace/</code>", "the Mac's shared workspace for computer use"],
+  ["<code>~/Library/Application Support/Dunebot/Computer/Workspace/</code>", "the Mac's shared workspace for computer use"],
 ])}
 
 <h2 id="health">Endpoints</h2>
@@ -988,7 +988,7 @@ def page_html(index: int, version: str = "") -> str:
                   f'<strong>{next_page["nav"]}</strong></a>')
     pager += "</nav>"
 
-    title = page["title"] if slug == "index" else f'{page["title"]} · Dune docs'
+    title = page["title"] if slug == "index" else f'{page["title"]} · Dunebot docs'
 
     return f"""<!doctype html>
 <html lang="en">
@@ -1009,7 +1009,7 @@ def page_html(index: int, version: str = "") -> str:
 <a class="skip" href="#content">Skip to content</a>
 
 <header class="top">
-  <a class="brand" href="{SITE}">Dune<span class="dot">.</span></a>
+  <a class="brand" href="{SITE}">Dunebot<span class="dot">.</span></a>
   <span class="top-sep" aria-hidden="true">/</span>
   <a class="top-link" href="index.html">Docs</a>
   <div class="search">

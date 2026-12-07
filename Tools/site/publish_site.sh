@@ -14,7 +14,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 STAGE="$ROOT/build/site"
-REMOTE_HOST="${DUNE_SITE_HOST:-root@100.67.2.129}"
+REMOTE_HOST="${DUNE_SITE_HOST:-root@cloudhome}"
 REMOTE_DIR="${DUNE_SITE_DIR:-/opt/stacks/dunebot-site}"
 SITE_URL="${DUNE_SITE_URL:-https://dunebot.app}"
 MANIFEST_URL="${DUNE_MANIFEST_URL:-https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json}"

@@ -45,6 +45,8 @@
   * { box-sizing: border-box; }
   html { -webkit-text-size-adjust: 100%; }
   @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+  /* The header is sticky; an anchor jump must not put a section title underneath it. */
+  html { scroll-padding-top: 72px; }
 
   body {
     margin: 0;
@@ -131,6 +133,8 @@
   .brand img { width: 28px; height: 28px; border-radius: 7px; display: block; }
   .brand .dot { color: var(--ember); }
   .head-nav { display: flex; gap: 1.55rem; margin-left: auto; }
+  /* With the nav hidden on a phone, the button is the only thing left to push right. */
+  @media (max-width: 900px) { .head-row > .btn-primary { margin-left: auto; } }
   .head-nav a {
     font-size: .88rem; color: var(--muted); text-decoration: none;
     padding: .4rem 0; border-bottom: 1px solid transparent;
@@ -235,7 +239,10 @@
   .dark-grid > *, .steps > *, .platforms > *, .feature > *, .gallery > * { min-width: 0; }
   .snippet code, .cmd { min-width: 0; max-width: 100%; }
 
-  .gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1.5rem, 4vw, 2.75rem); margin-top: 3rem; }
+  .gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(1.5rem, 4vw, 2.75rem); margin-top: 3rem; }
+  @media (max-width: 1000px) {
+    .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
   @media (max-width: 860px) {
     .gallery { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 74%; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 0; padding-bottom: 1rem; }
     .gallery figure { scroll-snap-align: start; }
@@ -292,7 +299,8 @@
   }
   .snippet code {
     font-family: var(--mono); font-size: .79rem; line-height: 1.55;
-    padding: .8rem .9rem; flex: 1 1 auto; overflow-x: auto; white-space: nowrap;
+    padding: .8rem .9rem; flex: 1 1 auto; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+    word-break: break-word;
     color: #3E3A33;
   }
   .copy {
@@ -356,7 +364,7 @@
 
 <header class="site-head">
   <div class="wrap head-row">
-    <a class="brand" href="#top"><img src="icon-512.png" alt="" width="28" height="28">Dunebot<span class="dot">.</span></a>
+    <a class="brand" href="#top"><img src="icon-512.png" alt="" width="28" height="28"><span>Dunebot<span class="dot">.</span></span></a>
     <nav class="head-nav" aria-label="Sections">
       <a href="#bots">Bots</a>
       <a href="#chat">Chat</a>
@@ -800,7 +808,7 @@
 <footer class="site-foot">
   <div class="wrap">
     <div class="foot-row">
-      <a class="brand" href="#top"><img src="icon-512.png" alt="" width="28" height="28">Dunebot<span class="dot">.</span></a>
+      <a class="brand" href="#top"><img src="icon-512.png" alt="" width="28" height="28"><span>Dunebot<span class="dot">.</span></span></a>
       <nav class="foot-links" aria-label="Elsewhere">
         <a href="https://github.com/macblizzard/dunebot">Source</a>
         <a href="docs/">Docs</a>
