@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.763
+
+- **The usage pane answers.** Opening the gauge beside ＋ now draws a card per provider — or the
+  host's sentence for why there is nothing to draw — instead of sitting on "Ask the host what is
+  left". The popover read the window's model through the wrapper view, which never republished when
+  that model changed, so it drew its first frame and never updated.
+
 ## 0.1.762
 
 - **The Mac installs its Docker runtime too.** When no Docker is on the Mac, **This Mac** now offers

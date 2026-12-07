@@ -306,7 +306,7 @@ struct BotSidebarView: View {
         }
         .help("Provider usage")
         .popover(isPresented: $showsUsage, arrowEdge: .top) {
-            ProviderUsagePane(store: store)
+            ProviderUsagePane(model: model)
                 .duneFocusQuiet()
         }
         .accessibilityIdentifier("sidebar.usage")

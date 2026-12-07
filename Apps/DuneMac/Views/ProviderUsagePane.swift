@@ -14,7 +14,7 @@ import SwiftUI
 /// A provider that cannot answer is a card with the host's sentence, not a hidden row: "opencode is
 /// not signed in to a plan" is information, and silence would read as zero left.
 struct ProviderUsagePane: View {
-    @ObservedObject var store: WorkspaceStore
+    @ObservedObject var model: AppModel
 
     /// One number for the whole pane: how long a reset sentence may run before it is cut.
     private static let paneWidth: CGFloat = 322
@@ -25,9 +25,9 @@ struct ProviderUsagePane: View {
         VStack(alignment: .leading, spacing: 11) {
             header
 
-            if let failure = store.model.providerUsageFailure {
+            if let failure = model.providerUsageFailure {
                 failureCard(failure)
-            } else if let usage = store.model.providerUsage, !usage.providers.isEmpty {
+            } else if let usage = model.providerUsage, !usage.providers.isEmpty {
                 ForEach(usage.providers) { provider in
                     providerCard(provider)
                 }
@@ -39,7 +39,7 @@ struct ProviderUsagePane: View {
                         .foregroundStyle(Tokens.textDim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-            } else if store.model.providerUsageLoading {
+            } else if model.providerUsageLoading {
                 loadingCard
             } else {
                 Text("Ask the host what is left")
@@ -54,7 +54,7 @@ struct ProviderUsagePane: View {
         .background(Tokens.surface)
         // Read on open, never on a timer: the host starts an opencode server for the question, and
         // a popover nobody is looking at has no business doing that.
-        .task { await store.model.loadProviderUsage() }
+        .task { await model.loadProviderUsage() }
     }
 
     // MARK: Pieces
@@ -67,16 +67,16 @@ struct ProviderUsagePane: View {
                 .foregroundStyle(Tokens.textMuted)
             Spacer(minLength: 0)
             Button {
-                Task { await store.model.loadProviderUsage() }
+                Task { await model.loadProviderUsage() }
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(store.model.providerUsageLoading ? Tokens.textDim : Tokens.textSecondary)
+                    .foregroundStyle(model.providerUsageLoading ? Tokens.textDim : Tokens.textSecondary)
                     .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(store.model.providerUsageLoading)
+            .disabled(model.providerUsageLoading)
             .help("Ask the host again")
             .duneFocusQuiet()
             .accessibilityIdentifier("usageRefresh")
@@ -232,13 +232,13 @@ struct ProviderUsagePane: View {
     }
 
     private var footerLine: String {
-        if let failure = store.model.providerUsageFailure, !failure.isEmpty {
+        if let failure = model.providerUsageFailure, !failure.isEmpty {
             return "last check could not be answered"
         }
-        if let checked = store.model.providerUsage?.checkedAt {
+        if let checked = model.providerUsage?.checkedAt {
             return "checked \(Self.clock(checked))"
         }
-        return store.model.providerUsageLoading ? "checking…" : "not checked yet"
+        return model.providerUsageLoading ? "checking…" : "not checked yet"
     }
 
     private static func clock(_ date: Date) -> String {
