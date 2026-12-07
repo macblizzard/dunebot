@@ -63,13 +63,25 @@ The record is **one per host** (`PairingAddress` on the Mac, `PairedHost` + Keyc
 session from a credential written before pairing was removed: the roster, a conversation, the
 providers, the settings and the device list are the same code.
 
-A fresh install — the Mac app, or the iPhone app — opens on **two screens**, and there is no other
-way in. **No pairing code is minted, pasted or scanned** anywhere on either of them.
+A fresh install opens on the **connect** screen, and there is no other way in. **No pairing code is minted, pasted or scanned** anywhere on it.
+
+**On the Mac that is the whole flow.** The screen's first question is **where the host is**.
+**This Mac** shows what the full host needs, a **Set up this Mac** button that pulls and starts the
+one container (duned, the four harnesses, the bot desktop and the bot browser), and the account
+fields. Nothing on that path needs a terminal or the host's own `/setup` page: once the container
+answers, the username and password create the first account through `POST /v1/account/login`, and
+the button says **Create account & connect** while the host reports that it has no account. **Another
+machine** keeps the address form and the link to that host's own `/setup` page. The old command list
+is folded under **Setting up a host on that machine**, because a host elsewhere still has to be
+installed there once.
+
+**On the iPhone there are two pages**, moved between with a paged slide: **Setup done** pushes
+forward, **Back** in the bar pulls the first page back.
 
 ### 1. Set up your host
 
-The first screen is not a form: there is nothing yet to fill in. It says how the host is installed
-and what happens the first time it is opened.
+The first phone page is not a form: there is nothing yet to fill in. It says how the host is
+installed and what happens the first time it is opened.
 
 - **The command.** One line, with a **Copy** button:
   `git clone https://github.com/macblizzard/dunebot && cd dunebot/deploy/docker && docker compose up -d`
@@ -79,11 +91,11 @@ and what happens the first time it is opened.
   and asks the owner to create the first username and password there. The screen carries the address
   for the machine in front of you (`http://127.0.0.1:8788/setup`, also copy-able) and says that from
   another machine it is the address you will type next, plus `/setup`. That account is what the app
-  signs in with — the app cannot create it and does not pretend to.
+  signs in with — the phone cannot create it and does not pretend to.
 - **Tailnet, if wanted.** One line: adding the `tailscale` compose profile with a Tailscale auth key
   gives the host an `https://…ts.net` address, and that is the address to paste instead. Optional —
   a host on the LAN works without it.
-- **Setup done** is the only button. It moves to the second screen; it does not connect to anything.
+- **Setup done** is the only button. It moves to the second page; it does not connect to anything.
 
 ### 2. Connect
 
@@ -130,8 +142,10 @@ These are stated on the screen, not discovered later:
   nowhere else; `127.0.0.1` is the machine the app is running on, which for a phone means the phone.
 - A **tailnet** address needs Tailscale running on *this device* as well as on the host. The address
   is not a password-protected public URL.
-- The account must exist. `/setup` is one-time: on a host that already has a user it answers 404 and
-  the account already exists — sign in, or create another one on the host.
+- The account must exist. On the iPhone, `/setup` is one-time: on a host that already has a user it
+  answers 404 and the account already exists — sign in, or create another one on the host. On the
+  Mac's **This Mac** path the app creates that first account from the fields on screen; `/setup` is
+  never opened.
 - Nothing is stored until the host answers the sign-in. A failed attempt leaves no record behind.
 
 ### After the first connection
@@ -177,10 +191,11 @@ Tailscale / LAN / this-machine badge derived from the URL. Tapping a signed-in r
 credential switch — nothing is signed out on either host); tapping a signed-out row opens the
 connect page for that address; **Add another host** is the row underneath.
 
-**Signing in.** On the Mac the screen's first question is **where the host is**: *This Mac* offers
-to install the full host here — one Docker container with duned, the four harnesses, the bot desktop
-and the bot browser, published on loopback, no administrator password — and *Another machine* is the
-address form. Both end in the same form.
+**Signing in.** On the Mac the screen's first question is **where the host is**: *This Mac* installs
+and starts the full host here — one Docker container with duned, the four harnesses, the bot desktop
+and the bot browser, published on loopback, no administrator password — and the same screen creates
+the first account from the fields below it. *Another machine* is the address form, with that host's
+own `/setup` page as a link. Both end in the same account route.
 The sign-in screen asks for the host, a username and a password, offers the hosts this device has
 used before, and shows the host's own refusal sentence verbatim. The password is a request body and
 nothing else — it is not stored, not logged, and not repeated in the error. On success the session

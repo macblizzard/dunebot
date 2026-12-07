@@ -48,6 +48,7 @@ struct AccountSignInSheet: View {
                         rememberedHosts
                     }
                     fields
+                    firstRunNote
                     if let message = errorText ?? store.signInNotice {
                         errorRow(message)
                     }
@@ -85,7 +86,9 @@ struct AccountSignInSheet: View {
                 .font(TypeScale.font(Tokens.textXL, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
 
-            Text("Use the username and password of an account on the host.")
+            Text(location == .thisMac && localHost.firstRun == true
+                 ? "No account exists on this host yet — the username and password below create it."
+                 : "Use the username and password of an account on the host.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -145,19 +148,33 @@ struct AccountSignInSheet: View {
             }
             insetField(title: "Username",
                        placeholder: location == .thisMac
-                           ? "the name for this host, or an existing one"
+                           ? (localHost.firstRun == true
+                              ? "the first account's name"
+                              : "an account on this host")
                            : "the name `duned user add` created",
                        text: $username,
                        field: .username,
                        secure: false)
             Hairline(color: Tokens.borderGrouped)
             insetField(title: "Password",
-                       placeholder: "never stored on this Mac",
+                       placeholder: location == .thisMac && localHost.firstRun == true
+                           ? "at least 8 characters — the first account's password"
+                           : "never stored on this Mac",
                        text: $password,
                        field: .password,
                        secure: true)
         }
         .groupedSurface()
+    }
+
+    @ViewBuilder
+    private var firstRunNote: some View {
+        if location == .thisMac, localHost.firstRun == true {
+            Text("This host has no account yet. The name and password above become its first account; Sign in creates it, with no setup page and no terminal.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func insetField(title: String,
@@ -227,7 +244,7 @@ struct AccountSignInSheet: View {
                 dismiss()
             }
 
-            DuneButton("Sign in",
+            DuneButton(accountTitle,
                        systemImage: "person.crop.circle",
                        kind: .primary,
                        isDisabled: !canSubmit,
@@ -261,6 +278,14 @@ struct AccountSignInSheet: View {
     private var canSubmit: Bool {
         if location == .thisMac, !localHost.isRunning { return false }
         return !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
+    /// On a local host with no account the same login route creates the first one; say so rather
+    /// than letting a first-time owner think they must find `/setup` themselves.
+    private var accountTitle: String {
+        location == .thisMac && localHost.firstRun == true
+            ? "Create account & sign in"
+            : "Sign in"
     }
 
     private func submit() {

@@ -1,10 +1,12 @@
-"""A fresh install's two steps, and more than one host after that.
+"""The connect screen, and more than one host after that.
 
 Swift does not build on this host, so these are source guards. They pin the contract the owner
 stated, in the order the app walks it:
 
-* a fresh install shows **set up your host** first — commands, the host's own `/setup` page, and
-  **Setup done** — and only then **connect**;
+* a fresh Mac install opens directly on **connect**: the This Mac card installs the host and the
+  same screen's account fields create the first account — no commands page, no terminal;
+* the phone keeps its two pages — **set up your host** with commands, the host's own `/setup` page
+  and **Setup done** — and only then **connect**;
 * the connect step posts to the account login route and nowhere invented;
 * **no pairing code, sheet or URL appears anywhere on the onboarding path**;
 * the address field normalises `host:port` / `http://…` / `https://…` to an origin and refuses a
@@ -70,14 +72,23 @@ def block(source: str, start: str, end: str) -> str:
 
 
 class StepOneComesFirst(unittest.TestCase):
-    """A fresh install opens on the installation screen, not on a form."""
+    """The phone keeps two pages; the Mac opens on the one screen it can act on."""
 
-    def test_the_flow_starts_on_setting_up_the_host(self):
+    def test_the_phone_flow_starts_on_setting_up_the_host(self):
         flow = block(ONBOARDING, "public struct OnboardingFlow", "/// The words step one puts on screen")
         self.assertIn("public init(step: OnboardingStep = .setUpHost", flow)
         self.assertIn("public static var freshInstall: OnboardingFlow { OnboardingFlow() }", flow)
         self.assertIn("public static var anotherHost: OnboardingFlow {", flow)
         self.assertIn("OnboardingFlow(step: .connect, connectsOnly: true)", flow)
+
+    def test_the_mac_has_no_installation_page(self):
+        for gone in ("setUpHostStep", "Setup done", "Step 1 of 2", "Step 2 of 2"):
+            self.assertNotIn(gone, MAC_VIEW,
+                             f"the Mac onboarding no longer has {gone!r}")
+        self.assertIn("connectStep", MAC_VIEW)
+        self.assertIn("LocalHostCard(installer: localHost)", MAC_VIEW)
+        self.assertNotIn("@State private var current", MAC_VIEW,
+                         "no stored current step is left in the Mac view")
 
     def test_both_shells_read_the_gate_before_anything_else(self):
         # A fresh install is "nothing saved and nothing open" on both platforms, and that is the
@@ -89,20 +100,13 @@ class StepOneComesFirst(unittest.TestCase):
                       MAC_ROOT)
         self.assertIn("if app.needsOnboarding {\n                OnboardingScreen()", MOBILE_APP)
 
-    def test_step_one_is_the_instructions_with_one_primary_button(self):
-        mac_step = block(MAC_VIEW, "private var setUpHostStep: some View", "// MARK: Step 2")
-        self.assertIn("DuneButton(\"Setup done\"", mac_step)
-        self.assertIn("OnboardingGuide.composeCommand", mac_step)
-        self.assertIn("OnboardingGuide.setupURL", mac_step)
-        self.assertIn("OnboardingGuide.tailnetNote", mac_step)
-        self.assertNotIn("SecureField", mac_step, "step one asks for nothing")
-        self.assertNotIn("DuneButton(\"Connect\"", mac_step)
-
+    def test_the_phone_page_is_the_instructions_with_one_primary_button(self):
         ios_step = block(MOBILE_VIEW, "private var setUpPage: some View", "// MARK: - Page two")
         self.assertIn("DuneButton(\"Setup done\"", ios_step)
         self.assertIn("OnboardingGuide.composeCommand", ios_step)
         self.assertIn("OnboardingGuide.setupURL", ios_step)
         self.assertNotIn("SecureField", ios_step, "step one asks for nothing")
+        self.assertNotIn("DuneButton(\"Connect\"", ios_step)
 
     def test_every_command_has_a_copy_button(self):
         for name, row in (("mac", block(MAC_VIEW, "struct SetupCommandRow: View", "/// The Tailscale")),
@@ -115,22 +119,22 @@ class StepOneComesFirst(unittest.TestCase):
 
 
 class SetupDoneGoesToTheConnectStep(unittest.TestCase):
-    def test_the_flow_has_exactly_one_way_forward(self):
+    def test_the_phone_flow_has_exactly_one_way_forward(self):
         flow = block(ONBOARDING, "public struct OnboardingFlow", "/// The words step one puts on screen")
         self.assertIn("public mutating func setupDone() {\n        step = .connect", flow)
         self.assertIn("public var showsConnectForm: Bool { step == .connect }", flow)
 
-    def test_the_button_moves_the_page_on_both_shells(self):
-        self.assertIn("withAnimation(WorkspaceMotion.sheet) {\n                    current = .connect",
-                      MAC_VIEW)
+    def test_only_the_phone_moves_between_pages(self):
         self.assertIn("withAnimation(OnboardingMotion.page) { current = .connect }", MOBILE_VIEW)
-        # And the second page is the form, not another instruction page.
+        # The Mac's screen is the form already: no movement, no second page.
+        self.assertNotIn("current = .connect", MAC_VIEW)
+        self.assertNotIn("setUpHostStep", MAC_VIEW)
         mac_step = block(MAC_VIEW, "private var connectStep: some View", "private var footer")
         # The password row is the secure one; the widget itself lives in the shared field builder.
         self.assertIn('field(title: "Password",', mac_step)
         self.assertIn("secure: true", mac_step)
         self.assertIn('SecureField("", text: text', MAC_VIEW)
-        self.assertIn("DuneButton(\"Connect\"", mac_step)
+        self.assertIn("connectTitle", mac_step)
         ios_step = block(MOBILE_VIEW, "private var connectPage: some View", "/// Addresses this phone")
         self.assertIn("DuneButton(\"Connect\"", ios_step)
 
@@ -138,7 +142,7 @@ class SetupDoneGoesToTheConnectStep(unittest.TestCase):
         flow = block(ONBOARDING, "public struct OnboardingFlow", "/// The words step one puts on screen")
         self.assertIn("public var canGoBack: Bool { step == .connect && !connectsOnly }", flow)
         self.assertIn("if flow.canGoBack {", MOBILE_VIEW)
-        self.assertIn("if flow.canGoBack {\n                    TextButton(\"Back\"", MAC_VIEW)
+        self.assertNotIn("Back\"", MAC_VIEW, "the Mac has no page behind it")
 
 
 class TheConnectStepPostsToTheAccountRoute(unittest.TestCase):
@@ -306,7 +310,7 @@ class SettingsCanAddAnotherHost(unittest.TestCase):
         self.assertIn("OnboardingGuide.composeCommand", MOBILE_SETTINGS)
 
     def test_add_a_host_is_the_connect_step_only(self):
-        self.assertGreaterEqual(MAC_VIEW.count("flow.canGoBack"), 1)
+        self.assertNotIn("flow.canGoBack", MAC_VIEW, "the Mac has no earlier page")
         self.assertIn("let connectsOnly: Bool", ONBOARDING)
         self.assertIn("public var showsInstallInstructions: Bool { step == .setUpHost }", ONBOARDING)
         # The sheet presents the flow that starts at `.connect`.
@@ -440,7 +444,10 @@ class ASignedOutEntrySaysSo(unittest.TestCase):
 
 
 class TheDocsSayWhatEachScreenIsFor(unittest.TestCase):
-    def test_the_two_steps_are_written_down(self):
+    def test_the_mac_screen_and_the_phone_pages_are_written_down(self):
+        self.assertIn("**On the Mac that is the whole flow.**", DOCS)
+        self.assertIn("Set up this Mac", DOCS)
+        self.assertIn("Create account & connect", DOCS)
         self.assertIn("### 1. Set up your host", DOCS)
         self.assertIn("### 2. Connect", DOCS)
         self.assertIn("Setup done", DOCS)

@@ -254,22 +254,41 @@ struct LocalHostCard: View {
                 }
             }
         case .absent:
-            DuneButton("Install the full host",
-                       systemImage: "arrow.down.circle",
-                       kind: .primary,
-                       isBusy: installer.isBusy) {
-                Task { await installer.install() }
+            HStack(spacing: 8) {
+                DuneButton("Set up this Mac",
+                           systemImage: "arrow.down.circle",
+                           kind: .primary,
+                           isBusy: installer.isBusy) {
+                    Task { await installer.install() }
+                }
+                TextButton("Check again") {
+                    Task { await installer.refresh() }
+                }
             }
         case .dockerProblem:
-            TextButton("Check again") {
-                Task { await installer.refresh() }
+            HStack(spacing: 8) {
+                if installer.canOpenDockerApp {
+                    DuneButton("Open Docker Desktop",
+                               systemImage: "arrow.up.forward.app",
+                               kind: .primary) {
+                        installer.openDocker()
+                    }
+                }
+                TextButton("Check again") {
+                    Task { await installer.refresh() }
+                }
             }
         case .stopped:
-            DuneButton("Start host",
-                       systemImage: "play.fill",
-                       kind: .primary,
-                       isBusy: installer.isBusy) {
-                Task { await installer.start() }
+            HStack(spacing: 8) {
+                DuneButton("Start the host",
+                           systemImage: "play.fill",
+                           kind: .primary,
+                           isBusy: installer.isBusy) {
+                    Task { await installer.start() }
+                }
+                TextButton("Check again") {
+                    Task { await installer.refresh() }
+                }
             }
         case .installing, .running, .unknown:
             EmptyView()

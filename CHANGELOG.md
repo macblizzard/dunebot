@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.757
+
+- **The Mac opens on Connect, and installs its host from that screen.** The commands page is gone
+  from the Mac's onboarding: a fresh install lands on the one screen that asks where the host is.
+  **This Mac** lists the requirements and, under them, a **Set up this Mac** button that pulls and
+  starts the full container in one press. When Docker is installed but not running, the same card
+  offers **Open Docker Desktop** and **Check again** instead of only a sentence.
+- **The first account is made in the app.** When the local host reports no account (`/setup` is
+  still the wizard), the connect button becomes **Create account & connect**: the username and
+  password typed above go through `POST /v1/account/login`, which creates the first account because
+  the local container sets `DUNED_ACCOUNT_BOOTSTRAP=1`. No terminal, no browser, no copy-paste.
+  Returning hosts and remote hosts keep **Connect**.
+- **Another machine keeps its instructions, folded away.** Choosing it still shows the address form
+  and that host's `/setup` link; the one-time compose command moved into a collapsed **Setting up a
+  host on that machine** disclosure rather than a page of its own.
+
 ## 0.1.756
 
 - **The Mac host is the full container.** **This Mac** no longer downloads a bare `duned` binary —

@@ -3,26 +3,28 @@ import DuneKit
 import DuneUI
 import SwiftUI
 
-/// The two screens a fresh install opens on: **set up your host**, then **connect**.
+/// The one screen a fresh install opens on: **connect**.
 ///
 /// This is the window's whole content until a host is saved — not a sheet over an empty shell. A
-/// person who has just dragged the app into Applications has nothing to look at behind a sheet, and
-/// the first thing they need is not a form but the two commands that produce a host.
+/// person who has just dragged the app into Applications has nothing to look at behind a sheet, so
+/// the first question is the one that has an answer on this Mac: is the host here, or somewhere
+/// else?
 ///
-/// Step one tells the owner how to run the host and that the host itself asks for the first
-/// username and password on its `/setup` page; **Setup done** moves on. Step two takes the address,
-/// the username and the password, and **Connect** posts them to the account login route and, on
-/// success, drops this view: the window behind it is already the app.
+/// **This Mac** installs and starts the full host container on a press, right in the card that lists
+/// what it needs. Nothing about that path needs a terminal, a shell command or the host's own
+/// `/setup` page: once the container answers, the username and password typed below create the first
+/// account through the host's account login route — the local container sets `DUNED_ACCOUNT_BOOTSTRAP=1`
+/// for exactly that reason. **Another machine** keeps the address form, and the link to that host's
+/// own `/setup` page is beside the field.
 ///
 /// The same view, with `OnboardingFlow.anotherHost`, is what Settings → Connection → **Add a host**
-/// puts in a sheet: step two only, because the host in that case is installed already.
+/// puts in a sheet: the same screen, because there is only one.
 struct OnboardingView: View {
     @ObservedObject var store: WorkspaceStore
     let flow: OnboardingFlow
 
     @Environment(\.dismiss) private var dismiss
 
-    @State private var current: OnboardingStep
     @State private var host = ""
     @State private var username = ""
     @State private var password = ""
@@ -31,6 +33,9 @@ struct OnboardingView: View {
     @State private var fieldNote: String?
     /// Which command was just copied, for the two seconds the row says "Copied".
     @State private var copied: String?
+    /// The other machine's own installation, folded away: that host needs a command once, but a
+    /// screen for connecting to a host should not lead with one.
+    @State private var showsRemoteSetup = false
     /// This Mac's host: the "This Mac" half of the first question, installed on a press.
     @StateObject private var localHost = LocalHostInstaller()
     /// The first question on the connect screen: the host is this Mac, or another machine.
@@ -46,11 +51,8 @@ struct OnboardingView: View {
     init(store: WorkspaceStore, flow: OnboardingFlow = .freshInstall) {
         self.store = store
         self.flow = flow
-        _current = State(initialValue: flow.step)
         _location = State(initialValue: MacHostLocation.preferred(savedHosts: store.hostRows))
     }
-
-    private var step: OnboardingStep { current }
 
     var body: some View {
         ZStack {
@@ -59,13 +61,8 @@ struct OnboardingView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
-                    Group {
-                        switch step {
-                        case .setUpHost: setUpHostStep
-                        case .connect: connectStep
-                        }
-                    }
-                    .padding(.top, 18)
+                    connectStep
+                        .padding(.top, 18)
                     footer
                 }
                 .frame(maxWidth: 560, alignment: .leading)
@@ -79,100 +76,31 @@ struct OnboardingView: View {
         .preferredColorScheme(.dark)
         .onAppear(perform: prefill)
         .task { await loadLocalHost() }
+        .onChange(of: localHost.phase) { _, phase in
+            // The install button ends in a state where the next move is the account fields. Move the
+            // caret there so the setup stays one press, not press plus hunt.
+            if case .running = phase, location == .thisMac {
+                focus = username.isEmpty ? .username : .password
+            }
+        }
     }
 
     // MARK: Header
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
-            // The two steps, as a progress line: one dot per screen, the current one filled. It says
-            // "there are two of these" without a page control the Mac does not use.
-            HStack(spacing: 6) {
-                ForEach(OnboardingStep.allCases, id: \.self) { candidate in
-                    Capsule()
-                        .fill(candidate == step ? Tokens.accent : Tokens.borderStrong)
-                        .frame(width: candidate == step ? 18 : 6, height: 4)
-                }
-                Spacer(minLength: 0)
-                if step == .setUpHost && flow.connectsOnly == false {
-                    Text("Step 1 of 2")
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
-                } else if flow.connectsOnly == false {
-                    Text("Step 2 of 2")
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
-                }
-            }
-            .accessibilityHidden(true)
-
-            Text(step.title)
+            Text(OnboardingStep.connect.title)
                 .font(TypeScale.font(Tokens.textXL, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
 
-            Text(step.subtitle)
+            Text("Choose where your host runs and sign in. On this Mac the app installs the whole host and creates the first account — no terminal.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    // MARK: Step 1 — the host
-
-    private var setUpHostStep: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(OnboardingGuide.installExplainer)
-                .font(TypeScale.font(TypeScale.sm))
-                .foregroundStyle(Tokens.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            SetupCommandRow(command: OnboardingGuide.composeCommand,
-                            caption: "Requires Docker.",
-                            copied: $copied)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text(OnboardingGuide.firstOpenNote)
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                SetupCommandRow(command: OnboardingGuide.setupURL,
-                                caption: "On the host itself. From another machine, use the address you type next, plus `/setup`.",
-                                copied: $copied)
-            }
-
-            // Tailnet-only, one line: the spec's own sentence, and nothing more. The sidecar is
-            // optional and the LAN path above works without it.
-            HStack(alignment: .top, spacing: 7) {
-                Image(systemName: "network")
-                    .font(.system(size: 10))
-                    .foregroundStyle(Tokens.textDim)
-                    .padding(.top, 2)
-                Text(OnboardingGuide.tailnetNote)
-                    .font(TypeScale.font(TypeScale.label))
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            DuneButton("Setup done", systemImage: "arrow.right", kind: .primary) {
-                withAnimation(WorkspaceMotion.sheet) {
-                    current = .connect
-                }
-                fieldNote = nil
-                focus = firstField
-            }
-            .padding(.top, 4)
-
-            // The local alternative, one line: the next screen puts the whole host on this Mac
-            // as one container — harnesses, bot desktop and browser included.
-            Text("On this Mac? The next screen installs the whole host here in one press: duned, four harnesses, the bot desktop and the browser. It needs Docker Desktop.")
-                .font(TypeScale.font(TypeScale.label))
-                .foregroundStyle(Tokens.textDim)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    // MARK: Step 2 — the address and the account
+    // MARK: The address and the account
 
     private var connectStep: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -195,37 +123,56 @@ struct OnboardingView: View {
                 }
                 field(title: "Username",
                       placeholder: location == .thisMac
-                          ? "the name for this host, or an existing one"
+                          ? (localHost.firstRun == true
+                             ? "the first account's name"
+                             : "an account on this host")
                           : "the name you created on /setup",
                       text: $username,
                       secure: false,
                       identity: .username)
                 Hairline(color: Tokens.borderGrouped)
                 field(title: "Password",
-                      placeholder: "sent once, never stored",
+                      placeholder: location == .thisMac && localHost.firstRun == true
+                          ? "at least 8 characters — the first account's password"
+                          : "sent once, never stored",
                       text: $password,
                       secure: true,
                       identity: .password)
             }
             .groupedSurface()
 
+            if location == .thisMac, localHost.firstRun == true {
+                Text("This host has no account yet. The name and password above become its first account: the button below creates it and signs you in, with no setup page and no terminal.")
+                    .font(TypeScale.font(TypeScale.label))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if location == .anotherMachine,
                let origin = typedOrigin,
                let setup = OnboardingGuide.setupURL(for: origin) {
-                // The link the first step's note promised: the same address, plus `/setup`.
-                Link(destination: setup) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.system(size: 9))
-                        Text("Open \(setup.absoluteString)")
-                            .font(TypeScale.font(TypeScale.caption))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 4) {
+                    // The same address, plus `/setup`. A new host creates its first account there;
+                    // this screen cannot do that over the network.
+                    Link(destination: setup) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.up.right.square")
+                                .font(.system(size: 9))
+                            Text("Open \(setup.absoluteString)")
+                                .font(TypeScale.font(TypeScale.caption))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .foregroundStyle(Tokens.accentText)
                     }
-                    .foregroundStyle(Tokens.accentText)
+                    .buttonStyle(.plain)
+                    .duneFocusQuiet()
+
+                    Text("A host with no account yet asks for the first one on that page. Then sign in here.")
+                        .font(TypeScale.font(TypeScale.label))
+                        .foregroundStyle(Tokens.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.plain)
-                .duneFocusQuiet()
             }
 
             if let message = fieldNote ?? store.signInNotice {
@@ -233,16 +180,8 @@ struct OnboardingView: View {
             }
 
             HStack(spacing: 8) {
-                if flow.canGoBack {
-                    TextButton("Back", tone: Tokens.textMuted) {
-                        fieldNote = nil
-                        withAnimation(WorkspaceMotion.sheet) {
-                            current = .setUpHost
-                        }
-                    }
-                }
                 Spacer(minLength: 0)
-                DuneButton("Connect",
+                DuneButton(connectTitle,
                            systemImage: "bolt.horizontal",
                            kind: .primary,
                            isDisabled: !canConnect || store.isSigningIn,
@@ -256,13 +195,31 @@ struct OnboardingView: View {
                 .foregroundStyle(Tokens.textDim)
                 .fixedSize(horizontal: false, vertical: true)
 
-            // Settings → Add a host is the only place these instructions are reachable later, and
-            // this sheet is that place: one line, no page change.
-            if flow.connectsOnly {
-                Text(OnboardingGuide.firstOpenNote)
-                    .font(TypeScale.font(TypeScale.label))
-                    .foregroundStyle(Tokens.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
+            // Another machine still needs the host installed somewhere. That is not a step of this
+            // screen, so it is a disclosure rather than a page: the Mac's own path is the press above.
+            if location == .anotherMachine {
+                DisclosureGroup("Setting up a host on that machine", isExpanded: $showsRemoteSetup) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(OnboardingGuide.installExplainer)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SetupCommandRow(command: OnboardingGuide.composeCommand,
+                                        caption: "Requires Docker on that machine.",
+                                        copied: $copied)
+                        Text(OnboardingGuide.remoteSetupNote)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(OnboardingGuide.tailnetNote)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 6)
+                }
+                .font(TypeScale.font(TypeScale.label))
+                .foregroundStyle(Tokens.textGroupedSecondary)
             }
         }
     }
@@ -404,6 +361,14 @@ struct OnboardingView: View {
         return hostReady
             && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !password.isEmpty
+    }
+
+    /// What the press will do. On a local host with no account the same route creates it — the
+    /// button says so instead of leaving the owner to discover it, or to open `/setup` in a browser.
+    private var connectTitle: String {
+        location == .thisMac && localHost.firstRun == true
+            ? "Create account & connect"
+            : "Connect"
     }
 
     /// What the first visit finds: a host already answering on this Mac — from an earlier install,

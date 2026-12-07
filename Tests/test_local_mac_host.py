@@ -81,9 +81,40 @@ class TheRuntimeIsCheckedBeforeTheDownload(unittest.TestCase):
 
     def test_the_app_does_not_start_anything_before_the_press(self):
         for text in (ONBOARDING, SHEET):
-            on_appear = text.split(".onAppear", 1)[1].split(".preferredColorScheme", 1)[0]
-            self.assertNotIn("install()", on_appear)
+            self.assertNotIn("installer.install()", text,
+                             "only the card's own buttons start the container")
         self.assertIn("Task { await installer.install() }", CHOICE)
+
+
+class TheCardSetsItUpWithoutATerminal(unittest.TestCase):
+    def test_the_setup_button_is_under_the_requirements(self):
+        self.assertIn('DuneButton("Set up this Mac"', CHOICE)
+        self.assertIn("Task { await installer.install() }", CHOICE)
+        # Rendered after the requirement list, which is what "under the requirements" means.
+        self.assertLess(CHOICE.index("if showsRequirements { requirements }"),
+                        CHOICE.index("DuneButton(\"Set up this Mac\""))
+
+    def test_a_stopped_host_is_started_from_the_card(self):
+        self.assertIn('DuneButton("Start the host"', CHOICE)
+        self.assertIn("Task { await installer.start() }", CHOICE)
+
+    def test_a_docker_problem_can_open_docker_desktop(self):
+        self.assertIn("var canOpenDockerApp: Bool", INSTALLER)
+        self.assertIn("NSWorkspace.shared.openApplication(at: Self.dockerApp", INSTALLER)
+        self.assertIn('DuneButton("Open Docker Desktop"', CHOICE)
+        self.assertIn("installer.openDocker()", CHOICE)
+
+    def test_a_new_local_host_is_detected_and_the_button_says_it_creates_the_account(self):
+        # `/setup` is served only while the host has no user; its status is the whole check.
+        self.assertIn("private func setupPending() async -> Bool?", INSTALLER)
+        self.assertIn('appendingPathComponent("setup")', INSTALLER)
+        self.assertIn("http.statusCode == 200", INSTALLER)
+        self.assertIn("firstRun = await setupPending()", INSTALLER)
+        self.assertIn('"Create account & connect"', ONBOARDING)
+        self.assertIn("localHost.firstRun == true", ONBOARDING)
+        # And that press uses the one account route, which creates the first user in the container.
+        self.assertIn("await store.signIn(host: typedHost", ONBOARDING)
+        self.assertIn('"DUNED_ACCOUNT_BOOTSTRAP=1"', INSTALLER)
 
 
 class TheRequirementsAreOnScreen(unittest.TestCase):

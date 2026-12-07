@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Darwin
 import DuneKit
@@ -65,6 +66,11 @@ final class LocalHostInstaller: ObservableObject {
 
     @Published private(set) var phase: Phase = .unknown
 
+    /// Whether a running host still has no account: `/setup` answers 200 only before the first one.
+    /// Nil until a running host has answered the check, so the connect button never claims an
+    /// account is missing on a host the app has not asked.
+    @Published private(set) var firstRun: Bool?
+
     /// The address every local sign-in and every probe uses: the host's published loopback port.
     static let address = "127.0.0.1:8788"
     static let origin = URL(string: "http://127.0.0.1:8788")!
@@ -75,6 +81,11 @@ final class LocalHostInstaller: ObservableObject {
     static let container = "dunebot-local"
     static let volume = "dunebot-local-data"
     static let dockerDownload = URL(string: "https://www.docker.com/products/docker-desktop/")!
+    static let dockerApp = URL(fileURLWithPath: "/Applications/Docker.app")
+
+    /// Whether the button that opens Docker Desktop has something to open. A Docker CLI from
+    /// Homebrew, Colima or OrbStack is not a `.app`, and "Open Docker Desktop" would be a dead end.
+    var canOpenDockerApp: Bool { FileManager.default.fileExists(atPath: Self.dockerApp.path) }
 
     /// The LaunchAgent an earlier build of this app could have written. Removed on a press so the
     /// bare host cannot keep port 8788 while the full container tries to publish it.
@@ -142,8 +153,10 @@ final class LocalHostInstaller: ObservableObject {
     /// container both exist — so "running" is never inferred from `docker inspect` alone.
     func refresh() async {
         guard !isBusy else { return }
+        firstRun = nil
         if (try? await HostProbe(origin: Self.origin).check(timeout: 2)) != nil {
             phase = .running(version: await containerVersion())
+            firstRun = await setupPending()
             return
         }
         guard dockerBinary != nil else {
@@ -167,6 +180,7 @@ final class LocalHostInstaller: ObservableObject {
     /// is recreated on the same volume, so bots and accounts survive.
     func install() async {
         guard !isBusy else { return }
+        firstRun = nil
         do {
             guard let docker = dockerBinary else {
                 phase = .dockerMissing("The host is one container, and this Mac has no Docker yet.")
@@ -210,6 +224,7 @@ final class LocalHostInstaller: ObservableObject {
                     + (logs.isEmpty ? "" : "Its last lines: \(logs.suffix(600))"))
             }
             phase = .running(version: await containerVersion())
+            firstRun = await setupPending()
             ClientLog.note("installed the full host container on this Mac", category: "host")
         } catch {
             let sentence = (error as? LocalizedError)?.errorDescription
@@ -221,6 +236,7 @@ final class LocalHostInstaller: ObservableObject {
     /// Start the existing container (Docker Desktop was quit, or the container was stopped).
     func start() async {
         guard !isBusy else { return }
+        firstRun = nil
         guard let docker = dockerBinary else {
             phase = .dockerMissing("The host is one container, and this Mac has no Docker yet.")
             return
@@ -239,6 +255,7 @@ final class LocalHostInstaller: ObservableObject {
                     "The host did not answer at \(Self.address). Check Docker Desktop is running.")
             }
             phase = .running(version: await containerVersion())
+            firstRun = await setupPending()
         } catch {
             let sentence = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
@@ -247,6 +264,27 @@ final class LocalHostInstaller: ObservableObject {
     }
 
     // MARK: - Will this container run?
+
+    /// Open Docker Desktop when the runtime is installed but not answering. Best effort: the app is
+    /// what the card's sentence asks for, and opening it is the one step of that sentence the Mac
+    /// can take itself. A Docker CLI that is not Docker Desktop has no `.app` and gets no button.
+    func openDocker() {
+        guard canOpenDockerApp else { return }
+        NSWorkspace.shared.openApplication(at: Self.dockerApp,
+                                          configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+    }
+
+    /// Whether the host still has no account. The wizard is served at `/setup` only while the store
+    /// has no user — after the first account it is a 404 — so the status is the whole answer.
+    private func setupPending() async -> Bool? {
+        var request = URLRequest(url: Self.origin.appendingPathComponent("setup"))
+        request.httpMethod = "GET"
+        request.timeoutInterval = 3
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (_, response) = try? await URLSession.shared.data(for: request),
+              let http = response as? HTTPURLResponse else { return nil }
+        return http.statusCode == 200
+    }
 
     /// Everything that has to be true before `docker run` can succeed, in the order that fails
     /// cheapest. Nil means "go ahead"; a string is the sentence the card shows.
