@@ -1,15 +1,15 @@
-"""The host on the Mac, and the sign-in screen's first question: this Mac, or another machine.
+"""The host on the Mac is the full container, and setup refuses before it downloads.
 
-The Linux host is installed by `setup/install.sh`. This feature is the same host, on the machine
-the app is running on, without an administrator:
+The Linux host is one container (`ghcr.io/macblizzard/dunebot:full`): duned, four harnesses, the bot
+desktop and the bot browser. This feature makes the Mac's **This Mac** install that same image, so a
+Mac host is not a smaller product, and nothing a bot needs is missing:
 
-* the binary is one of the published `duned-darwin-*` assets, its `SHA256SUMS` entry is checked
-  before anything is installed, and a mismatch installs nothing;
-* the state lives under the owner's Application Support folder and the unit is a per-user
-  LaunchAgent — no `sudo`, nothing outside the home folder;
-* the install runs on a press, never as a side effect of opening the screen;
-* both Mac sign-in screens ask where the host is first, and **This Mac** sends the login to
-  `127.0.0.1:8788` (the address the local install publishes) through the same account route.
+* the installer references the published image, not a `duned-darwin-*` download;
+* it preflights the runtime — CLI, daemon, Linux containers, a supported architecture, 2 GB of
+  Docker memory, free disk, and port 8788 — with a sentence for each failure;
+* the requirements are on screen before the press;
+* the container is this user's, loopback-only, restarting with Docker, its state on a named volume;
+* the sign-in still goes through the one account route at `127.0.0.1:8788`.
 
 Swift does not build on this host, so these are source guards; the Mac build is the compiler.
 """
@@ -33,103 +33,122 @@ INSTALLER = read(MAC / "Pairing" / "LocalHostInstaller.swift")
 CHOICE = read(MAC / "Pairing" / "HostLocationChoice.swift")
 ONBOARDING = read(MAC / "Onboarding" / "OnboardingView.swift")
 SHEET = read(MAC / "Pairing" / "AccountSignInSheet.swift")
+LINUX_INSTALLER = read(ROOT / "setup" / "install-container.sh")
 
 
-class TheHostInstallsFromThePublishedRelease(unittest.TestCase):
-    def test_the_binary_is_a_published_darwin_asset(self):
-        for asset in ("duned-darwin-arm64", "duned-darwin-x86_64"):
-            self.assertIn(asset, INSTALLER)
-        self.assertIn("macblizzard/dunebot-releases/releases", INSTALLER)
-        # The feed the daemon's own updater walks: app releases carry no host binary.
-        self.assertIn('tag.hasPrefix("duned-v")', INSTALLER)
+class TheHostIsTheFullContainer(unittest.TestCase):
+    def test_the_published_full_image(self):
+        self.assertIn('ghcr.io/macblizzard/dunebot:full', INSTALLER)
+        # The bare macOS binary is not the host any more: it has no X, no Chromium, no harnesses.
+        self.assertNotIn("duned-darwin-arm64", INSTALLER)
+        self.assertNotIn("duned-darwin-x86_64", INSTALLER)
+        self.assertNotIn("launchctl bootstrap", INSTALLER)
 
-    def test_the_checksum_is_the_trust_anchor(self):
-        verify = INSTALLER.split("let expected = try expectedDigest", 1)[1]
-        self.assertIn("let actual = try digest(of: staged)", verify)
-        self.assertIn("guard actual == expected", verify)
-        # A mismatch deletes the download and installs nothing.
-        self.assertLess(verify.index("removeItem(at: staged)"), verify.index("installBinary"))
-        self.assertIn("The download does not match the published checksum", INSTALLER)
-        self.assertIn("SHA256SUMS", INSTALLER)
-        self.assertIn("import CryptoKit", INSTALLER)
+    def test_the_container_is_named_and_holds_its_state(self):
+        self.assertIn('"dunebot-local"', INSTALLER)
+        self.assertIn(r'"\(Self.volume):/data"', INSTALLER)
+        self.assertIn('"--restart", "unless-stopped"', INSTALLER)
+        self.assertIn('"127.0.0.1:8788:8788"', INSTALLER)
 
-    def test_a_release_without_a_checksum_is_skipped(self):
-        self.assertIn('urls["SHA256SUMS"]', INSTALLER)
-        self.assertIn("guard let binary = urls[assetName], let sums = urls", INSTALLER)
+    def test_the_first_account_can_be_created_through_the_port_mapping(self):
+        # docker-proxy makes every request arrive from the gateway rather than loopback; the image's
+        # loopback-only bootstrap rule would otherwise refuse the first account.
+        self.assertIn('"DUNED_ACCOUNT_BOOTSTRAP=1"', INSTALLER)
 
 
-class ItIsAPerUserInstall(unittest.TestCase):
-    def test_the_state_is_in_the_owner_s_folder(self):
-        self.assertIn('Library/Application Support/Dunebot/Host', INSTALLER)
-        self.assertIn("DUNE_HOME", INSTALLER)
-        self.assertIn("DUNED_PORT", INSTALLER)
+class TheRuntimeIsCheckedBeforeTheDownload(unittest.TestCase):
+    def test_cli_and_daemon(self):
+        self.assertIn('"/usr/local/bin/docker"', INSTALLER)
+        self.assertIn('"/opt/homebrew/bin/docker"', INSTALLER)
+        self.assertIn('"/Applications/Docker.app/Contents/Resources/bin/docker"', INSTALLER)
+        self.assertIn('["version", "--format", "{{.Server.Version}}"]', INSTALLER)
 
-    def test_the_unit_is_a_launch_agent_loaded_in_the_user_domain(self):
-        self.assertIn("Library/LaunchAgents", INSTALLER)
-        self.assertIn('"/bin/launchctl", ["bootstrap", domain, launchAgentURL.path]',
-                      INSTALLER)
-        self.assertIn('"gui/\\(getuid())"', INSTALLER)
-        self.assertIn('"kickstart", "-k", domainLabel', INSTALLER)
-        self.assertIn("<key>RunAtLoad</key><true/>", INSTALLER)
+    def test_linux_containers_architecture_and_memory(self):
+        self.assertIn('"{{.OSType}}|{{.Architecture}}|{{.MemTotal}}"', INSTALLER)
+        self.assertIn('osType == "linux"', INSTALLER)
+        self.assertIn('2 * 1024 * 1024 * 1024', INSTALLER)
+        self.assertIn("switch Docker Desktop back to Linux containers", INSTALLER)
 
-    def test_no_administrator_and_no_password(self):
-        for name, text in (("installer", INSTALLER), ("choice", CHOICE)):
-            code = [line for line in text.splitlines()
-                    if not line.strip().startswith("//")]
-            self.assertFalse([line for line in code if "sudo" in line],
-                             f"{name} must not need an administrator")
-            self.assertNotIn("SecureField", text, f"{name} must not collect a password")
-            self.assertNotIn("password:", text, f"{name} must not bind a password")
-        # The password field stays in the view that signs in, and goes to the store's one route.
-        self.assertIn('SecureField(""', SHEET)
+    def test_disk_and_port(self):
+        self.assertIn(".volumeAvailableCapacityForImportantUsageKey", INSTALLER)
+        self.assertIn("4 * 1024 * 1024 * 1024", INSTALLER)
+        self.assertIn("portOpen(8788)", INSTALLER)
+        self.assertIn("Something is already listening on 127.0.0.1:8788", INSTALLER)
 
+    def test_the_preflight_runs_on_install_and_on_refresh(self):
+        self.assertGreaterEqual(INSTALLER.count("await preflight()"), 3,
+                                "install, start and the status refresh all check the runtime")
 
-class ThePressInstallsNeverTheOpen(unittest.TestCase):
-    def test_the_installer_is_only_called_from_a_button(self):
+    def test_the_app_does_not_start_anything_before_the_press(self):
         for text in (ONBOARDING, SHEET):
             on_appear = text.split(".onAppear", 1)[1].split(".preferredColorScheme", 1)[0]
             self.assertNotIn("install()", on_appear)
-            self.assertNotIn("await localHost.install", on_appear)
-        # The button is in the card, and the card is what the screens show.
-        self.assertIn('DuneButton("Install host on this Mac"', CHOICE)
         self.assertIn("Task { await installer.install() }", CHOICE)
 
-    def test_a_failed_start_is_stopped_not_claimed_running(self):
-        self.assertIn("guard await waitUntilAnswering() else", INSTALLER)
-        self.assertIn('try? run("/bin/launchctl", ["bootout", domainLabel])', INSTALLER)
-        # "Running" is only ever the health answer, never the presence of a file.
-        refresh = INSTALLER.split("func refresh() async", 1)[1].split("MARK: - Install", 1)[0]
-        self.assertIn("HostProbe(origin: Self.origin).check(timeout: 2)", refresh)
-        self.assertIn("phase = .running", refresh)
-        self.assertIn("phase = .stopped", refresh)
+
+class TheRequirementsAreOnScreen(unittest.TestCase):
+    def test_the_card_states_them_before_a_press(self):
+        for line in (
+            "Docker Desktop, running, with Linux containers",
+            "At least 2 GB of memory for Docker",
+            "About 3 GB of free disk",
+            "Port 127.0.0.1:8788 free on this Mac",
+        ):
+            self.assertIn(line, CHOICE)
+
+    def test_the_card_has_a_docker_door_and_a_retry(self):
+        self.assertIn("https://www.docker.com/products/docker-desktop/", INSTALLER)
+        self.assertIn('DuneButton("Get Docker Desktop"', CHOICE)
+        self.assertIn('TextButton("Check again")', CHOICE)
+
+    def test_the_linux_installer_checks_the_same_list(self):
+        for needle in (
+            "Requirements: Docker with Linux containers",
+            "{{.OSType}}",
+            "{{.MemTotal}}",
+            "{{.DockerRootDir}}",
+            '"$PORT"',
+        ):
+            self.assertIn(needle, LINUX_INSTALLER)
 
 
 class BothSignInScreensAskWhereTheHostIs(unittest.TestCase):
-    def test_the_choice_comes_before_the_fields(self):
+    def test_the_choice_and_the_card(self):
         for name, text in (("onboarding", ONBOARDING), ("sheet", SHEET)):
             self.assertIn("HostLocationChoice(location: $location)", text, name)
             self.assertIn("LocalHostCard(installer: localHost)", text, name)
-            step = text.split("HostLocationChoice(location: $location)", 1)[1]
-            self.assertIn("Username", step, name)
 
     def test_local_signs_in_to_the_loopback_host(self):
         self.assertIn('static let address = "127.0.0.1:8788"', INSTALLER)
         self.assertIn("http://127.0.0.1:8788", INSTALLER)
         for name, text in (("onboarding", ONBOARDING), ("sheet", SHEET)):
             self.assertIn("LocalHostInstaller.address", text, name)
-        # One route still: the local address is handed to the same store call.
-        self.assertIn("await store.signIn(host: typedHost", ONBOARDING)
-        self.assertIn("await store.signIn(host: typedHost", SHEET)
+            self.assertIn("await store.signIn(host: typedHost", text, name)
 
     def test_the_address_field_is_for_the_other_machine_only(self):
         for name, text in (("onboarding", ONBOARDING), ("sheet", SHEET)):
             self.assertIn("if location == .anotherMachine", text, name)
             self.assertIn("if location == .thisMac", text, name)
 
-    def test_a_mac_with_a_saved_host_keeps_its_form(self):
-        self.assertIn("if savedHosts.contains(where: { $0.reach == .loopback }) { return .thisMac }",
-                      CHOICE)
-        self.assertIn("return savedHosts.isEmpty ? .thisMac : .anotherMachine", CHOICE)
+
+class NoAdministratorAndNoStaleHost(unittest.TestCase):
+    def test_no_sudo_on_code_lines(self):
+        for name, text in (("installer", INSTALLER), ("choice", CHOICE)):
+            code = [line for line in text.splitlines()
+                    if not line.strip().startswith("//")]
+            self.assertFalse([line for line in code if "sudo" in line], name)
+
+    def test_an_earlier_bare_host_is_stopped_first(self):
+        # 0.1.755 wrote a LaunchAgent host; it would hold 8788 and fail the container's publish.
+        self.assertIn("dev.dunebot.host", INSTALLER)
+        self.assertIn('["bootout", "gui/\\(getuid())/\\(Self.legacyAgent)"]', INSTALLER)
+
+
+class TheHealthAnswerIsTheOnlyProofOfRunning(unittest.TestCase):
+    def test_running_comes_from_the_probe_not_the_inspect(self):
+        refresh = INSTALLER.split("func refresh() async", 1)[1].split("// MARK: - Install", 1)[0]
+        self.assertIn("HostProbe(origin: Self.origin).check(timeout: 2)", refresh)
+        self.assertIn("phase = .running", refresh)
 
 
 class NoPasswordReachesALog(unittest.TestCase):

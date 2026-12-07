@@ -16,6 +16,12 @@
 # output rather than hidden. A private deployment puts a reverse proxy or `tailscale serve` in front;
 # DUNE_BIND=127.0.0.1 and DUNE_PORT change what it binds.
 #
+# Requirements, stated before the 1.1 GB pull and checked where this script can check them: Docker
+# with Linux containers, 2 GB of memory for Docker (4 GB when more than one bot will run), about 3 GB
+# free on the Docker data root, and port 8788 free. A machine below these warns and continues where
+# the consequence would still be correct (a low-memory box can still serve); a missing daemon, a
+# non-Linux runtime or an unsupported architecture stops here.
+#
 # Re-running is an upgrade. `--uninstall` removes the container and keeps state; `--uninstall --purge`
 # removes the volume as well.
 #
@@ -119,6 +125,33 @@ esac
 
 have_docker || install_docker
 docker_ok || die "the Docker daemon is not running (start it, then run this again)"
+
+# What running one full host needs, said before the download and measured where the runtime can
+# answer. Memory is Docker's own budget (the daemon's VM on a Mac, the machine on Linux), not the
+# host's total; disk is the data root the image lands in.
+say "Requirements: Docker with Linux containers; 2 GB of memory for Docker; about 3 GB free on the"
+say "Docker data root; port $PORT free on $BIND."
+os_type=$(docker info --format '{{.OSType}}' 2>/dev/null || printf '')
+case "$os_type" in
+    linux|'') : ;;
+    *) die "this Docker runs $os_type containers; the Dunebot image is a Linux container — switch the runtime to Linux containers" ;;
+esac
+mem=$(docker info --format '{{.MemTotal}}' 2>/dev/null || printf '0')
+case "$mem" in ''|*[!0-9]*) mem=0 ;; esac
+if [ "$mem" -gt 0 ] && [ "$mem" -lt 2147483648 ]; then
+    say "warning: Docker has $((mem / 1024 / 1024)) MB of memory; give it at least 2 GB (4 GB for more than one bot) or a bot will be killed mid-turn."
+fi
+data_root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || printf '/var/lib/docker')
+free_kb=$(df -Pk "$data_root" 2>/dev/null | awk 'NR==2 {print $4}')
+case "$free_kb" in ''|*[!0-9]*) free_kb=0 ;; esac
+if [ "$free_kb" -gt 0 ] && [ "$free_kb" -lt 3145728 ]; then
+    say "warning: $((free_kb / 1024)) MB free under $data_root; the image and its data need about 3 GB."
+fi
+if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -q "[:.]$PORT "; then
+    say "warning: something already listens on port $PORT; the container cannot publish it — stop it, or set DUNE_PORT."
+elif command -v lsof >/dev/null 2>&1 && lsof -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then
+    say "warning: something already listens on port $PORT; the container cannot publish it — stop it, or set DUNE_PORT."
+fi
 
 # Images are published per platform. The plain tag is a multi-arch list where both arches exist; where
 # one is missing it falls back to "<tag>-<platform>". Ask the registry which it is, so an arm64 host

@@ -112,6 +112,7 @@ struct HostLocationChoice: View {
 /// button that changes it. The install is a press, never a side effect of opening the screen.
 struct LocalHostCard: View {
     @ObservedObject var installer: LocalHostInstaller
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -148,6 +149,8 @@ struct LocalHostCard: View {
                     .textSelection(.enabled)
             }
 
+            if showsRequirements { requirements }
+
             action
         }
         .padding(12)
@@ -156,11 +159,45 @@ struct LocalHostCard: View {
                     in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
     }
 
+    /// The requirements are shown wherever a press is the next move, so nobody starts a 1.1 GB
+    /// download only to learn Docker has 1 GB of memory or the disk is full.
+    private var showsRequirements: Bool {
+        switch installer.phase {
+        case .absent, .dockerMissing, .dockerProblem: return true
+        case .installing, .running, .stopped, .unknown: return false
+        }
+    }
+
+    private var requirements: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("What it needs")
+                .font(TypeScale.font(TypeScale.label, weight: .medium))
+                .foregroundStyle(Tokens.textGroupedSecondary)
+            ForEach([
+                "Docker Desktop, running, with Linux containers",
+                "At least 2 GB of memory for Docker (4 GB if you run more than one bot)",
+                "About 3 GB of free disk — the image is 1.1 GB and the host's data lives beside it",
+                "Port 127.0.0.1:8788 free on this Mac",
+            ], id: \.self) { line in
+                HStack(alignment: .top, spacing: 5) {
+                    Text("·")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textDim)
+                    Text(line)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.top, 2)
+    }
+
     private var dot: Color {
         switch installer.phase {
         case .running: return Tokens.accent
         case .absent: return Tokens.borderStrong
-        case .stopped: return Tokens.warning
+        case .stopped, .dockerMissing, .dockerProblem: return Tokens.warning
         case .installing, .unknown: return Tokens.textDim
         }
     }
@@ -169,8 +206,10 @@ struct LocalHostCard: View {
         switch installer.phase {
         case .running: return "The host is running on this Mac"
         case .installing: return "Installing the host"
-        case .stopped: return "The host is installed, but not running"
-        case .absent: return "The host is not on this Mac"
+        case .stopped: return "The host container is installed, but not running"
+        case .absent: return "The full host is not on this Mac yet"
+        case .dockerMissing: return "Docker Desktop is needed"
+        case .dockerProblem: return "Docker cannot run the host yet"
         case .unknown: return "Checking for a host on this Mac…"
         }
     }
@@ -179,27 +218,51 @@ struct LocalHostCard: View {
         switch installer.phase {
         case .running(let version):
             let build = version.map { "duned \($0) at " } ?? ""
-            return "\(build)\(LocalHostInstaller.address). First time on this host? The name and "
-                + "password you enter below create its first account."
+            return "\(build)\(LocalHostInstaller.address) — four harnesses, the bot desktop and "
+                + "the bot browser are inside it. First time on this host? The name and password "
+                + "you enter below create its first account."
         case .stopped:
-            return "Start it, then sign in with an account on this host."
+            return "Start it, then sign in with an account on this host. Docker Desktop has to be "
+                + "running."
         case .unknown:
             return "One moment — nothing is installed or started without your press."
+        case .dockerMissing:
+            return "The host is one container — duned, opencode/omp/codex/dsh, the bot desktop and "
+                + "the browser. Install Docker Desktop (free for personal use), open it once, then "
+                + "check again. No administrator password is needed for the host itself."
+        case .dockerProblem:
+            return "Docker is here, but the host cannot start in it as it is. The reason is below; "
+                + "fix it, then check again."
         case .absent, .installing:
-            return "About 23 MB from the published host release. It runs for your account only — no "
-                + "administrator password, and nothing outside your home folder."
+            return "One container with everything inside: duned, four harnesses, the bot desktop and "
+                + "the bot browser. About 1.1 GB, published on this Mac's loopback only."
         }
     }
 
     @ViewBuilder
     private var action: some View {
         switch installer.phase {
+        case .dockerMissing:
+            HStack(spacing: 8) {
+                DuneButton("Get Docker Desktop",
+                           systemImage: "arrow.up.right.square",
+                           kind: .primary) {
+                    openURL(LocalHostInstaller.dockerDownload)
+                }
+                TextButton("Check again") {
+                    Task { await installer.refresh() }
+                }
+            }
         case .absent:
-            DuneButton("Install host on this Mac",
+            DuneButton("Install the full host",
                        systemImage: "arrow.down.circle",
                        kind: .primary,
                        isBusy: installer.isBusy) {
                 Task { await installer.install() }
+            }
+        case .dockerProblem:
+            TextButton("Check again") {
+                Task { await installer.refresh() }
             }
         case .stopped:
             DuneButton("Start host",
@@ -208,9 +271,7 @@ struct LocalHostCard: View {
                        isBusy: installer.isBusy) {
                 Task { await installer.start() }
             }
-        case .installing:
-            EmptyView()
-        case .running, .unknown:
+        case .installing, .running, .unknown:
             EmptyView()
         }
     }

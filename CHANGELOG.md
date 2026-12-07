@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.756
+
+- **The Mac host is the full container.** **This Mac** no longer downloads a bare `duned` binary —
+  it pulls and runs `ghcr.io/macblizzard/dunebot:full`, the same image a Linux host runs. Inside it:
+  duned, the four harnesses (`opencode`, `omp`, `codex` + `codex-acp`, `dsh`), the Xvfb/x11vnc bot
+  desktop and the Chromium the bots drive over CDP. The Mac host is therefore not a reduced host, the
+  bot computer and bot browser work on it, and Settings → Harness → Update works because inside the
+  container this is a Linux host. One container `dunebot-local`, `--restart unless-stopped`,
+  published on `127.0.0.1:8788` only, state in the `dunebot-local-data` volume. No administrator
+  password.
+
+- **Setup refuses before it downloads.** Before pulling 1.1 GB the app checks the runtime: Docker CLI
+  present (including Docker Desktop's and Homebrew's locations, which a Finder-launched app does not
+  get on PATH), the daemon answering, Linux containers, an arm64/amd64 runtime, at least 2 GB of
+  Docker memory, about 4 GB of free disk, and port 8788 free. Each failure is a sentence naming what
+  to change, and the same requirements are listed on the card before the press. `setup/install-container.sh`
+  now states and checks the same list on Linux.
+
+- **0.1.755's bare LaunchAgent host is retired.** If a Mac already ran it, the new install stops the
+  old agent and removes its plist before starting the container, so the two cannot fight over 8788.
+  Its state directory is left where it is.
+
 ## 0.1.755
 
 - **The Mac app can install the host on the Mac.** The sign-in screen (fresh install and

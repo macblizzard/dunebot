@@ -163,9 +163,9 @@ struct OnboardingView: View {
             }
             .padding(.top, 4)
 
-            // The native alternative, one line: the next screen can put the host on this Mac
-            // without Docker, a container or a terminal.
-            Text("On this Mac? The next screen installs the host here in one press — no Docker, no terminal.")
+            // The local alternative, one line: the next screen puts the whole host on this Mac
+            // as one container — harnesses, bot desktop and browser included.
+            Text("On this Mac? The next screen installs the whole host here in one press: duned, four harnesses, the bot desktop and the browser. It needs Docker Desktop.")
                 .font(TypeScale.font(TypeScale.label))
                 .foregroundStyle(Tokens.textDim)
                 .fixedSize(horizontal: false, vertical: true)

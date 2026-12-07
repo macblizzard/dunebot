@@ -16,10 +16,16 @@ reachability is Tailscale's job.
 
 ## Prerequisites
 
-- **A harness CLI.** `opencode`, `omp`, `codex` or `dsh` installed and on the service account's
-  `PATH`. Nothing else has to be running: the service spawns it per turn over ACP.
-- **Linux with systemd**, or **macOS** with launchd. The installer needs `sudo` either way because it
-  writes to `/opt`, `/etc` and `/var/lib`.
+- **Docker, for the full host.** One container (`ghcr.io/macblizzard/dunebot:full`) carries duned,
+  the four harnesses, the bot desktop and the bot browser. It needs Docker with **Linux containers**,
+  **2 GB of memory for Docker** (4 GB for more than one bot), about **3 GB free** on the Docker data
+  root, and **port 8788 free**. `setup/install-container.sh` checks that list and the macOS app's
+  **This Mac** install checks it too, before either downloads anything.
+- **Bare-binary install only:** a harness CLI (`opencode`, `omp`, `codex` or `dsh`) on the service
+  account's `PATH`. Nothing else has to be running: the service spawns it per turn over ACP. The
+  container already has all four.
+- **Bare-binary install only:** **Linux with systemd**, or **macOS** with launchd. The installer
+  needs `sudo` either way because it writes to `/opt`, `/etc` and `/var/lib`.
 - **Tailscale is optional but recommended.** With it, the installer publishes the service on your
   tailnet so an app can reach it. Without it the service is reachable only from the host itself,
   which is enough to verify but not enough for a phone.
@@ -66,22 +72,28 @@ What it does, in order:
 Re-running the same command is the **upgrade** path: same paths, same state, new binary and unit,
 service restarted.
 
-## From the Mac app, without an administrator
+## From the Mac app, one container
 
-The macOS app's sign-in screen asks where the host is first. **This Mac** installs the same
-published binary without `sudo`, from the app:
+The macOS app's sign-in screen asks where the host is first. **This Mac** installs the same container
+the server installer runs — not a smaller macOS build:
 
-1. it reads the newest `duned-v*` release and downloads `duned-darwin-arm64` (or `-x86_64`) and
-   `SHA256SUMS`, and verifies the SHA-256 before touching anything;
-2. it installs to `~/Library/Application Support/Dunebot/Host/bin/duned`, with state beside it in
-   `.../Host/state` (`0700`);
-3. it writes `~/Library/LaunchAgents/dev.dunebot.host.plist` and loads it with
-   `launchctl bootstrap gui/$UID`, so the host starts at login and restarts if it exits.
+1. it checks Docker before downloading anything: CLI present, daemon running, Linux containers,
+   arm64/amd64, **2 GB of Docker memory**, **4 GB free disk**, and **port 8788** free. A missing or
+   unusable runtime is a sentence with the thing to change, not a failed download;
+2. it pulls `ghcr.io/macblizzard/dunebot:full` (about **1.1 GB**);
+3. it starts one container, `dunebot-local`, with `--restart unless-stopped`, published on
+   `127.0.0.1:8788` only, its state in the `dunebot-local-data` volume.
 
-Same loopback listener (`127.0.0.1:8788`), same sign-in. Nothing is published: reach other devices
-by publishing the service with `tailscale serve`, exactly as for a system install. The app installs
-**duned only** — bots still need a harness CLI (`opencode`, `omp`, `codex` or `dsh`) on the Mac's
-`PATH`. Uninstalling is `launchctl bootout gui/$UID/dev.dunebot.host` and deleting the folder.
+Inside that image are duned, the four harnesses at the image's pins, the Xvfb/x11vnc bot desktop and
+the Chromium the bots drive over CDP — so the bot computer and the bot browser work on the Mac exactly
+as on a Linux host, and Settings → Harness → Update works for the same reason: inside the container
+this *is* a Linux host. Docker starts it again at login.
+
+Requirements, shown in the app before the press: **Docker Desktop with Linux containers**, 2 GB of
+memory for Docker (4 GB for more than one bot), about 3 GB of free disk, port 8788 free. Nothing needs
+an administrator password, and nothing is published beyond loopback — reach other devices with
+`tailscale serve`, as usual. Uninstalling is `docker rm -f dunebot-local` and
+`docker volume rm dunebot-local-data`.
 
 **First boot.** The installer creates no account, on purpose. Open `http://127.0.0.1:8788/setup` (or
 the tailnet address it printed) and the host asks for one screen: the username and password you will
