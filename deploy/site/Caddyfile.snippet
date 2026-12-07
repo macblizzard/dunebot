@@ -1,0 +1,15 @@
+# The dunebot.app block in /opt/stacks/caddy-ch/Caddyfile. Caddy on cloudhome terminates TLS and
+# forwards to the two containers on the docker bridge: the installer at /install and the static site
+# for everything else. Kept here so the live block is reviewable with the site it serves.
+dunebot.app {
+	import exposure_guard
+	import cloudflare
+	@install path /install
+	handle @install {
+		rewrite * /install.sh
+		reverse_proxy http://172.17.0.1:8899
+	}
+	handle {
+		reverse_proxy http://172.17.0.1:8898
+	}
+}

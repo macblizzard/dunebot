@@ -4,7 +4,9 @@
 
 Run AI agents on your own host and work with them from the browser, macOS, or iOS. Choose a harness for each bot, bring your own model provider, and use the same workspace to chat, work with files, run routines, and review requests that need your input.
 
-[Get started](#get-started) · [Harnesses](#agent-harnesses) · [Releases](https://github.com/macblizzard/dunebot/releases)
+**Website: [dunebot.app](https://dunebot.app)** · **Documentation: [dunebot.app/docs](https://dunebot.app/docs/)**
+
+[Get started](#get-started) · [Harnesses](#agent-harnesses) · [Documentation](https://dunebot.app/docs/) · [Releases](https://github.com/macblizzard/dunebot-releases/releases)
 
 ![MIT licensed](https://img.shields.io/badge/license-MIT-blue) ![Apple client requirements](https://img.shields.io/badge/Apple%20clients-macOS%2014%2B%20%7C%20iOS%2017%2B-black)
 
@@ -43,7 +45,15 @@ Harnesses differ in authentication, model selection, image input, and session be
 
 ### 1. Run the host
 
-Start with Docker Compose on a machine with Docker installed. The default configuration exposes the web app on host loopback and stores state in a Docker volume.
+The one command is also the upgrade path. It installs a single container and keeps every bot, session and credential in a named volume.
+
+```bash
+curl -fsSL https://dunebot.app/install | sh
+```
+
+It prints the URL to open once `/v1/health` answers.
+
+Prefer a checkout and Compose? Start the daemon on the Docker host and keep state in the Compose volume:
 
 ```bash
 git clone https://github.com/macblizzard/dunebot.git
