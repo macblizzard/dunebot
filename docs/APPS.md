@@ -709,6 +709,15 @@ speaks, and takes the keys:
   dialect; Gemini takes the recording inline and answers with text.
 - **Speaks** — ElevenLabs, OpenAI or Gemini. ElevenLabs and OpenAI answer `audio/mpeg`; Gemini
   answers raw PCM, which the host wraps as `audio/wav` before either app hands it to `AVAudioPlayer`.
+- **The voice** — whichever provider speaks offers a picker under it. `GET /v1/settings/voice/voices`
+  lists ElevenLabs' account voices (fetched with the stored key) and the fixed OpenAI and Gemini
+  catalogues; the choice is written to that provider's own variable (`DUNE_VOICE_ID`,
+  `DUNE_VOICE_OPENAI_VOICE`, `DUNE_VOICE_GEMINI_VOICE`), so switching provider does not erase it.
+  A host that cannot list the voices draws no picker rather than an empty one.
+- **Read aloud uses that voice.** The speaker on a message asks `/v1/voice/synthesize`, which speaks
+  with the configured provider and voice; the system synthesizer is the fallback for a host with no
+  TTS key or one that cannot be reached. A message past 4 000 characters is split at paragraph or
+  sentence boundaries and requested a chunk at a time.
 - **The field starts empty on every visit.** `GET /v1/settings/voice` answers *configured* and never
   the value, so nothing seeds the field and a screen cannot leak what the host already holds. The
   typed key is cleared the moment the host accepts it, and **Save** only exists while there is

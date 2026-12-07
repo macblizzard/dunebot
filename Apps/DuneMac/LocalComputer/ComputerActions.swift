@@ -108,9 +108,7 @@ final class ComputerActions {
             try await apply(action)
             await ComputerTakeover.shared.waitWhilePaused()
         }
-        let observation = try await Task.detached(priority: .userInitiated) {
-            try ComputerObserver.shared.observe()
-        }.value
+        let observation = try await ComputerObserver.shared.observe()
         noteObservation()
         return observation
     }

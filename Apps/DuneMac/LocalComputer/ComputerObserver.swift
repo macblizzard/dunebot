@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ScreenCaptureKit
 
 /// The image and window metadata returned by one `computer.observe` call.
 struct ComputerObservation: Codable, Sendable {
@@ -24,19 +25,50 @@ struct ComputerWindow: Codable, Sendable {
 
 /// A still of the display at the requested moment.
 ///
-/// CoreGraphics is used for the pixels: it is synchronous, has no stream/frame-handler lifecycle to
-/// leak, and honours Screen Recording permission. ScreenCaptureKit-style window metadata comes from
-/// CGWindowList, matched to the frontmost app. The image is downsampled and JPEG-encoded so a bot can
-/// actually receive it over the socket without a multi-megabyte transfer.
+/// ScreenCaptureKit takes the pixels. The original CoreGraphics window-image call is not a
+/// fallback: on macOS 27 it answers nil (or blocks) even when Screen Recording is granted, which
+/// read as a missing permission and took the whole command channel down with it. SCScreenshotManager
+/// is the supported one-shot capture, and it reports refusal as a normal error. Window metadata
+/// still comes from CGWindowList, matched to the frontmost app. The image is downsampled and
+/// JPEG-encoded so a bot can receive it over the socket without a multi-megabyte transfer.
 final class ComputerObserver {
     static let shared = ComputerObserver()
     private let maxDimension: CGFloat = 1600
     private let compression: CFTimeInterval = 0.7
 
-    func observe() throws -> ComputerObservation {
-        guard let raw = CGWindowListCreateImage(.null, [.optionOnScreenOnly, .excludeDesktopElements],
-                                                kCGNullWindowID, .bestResolution) else {
+    func observe() async throws -> ComputerObservation {
+        let content: SCShareableContent
+        do {
+            content = try await SCShareableContent.excludingDesktopWindows(false,
+                                                                          onScreenWindowsOnly: true)
+        } catch {
             throw ComputerPermissionError.missing(.screenRecording)
+        }
+        let displayID = CGMainDisplayID()
+        guard let display = content.displays.first(where: { $0.displayID == displayID })
+                ?? content.displays.first else {
+            throw ComputerPermissionError.missing(.screenRecording)
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let configuration = SCStreamConfiguration()
+        // Capture at the size this type ships (1600 px on the long edge), not the panel's native
+        // 5K: the JPEG is downsampled to that anyway, and a smaller capture is less to allocate.
+        let scale = min(1, maxDimension / CGFloat(max(display.width, display.height)))
+        configuration.width = max(1, Int(CGFloat(display.width) * scale))
+        configuration.height = max(1, Int(CGFloat(display.height) * scale))
+        configuration.showsCursor = false
+
+        let raw: CGImage
+        do {
+            raw = try await SCScreenshotManager.captureImage(contentFilter: filter,
+                                                             configuration: configuration)
+        } catch {
+            // -3801 is ScreenCaptureKit's userDeclined: the grant is missing, so say which one.
+            let failure = error as NSError
+            if failure.domain == "SCStreamErrorDomain" && failure.code == -3801 {
+                throw ComputerPermissionError.missing(.screenRecording)
+            }
+            throw ObservationError.captureFailed(error.localizedDescription)
         }
         let scaled = downsample(raw)
         let bitmap = NSBitmapImageRep(cgImage: scaled)
@@ -92,8 +124,12 @@ final class ComputerObserver {
 
 private enum ObservationError: LocalizedError {
     case encodeFailed
+    case captureFailed(String)
 
     var errorDescription: String? {
-        "The screen could not be encoded as JPEG."
+        switch self {
+        case .encodeFailed: return "The screen could not be encoded as JPEG."
+        case .captureFailed(let reason): return "The screen could not be captured: \(reason)"
+        }
     }
 }

@@ -21,6 +21,8 @@ final class VoiceController: ObservableObject {
     static let recordingMimeType = "audio/mp4"
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
+    /// The system voice, used when the host has no provider and when its answer fails.
+    private let builtInSpeller = AVSpeechSynthesizer()
     private var fileURL: URL?
     private var operation: Task<Void, Never>?
     private var limitTask: Task<Void, Never>?
@@ -177,8 +179,18 @@ final class VoiceController: ObservableObject {
                 try? session.setActive(false, options: .notifyOthersOnDeactivation)
             } catch {
                 guard self.generation == current, !Task.isCancelled else { return }
-                self.cancel()
-                self.errorMessage = (error as? LocalizedError)?.errorDescription ?? "Voice playback failed."
+                // The host has no provider, or its provider refused: the system voice still reads
+                // the reply instead of the button doing nothing. Errors are not silent elsewhere;
+                // this is the one place a spoken fallback is better than an error.
+                self.errorMessage = nil
+                let utterance = AVSpeechUtterance(string: text)
+                self.builtInSpeller.speak(utterance)
+                self.state = .playing
+                while self.builtInSpeller.isSpeaking {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+                guard self.generation == current, !Task.isCancelled else { return }
+                self.state = .idle
             }
         }
     }
@@ -200,6 +212,7 @@ final class VoiceController: ObservableObject {
         recorder = nil
         player?.stop()
         player = nil
+        builtInSpeller.stopSpeaking(at: .immediate)
         removeRecording()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         state = .idle

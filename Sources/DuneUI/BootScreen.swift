@@ -54,10 +54,10 @@ import SwiftUI
 /// launch surface.
 public struct BootScreen: View {
 
-    /// The lockup's width on the Mac, in points. The lockup is 1600 × 460, so this is 280 × 80.5.
+    /// The lockup's width on the Mac, in points. The lockup is 1600 × 460, so this is 420 × 120.75.
     /// The phone ignores it: the splash fills the screen, whose aspect (1290 × 2796, 0.461) is within
     /// a thousandth of a modern iPhone's.
-    public static let artworkWidth: CGFloat = 280
+    public static let artworkWidth: CGFloat = 420
 
     /// How long the launch screen takes to leave once the app is usable.
     ///

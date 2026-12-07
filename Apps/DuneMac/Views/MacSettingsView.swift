@@ -371,6 +371,24 @@ private struct ChatSettingsTab: View {
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textMuted)
 
+                    // The voice belongs to the provider that speaks, so the picker appears only
+                    // while that provider has a key. ElevenLabs lists the account's own voices;
+                    // OpenAI and Gemini have fixed catalogues. A host that cannot list them draws
+                    // no picker rather than an empty one.
+                    if let provider = voice.provider(voice.ttsProvider),
+                       provider.configured,
+                       !voiceOptions.isEmpty {
+                        Picker("Voice", selection: voiceBinding(for: voice)) {
+                            ForEach(voiceOptions) { option in
+                                Text(option.name).tag(option.id)
+                            }
+                        }
+                        .duneFocusQuiet()
+                        Text("Which \(provider.label) voice reads aloud.")
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textMuted)
+                    }
+
                     ForEach(voice.providers) { provider in
                         voiceKeyRow(provider)
                     }
@@ -406,6 +424,9 @@ private struct ChatSettingsTab: View {
     /// One field per provider, holding only what was typed in this window. Nothing seeds it — the
     /// host never sends a key back — and it is cleared the moment the host accepts.
     @State private var voiceDrafts: [String: String] = [:]
+    /// The speaking provider's catalogue, fetched when the section loads and after a save. Empty
+    /// means "no picker", not "no voices": a host that cannot list them draws nothing.
+    @State private var voiceOptions: [VoiceOption] = []
     @State private var voiceBusy = false
     @State private var voiceError: String?
 
@@ -450,6 +471,11 @@ private struct ChatSettingsTab: View {
                 set: { id in Task { await saveVoice(tts: id) } })
     }
 
+    private func voiceBinding(for settings: VoiceSettings) -> Binding<String> {
+        Binding(get: { settings.ttsVoice.isEmpty ? (voiceOptions.first?.id ?? "") : settings.ttsVoice },
+                set: { id in Task { await saveVoice(ttsVoice: id) } })
+    }
+
     private func loadVoice() async {
         do {
             voice = try await store.model.voiceSettings()
@@ -458,12 +484,26 @@ private struct ChatSettingsTab: View {
             voice = nil
             voiceError = "This host does not answer its voice settings — update the host to set keys here."
         }
+        await loadVoiceOptions()
+    }
+
+    /// The active provider's catalogue. Failure is not an error box: a provider whose list cannot
+    /// be reached (or a host that predates the route) simply leaves the picker away.
+    private func loadVoiceOptions() async {
+        guard let settings = voice,
+              let provider = settings.provider(settings.ttsProvider),
+              provider.configured else {
+            voiceOptions = []
+            return
+        }
+        voiceOptions = (try? await store.model.voiceOptions()) ?? []
     }
 
     /// One write, one answer from the host, and the typed key dropped from this window either way —
     /// a failure is reported in a sentence, never retried silently with the key still in a field.
     private func saveVoice(provider: String? = nil, clear: String? = nil,
-                           stt: String? = nil, tts: String? = nil) async {
+                           stt: String? = nil, tts: String? = nil,
+                           ttsVoice: String? = nil) async {
         guard !voiceBusy else { return }
         var keys: [String: String] = [:]
         if let provider,
@@ -477,9 +517,12 @@ private struct ChatSettingsTab: View {
             voice = try await store.model.setVoiceSettings(keys: keys,
                                                            clear: clear.map { [$0] } ?? [],
                                                            sttProvider: stt,
-                                                           ttsProvider: tts)
+                                                           ttsProvider: tts,
+                                                           ttsVoice: ttsVoice)
             if let provider { voiceDrafts[provider] = "" }
             voiceError = nil
+            // A provider change changes whose catalogue the picker shows.
+            await loadVoiceOptions()
         } catch {
             voiceError = "The host did not accept that change."
         }

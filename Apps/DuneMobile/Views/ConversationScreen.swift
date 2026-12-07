@@ -130,6 +130,9 @@ struct ConversationScreen: View {
     /// Opt-in and never persisted: speaking replies is a per-visit choice.
     @State private var speakReplies = false
     @State private var lastSpokenEntryID: String?
+    /// The row currently being read aloud by the screen's one speech controller, so its card can
+    /// offer Stop and no other row claims to be speaking.
+    @State private var readAloudEntryID: String?
     @State private var showBotSettings = false
     @State private var isSearching = false
     @State private var searchText = ""
@@ -206,6 +209,10 @@ struct ConversationScreen: View {
         transcriptScroll
         .overlay(alignment: .top) { floatingTop }
         .overlay(alignment: .bottom) { floatingComposer }
+        // The speaker finished (or was stopped): no row claims to be reading any more.
+        .onChange(of: voice.state) { _, state in
+            if state == .idle { readAloudEntryID = nil }
+        }
         // The verbs, over the whole screen (composer included): a page, not a card.
         .overlay {
             if showDrawer {
@@ -1009,7 +1016,10 @@ struct ConversationScreen: View {
                                                                      entryID: entry.id) }
                                         },
                                         canReact: model.selectedSessionID != nil,
-                                        turnRunning: model.isStreaming)
+                                        turnRunning: model.isStreaming,
+                                        readAloudIsActive: readAloudEntryID == entry.id,
+                                        onReadAloud: { text in readAloud(text, for: entry) },
+                                        onStopReadAloud: { stopReadingAloud() })
                         .overlay {
                             if selectedSearchID == entry.id {
                                 RoundedRectangle(cornerRadius: 8)
@@ -1029,7 +1039,10 @@ struct ConversationScreen: View {
                                                                          entryID: entry.id) }
                                             },
                                             canReact: model.selectedSessionID != nil,
-                                            turnRunning: model.isStreaming)
+                                            turnRunning: model.isStreaming,
+                                            readAloudIsActive: readAloudEntryID == entry.id,
+                                            onReadAloud: { text in readAloud(text, for: entry) },
+                                            onStopReadAloud: { stopReadingAloud() })
                     }
                     .id(run.id)
                 }
@@ -1882,6 +1895,21 @@ struct ConversationScreen: View {
         lastSpokenEntryID = reply.id
         voice.transport = app.makeVoiceTransport()
         voice.speak(reply.text)
+    }
+
+    /// Read one message aloud through the conversation's speech controller: the host's provider
+    /// when Settings → Voice names one, the system voice when it does not. One controller, so
+    /// starting a row stops whatever was speaking.
+    private func readAloud(_ text: String, for entry: TranscriptEntry) {
+        if voice.state != .idle { voice.cancel() }
+        voice.transport = app.makeVoiceTransport()
+        voice.speak(text)
+        readAloudEntryID = entry.id
+    }
+
+    private func stopReadingAloud() {
+        readAloudEntryID = nil
+        voice.stopSpeaking()
     }
 
     /// Put the keyboard away from anywhere on the page.

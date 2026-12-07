@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.768
+
+- **An update no longer asks for the Mac's permissions again.** The app is signed with a local
+  self-signed certificate instead of ad-hoc, so the designated requirement macOS matches a grant
+  against is the same on every build: Accessibility, Screen Recording, Microphone and the rest stay
+  granted until the app is uninstalled. `Tools/release/install_local_signing_identity.sh` creates
+  the identity once per Mac; a host without it still builds ad-hoc and says so.
+- **The speaking voice is chosen in Settings → Voice.** Under the provider that speaks there is a
+  picker — ElevenLabs lists the account's own voices, OpenAI and Gemini their fixed catalogues
+  (`GET /v1/settings/voice/voices`). The choice is kept with that provider, so switching which one
+  speaks does not erase it. *Read aloud* on both apps speaks with it through
+  `POST /v1/voice/synthesize` and falls back to the system voice when the host has no key; a
+  message past the route's 4 000-character ceiling is read a paragraph at a time.
+- **Screen capture works on macOS 27 again.** `computer.observe` takes its still with
+  ScreenCaptureKit. The old CoreGraphics call answers nil (or blocks) even with Screen Recording
+  granted there, which read as a missing permission and took the command channel down with it.
+- **The launch lockup is larger on the Mac.** 420 points wide instead of 280.
+
 ## 0.1.766
 
 - **Voice keys are set in the app now.** Settings → Chat gains a **Voice** section on the phone and in

@@ -25,6 +25,16 @@ PHONE_CLIENT = (ROOT / "Apps" / "DuneMobile" / "Networking" / "VoiceService.swif
 MAC_CLIENT = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacVoiceController.swift").read_text(
     encoding="utf-8")
 DOCS = (ROOT / "docs" / "APPS.md").read_text(encoding="utf-8")
+MAC_SPEECH = (ROOT / "Apps" / "DuneMac" / "Support" / "SpeechReader.swift").read_text(
+    encoding="utf-8")
+MAC_PANE = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationPane.swift").read_text(
+    encoding="utf-8")
+PHONE_ROW = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").read_text(
+    encoding="utf-8")
+PHONE_VOICE = (ROOT / "Apps" / "DuneMobile" / "Views" / "VoiceController.swift").read_text(
+    encoding="utf-8")
+PHONE_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(
+    encoding="utf-8")
 
 
 def swift_body(text: str, signature: str) -> str:
@@ -142,6 +152,41 @@ class TheDocsSayWhereTheKeysLive(unittest.TestCase):
         # The pane stores an OpenAI key for one-shot speech, not for the realtime API; saying so is
         # what keeps the settings honest.
         self.assertRegex(DOCS, r"realtime")
+
+
+class TheVoicePickers(unittest.TestCase):
+    def test_the_host_lists_the_speaking_providers_voices(self) -> None:
+        self.assertEqual(ROUTES.count('"/v1/settings/voice/voices"'), 1)
+        self.assertIn("get(voice::voices)", ROUTES)
+        self.assertIn("elevenlabs_voices(&cfg)", VOICE)
+        # The two fixed catalogues are answered without a network round trip.
+        self.assertIn("OPENAI_VOICES", VOICE)
+        self.assertIn("GEMINI_VOICES", VOICE)
+
+    def test_a_choice_is_stored_per_provider(self) -> None:
+        self.assertIn('"tts_voice": cfg.selected_voice()', VOICE)
+        self.assertIn("voice_env_var(p.id)", VOICE)
+        for variable in ("DUNE_VOICE_ID", "DUNE_VOICE_OPENAI_VOICE", "DUNE_VOICE_GEMINI_VOICE"):
+            self.assertIn(variable, VOICE)
+
+    def test_both_panes_draw_the_picker_for_the_active_provider(self) -> None:
+        self.assertIn("public struct VoiceOption", MODEL)
+        self.assertIn("ttsVoice", MODEL)
+        self.assertIn('"voiceTtsVoicePicker"', PHONE)
+        self.assertIn('Picker("Voice"', MAC)
+        self.assertIn("func voiceOptions()", KIT)
+
+
+class ReadAloudUsesTheHostsVoice(unittest.TestCase):
+    def test_the_mac_tries_the_host_before_the_system_voice(self) -> None:
+        self.assertIn("remoteSynthesize", MAC_SPEECH)
+        self.assertIn("AVAudioPlayer", MAC_SPEECH)
+        self.assertIn("synthesizeVoice", MAC_PANE)
+
+    def test_the_phone_tries_the_host_and_falls_back(self) -> None:
+        self.assertIn("builtInSpeller", PHONE_VOICE)
+        self.assertIn("onReadAloud", PHONE_ROW)
+        self.assertIn("voice.speak(text)", PHONE_SCREEN)
 
 
 if __name__ == "__main__":

@@ -5999,11 +5999,18 @@ public final class AppModel: ObservableObject {
     public func setVoiceSettings(keys: [String: String],
                                  clear: [String] = [],
                                  sttProvider: String? = nil,
-                                 ttsProvider: String? = nil) async throws -> VoiceSettings {
+                                 ttsProvider: String? = nil,
+                                 ttsVoice: String? = nil) async throws -> VoiceSettings {
         try await client.setVoiceSettings(VoiceSettings.body(keys: keys,
                                                              clear: clear,
                                                              sttProvider: sttProvider,
-                                                             ttsProvider: ttsProvider))
+                                                             ttsProvider: ttsProvider,
+                                                             ttsVoice: ttsVoice))
+    }
+
+    /// The voices the active text-to-speech provider offers, for the picker under it.
+    public func voiceOptions() async throws -> [VoiceOption] {
+        try await client.voiceOptions()
     }
 
 

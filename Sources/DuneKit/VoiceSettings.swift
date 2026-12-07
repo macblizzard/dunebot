@@ -23,6 +23,28 @@ public struct VoiceProviderStatus: Equatable, Sendable, Identifiable {
     }
 }
 
+/// `GET /v1/settings/voice/voices` — one voice the active provider offers. Ids are provider ids
+/// (`EXAVITQu4vr4xnSDxMaL`, `alloy`, `Kore`); names are what the picker shows.
+public struct VoiceOption: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    /// The answer's `voices` row, or nil when the host omits what a picker needs.
+    static func decode(_ data: Data) -> [VoiceOption]? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rows = object["voices"] as? [[String: Any]] else { return nil }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String, !id.isEmpty else { return nil }
+            return VoiceOption(id: id, name: row["name"] as? String ?? id)
+        }
+    }
+}
+
 /// `GET` / `PUT /v1/settings/voice` — the answer the Settings → Voice section draws.
 ///
 /// The hosts that predate the route answer 404; the pane then says voice is not configurable there
@@ -36,14 +58,18 @@ public struct VoiceSettings: Equatable, Sendable {
     public let ready: Bool
     /// One sentence naming what is missing: the host's own words, drawn under the section.
     public let detail: String
+    /// The voice the active text-to-speech provider will use. Empty on hosts that predate the
+    /// picker, which draw no choice rather than guessing one.
+    public let ttsVoice: String
     public let providers: [VoiceProviderStatus]
 
     public init(sttProvider: String, ttsProvider: String, ready: Bool, detail: String,
-                providers: [VoiceProviderStatus]) {
+                ttsVoice: String = "", providers: [VoiceProviderStatus]) {
         self.sttProvider = sttProvider
         self.ttsProvider = ttsProvider
         self.ready = ready
         self.detail = detail
+        self.ttsVoice = ttsVoice
         self.providers = providers
     }
 
@@ -74,6 +100,7 @@ public struct VoiceSettings: Equatable, Sendable {
                              ttsProvider: tts,
                              ready: ready,
                              detail: object["detail"] as? String ?? "",
+                             ttsVoice: object["tts_voice"] as? String ?? "",
                              providers: providers)
     }
 
@@ -82,12 +109,14 @@ public struct VoiceSettings: Equatable, Sendable {
     /// names providers whose stored key should be removed.
     public static func body(keys: [String: String], clear: [String] = [],
                             sttProvider: String? = nil,
-                            ttsProvider: String? = nil) -> [String: Any] {
+                            ttsProvider: String? = nil,
+                            ttsVoice: String? = nil) -> [String: Any] {
         var body: [String: Any] = [:]
         if !keys.isEmpty { body["keys"] = keys }
         if !clear.isEmpty { body["clear"] = clear }
         if let sttProvider { body["stt_provider"] = sttProvider }
         if let ttsProvider { body["tts_provider"] = ttsProvider }
+        if let ttsVoice { body["tts_voice"] = ttsVoice }
         return body
     }
 }

@@ -26,7 +26,10 @@ class ComputerObserve(unittest.TestCase):
 
     def test_mac_capture_is_scaled_and_permission_safe(self) -> None:
         observer = (ROOT / "Apps/DuneMac/LocalComputer/ComputerObserver.swift").read_text()
-        self.assertIn("CGWindowListCreateImage", observer)
+        # ScreenCaptureKit, not CGWindowListCreateImage: the latter answers nil on macOS 27 even
+        # with the grant in place, which the app then reported as a missing permission.
+        self.assertIn("SCScreenshotManager.captureImage", observer)
+        self.assertNotIn("CGWindowListCreateImage", observer)
         self.assertIn("let maxDimension: CGFloat = 1600", observer)
         self.assertIn("using: .jpeg", observer)
         self.assertIn("ComputerPermissionError.missing(.screenRecording)", observer)

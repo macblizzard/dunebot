@@ -897,9 +897,12 @@ final class LocalComputerService: ObservableObject {
     private func handleObserve(_ frame: [String: Any], on task: URLSessionWebSocketTask) async {
         guard let id = frame["id"] as? String else { return }
         let started = Date()
-        let result = await Task.detached(priority: .userInitiated) {
-            Result<ComputerObservation, Error> { try ComputerObserver.shared.observe() }
-        }.value
+        let result: Result<ComputerObservation, Error>
+        do {
+            result = .success(try await ComputerObserver.shared.observe())
+        } catch {
+            result = .failure(error)
+        }
         switch result {
         case .success(let observation):
             ComputerActions.shared.noteObservation()

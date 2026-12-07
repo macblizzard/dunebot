@@ -58,9 +58,26 @@ case "$ARCHS_FOUND" in
   *arm64*x86_64*|*x86_64*arm64*) : ;;
   *) echo "refusing to package: $APP is $ARCHS_FOUND, expected arm64 and x86_64"; exit 1 ;;
 esac
-# Ad-hoc signature: an unsigned arm64 binary does not just look untrusted, the kernel refuses to
-# execute it and macOS calls the app damaged — which `xattr` cannot repair.
-codesign --force --sign - --timestamp=none "$APP"
+# **A stable signature, because TCC keys permissions to it.** macOS remembers Accessibility, Screen
+# Recording and the rest per designated requirement. An ad-hoc signature (`--sign -`) has only a
+# cdhash in that requirement, so every rebuild is a different app: the old grant stops matching and
+# the owner has to remove the stale entry and grant everything again after each update. A local
+# self-signed certificate makes the requirement `identifier "…" and certificate root = H"…"`, which
+# every build satisfies — grant once, keep it until the app is uninstalled. The identity is created
+# once per Mac by `Tools/release/install_local_signing_identity.sh`; a host without it still builds,
+# ad-hoc, with a warning instead of a broken release.
+IDENTITY="${DUNE_CODESIGN_IDENTITY:-Dunebot Local Code Signing}"
+if security find-identity -p codesigning | grep -qF "$IDENTITY"; then
+  echo "signing with: $IDENTITY"
+  # --deep reaches Sparkle.framework and its helpers. They are nested code, and the bundle's
+  # requirement only holds if they are signed too.
+  codesign --force --deep --sign "$IDENTITY" --timestamp=none "$APP"
+else
+  echo "warning: code-signing identity '$IDENTITY' not found; signing ad-hoc." >&2
+  echo "         macOS will ask for every permission again on each install." >&2
+  echo "         Run Tools/release/install_local_signing_identity.sh once on this Mac." >&2
+  codesign --force --sign - --timestamp=none "$APP"
+fi
 codesign --verify --strict "$APP"
 
 mkdir -p dist dist/dmg-root

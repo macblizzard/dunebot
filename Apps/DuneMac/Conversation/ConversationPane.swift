@@ -157,6 +157,12 @@ struct ConversationPane: View {
         .onAppear {
             shownBotID = model.selectedBotID
             model.setVisibleBot(model.selectedBotID)
+            // Read aloud goes through the paired host when Settings → Voice names a provider;
+            // SpeechReader falls back to the system voice when this call fails.
+            SpeechReader.shared.remoteSynthesize = { [weak store] text in
+                guard let store else { throw SpeechFailure.noHost }
+                return try await store.synthesizeVoice(text)
+            }
         }
         .onChange(of: model.selectedBotID) { _, botID in
             shownBotID = botID

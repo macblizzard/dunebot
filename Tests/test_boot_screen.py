@@ -163,10 +163,10 @@ class TheLaunchScreenMovesOnlyItsEyes(unittest.TestCase):
 
     def test_the_lockup_is_the_size_the_brief_asked_for(self) -> None:
         # Big enough to read the wordmark across a window, small enough to leave the canvas around it
-        # alone. The phone ignores this number: the splash fills the screen instead.
+        # alone. 420 is 50 % above the original 280 (asked for 2026-12-07). The phone ignores this
+        # number: the splash fills the screen instead.
         width = number(r"public static let artworkWidth: CGFloat = ([0-9.]+)", read(BOOT_SCREEN))
-        self.assertGreaterEqual(width, 200.0)
-        self.assertLessEqual(width, 340.0)
+        self.assertEqual(width, 420.0)
 
     def test_the_fade_is_short(self) -> None:
         self.assertLessEqual(number(r"public static let fadeOutDuration: Double = ([0-9.]+)",

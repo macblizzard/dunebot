@@ -206,6 +206,10 @@ public protocol HostClientProtocol: Sendable {
     /// to a phone, so the screen that collects them writes them to the host's own env file.
     func voiceSettings() async throws -> VoiceSettings
     func setVoiceSettings(_ body: [String: Any]) async throws -> VoiceSettings
+    /// `GET /v1/settings/voice/voices` — the voices the provider that speaks offers, for the
+    /// picker under it. A host without the route (or without a key) says so by failing this call;
+    /// the pane then draws no picker rather than an empty one.
+    func voiceOptions() async throws -> [VoiceOption]
 
     func setModelSettings(_ profile: String, effort: String?,
                           visionProvider: String?, visionModel: String?) async throws -> BotModelSettings
@@ -432,6 +436,7 @@ public extension HostClientProtocol {
     func setVoiceSettings(_ body: [String: Any]) async throws -> VoiceSettings {
         throw BotAdminUnavailable()
     }
+    func voiceOptions() async throws -> [VoiceOption] { throw BotAdminUnavailable() }
     func setModelSettings(_ profile: String, effort: String?, visionProvider: String?,
                           visionModel: String?) async throws -> BotModelSettings {
         throw BotAdminUnavailable()
@@ -1226,6 +1231,15 @@ enum Failure: Error, Equatable, LocalizedError {
         let data = try await bridgePUT("v1/settings/voice", body: body, timeout: 60)
         guard let settings = VoiceSettings.decode(data) else { throw BotAdminUnavailable() }
         return settings
+    }
+
+    /// `GET /v1/settings/voice/voices` — the active provider's voice catalogue. ElevenLabs is
+    /// asked over the network on the host; the other two are answered from the host's own tables,
+    /// so this call is fast for them and can fail for a provider the host cannot reach.
+    public func voiceOptions() async throws -> [VoiceOption] {
+        let data = try await bridgeGET("v1/settings/voice/voices", timeout: 20)
+        guard let options = VoiceOption.decode(data) else { throw BotAdminUnavailable() }
+        return options
     }
 
 

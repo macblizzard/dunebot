@@ -846,6 +846,8 @@ struct SettingsScreen: View {
     @State private var voiceStt = ""
     @State private var voiceTts = ""
     @State private var voiceDrafts: [String: String] = [:]
+    /// The speaking provider's catalogue. Empty leaves the picker away.
+    @State private var voiceOptions: [VoiceOption] = []
     @State private var voiceBusy = false
     @State private var voiceError: String?
 
@@ -873,6 +875,25 @@ struct SettingsScreen: View {
                 }
                 .accessibilityIdentifier("voiceTtsPicker")
                 .duneFocusQuiet()
+
+                // The voice belongs to the provider that speaks, so the row appears only while
+                // that provider holds a key. Empty catalogue means no picker: a host that cannot
+                // list voices says nothing here rather than drawing an empty choice.
+                if let provider = settings.provider(settings.ttsProvider),
+                   provider.configured,
+                   !voiceOptions.isEmpty {
+                    Picker(selection: Binding(
+                        get: { settings.ttsVoice.isEmpty ? (voiceOptions.first?.id ?? "") : settings.ttsVoice },
+                        set: { id in Task { await saveVoice(ttsVoice: id) } })) {
+                        ForEach(voiceOptions) { option in
+                            Text(option.name).tag(option.id)
+                        }
+                    } label: {
+                        voicePickerLabel("Voice", detail: "Which \(provider.label) voice reads aloud.")
+                    }
+                    .accessibilityIdentifier("voiceTtsVoicePicker")
+                    .duneFocusQuiet()
+                }
 
                 ForEach(settings.providers) { provider in
                     voiceKeyRow(provider)
@@ -967,12 +988,26 @@ struct SettingsScreen: View {
             voice = nil
             voiceError = "This host does not answer its voice settings — update the host to set keys here."
         }
+        await loadVoiceOptions()
+    }
+
+    /// The active provider's voices. A provider whose list cannot be reached, or a host without
+    /// the route, simply leaves the picker away.
+    private func loadVoiceOptions() async {
+        guard let settings = voice,
+              let provider = settings.provider(settings.ttsProvider),
+              provider.configured else {
+            voiceOptions = []
+            return
+        }
+        voiceOptions = (try? await model.voiceOptions()) ?? []
     }
 
     /// One save, one answer. The host returns what it now enforces, so the pane draws that instead
     /// of a local guess, and the typed key is dropped from this view the moment it is accepted.
     private func saveVoice(provider: String? = nil, clear: String? = nil,
-                           stt: String? = nil, tts: String? = nil) async {
+                           stt: String? = nil, tts: String? = nil,
+                           ttsVoice: String? = nil) async {
         guard !voiceBusy else { return }
         var keys: [String: String] = [:]
         if let provider,
@@ -986,12 +1021,15 @@ struct SettingsScreen: View {
             let updated = try await model.setVoiceSettings(keys: keys,
                                                            clear: clear.map { [$0] } ?? [],
                                                            sttProvider: stt,
-                                                           ttsProvider: tts)
+                                                           ttsProvider: tts,
+                                                           ttsVoice: ttsVoice)
             voice = updated
             voiceStt = updated.sttProvider
             voiceTts = updated.ttsProvider
             if let provider { voiceDrafts[provider] = "" }
             voiceError = nil
+            // A provider change changes whose catalogue the picker shows.
+            await loadVoiceOptions()
         } catch {
             voiceError = "The host did not accept that change."
         }

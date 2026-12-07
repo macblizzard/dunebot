@@ -85,7 +85,9 @@ struct MobileTranscriptRow: View {
     /// six reactions vanished and only slivers of colour showed. The side is decided before the
     /// popover is asked for, from the row's own frame.
     @State private var opensAbove = false
-    private static let speaker = AVSpeechSynthesizer()
+    /// Read aloud for previews and UI tests, where there is no screen to hand in the conversation
+    /// controller. The real transcript passes `onReadAloud`/`onStopReadAloud` instead.
+    private static let fallbackSpeaker = AVSpeechSynthesizer()
 
     /// The emoji this message wears, and the way to change it.
     ///
@@ -111,6 +113,17 @@ struct MobileTranscriptRow: View {
     /// is — a message still being written is not a message to retire, and the host refuses it anyway.
     /// The streaming bubble is not a row at all, so it can carry no menu either way.
     var turnRunning: Bool = false
+    /// Read aloud, run by the conversation screen: the screen owns the one speech controller, so a
+    /// tap stops whatever was speaking before this row starts. A row in a lazy stack must not own
+    /// that state. Defaults keep previews working with the system voice.
+    var readAloudIsActive: Bool = false
+    var onReadAloud: (String) -> Void = { text in
+        MobileTranscriptRow.fallbackSpeaker.stopSpeaking(at: .immediate)
+        MobileTranscriptRow.fallbackSpeaker.speak(AVSpeechUtterance(string: text))
+    }
+    var onStopReadAloud: () -> Void = {
+        MobileTranscriptRow.fallbackSpeaker.stopSpeaking(at: .immediate)
+    }
 
     var body: some View {
         VStack(alignment: entry.role == .user ? .trailing : .leading, spacing: 4) {
@@ -282,8 +295,11 @@ struct MobileTranscriptRow: View {
         if entry.role == .user || entry.role == .assistant {
             MessageMenuRow.action("Select Text", symbol: "text.cursor") { showingSelection = true }
             MessageMenuRow.action("Read Aloud", symbol: "speaker.wave.2") {
-                Self.speaker.stopSpeaking(at: .immediate)
-                Self.speaker.speak(AVSpeechUtterance(string: entry.text))
+                if readAloudIsActive {
+                    onStopReadAloud()
+                } else {
+                    onReadAloud(entry.text)
+                }
             }
             MessageMenuRow.action("Reply", symbol: "arrowshape.turn.up.left") {
                 app.model.reply(to: entry)
@@ -389,12 +405,12 @@ struct MobileTranscriptRow: View {
                 showingActions = false
                 showingSelection = true
             }
-            actionRow(Self.speaker.isSpeaking ? "Stop" : "Read",
-                      systemImage: Self.speaker.isSpeaking ? "stop.fill" : "speaker.wave.2") {
-                if Self.speaker.isSpeaking {
-                    Self.speaker.stopSpeaking(at: .immediate)
+            actionRow(readAloudIsActive ? "Stop" : "Read",
+                      systemImage: readAloudIsActive ? "stop.fill" : "speaker.wave.2") {
+                if readAloudIsActive {
+                    onStopReadAloud()
                 } else {
-                    Self.speaker.speak(AVSpeechUtterance(string: entry.text))
+                    onReadAloud(entry.text)
                 }
                 showingActions = false
             }
