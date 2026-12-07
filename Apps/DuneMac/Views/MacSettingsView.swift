@@ -630,9 +630,10 @@ private struct ConnectionSettingsTab: View {
                 }
             }
 
-            // The first step's instructions, still where a person looks later. Folded away because
-            // this screen is used for connecting, not for re-reading an installation. Not an action
-            // row: it is a disclosure, and it is why the pane has three buttons rather than four.
+            // The host-installation instructions, still where a person looks later. Folded away
+            // because this screen is used for connecting, not for re-reading an installation. Not
+            // an action row: it is a disclosure, and it is why the pane has three buttons rather
+            // than four.
             Section {
                 DisclosureGroup("Setting up a host", isExpanded: $showSetupInstructions) {
                     VStack(alignment: .leading, spacing: 10) {

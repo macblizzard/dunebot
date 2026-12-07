@@ -3,20 +3,19 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Setting up a host and connecting to it: the two steps a fresh install shows, and the two steps
+/// Setting up a host and connecting to it: the steps a fresh install shows, and the steps
 /// Settings → Connection repeats when the owner adds another host.
 ///
-/// The order is the point. A person who has just installed the app has no host yet, so the first
-/// thing they need is not a form but the two commands that produce one — and the fact that the host
-/// asks *them* to create the username and password on its own `/setup` page. Only once that page
-/// has been through does the second step make sense: an address, the account they just made, and
-/// **Connect**.
+/// The iPhone walks both: it has nowhere to put a host, so the first thing it needs is the
+/// instructions that produce one, and only then the address, the username and the password. The Mac
+/// opens on the connect step alone, because **This Mac** installs the host from the app — the
+/// shared flow still describes both steps so the phone can drive its two pages from one value.
 ///
 /// There is no third case and no third door. A pairing code was the old first contact and is not
 /// one any more: what a fresh install needs is a host that exists and an account on it.
 ///
 /// This type is the state machine only — no view, no network, no stored property — so both shells
-/// can drive their own two screens off one answer to "which step is this?".
+/// can drive their own screens off one answer to "which step is this?".
 public enum OnboardingStep: String, Sendable, Equatable, CaseIterable {
     /// Tell the owner how to install the host and create the first account.
     case setUpHost
@@ -45,7 +44,7 @@ public enum OnboardingStep: String, Sendable, Equatable, CaseIterable {
 /// Which step is on screen, and the two moves between them.
 ///
 /// Kept as a value with mutating transitions so a preview, a test or a Settings sheet can walk the
-/// flow without a view, and so "Setup done" and "Back" are the same two functions everywhere.
+/// phone's flow without a view, and so "Setup done" and "Back" are the same two functions there.
 public struct OnboardingFlow: Equatable, Sendable {
 
     public private(set) var step: OnboardingStep
@@ -60,7 +59,8 @@ public struct OnboardingFlow: Equatable, Sendable {
         self.connectsOnly = connectsOnly
     }
 
-    /// A fresh install: step one, then step two.
+    /// A fresh install on the phone: step one, then step two. The Mac ignores the step and opens on
+    /// the connect screen, because **This Mac** installs the host from the app.
     public static var freshInstall: OnboardingFlow { OnboardingFlow() }
 
     /// Adding a second host later: step two only.
@@ -83,14 +83,15 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// false when the run started at the connect step.
     public var canGoBack: Bool { step == .connect && !connectsOnly }
 
-    /// Whether this is the installation screen — the one with the commands and **Setup done**.
+    /// Whether this is the phone's installation page — the one with the commands and **Setup done**.
     public var showsInstallInstructions: Bool { step == .setUpHost }
 
     /// Whether this is the form — the one with the address field and **Connect**.
     public var showsConnectForm: Bool { step == .connect }
 }
 
-/// The words step one puts on screen, and the strings its **Copy** buttons put on the clipboard.
+/// The words the phone's installation page puts on screen, and the strings its **Copy** buttons put
+/// on the clipboard. The Mac reuses the command only for a host that runs on another machine.
 ///
 /// One home for the commands, so the Mac and the phone cannot tell the owner two different stories
 /// about how the host is installed, and so a test can read exactly what will be pasted.
@@ -122,6 +123,10 @@ public enum OnboardingGuide {
     /// What happens the first time the host is opened.
     public static let firstOpenNote =
         "Then open the host in a browser at the address you will type on the next screen, plus `/setup`. With no user yet, the host shows that page and asks you to create the first username and password. Use those on the next screen."
+
+    /// The same fact for a screen that is not a numbered next step: the address is already on it.
+    public static let remoteSetupNote =
+        "Open the host in a browser at its address, plus `/setup`. With no user yet, it asks for the first username and password — create them there, then sign in here."
 
     /// The tailnet option, in one line — the spec's own wording, and the whole of what the app says
     /// about it. The sidecar is optional; a host on the LAN works without it.

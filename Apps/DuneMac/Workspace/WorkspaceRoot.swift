@@ -36,9 +36,9 @@ struct WorkspaceRoot: View {
 
     var body: some View {
         Group {
-            // Before the shell: a fresh install's two steps, the signed-out host's one step, or the
-            // picker when several hosts are saved. One of these is the window until a host with a
-            // credential is open, and none of them is a sheet over an empty app.
+            // Before the shell: the connect screen on a fresh install, the signed-out host's one
+            // step, or the picker when several hosts are saved. One of these is the window until a
+            // host with a credential is open, and none of them is a sheet over an empty app.
             if store.needsOnboarding {
                 OnboardingView(store: store)
             } else if store.needsSignedOutConnectStep {

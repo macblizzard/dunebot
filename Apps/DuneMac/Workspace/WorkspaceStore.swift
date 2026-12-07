@@ -363,7 +363,8 @@ final class WorkspaceStore: ObservableObject {
 
     // MARK: What the window shows before the shell
 
-    /// A fresh install: nothing saved, nothing open. Step one, then step two.
+    /// A fresh install: nothing saved, nothing open. The connect screen, where the Mac can install
+    /// its own host and the phone can read how to install one elsewhere.
     ///
     /// Shown **only** in that state — one host with a credential is the app, and onboarding a
     /// person who is already connected is a wall between them and their bots.
