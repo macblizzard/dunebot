@@ -142,10 +142,10 @@ class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
         self.assertTrue(soul.startswith("# A Dunebot"), soul[:60])
         self.assertNotIn("Never work silently", soul)
         self.assertNotIn("Cards first", soul)
-        instructions = (DAEMON / "src" / "instructions.rs").read_text(encoding="utf-8")
-        self.assertIn("pub const FLEET_RULES: &str", instructions)
-        self.assertIn("**Report as you work.**", instructions)
-        self.assertIn("**Cards first, every bot, every turn.**", instructions)
+        fleet = (DAEMON / "src" / "prompt" / "fleet.rs").read_text(encoding="utf-8")
+        self.assertIn("pub const FLEET_RULES: &[&str]", fleet)
+        self.assertIn("**Report as you work.**", fleet)
+        self.assertIn("**Cards first, every bot, every turn.**", fleet)
         # An explicit empty write still writes nothing through the instruction path.
         self.assertIn("if text.trim().is_empty() {\n        return Seed::Nothing;", self.INSTRUCTIONS)
 

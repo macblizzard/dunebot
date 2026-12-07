@@ -1323,25 +1323,29 @@ route" is part of the answer it is already writing, and it does not end anything
 The habit this replaces is the bug the owner reported: a bot that says "I'll now start the build" as
 a whole reply has ended its turn, and the build never runs. Three places state the rule:
 
-* the fleet rules' "Report as you work" bullet (`instructions::FLEET_RULES`), the one block every
-  bot is given, whatever its soul says;
+* the fleet rules' "Report as you work" bullet (`prompt::fleet::REPORTING_RULE`), the one block
+  every bot is given, whatever its soul says;
 * the `progress-notes` bundled skill, installed for every bot like `file-share`;
-* `instructions::TURN_RULE`, the host's own line prepended to **every** turn ahead of the owner's
+* `prompt::TURN_RULE`, the host's own line prepended to **every** turn ahead of the owner's
   documents — so a bot whose soul the owner replaced wholesale still reads it.
 
-**The fleet rules are stated once, not seventeen times.** `instructions::FLEET_RULES` is the whole
-shared policy — reporting, outcome-first brevity, cards for any choice or irreversible action,
-approvals and secure credentials, staying in one's lane, restart notice, file links, the owner's
-timezone, and memory. `context_block` prepends it to every turn, ahead of the bot's documents, so a
-profile's soul keeps only its role and personality and a new bot cannot be born without the rules.
-The cards rule is the owner's own wording and is what makes every bot surface behave the same.
+**The fleet rules are stated once, not seventeen times.** `duned/src/prompt/` is the whole shared
+policy as named constants (`fleet::CARDS_RULE`, `SECRETS_RULE`, `INITIATIVE_RULE`, `HONESTY_RULE`,
+`DELEGATION_RULE`, `FILES_RULE`, `TIME_RULE`, …) and one assembler,
+`prompt::build_system_prompt(profile, platform, tz, harness)`. Its order is fixed: identity, fleet
+rules, response format, platform and tool notes, the bot's role (soul), owner documents, memory, the
+user portrait. `prompt::PRECEDENCE_RULE` sits between the platform notes and the role: a soul or a
+document may add tone and facts, and may never relax cards, approvals, secrets, honesty or the reply
+shape. `instructions::context_block` reads the files and hands them to the builder; a profile's soul
+keeps only its role and personality, and a new bot cannot be born without the rules. The cards rule
+is the owner's own wording and is what makes every bot surface behave the same.
 
 **The owner's timezone arrives with the message, not from the host's clock.**
 `POST /v1/bots/{bot}/messages` accepts an optional `timezone` field (the device's IANA zone, e.g.
-`Europe/Berlin`); `instructions::client_timezone` resolves it against the host's timezone database
-and the block names it for that turn. An absent or unknown zone is never guessed: the block says it
-was not supplied and the bot states times as "local time" and asks once. A queued send carries its
-own zone to the turn that finally answers it.
+`Europe/Berlin`); `prompt::client_timezone` resolves it against the host's timezone database and the
+prompt carries one line, `Owner's local time: Europe/Berlin.` An absent or unknown zone is never
+guessed: the line says it was not supplied and the bot states times as "local time" and asks once. A
+queued send carries its own zone — and its platform — to the turn that finally answers it.
 
 **A reply is read in a chat bubble.** The fleet block asks for the shape both renderers already
 draw: the outcome first, a short answer, a blank line between paragraphs, and short bullet lists for

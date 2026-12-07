@@ -1417,7 +1417,13 @@ mod tests {
         }
 
         // What the turn itself is given, not just what the pane shows.
-        let block = crate::instructions::context_block(&st.home, "carried", None);
+        let block = crate::instructions::context_block(
+            &st.home,
+            "carried",
+            None,
+            crate::prompt::Platform::App,
+            "opencode",
+        );
         assert!(block.contains("You are Carried. Speak plainly."), "{block}");
         assert!(block.contains("the boiler is in the cellar"), "{block}");
         assert!(block.contains("the owner's name is Mo"), "{block}");

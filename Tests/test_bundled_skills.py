@@ -189,10 +189,18 @@ class TheCardsPolicyIsOneText(unittest.TestCase):
             self.assertIn(surface, text, f"the surface table does not name {surface}")
 
     def test_the_fleet_prompt_carries_it_too(self) -> None:
-        """The SOUL base block is the other half: a skill is only read on demand."""
+        """The host's prompt block is the other half: a skill is only read on demand.
+
+        One source as of 2026-12-08: `duned/src/prompt/fleet.rs`, injected into every turn. The
+        older per-profile `fleet-base.md` is read only when a checkout still carries one.
+        """
         fleet = pathlib.Path("/root/jobs/dunebot/deploy/soul/fleet-base.md")
-        if not present(fleet):
-            self.skipTest("no fleet-base.md beside this checkout")
-        text = fleet.read_text(encoding="utf-8")
-        self.assertIn("**Cards first — every bot, every turn.**", text)
+        if present(fleet):
+            text = fleet.read_text(encoding="utf-8")
+            self.assertIn("**Cards first — every bot, every turn.**", text)
+            self.assertIn("agent-cards", text)
+            return
+        text = (DAEMON / "src" / "prompt" / "fleet.rs").read_text(encoding="utf-8")
+        self.assertIn("**Cards first, every bot, every turn.**", text)
         self.assertIn("agent-cards", text)
+        self.assertIn("never prose or a list", text)

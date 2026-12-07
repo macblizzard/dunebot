@@ -26,8 +26,10 @@ SKILLS = (DUNED / "skills.rs").read_text(encoding="utf-8")
 STORE = (DUNED / "store.rs").read_text(encoding="utf-8")
 BOT_ADMIN = (DUNED / "bot_admin.rs").read_text(encoding="utf-8")
 CARDS = (DUNED / "cards.rs").read_text(encoding="utf-8")
+PROMPT_DIR = DUNED / "prompt"
+FLEET_SOURCE = (PROMPT_DIR / "fleet.rs").read_text(encoding="utf-8")
+MOD_SOURCE = (PROMPT_DIR / "mod.rs").read_text(encoding="utf-8")
 INSTRUCTIONS = (DUNED / "instructions.rs").read_text(encoding="utf-8")
-FLEET_RULES = INSTRUCTIONS.split('r#"', 1)[1].split('"#;', 1)[0]
 
 SKILL_DIR = ROOT / "duned" / "assets" / "agent-skills" / "file-share"
 SKILL = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
@@ -67,19 +69,18 @@ class TheFleetRulesStopPromisingADirectoryThatIsNotThere(unittest.TestCase):
     """The file rule now lives once, in the host's fleet block, not in seventeen souls."""
 
     def test_the_file_bullet_points_at_the_shipped_skill(self) -> None:
-        bullets = [line for line in FLEET_RULES.splitlines() if line.startswith("- ")]
-        file_bullets = [line for line in bullets if "files arrive" in line.lower()]
-        self.assertTrue(file_bullets, "the fleet rules have no file bullet")
-        self.assertEqual(len(file_bullets), 1, "one bullet, not two competing ones")
-        bullet = file_bullets[0]
-        self.assertIn("file-share", bullet, "the bullet must name the skill every bot is given")
-        self.assertNotIn("/srv/dunebot-files", INSTRUCTIONS, "the dead directory is still promised")
-        self.assertNotIn("verify HTTP 200", INSTRUCTIONS, "the rules ask for a check nothing can pass")
+        self.assertIn("pub const FILES_RULE: &str", FLEET_SOURCE)
+        bullet = re.search(r'FILES_RULE: &str = r#"(.*?)"#;', FLEET_SOURCE, re.S)
+        self.assertIsNotNone(bullet, "the file rule is not a prompt constant")
+        self.assertIn("file-share", bullet.group(1), "the rule must name the skill every bot is given")
+        self.assertNotIn("/srv/dunebot-files", FLEET_SOURCE, "the dead directory is still promised")
+        self.assertNotIn("/srv/dunebot-files", MOD_SOURCE, "the dead directory is still promised")
+        self.assertNotIn("verify HTTP 200", FLEET_SOURCE, "the rules ask for a check nothing can pass")
 
     def test_the_skill_is_short_enough_to_be_an_instruction(self) -> None:
         # The block is not documentation (asked for in the brief): one line, and it is a rule.
-        bullet = next(line for line in FLEET_RULES.splitlines() if line.startswith("- ") and "files arrive" in line.lower())
-        self.assertLess(len(bullet), 320, "the file bullet grew into a paragraph")
+        bullet = re.search(r'FILES_RULE: &str = r#"(.*?)"#;', FLEET_SOURCE, re.S).group(1)
+        self.assertLess(len(bullet), 320, "the file rule grew into a paragraph")
 
 
 class TheRoutesAreMounted(unittest.TestCase):

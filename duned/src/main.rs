@@ -68,6 +68,7 @@ mod usage;
 mod pairing;
 mod parity_gaps;
 mod preflight;
+mod prompt;
 mod qr;
 mod previews;
 mod providers;

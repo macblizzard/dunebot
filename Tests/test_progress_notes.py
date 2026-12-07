@@ -5,9 +5,9 @@ stages and never finishing. Under ACP that belief is false — text emitted duri
 into the same assistant message and only `stopReason` ends the turn — so the rule is taught in
 three places, and the host also refuses to be fooled:
 
-* the fleet rules (`instructions::FLEET_RULES`, the one block every bot gets) carry the bullet;
+* the fleet rules (`prompt::fleet::REPORTING_RULE`, one block every bot gets) carry the bullet;
 * `progress-notes` ships as a bundled skill, installed by the one install path every skill uses;
-* `instructions::TURN_RULE` is prepended to **every** turn, so a custom soul cannot remove it;
+* `prompt::TURN_RULE` is prepended to **every** turn, so a custom soul cannot remove it;
 * `auto_continue.rs` continues a turn that ends on a promise, capped and audited.
 
 This file pins the words and the wiring; the behaviour of the guard itself has Rust unit tests in
@@ -17,6 +17,7 @@ This file pins the words and the wiring; the behaviour of the guard itself has R
 from __future__ import annotations
 
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -26,7 +27,18 @@ SOUL = (ASSETS / "default-soul.md").read_text(encoding="utf-8")
 SKILL = (ASSETS / "agent-skills" / "progress-notes" / "SKILL.md").read_text(encoding="utf-8")
 SKILLS_RS = (DUNED / "src" / "skills.rs").read_text(encoding="utf-8")
 INSTRUCTIONS = (DUNED / "src" / "instructions.rs").read_text(encoding="utf-8")
-FLEET_RULES = INSTRUCTIONS.split('r#"', 1)[1].split('"#;', 1)[0]
+FLEET = (DUNED / "src" / "prompt" / "fleet.rs").read_text(encoding="utf-8")
+PROMPT = (DUNED / "src" / "prompt" / "mod.rs").read_text(encoding="utf-8")
+
+
+def const_text(source: str, name: str) -> str:
+    """One `pub const NAME: &str = r#"…"#;` value, by name."""
+    found = re.search(name + r': &str = r#"(.*?)"#;', source, re.S)
+    assert found, f"{name} is not a constant in the prompt"
+    return found.group(1)
+
+
+REPORTING_RULE = const_text(FLEET, "REPORTING_RULE")
 HARNESS = (DUNED / "src" / "harness" / "mod.rs").read_text(encoding="utf-8")
 TURN = (DUNED / "src" / "harness_turn.rs").read_text(encoding="utf-8")
 AUTO = (DUNED / "src" / "auto_continue.rs").read_text(encoding="utf-8")
@@ -37,17 +49,15 @@ DOCS = (ROOT / "docs" / "HARNESS.md").read_text(encoding="utf-8")
 
 
 def bullet_about_progress() -> str:
-    """The one fleet bullet about reporting as you work — found, not assumed by index."""
-    bullets = [line for line in FLEET_RULES.splitlines() if line.startswith("- ")]
-    found = [line for line in bullets if "report as you work" in line.lower()]
-    assert len(found) == 1, f"expected one progress bullet, found {len(found)}"
-    return found[0]
+    """The one fleet bullet about reporting as you work."""
+    assert "report as you work" in REPORTING_RULE.lower(), REPORTING_RULE
+    return REPORTING_RULE
 
 
 class TheFleetRulesTeachIt(unittest.TestCase):
     def test_it_asks_for_a_note_as_work_progresses(self) -> None:
         bullet = bullet_about_progress().lower()
-        for moment in ("start", "find something", "finish"):
+        for moment in ("before your first tool call", "plan changes", "fails"):
             self.assertIn(moment, bullet, f"the rule does not name the moment: {moment}")
         self.assertIn("silent", bullet, "going quiet is named as the failure it is")
 
@@ -98,22 +108,22 @@ class TheRuleSurvivesACustomSoul(unittest.TestCase):
     """The soul is the owner's text. The harness prompt is the host's, and it rides every turn."""
 
     def test_the_host_rule_is_compiled_in_and_always_pushed(self) -> None:
-        self.assertIn("pub const TURN_RULE: &str", INSTRUCTIONS)
-        self.assertIn("out.push_str(TURN_RULE);", INSTRUCTIONS)
         # The fleet block is host text too: the same words for every bot, with the reply shape.
-        self.assertIn("pub const FLEET_RULES: &str", INSTRUCTIONS)
-        self.assertIn("out.push_str(FLEET_RULES);", INSTRUCTIONS)
-        self.assertIn("separate paragraphs with a blank line", INSTRUCTIONS)
+        self.assertIn("pub const FLEET_RULES: &[&str]", FLEET)
+        self.assertIn("for rule in fleet::FLEET_RULES", PROMPT)
+        self.assertIn("pub const TURN_RULE: &str", PROMPT)
+        self.assertIn("out.push_str(TURN_RULE);", PROMPT)
+        self.assertIn("Separate paragraphs with a blank line", PROMPT)
         # Not behind `if names.is_empty()`: the old early return is what would have skipped it.
         body = INSTRUCTIONS.split("pub fn context_block(", 1)[1]
         head = body.split("let mut omitted", 1)[0]
         self.assertNotIn("return String::new()", head)
-        self.assertIn("Fleet instructions (every Dunebot follows these", INSTRUCTIONS)
+        self.assertIn("## Fleet rules", PROMPT)
 
     def test_the_rule_is_not_read_from_the_soul_file(self) -> None:
         # A string the host injects cannot be edited by writing a soul; the constant is the source.
         self.assertNotIn("soul.md", AUTO)
-        self.assertIn("Host rule", INSTRUCTIONS)
+        self.assertIn("TURN_RULE", PROMPT)
 
     def test_every_turn_carries_the_instructions_block(self) -> None:
         # New session: documents ride in `context`; reused session: in `instructions`. Either way

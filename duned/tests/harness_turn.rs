@@ -1681,11 +1681,11 @@ fn a_second_turn_reuses_the_warm_child_and_the_live_session() {
     write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
     let rx = open_stream(server.addr, "aria", &server.token);
 
-    let (_, first) = send_and_wait(server.addr, &server.token, "first", &rx);
+    let (_, first) = send_and_wait(server.addr, &server.token, "alphaword", &rx);
     assert!(first["text"].as_str().unwrap_or_default().contains("session: new#1 prompt#1"),
             "the first turn opened the session: {first}");
 
-    let (_, second) = send_and_wait(server.addr, &server.token, "second", &rx);
+    let (_, second) = send_and_wait(server.addr, &server.token, "betaword", &rx);
     assert!(
         second["text"].as_str().unwrap_or_default().contains("session: new#1 prompt#2"),
         "the second turn prompted the session it found, and did not open another: {second}"
@@ -1708,9 +1708,9 @@ fn a_second_turn_reuses_the_warm_child_and_the_live_session() {
     // this reads: this turn's words present, the first turn's absent.
     let sent = second["text"].as_str().unwrap_or_default();
     assert!(sent.contains("fake: starting:"), "the answer is the fixture's: {second}");
-    assert!(sent.contains("second"), "this turn's words reached the agent: {second}");
+    assert!(sent.contains("betaword"), "this turn's words reached the agent: {second}");
     assert!(
-        !sent.contains("first"),
+        !sent.contains("alphaword"),
         "the transcript was re-sent into the live session: {second}"
     );
     assert!(
@@ -1816,9 +1816,9 @@ fn a_loaded_session_replays_history_without_writing_it_into_the_new_answer() {
     write_binding(&home, "aria", r#"{"harness":"omp","persona":"be brief"}"#);
     sign_in_harness(&home, "omp");
 
-    send_until_idle(server.addr, &server.token, "aria", "first");
+    send_until_idle(server.addr, &server.token, "aria", "alphaword");
     let rx = open_stream(server.addr, "aria", &server.token);
-    send_until_idle(server.addr, &server.token, "aria", "second");
+    send_until_idle(server.addr, &server.token, "aria", "betaword");
     let seen = drain_until(&rx, "turn.idle");
 
     // The load happened — otherwise the rest of this test proves nothing.
@@ -1863,7 +1863,7 @@ fn a_loaded_session_replays_history_without_writing_it_into_the_new_answer() {
         "the turn's own answer is what the fixture answered: {second}"
     );
     assert!(
-        !second.contains("first"),
+        !second.contains("alphaword"),
         "the loaded session's turn carries the transcript as well: {second}"
     );
 }

@@ -209,6 +209,9 @@ struct Queued {
     /// Where the sender was when these words were sent, so the turn that finally answers them
     /// knows the owner's clock. `None` when the sender is not a person (a bot, a routine).
     zone: Option<String>,
+    /// The surface that sent them: a queued message keeps its own, so the turn that fires it is
+    /// told the truth about what can draw.
+    platform: crate::prompt::Platform,
 }
 
 /// How many mid-turn messages one conversation may have waiting behind a turn it cannot steer.
@@ -307,6 +310,7 @@ struct QueuedTurn {
     steered: harness::SteerReceiver,
     conversation_id: String,
     zone: Option<String>,
+    platform: crate::prompt::Platform,
 }
 
 /// What the end of a turn leaves behind: a free bot, or a message that is now the next turn.
@@ -638,6 +642,7 @@ impl TurnHub {
             // A correction carries no clock of its own; the running turn already has the zone the
             // message that started it arrived with.
             zone: None,
+            platform: crate::prompt::Platform::App,
         });
         Ok(SteerHand::Queued { position: queue.len(), at: unix_now() })
     }
@@ -662,6 +667,7 @@ impl TurnHub {
         text: String,
         conversation_id: &str,
         zone: Option<String>,
+        platform: crate::prompt::Platform,
     ) -> Result<SteerHand, SteerRefused> {
         let mut running = match self.running.lock() {
             Ok(running) => running,
@@ -697,6 +703,7 @@ impl TurnHub {
             text,
             conversation_id: conversation_id.to_string(),
             zone,
+            platform,
         });
         Ok(SteerHand::Queued { position: queue.len(), at: unix_now() })
     }
@@ -733,6 +740,7 @@ impl TurnHub {
             text: prompt,
             conversation_id: conversation_id.to_string(),
             zone: None,
+            platform: crate::prompt::Platform::Bot,
         });
         Ok(queue.len())
     }
@@ -796,6 +804,7 @@ impl TurnHub {
             steered: Arc::new(tokio::sync::Mutex::new(steered)),
             conversation_id: next.conversation_id,
             zone: next.zone,
+            platform: next.platform,
         })
     }
 
@@ -1113,6 +1122,8 @@ struct TurnInput {
     /// so the bot never has to assume a zone; absent means the client has not been updated yet and
     /// the fleet rules' own fallback applies.
     zone: Option<String>,
+    /// What this turn's surface can draw: the app (cards), a schedule (plain text), another bot.
+    platform: crate::prompt::Platform,
 }
 
 /// How often a running turn says "still working" on the event stream.
@@ -1317,7 +1328,13 @@ async fn run_turn(
         .filter(|id| !id.is_empty())
         .unwrap_or_default();
     let base = conversation.base_context.clone().unwrap_or_default();
-    let documents = crate::instructions::context_block(&st.home, &bot, input.zone.as_deref());
+    let documents = crate::instructions::context_block(
+        &st.home,
+        &bot,
+        input.zone.as_deref(),
+        input.platform,
+        &bound.binding.harness,
+    );
     let recent = st.store.harness_recent_in(&bot, &session, harness::CONTEXT_MESSAGES);
     let mut context = String::new();
     if !base.trim().is_empty() {
@@ -1947,6 +1964,7 @@ fn settle_or_drain(st: &Arc<AppState>, bot: &str, turn_id: &str) {
             steered: next.steered,
             conversation_id: next.conversation_id,
             zone: next.zone,
+            platform: next.platform,
             user_row: Some(next.row),
         },
     ));
@@ -2187,7 +2205,7 @@ pub async fn post_message(
     }
     // Where the owner is, as the device knows it. Optional on purpose: an app that predates this
     // field sends no zone and the fleet rules' fallback applies, so the rollout cannot break a send.
-    let zone = crate::instructions::client_timezone(value.get("timezone").and_then(Value::as_str));
+    let zone = crate::prompt::client_timezone(value.get("timezone").and_then(Value::as_str));
 
     if !binding::has_binding_file(&st.home, &bot) {
         return Err(bad(StatusCode::NOT_FOUND, "no such bot"));
@@ -2217,7 +2235,15 @@ pub async fn post_message(
     // that started in between (whose id the next pass reads).
     for _ in 0..4 {
         if let Some((running, _, _)) = hub().running_turn(&bot) {
-            let hand = hub().hand_send(&st.store, &bot, &running, text.clone(), &conversation.id, zone.clone());
+            let hand = hub().hand_send(
+                &st.store,
+                &bot,
+                &running,
+                text.clone(),
+                &conversation.id,
+                zone.clone(),
+                crate::prompt::Platform::App,
+            );
             match take_mid_turn(&bot, &running, &text, hand).await? {
                 MidTurn::Answered(mut answer) => {
                     answer["session_id"] = json!(conversation.id.clone());
@@ -2246,6 +2272,7 @@ pub async fn post_message(
                 conversation_id: conversation.id.clone(),
                 user_row: None,
                 zone: zone.clone(),
+                platform: crate::prompt::Platform::App,
             },
         ));
 
@@ -2310,7 +2337,15 @@ pub(crate) async fn forward_bot_message(
             let Some(row) = user_row else {
                 // No structured row to carry (a cron delivery, the pet): the message becomes an
                 // ordinary mid-turn send, exactly as it would on `POST …/messages`.
-                match hub().hand_send(&st.store, bot, &running, prompt.to_string(), conversation_id, None) {
+                match hub().hand_send(
+                    &st.store,
+                    bot,
+                    &running,
+                    prompt.to_string(),
+                    conversation_id,
+                    None,
+                    crate::prompt::Platform::Bot,
+                ) {
                     Ok(hand) => match take_mid_turn(bot, &running, prompt, Ok(hand)).await? {
                         MidTurn::Answered(_) => return Ok(Forwarded { reply: None }),
                         MidTurn::Retry(_) => continue,
@@ -2349,6 +2384,7 @@ pub(crate) async fn forward_bot_message(
                 conversation_id: conversation_id.to_string(),
                 user_row,
                 zone: None,
+                platform: crate::prompt::Platform::Bot,
             },
         ));
         let deadline = tokio::time::Instant::now() + wait;
@@ -3277,6 +3313,7 @@ pub(crate) async fn fire_routine_turn(
         prompt,
         &conversation.id,
         format!("{bot} is already answering a turn"),
+        crate::prompt::Platform::Routine,
     )
 }
 
@@ -3318,6 +3355,7 @@ pub(crate) async fn fire_room_turn(
         prompt,
         &conversation.id,
         format!("{bot} is already answering a turn"),
+        crate::prompt::Platform::App,
     )
 }
 
@@ -3333,6 +3371,7 @@ fn claim_and_spawn(
     prompt: &str,
     conversation_id: &str,
     busy: String,
+    platform: crate::prompt::Platform,
 ) -> Result<RoutineFire, FireRefusal> {
     // Before the claim and the spawn: see `RoutineFire` — a frame published before this receiver
     // exists is a frame this watcher will never see.
@@ -3359,6 +3398,7 @@ fn claim_and_spawn(
             conversation_id: conversation_id.to_string(),
             user_row: None,
             zone: None,
+            platform,
         },
     ));
     Ok(RoutineFire { turn_id, receiver })
@@ -4556,6 +4596,7 @@ mod tests {
                 conversation_id: transcript_session("failbot"),
                 user_row: None,
                 zone: None,
+                platform: crate::prompt::Platform::App,
             },
         )
         .await;
