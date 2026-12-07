@@ -31,7 +31,7 @@
 
 use crate::routes::{require_device, AppState};
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::Json;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -39,6 +39,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, RwLock};
+use std::time::Duration;
 
 type Fail = (StatusCode, Json<Value>);
 
@@ -49,6 +50,9 @@ const MAX_PROVIDER_BYTES: usize = MAX_AUDIO_BYTES + 64 * 1024;
 /// A provider key is a short opaque string. Anything longer, or carrying a newline, is refused
 /// rather than written into the env file where it could forge a second assignment.
 const MAX_KEY_BYTES: usize = 512;
+/// A voice id or name is short and single-line: it is written to the same env file, so it carries
+/// the same refusal against newlines and has its own ceiling.
+const MAX_VOICE_BYTES: usize = 128;
 
 const DEFAULT_VOICE_ID: &str = "EXAVITQu4vr4xnSDxMaL";
 const DEFAULT_TTS_MODEL: &str = "eleven_multilingual_v2";
@@ -125,6 +129,65 @@ const PROVIDERS: [Provider; 4] = [
 
 fn provider(id: &str) -> Option<&'static Provider> {
     PROVIDERS.iter().find(|p| p.id == id)
+}
+
+/// The voices OpenAI's speech model accepts. It publishes a fixed catalogue, so listing it here
+/// costs no request and the picker works offline; the ids are what `audio/speech` takes.
+const OPENAI_VOICES: &[(&str, &str)] = &[
+    ("alloy", "Alloy"),
+    ("ash", "Ash"),
+    ("ballad", "Ballad"),
+    ("coral", "Coral"),
+    ("echo", "Echo"),
+    ("fable", "Fable"),
+    ("nova", "Nova"),
+    ("onyx", "Onyx"),
+    ("sage", "Sage"),
+    ("shimmer", "Shimmer"),
+    ("verse", "Verse"),
+];
+
+/// Gemini's prebuilt voices, by the `voiceName` its `speechConfig` takes.
+const GEMINI_VOICES: &[(&str, &str)] = &[
+    ("Kore", "Kore"),
+    ("Puck", "Puck"),
+    ("Charon", "Charon"),
+    ("Fenrir", "Fenrir"),
+    ("Leda", "Leda"),
+    ("Orus", "Orus"),
+    ("Aoede", "Aoede"),
+    ("Callirrhoe", "Callirrhoe"),
+    ("Autonoe", "Autonoe"),
+    ("Enceladus", "Enceladus"),
+    ("Iapetus", "Iapetus"),
+    ("Umbriel", "Umbriel"),
+    ("Algieba", "Algieba"),
+    ("Despina", "Despina"),
+    ("Erinome", "Erinome"),
+    ("Algenib", "Algenib"),
+    ("Rasalgethi", "Rasalgethi"),
+    ("Laomedeia", "Laomedeia"),
+    ("Achernar", "Achernar"),
+    ("Alnilam", "Alnilam"),
+    ("Schedar", "Schedar"),
+    ("Gacrux", "Gacrux"),
+    ("Pulcherrima", "Pulcherrima"),
+    ("Achird", "Achird"),
+    ("Zubenelgenubi", "Zubenelgenubi"),
+    ("Vindemiatrix", "Vindemiatrix"),
+    ("Sadachbia", "Sadachbia"),
+    ("Sulafat", "Sulafat"),
+    ("Sadaltager", "Sadaltager"),
+];
+
+/// The env assignment a chosen voice lives in, per provider. ElevenLabs keeps the historical
+/// `DUNE_VOICE_ID`; the other two have their own so switching provider does not erase a choice.
+fn voice_env_var(provider_id: &str) -> &'static str {
+    match provider_id {
+        "openai" => "DUNE_VOICE_OPENAI_VOICE",
+        "gemini" => "DUNE_VOICE_GEMINI_VOICE",
+        _ => "DUNE_VOICE_ID",
+    }
 }
 
 /// mime → file extension for the multipart upload; anything else is 415, with no sniffing.
@@ -244,6 +307,16 @@ impl VoiceConfig {
         provider(&self.tts_provider).map(|p| p.tts).unwrap_or(false)
             && !self.key_for(&self.tts_provider).is_empty()
     }
+
+    /// The voice the active text-to-speech provider will use. One answer, because the settings
+    /// pane shows the picker for the provider that is actually speaking.
+    fn selected_voice(&self) -> &str {
+        match self.tts_provider.as_str() {
+            "openai" => &self.openai_voice,
+            "gemini" => &self.gemini_voice,
+            _ => &self.voice_id,
+        }
+    }
 }
 
 /// The one cached configuration. A `RwLock` rather than a `OnceLock<VoiceConfig>` because the
@@ -306,6 +379,7 @@ fn status(st: &AppState) -> Value {
     json!({
         "stt_provider": cfg.stt_provider,
         "tts_provider": cfg.tts_provider,
+        "tts_voice": cfg.selected_voice(),
         "ready": ready,
         "detail": detail,
         "providers": providers,
@@ -333,6 +407,10 @@ pub struct VoiceSettingsBody {
     pub stt_provider: Option<String>,
     #[serde(default)]
     pub tts_provider: Option<String>,
+    /// The voice to speak with, for the provider this request leaves active. `None` keeps the
+    /// stored voice, so saving a key never resets the owner's choice.
+    #[serde(default)]
+    pub tts_voice: Option<String>,
 }
 
 /// `PUT /v1/settings/voice` — the app's Settings → Voice section.
@@ -386,6 +464,33 @@ pub async fn put_settings(
             Some(p.id.to_string()),
         ));
     }
+    if let Some(raw) = body.tts_voice.as_deref() {
+        let value = raw.trim();
+        let usable = !value.is_empty()
+            && value.len() <= MAX_VOICE_BYTES
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' ' | '.'));
+        if !usable {
+            return Err(bad(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "that voice is not usable",
+            ));
+        }
+        // The voice belongs to the provider this write leaves speaking: changing provider and
+        // voice in one request must not write the last provider's variable.
+        let speaking = body
+            .tts_provider
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| config(&st).tts_provider);
+        let p = provider(&speaking)
+            .filter(|p| p.tts)
+            .ok_or_else(|| bad(StatusCode::UNPROCESSABLE_ENTITY, "that provider cannot speak"))?;
+        updates.push((voice_env_var(p.id).to_string(), Some(value.to_string())));
+    }
 
     if !updates.is_empty() {
         let path = crate::host_env::select_from_process(&st.data_home).path;
@@ -399,6 +504,111 @@ pub async fn put_settings(
         reload(&st);
     }
     Ok(Json(status(&st)))
+}
+
+/// `GET /v1/settings/voice/voices` — the voices the active text-to-speech provider offers.
+///
+/// ElevenLabs' catalogue belongs to the account, so it is fetched with the stored key; OpenAI and
+/// Gemini publish fixed lists, which are answered from the table so the picker works offline. The
+/// key never leaves this process, and the answer carries ids and names only.
+#[derive(Deserialize, Default)]
+pub struct VoicesQuery {
+    /// A provider to list instead of the active one. Omitted by the apps: they ask for the
+    /// provider the picker is next to.
+    #[serde(default)]
+    pub provider: Option<String>,
+}
+
+pub async fn voices(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<VoicesQuery>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    let cfg = config(&st);
+    let wanted = query
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| cfg.tts_provider.clone());
+    let p = provider(&wanted)
+        .filter(|p| p.tts)
+        .ok_or_else(|| bad(StatusCode::UNPROCESSABLE_ENTITY, "that provider cannot speak"))?;
+    if cfg.key_for(p.id).is_empty() {
+        return Err(bad(
+            StatusCode::CONFLICT,
+            format!("Add a {} key first.", p.label),
+        ));
+    }
+    let rows: Vec<Value> = match p.id {
+        "elevenlabs" => elevenlabs_voices(&cfg).await?,
+        "openai" => OPENAI_VOICES
+            .iter()
+            .map(|(id, name)| json!({"id": id, "name": name}))
+            .collect(),
+        _ => GEMINI_VOICES
+            .iter()
+            .map(|(id, name)| json!({"id": id, "name": name}))
+            .collect(),
+    };
+    Ok(Json(json!({"provider": p.id, "voices": rows})))
+}
+
+async fn elevenlabs_voices(cfg: &VoiceConfig) -> Result<Vec<Value>, Fail> {
+    let response = cfg
+        .client
+        .get(format!("{}/voices", cfg.eleven_base.trim_end_matches('/')))
+        .header("xi-api-key", &cfg.eleven_key)
+        .header(header::USER_AGENT, &cfg.user_agent)
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .map_err(|e| {
+            eprintln!("voice: voices transport error: {e}");
+            bad(
+                StatusCode::BAD_GATEWAY,
+                "the ElevenLabs voice list could not be reached",
+            )
+        })?;
+    if !response.status().is_success() {
+        eprintln!("voice: voices provider status {}", response.status());
+        return Err(bad(
+            StatusCode::BAD_GATEWAY,
+            "the ElevenLabs voice list could not be reached",
+        ));
+    }
+    let parsed: Value = response.json().await.map_err(|_| {
+        bad(
+            StatusCode::BAD_GATEWAY,
+            "the ElevenLabs voice list could not be reached",
+        )
+    })?;
+    let mut rows: Vec<Value> = parsed
+        .get("voices")
+        .and_then(Value::as_array)
+        .map(|voices| {
+            voices
+                .iter()
+                .filter_map(|row| {
+                    let id = row.get("voice_id").and_then(Value::as_str)?;
+                    if id.is_empty() {
+                        return None;
+                    }
+                    let name = row.get("name").and_then(Value::as_str).unwrap_or(id);
+                    Some(json!({"id": id, "name": name}))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    rows.sort_by_key(|row| {
+        row.get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase()
+    });
+    Ok(rows)
 }
 
 /// Replace (or remove) the named assignments, keeping every other line — comments, ordering,
@@ -866,5 +1076,30 @@ mod tests {
         .to_string();
         assert!(!body.contains("DUNE_"));
         assert!(body.contains("\"gemini\""));
+    }
+
+    /// A chosen voice is written to the variable its provider reads, so switching provider does
+    /// not overwrite the last provider's choice.
+    #[test]
+    fn the_voice_variable_follows_the_provider() {
+        assert_eq!(voice_env_var("elevenlabs"), "DUNE_VOICE_ID");
+        assert_eq!(voice_env_var("openai"), "DUNE_VOICE_OPENAI_VOICE");
+        assert_eq!(voice_env_var("gemini"), "DUNE_VOICE_GEMINI_VOICE");
+        assert_eq!(voice_env_var("groq"), "DUNE_VOICE_ID");
+    }
+
+    /// The fixed catalogues carry the defaults the config falls back to, so a fresh host can
+    /// always show the selected voice as a row rather than the picker opening on nothing.
+    #[test]
+    fn the_fixed_catalogues_contain_their_defaults() {
+        assert!(OPENAI_VOICES
+            .iter()
+            .any(|(id, _)| *id == DEFAULT_OPENAI_VOICE));
+        assert!(GEMINI_VOICES
+            .iter()
+            .any(|(id, _)| *id == DEFAULT_GEMINI_VOICE));
+        for (id, name) in OPENAI_VOICES.iter().chain(GEMINI_VOICES.iter()) {
+            assert!(!id.is_empty() && !name.is_empty());
+        }
     }
 }

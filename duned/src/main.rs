@@ -965,6 +965,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/settings/voice",
             get(voice::get_settings).put(voice::put_settings),
         )
+        // The voices the provider that speaks offers: account voices for ElevenLabs, the fixed
+        // catalogues for OpenAI and Gemini. Same auth as the settings route above.
+        .route("/v1/settings/voice/voices", get(voice::voices))
         .route(
             "/v1/bots/{profile}/state",
             post(bridge_routes::post_bot_state),
