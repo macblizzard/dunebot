@@ -294,20 +294,24 @@ ours.</p>
 </div>
 
 <h2 id="quick-start">Quick start</h2>
-<p>Three steps. The first needs root on the Dunebot host; the others happen on the device.</p>
+<p>Three steps. The first runs on the machine that will host the bots; the others happen on the device.</p>
 <ol class="steps-list">
-  <li><strong>Install the host.</strong> One command, safe to re-run as an upgrade.
-    {code(doc_block("INSTALL.md", "The one command"), "the host install command")}
+  <li><strong>Install the host.</strong> One container, safe to re-run as an upgrade. The full image
+    bundles OpenCode, so the container can be the whole host.
+    {code("curl -fsSL https://dunebot.app/install | sh", "the host install command")}
   </li>
   <li><strong>Create the owner account</strong> on that host. Open <code>/setup</code> in a browser, or
     use the CLI on a headless machine.
-    {code("sudo duned user add owner", "the account command")}
+    {code("docker exec -it dunebot duned user add owner", "the account command")}
     There is no default account and no pairing code; accounts are the only way in.
   </li>
   <li><strong>Install the app and sign in</strong> with the host's address, the username and the
     password. iOS through AltStore or SideStore, macOS from the disk image.
     <a href="apps.html">Both are unsigned</a> — that is the stated trade-off.</li>
 </ol>
+<p class="fineprint">Prefer a native install with systemd or launchd? <a href="install.html">Install the
+host</a> covers it. The container's flags, volumes and tailnet profile are in the
+<a href="{REPO}/blob/main/deploy/docker/README.md">Docker guide</a>.</p>
 
 <h2 id="start-here">Start here</h2>
 <div class="cards">
