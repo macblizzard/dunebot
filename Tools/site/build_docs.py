@@ -7,8 +7,8 @@ search index and the prev/next links, and each page supplies only its body.
 
     python3 Tools/site/build_docs.py <output-dir>
 
-`<output-dir>` is the `docs/` directory of the published site (the gh-pages worktree), so the output
-is committed as plain files and GitHub Pages serves them without a build step.
+`<output-dir>` is the `docs/` directory of the site the publisher stages, so the output is plain
+files served by nginx — no pages build and no runtime in the image.
 
 **Pages that mirror a document render that document.** `docs/PREREQUISITES.md`, `docs/INSTALL.md`,
 `docs/APPS.md`, `docs/FOR-AGENTS.md`, `docs/TROUBLESHOOTING.md`, `docs/SECURITY.md`,
