@@ -290,7 +290,7 @@ ours.</p>
 
 <div class="start">
   <a class="start-btn" href="prerequisites.html">Get started</a>
-  <span>From nothing to a paired app — four steps, about five minutes after Dunebot is up.</span>
+  <span>From nothing to a signed-in app — four steps, about five minutes after Dunebot is up.</span>
 </div>
 
 <h2 id="quick-start">Quick start</h2>
@@ -299,18 +299,20 @@ ours.</p>
   <li><strong>Install the host.</strong> One command, safe to re-run as an upgrade.
     {code(doc_block("INSTALL.md", "The one command"), "the host install command")}
   </li>
-  <li><strong>Pair a device</strong> on that host, with the phone in your hand — codes expire.
-    {code("sudo duned pair", "the pairing command")}
-    It prints a six-digit code, a <code>https://&lt;host&gt;/?code=…</code> URL and a QR the app can scan.
+  <li><strong>Create the owner account</strong> on that host. Open <code>/setup</code> in a browser, or
+    use the CLI on a headless machine.
+    {code("sudo duned user add owner", "the account command")}
+    There is no default account and no pairing code; accounts are the only way in.
   </li>
-  <li><strong>Install the app and paste the code.</strong> iOS through AltStore or SideStore, macOS
-    from the disk image. <a href="apps.html">Both are unsigned</a> — that is the stated trade-off.</li>
+  <li><strong>Install the app and sign in</strong> with the host's address, the username and the
+    password. iOS through AltStore or SideStore, macOS from the disk image.
+    <a href="apps.html">Both are unsigned</a> — that is the stated trade-off.</li>
 </ol>
 
 <h2 id="start-here">Start here</h2>
 <div class="cards">
   <a class="card" href="prerequisites.html"><span class="card-kicker">Start</span><strong>Getting started</strong>
-    <span>What Dunebot has to be doing first, then install, reach it, pair.</span></a>
+    <span>What Dunebot has to be doing first, then install, reach it, sign in.</span></a>
   <a class="card" href="install.html"><span class="card-kicker">Host</span><strong>Install the host</strong>
     <span>The command, what it writes, the flags, and how to undo it.</span></a>
   <a class="card" href="apps.html"><span class="card-kicker">Devices</span><strong>The apps</strong>
@@ -345,7 +347,7 @@ ours.</p>
    "SwiftUI clients. They hold a device key, never a host secret, and can only answer the questions "
    "the agent asks."],
   ["<strong>Front door</strong>", "<code>tailscale serve --bg http://127.0.0.1:8788</code>",
-   "Terminates TLS with a real certificate at serve-root, so pairing URLs carry no port. It is the only "
+   "Terminates TLS with a real certificate at serve-root, so sign-in URLs carry no port. It is the only "
    "front door: duned refuses any bind but loopback, and the apps refuse a self-signed certificate."],
 ])}
 
@@ -448,10 +450,10 @@ by opening Settings — the probes run only when you press a button.</p>
 paths that climb out of it are refused and audited.</p>
 
 <h2 id="from-a-bot">How a bot reaches it</h2>
-<p>There is no shell command to learn. The host exposes the paired Mac to the agent as the
+<p>There is no shell command to learn. The host exposes the Mac you granted to the agent as the
 <code>computer</code> tools — observe, act, files, browser — over the same authenticated socket, and the
 shared <code>mac-local-computer</code> skill teaches a bot the call shape. Nothing is reachable until the
-Mac has paired and the switch is on.</p>
+Mac is signed in and the switch is on.</p>
 """,
 ))
 
@@ -489,7 +491,7 @@ retired Python bridge. These are the commands a host actually runs; each one is 
   ["Host service", "<code>duned</code> on <code>127.0.0.1:8788</code> (<code>DUNED_PORT</code>) — loopback only, by design"],
   ["Browser channel", "<code>127.0.0.1:8790</code> (<code>DUNED_BROWSER_PORT</code>) — carries no credential; never published"],
   ["Bearer", "<code>/var/lib/duned/local.token</code> (<code>0600</code>, reminted every boot) — what a host-side script sends on <code>8788</code>"],
-  ["Tailnet", "serve-root via <code>tailscale serve</code>, real certificate — pairing URLs carry no port"],
+  ["Tailnet", "serve-root via <code>tailscale serve</code>, real certificate — sign-in URLs carry no port"],
   ["Units", "<code>duned.service</code> on Linux; <code>com.duned</code> in launchd on macOS"],
   ["Never", "any unit name other than <code>duned.service</code> — the installer writes one service, and a second name is drift"],
 ])}
@@ -508,19 +510,18 @@ retired Python bridge. These are the commands a host actually runs; each one is 
 <p>The routes worth knowing by name. The rest are below, generated rather than listed by hand.</p>
 {table(["URL", "Answers"], [
   ["<code>GET /v1/health</code>", '<code>{"status":"ok","protocol_version":…,"ws":true}</code> on loopback or through the tailnet front door'],
-  ["<code>/v1/pair/start</code>", "mints a short single-use code; loopback only"],
-  ["<code>/v1/pair/claim</code>", "the app presents the code and its public key; a device is registered"],
+  ["<code>/v1/pair/*</code>", "retired — answers <code>410 Gone</code>; accounts replaced pairing"],
   ["<code>/v1/ws</code>", "the device websocket (single-use 30 s ticket, then a session)"],
   ["<code>/v1/local-computers/ws</code>", "the Mac's own outbound socket for computer use — the host pings it and drops a silent one"],
   ["<code>/v1/browser/ws</code>", "the sign-in extension's loopback socket; the host sends it a login card's fill, so values never reach the bot"],
-  ["<code>GET /v1/cards/{card_id}</code>", "an agent card (<code>card.v1</code>) a bot wrote, resolved from its id and snapshotted per message. <strong>In progress</strong> — the route is here, the native renderer ships in the next client, and no release carries it yet"],
+  ["<code>GET /v1/cards/{card_id}</code>", "an agent card (<code>card.v1</code>) a bot wrote, resolved from its id and snapshotted per message"],
 ])}
 
 <h2 id="every-route">Every route</h2>
 <p>Each path <code>duned</code> mounts, read from the <code>.route(…)</code> table in
 <code>duned/src/main.rs</code> when this page is built — {len(mounted_routes())} of them, so this list
-cannot fall behind the service. <code>/v1/health</code> and <code>/v1/pair/start</code> answer without the
-local bearer; everything else answers <code>401</code> without it.</p>
+cannot fall behind the service. <code>/v1/health</code> answers without the local bearer;
+everything else answers <code>401</code> without it or an account session.</p>
 {route_table()}
 
 <h2 id="versions">Versions</h2>
@@ -810,7 +811,7 @@ JS = """
 
   function render(items) {
     if (!items.length) {
-      panel.innerHTML = '<div class="empty">No match. Try “pair”, “tailscale”, “permissions”.</div>';
+      panel.innerHTML = '<div class="empty">No match. Try “account”, “tailscale”, “permissions”.</div>';
       panel.setAttribute('open', '');
       current = -1;
       return;
