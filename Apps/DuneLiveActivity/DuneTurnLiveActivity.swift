@@ -239,6 +239,10 @@ private struct DuneTurnAvatar: View {
                            state: OpenBotAvatarState(turn: state),
                            size: size,
                            isStale: isStale)
+        } else if let color = face?.classicColor, let shape = face?.classicShape {
+            // The family most bots actually wear: the card used to fall through to the symbol here
+            // because only a drawn definition counted as a face.
+            DuneTurnClassicFace(colorHex: color, shapeIndex: shape, size: size)
         } else {
             DuneTurnMark(phase: state.phase, size: size * 0.65)
         }

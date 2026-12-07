@@ -52,7 +52,7 @@ struct DuneMobileApp: App {
                     // activity orphaned by a previous launch that died mid-turn. The faces come from
                     // this environment, which publishes them, and the closure reads the live map: an
                     // avatar saved between two turns is the face the next card wears.
-                    liveActivity.attach(to: app.model) { id in app.botAvatars[id] }
+                    liveActivity.attach(to: app.model) { id in (app.botAvatars[id], app.botFaces[id]) }
                     await app.start()
                     // After `start()`, so the badge is set from a count the host has answered.
                     app.startReplyNotifications()

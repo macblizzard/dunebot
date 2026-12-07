@@ -2,9 +2,10 @@ import Foundation
 import Combine
 import DuneKit
 import DuneAppKit
-// Only for `BotAvatarDocument`: the card draws the bot's own face, and this is where the app's model
-// of a face is flattened into the three primitives the activity carries. The extension never imports
-// this module — it compiles the drawing in instead (see `project.yml`).
+// For `BotAvatarDocument`, `BotFaceChoice` and `BotAvatarIdentity`: the card draws the bot's own
+// face, and this is where the app's model of a face is flattened into the primitives the activity
+// carries. The extension never imports this module — it compiles the drawing in instead (see
+// `project.yml`).
 import DuneUI
 
 #if os(iOS) && canImport(ActivityKit)
@@ -98,13 +99,18 @@ final class LiveActivityCoordinator: ObservableObject {
     /// still on screen and updatable, and the next turn re-points it instead of stacking a second.
     private var activity: Activity<DuneTurnAttributes>?
 
-    /// Where a bot's stored face comes from, handed over by the shell at `attach`.
+    /// Where a bot's stored faces come from, handed over by the shell at `attach`.
+    ///
+    /// Both families, because a bot wears one of two: a drawn avatar (`BotAvatarDocument`) or the
+    /// classic `#RRGGBB::shape_N` face (`BotFaceChoice`). The host's `bot_icons` document may hold no
+    /// drawn avatars at all — every bot then wears the classic face — and a card that only knew the
+    /// drawn one drew the phase's symbol for every bot on the host.
     ///
     /// The faces live in `AppEnvironment`, which publishes them; the coordinator is a `@StateObject`
     /// in the shell and cannot reach it. A closure rather than the map itself, because a face saved
     /// while a card is up must be the face the *next* card wears without this having to observe
     /// anything — it reads the live map at request time, once per turn.
-    private var faces: (BotID) -> BotAvatarDocument? = { _ in nil }
+    private var faces: (BotID) -> (avatar: BotAvatarDocument?, classic: BotFaceChoice?) = { _ in (nil, nil) }
 
     /// The sweep of anything left on screen by an earlier launch, while it is still in flight.
     private var retirement: Task<Void, Never>?
@@ -118,7 +124,8 @@ final class LiveActivityCoordinator: ObservableObject {
     ///
     /// `faces` is the shell's stored avatars, asked per bot at request time — see the property. It is
     /// required rather than defaulted so the one call site has to say where a face comes from.
-    func attach(to model: AppModel, faces: @escaping (BotID) -> BotAvatarDocument?) {
+    func attach(to model: AppModel,
+                faces: @escaping (BotID) -> (avatar: BotAvatarDocument?, classic: BotFaceChoice?)) {
         guard self.model !== model else { return }
         detach()
         self.model = model
@@ -191,7 +198,7 @@ final class LiveActivityCoordinator: ObservableObject {
     func detach() {
         cancellables.removeAll()
         model = nil
-        faces = { _ in nil }
+        faces = { _ in (nil, nil) }
         retireLeftovers()
     }
 
@@ -428,18 +435,30 @@ final class LiveActivityCoordinator: ObservableObject {
         return model.activity(forBot: id).rawValue
     }
 
-    /// The three primitives the extension draws the bot from.
+    /// The primitives the extension draws the bot from — one family, or both.
     ///
     /// The coordinator cannot reach `AppEnvironment`'s stored faces, so the shell hands it a lookup
     /// (`attach(to:faces:)`) and this flattens the answer: `definitionJSON()` is exactly the text the
     /// host stores, so the card and the app cannot disagree about a bot's body, and the colour and
-    /// material travel with it for the reason `BotAvatarDocument` keeps them together. Nil — no
-    /// stored definition, or no selected bot — is a bot that keeps the phase's symbol.
+    /// material travel with it for the reason `BotAvatarDocument` keeps them together. The classic
+    /// face travels resolved (colour and body index) for the bots that wear one — the host's
+    /// `bot_icons` document may hold no drawn avatars at all. Nil — neither family, or no selected
+    /// bot — is a bot that keeps the phase's symbol.
     private func faceForSelectedBot() -> DuneTurnAttributes.Face? {
-        guard let id = model?.selectedBotID, let document = faces(id) else { return nil }
-        return DuneTurnAttributes.Face(definition: document.definitionJSON(),
-                                         color: document.color,
-                                         material: document.material.rawValue)
+        guard let id = model?.selectedBotID else { return nil }
+        let stored = faces(id)
+        // The classic face's identity hash is the app's: resolving it here means the card draws the
+        // same body and colour this bot wears in the roster, and the extension never runs a second
+        // copy of the hash.
+        let classic = stored.classic.map { BotAvatarIdentity.resolve(identity: id, explicitColor: $0.raw) }
+        let classicColor = classic?.isImage == false ? classic?.color.hex : nil
+        let classicShape = classic?.isImage == false ? classic?.shapeIndex : nil
+        guard stored.avatar != nil || classicColor != nil else { return nil }
+        return DuneTurnAttributes.Face(definition: stored.avatar?.definitionJSON(),
+                                       color: stored.avatar?.color,
+                                       material: stored.avatar?.material.rawValue,
+                                       classicColor: classicColor,
+                                       classicShape: classicShape)
     }
 
     /// Push the current step, if it changed.
@@ -509,7 +528,9 @@ final class LiveActivityCoordinator: ObservableObject {
 
     init() {}
 
-    func attach(to model: AppModel, faces: @escaping (BotID) -> BotAvatarDocument? = { _ in nil }) {
+    func attach(to model: AppModel,
+                faces: @escaping (BotID) -> (avatar: BotAvatarDocument?, classic: BotFaceChoice?)
+                    = { _ in (nil, nil) }) {
         noteOnce()
     }
 

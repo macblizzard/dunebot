@@ -102,7 +102,7 @@ class TheTranscriptsDrawTheRows(unittest.TestCase):
         self.assertIn("AttachmentFileRow(name: attachment.name", MAC_ROW)
         self.assertIn("sentFileRow(attachment)", MAC_ROW)
         # The picture path is untouched.
-        self.assertIn("imageThumbnail(attachment, image: image)", MAC_ROW)
+        self.assertIn("imageThumbnail(attachment, picture: picture)", MAC_ROW)
 
     def test_the_phone_user_bubble_draws_a_file_row(self) -> None:
         self.assertIn("AttachmentFileRow(name: attachment.name", MOBILE_ROW)

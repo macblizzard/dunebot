@@ -99,7 +99,11 @@ public struct ReferenceAttachmentsView: View {
             ReferenceUnavailableChip(name: attachment.name, reason: reason) {
                 retry(attachment)
             }
-        } else if attachment.isImage, let data = bytes(for: attachment), let picture = Image(imageBytes: data) {
+        } else if attachment.isImage, let data = bytes(for: attachment),
+                  let picture = AttachmentThumbnailImages.image(
+                      id: attachment.id,
+                      data: data,
+                      maxPixel: Int(max(thumbnailWidth, thumbnailHeight) * 3)) {
             Button { onOpenImage(attachment, data) } label: {
                 thumbnail(picture, name: attachment.name)
             }
@@ -287,22 +291,7 @@ public struct ReferenceUnavailableChip: View {
 
 // MARK: - Bytes to an image, on either platform
 
-extension Image {
-    /// `Data` as SwiftUI's image, without the app branching on the platform at every call site. The
-    /// bytes are what arrived; nothing is re-encoded.
-    ///
-    /// Failable rather than a placeholder: a grey photo glyph standing in for a picture that did
-    /// arrive, but that this platform cannot decode, is a lie about what is here. The row says so
-    /// instead.
-    init?(imageBytes data: Data) {
-        #if os(iOS)
-        guard let image = UIImage(data: data) else { return nil }
-        self.init(uiImage: image)
-        #elseif os(macOS)
-        guard let image = NSImage(data: data) else { return nil }
-        self.init(nsImage: image)
-        #else
-        return nil
-        #endif
-    }
-}
+// `Image(imageBytes:)` used to live here: `Data` straight into `Image` in a body pass. It decoded on
+// SwiftUI's image-preparation queue while the transaction waited, which is what pinned the Mac's main
+// thread on a transcript with one screenshot in it. `AttachmentThumbnailImages.image(id:data:maxPixel:)`
+// is the replacement: decoded once per attachment, downsampled, cached.

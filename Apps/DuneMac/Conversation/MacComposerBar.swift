@@ -496,8 +496,11 @@ struct MacComposerBar: View {
             HStack(spacing: 6) {
                 ForEach(model.pendingAttachments) { attachment in
                     HStack(spacing: 5) {
-                        if attachment.isImage, let image = NSImage(data: attachment.data) {
-                            Image(nsImage: image).resizable().scaledToFill()
+                        if attachment.isImage,
+                           let picture = AttachmentThumbnailImages.image(id: attachment.id.uuidString,
+                                                                         data: attachment.data,
+                                                                         maxPixel: 78) {
+                            picture.resizable().scaledToFill()
                                 .frame(width: 26, height: 26).clipped().cornerRadius(4)
                         } else {
                             // The type's own symbol, so a spreadsheet does not look like a PDF

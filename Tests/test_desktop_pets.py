@@ -663,11 +663,11 @@ class AFaceChangeReachesThePetWithoutARosterPass(unittest.TestCase):
         # time from the live map* — a save shows on the next turn's card, no relaunch.
         coordinator = (ROOT / "Apps" / "DuneMobile" / "Views" / "LiveActivityCoordinator.swift"
                        ).read_text(encoding="utf-8")
-        self.assertIn("let document = faces(id)", coordinator,
+        self.assertIn("let stored = faces(id)", coordinator,
                       "the lookup happens now, not at attach")
         self.assertIn("DuneTurnAttributes(botName: name, face: faceForSelectedBot())", coordinator)
         shell = (ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
-        self.assertIn("liveActivity.attach(to: app.model) { id in app.botAvatars[id] }", shell)
+        self.assertIn("liveActivity.attach(to: app.model) { id in (app.botAvatars[id], app.botFaces[id]) }", shell)
 
 
 if __name__ == "__main__":

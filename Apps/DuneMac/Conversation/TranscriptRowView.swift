@@ -309,8 +309,16 @@ struct TranscriptRowView: View {
                         if !viewablePictures.isEmpty {
                             HStack(spacing: 6) {
                                 ForEach(viewablePictures) { attachment in
-                                    if let data = attachment.imageData, let image = NSImage(data: data) {
-                                        imageThumbnail(attachment, image: image)
+                                    // Decoded once per attachment and downsampled, not once per
+                                    // body pass: this row is rebuilt about 25 times a second while
+                                    // a turn streams, and a full-size decode per pass pinned the
+                                    // main thread (sampled 2026-12-07).
+                                    if let data = attachment.imageData,
+                                       let picture = AttachmentThumbnailImages.image(
+                                           id: attachment.id,
+                                           data: data,
+                                           maxPixel: Int(AttachmentThumbnailMetrics.side * 3)) {
+                                        imageThumbnail(attachment, picture: picture)
                                     }
                                 }
                             }
@@ -414,11 +422,11 @@ struct TranscriptRowView: View {
     ///
     /// The drawing itself is `AttachmentPictureThumbnail` — the same box, radius and glyph a picture
     /// that arrived as a *reference* (from the other device, or from a bot) is drawn in.
-    private func imageThumbnail(_ attachment: SentAttachment, image: NSImage) -> some View {
+    private func imageThumbnail(_ attachment: SentAttachment, picture: Image) -> some View {
         Button {
             openImage(attachment)
         } label: {
-            AttachmentPictureThumbnail(image: Image(nsImage: image),
+            AttachmentPictureThumbnail(image: picture,
                                        name: attachment.name,
                                        glyphOpacity: isHovered
                                            ? 1

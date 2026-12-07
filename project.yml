@@ -316,6 +316,11 @@ targets:
       - path: Sources/DuneUI/BotAvatarMotion.swift
       - path: Sources/DuneUI/BotAvatarPalette.swift
       - path: Sources/DuneUI/BotAvatarLibrary.swift
+      # The classic face's drawing: the parsed path becomes a `Path` and a palette hex becomes a
+      # `Color`. Adding it is what lets the card draw the `#RRGGBB::shape_N` family most bots wear —
+      # the one the host's `bot_icons` document holds when it holds no drawn avatars at all.
+
+      - path: Sources/DuneUI/BotAvatarPaths.swift
       # No BrandAssets: the island is black in both appearances and an asset catalog here would be a
       # second palette to keep in sync for no visible gain.
     info:
