@@ -271,6 +271,13 @@ pub struct TurnContext {
     /// driver. `false` — the default, and what `manual`, `smart` and an unset host mean — keeps
     /// the historical behaviour and asks the owner through the turn's approver.
     pub auto_approve: bool,
+    /// The owner's Settings → Chat switch: run every harness with its own thinking turned off.
+    ///
+    /// Applied per turn because a warm session outlives the setting: the driver's `--thinking off`
+    /// is passed when a child is spawned, and the session's `thought_level` config option is set
+    /// off after `session/new`/`session/load` and on every reused session — so flipping the switch
+    /// reaches a bot that was already warm, and flipping it back restores the agent's own default.
+    pub reasoning_off: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1114,7 +1121,11 @@ async fn run_turn_body(
         .as_ref()
         .and_then(|warm| warm.link.as_ref())
         .filter(|link| ctx.conversation.is_empty() || link.conversation == ctx.conversation)
-        .map(|link| (link.session.clone(), link.token.clone()));
+        .map(|link| {
+            (link.session.clone(),
+             link.token.clone(),
+             link.config_options.clone())
+        });
     // A warm child whose session belonged to another conversation is prompted on a new session; the
     // bearer the old session named is retired with it, not left live for an hour.
     let replaced_token = warm
@@ -1137,7 +1148,9 @@ async fn run_turn_body(
         }
         None => {
             // The bot's pin rides the argv for a driver that takes one there (`omp acp --model`).
-            let (program, args) = bot.driver.spawn_argv_for(bot.binding.model.as_deref());
+            let (program, args) = bot
+                .driver
+                .spawn_argv_for_turn(bot.binding.model.as_deref(), ctx.reasoning_off);
             let started = Instant::now();
             let client = match acp::AcpClient::spawn(
                 &program,
@@ -1198,7 +1211,9 @@ async fn run_turn_body(
         data_home,
         ctx,
         &host,
-        offered.as_ref().map(|(session, token)| (session.as_str(), token.as_str())),
+        offered
+            .as_ref()
+            .map(|(session, token, options)| (session.as_str(), token.as_str(), options.as_slice())),
         &mut used,
         emit,
         approver,
@@ -1217,6 +1232,7 @@ async fn run_turn_body(
         host: Arc::clone(&host),
         token: used.token.clone(),
         session: used.session.clone(),
+        config_options: used.config_options.clone(),
         conversation: ctx.conversation.clone(),
     };
     let parked = reusable
@@ -1247,6 +1263,38 @@ async fn run_turn_body(
 struct LinkUsed {
     session: String,
     token: String,
+    /// The session's config options, so parking it keeps the `thinking`/`effort` option a later
+    /// turn must set — the pool hands back a link, not the `session/new` reply.
+    config_options: Vec<Value>,
+}
+
+/// Set the session's reasoning option to the owner's switch, when the agent advertises one.
+///
+/// `reasoning_off` is true when Settings → Chat says "no reasoning": the first off value the
+/// harness offers (`off`, `none`, `disabled`) is chosen. When the switch is off it restores the
+/// agent's own default, which matters for a warm session that was told `off` by an earlier turn.
+/// Failure is not a turn failure: a harness without the option (opencode's `effort` lists no off)
+/// keeps working, and the switch simply cannot reach it.
+async fn apply_reasoning(
+    client: &acp::AcpClient,
+    session: &str,
+    options: &[Value],
+    reasoning_off: bool,
+) {
+    let Some((config_id, value)) = acp::reasoning_setting(options, reasoning_off) else {
+        return;
+    };
+    if let Err(error) = client
+        .set_config_option(session, &config_id, &value, SESSION_TIMEOUT)
+        .await
+    {
+        if reasoning_off {
+            eprintln!(
+                "duned harness: could not turn reasoning off on session {session} \
+                 ({config_id}={value}): {error}"
+            );
+        }
+    }
 }
 
 /// The turn proper. Kept separate so `run_turn_with` can clean up whatever happens here.
@@ -1261,8 +1309,9 @@ async fn drive(
     data_home: &Path,
     ctx: &TurnContext,
     host: &mcp_host::McpHost,
-    // The live session this turn may prompt, and the bearer its MCP entry names: `(session, token)`.
-    offered: Option<(&str, &str)>,
+    // The live session this turn may prompt, the bearer its MCP entry names, and the config
+    // options it advertised: `(session, token, options)`.
+    offered: Option<(&str, &str, &[Value])>,
     used: &mut LinkUsed,
     emit: &mut (dyn FnMut(Value) + Send),
     approver: Option<&dyn Approver>,
@@ -1351,7 +1400,7 @@ async fn drive(
     // "update the tools" call — so its token is renewed in place, and the grant it carries becomes
     // *this* turn's (model, workspace, attachments, issue time). A **new** session gets a fresh one.
     let (token_value, live) = match offered {
-        Some((session, token)) if host.store().renew(token, grant.clone()) => {
+        Some((session, token, _)) if host.store().renew(token, grant.clone()) => {
             (token.to_string(), Some(session.to_string()))
         }
         _ => (host.store().issue_value(grant.clone()), None),
@@ -1392,9 +1441,15 @@ async fn drive(
     // The session step is timed as a whole: `session/load` and `session/new` are the same cost to the
     // person waiting, and a resume that is refused pays it twice.
     let session_started = Instant::now();
+    // The session's own config options (`thinking` on omp, `effort` on opencode): carried forward
+    // so a reasoning switch can be applied to a reused session as well as a new one.
+    let mut session_options: Vec<Value> = Vec::new();
     let resumed = match live.as_deref() {
         Some(id) => {
             timing.session_reuse = true;
+            session_options = offered
+                .map(|(_, _, options)| options.to_vec())
+                .unwrap_or_default();
             Some(id.to_string())
         }
         // A fresh child: the caller's resume id is honoured only when the agent advertised
@@ -1406,7 +1461,10 @@ async fn drive(
                 .session_load(&bot.workspace, mcp_servers.clone(), id, SESSION_TIMEOUT)
                 .await
             {
-                Ok(loaded) => Some(loaded.session_id),
+                Ok(loaded) => {
+                    session_options = loaded.config_options.clone();
+                    Some(loaded.session_id)
+                }
                 Err(_) => None, // fall through to a fresh session, with context
             },
             _ => None,
@@ -1477,11 +1535,15 @@ async fn drive(
         ));
     }
 
-    let session_id = match resumed {
-        Some(ref id) => id.clone(),
-        None => client
-            .session_new(&bot.workspace, mcp_servers, system_prompt, SESSION_TIMEOUT)
-            .await?,
+    let session_id = match &resumed {
+        Some(id) => id.clone(),
+        None => {
+            let (id, options) = client
+                .session_new_info(&bot.workspace, mcp_servers, system_prompt, SESSION_TIMEOUT)
+                .await?;
+            session_options = options;
+            id
+        }
     };
     timing.session_new = session_started.elapsed();
     timing.session = session_id.clone();
@@ -1494,6 +1556,12 @@ async fn drive(
         .map(|text| text.len())
         .sum();
     used.session = session_id.clone();
+    used.config_options = session_options.clone();
+    // The owner's Settings → Chat switch, on the session that will answer this turn. Applied here
+    // rather than only at spawn because a warm session was opened before the switch moved, and a
+    // fresh one is opened by the agent with its own default. A harness with no off value keeps its
+    // own thinking: `reasoning_setting` returns `None` rather than pretending a level is off.
+    apply_reasoning(client, &session_id, &session_options, ctx.reasoning_off).await;
     // From here the turn can be stopped by ACP (`session/cancel`) as well as by signal; give the
     // handle both.
     ctx.handle.attach(Arc::clone(client), &session_id);

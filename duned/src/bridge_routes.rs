@@ -24,6 +24,9 @@ const DOC_DEFAULTS: &str = "bot_defaults";
 pub(crate) const DOC_ICONS: &str = "bot_icons";
 const DOC_DISABLED: &str = "bots_disabled";
 const DOC_APPROVALS: &str = "approvals";
+/// The owner's Settings → Chat switch, host-wide because it outlives any one device and every
+/// harness must obey the same answer.
+const DOC_HARNESS_SETTINGS: &str = "harness_settings";
 
 // ---- bot defaults -----------------------------------------------------------------
 
@@ -268,6 +271,52 @@ pub async fn post_bot_state(
     }
     st.store.set_doc(DOC_DISABLED, &doc);
     Ok(Json(json!({"profile": profile, "enabled": enabled})))
+}
+
+// ---- reasoning ---------------------------------------------------------------------
+
+/// Whether every harness turn should run with thinking off.
+///
+/// Stored as a document rather than an environment variable because both apps read and write it,
+/// and because it must survive a restart of the host. The turn path asks this once per turn.
+pub(crate) fn reasoning_disabled(store: &Store) -> bool {
+    store
+        .doc_or(DOC_HARNESS_SETTINGS, json!({"reasoning": "on"}))
+        .get("reasoning")
+        .and_then(Value::as_str)
+        .map(|value| value.eq_ignore_ascii_case("off"))
+        .unwrap_or(false)
+}
+
+/// `GET /v1/settings/reasoning`
+pub async fn get_reasoning(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, AuthFail> {
+    require_device(&st, &headers)?;
+    Ok(Json(json!({"disabled": reasoning_disabled(&st.store)})))
+}
+
+/// `PUT /v1/settings/reasoning` — `{"disabled": true}` turns thinking off for every harness.
+///
+/// The parked children are closed after the write: a warm child was spawned under the old answer,
+/// and the next turn must open (or reuse a session) under the new one. Closing is the only way
+/// `omp`'s `--thinking off` reaches a process that is already running.
+pub async fn put_reasoning(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, AuthFail> {
+    require_device(&st, &headers)?;
+    let disabled = body.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+    st.store.set_doc(
+        DOC_HARNESS_SETTINGS,
+        &json!({"reasoning": if disabled { "off" } else { "on" }}),
+    );
+    for driver in crate::harness::drivers::DRIVERS {
+        crate::harness::warm::Pool::shared().close_driver(driver.id).await;
+    }
+    Ok(Json(json!({"disabled": disabled})))
 }
 
 // ---- approvals --------------------------------------------------------------------

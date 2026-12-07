@@ -274,6 +274,11 @@ extension MacSettingsView {
 private struct ChatSettingsTab: View {
     @ObservedObject var store: WorkspaceStore
 
+    /// The host's reasoning switch, read on appear and written straight through. The host owns the
+    /// answer — a local preference here would let this Mac show "off" while the host still thinks.
+    @State private var reasoningOff = false
+    @State private var reasoningLoaded = false
+
     var body: some View {
         Form {
             Section {
@@ -301,6 +306,22 @@ private struct ChatSettingsTab: View {
                 Text("What the chat draws")
             }
 
+            // One host-wide switch, not a per-bot effort level: every harness and provider stops
+            // thinking before it answers. It lives beside the chat switches because that is where
+            // the owner looks, but the host stores it and every turn obeys it.
+            Section {
+                Toggle("Disable reasoning", isOn: reasoningBinding)
+                    .tint(Tokens.success)
+                    .duneFocusQuiet()
+                    .disabled(!reasoningLoaded)
+                    .accessibilityIdentifier("chatDisableReasoning")
+                Text("Turn the model's thinking off before it answers, wherever the harness offers it.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+            } header: {
+                Text("Reasoning")
+            }
+
             // The ceiling on one Bot Chat. Its own section because it is the one chat preference
             // that is about the conversation's *size* rather than what a row draws, and because the
             // sentence underneath is the whole reassurance: nothing is deleted.
@@ -322,11 +343,33 @@ private struct ChatSettingsTab: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(Tokens.canvas)
+        .task { await loadReasoning() }
     }
 
     private var reasoningBinding: Binding<Bool> {
-        Binding(get: { store.model.showReasoning },
-                set: { store.model.showReasoning = $0 })
+        Binding(get: { reasoningOff },
+                set: { off in Task { await applyReasoning(off) } })
+    }
+
+    private func loadReasoning() async {
+        do {
+            reasoningOff = try await store.model.reasoningDisabled()
+            reasoningLoaded = true
+        } catch {
+            reasoningLoaded = false
+        }
+    }
+
+    /// Optimistic, then the host's answer: a failed write snaps the switch back rather than leaving
+    /// a state the host never accepted.
+    private func applyReasoning(_ off: Bool) async {
+        let previous = reasoningOff
+        reasoningOff = off
+        do {
+            reasoningOff = try await store.model.setReasoningDisabled(off)
+        } catch {
+            reasoningOff = previous
+        }
     }
 
     private var reasoningExpandedBinding: Binding<Bool> {

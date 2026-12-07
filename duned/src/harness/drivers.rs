@@ -252,6 +252,14 @@ pub struct Driver {
     pub version_args: &'static [&'static str],
     /// Arguments that put the CLI into ACP mode over stdio. Empty when an adapter speaks ACP for it.
     pub args: &'static [&'static str],
+    /// The driver's own "no thinking" flags, appended when the owner's Settings → Chat switch is on.
+    ///
+    /// Empty for a driver whose reasoning is controlled only through the ACP session's
+    /// `thought_level` config option (`opencode`, and a Codex adapter that advertises one) — that
+    /// path is applied per turn in `harness::apply_reasoning`, so it also reaches a warm session.
+    /// `omp` documents the flag on `omp acp` itself (`--thinking off`), which keeps a newly spawned
+    /// child from thinking even before the session option is set.
+    pub no_thinking_args: &'static [&'static str],
     /// How the ACP surface is reached: the CLI itself, or an adapter process.
     pub acp: Acp,
     /// Extra environment. `{home}` is replaced with the bot's harness directory.
@@ -372,6 +380,7 @@ pub const OPENCODE: Driver = Driver {
     bin_env: None,
     version_args: &["--version"],
     args: &["acp"],
+    no_thinking_args: &[],
     acp: Acp::Native,
     env: &[
         ("XDG_CONFIG_HOME", "{home}/.config"),
@@ -474,6 +483,10 @@ pub const OMP: Driver = Driver {
     bin_env: Some("OMP_BIN"),
     version_args: &["--version"],
     args: &["acp"],
+    // `omp acp --thinking off` is the CLI's own documented switch (the same value its
+    // `thought_level` session option takes). A child spawned while the owner has reasoning off
+    // therefore starts with thinking off instead of being corrected after `session/new`.
+    no_thinking_args: &["--thinking", "off"],
     acp: Acp::Native,
     env: &[
         // omp follows the XDG spec for caches and config too, so every root the child can write is
@@ -584,6 +597,7 @@ pub const CODEX: Driver = Driver {
     version_args: &["--version"],
     // The adapter takes no arguments: it is an ACP stdio server and reads its own defaults.
     args: &[],
+    no_thinking_args: &[],
     acp: Acp::Adapter { program: "codex-acp" },
     env: &[
         ("CODEX_HOME", "{home}/.codex"),
@@ -668,6 +682,7 @@ pub const DSH: Driver = Driver {
     bin_env: Some("DSH_BIN"),
     version_args: &["--version"],
     args: &["--profile", "acp"],
+    no_thinking_args: &[],
     acp: Acp::Native,
     env: &[("DSH_HOME", "{home}/.dsh")],
     default_model: None,
@@ -789,6 +804,22 @@ impl Driver {
             }
         }
         (self.acp_program_name(), args)
+    }
+
+    /// [`spawn_argv_for`](Self::spawn_argv_for) plus the driver's own no-thinking flags.
+    ///
+    /// The turn path uses this and the probe/credential paths keep the plain form: a switch the
+    /// owner chose for chat must not leak into a version probe or a login command.
+    pub fn spawn_argv_for_turn(
+        &self,
+        model: Option<&str>,
+        reasoning_off: bool,
+    ) -> (String, Vec<String>) {
+        let (program, mut args) = self.spawn_argv_for(model);
+        if reasoning_off {
+            args.extend(self.no_thinking_args.iter().map(|arg| arg.to_string()));
+        }
+        (program, args)
     }
 
     /// The word the panel and the docs use for how this driver is reached.
@@ -1320,6 +1351,24 @@ mod tests {
     }
 
     #[test]
+    fn a_reasoning_off_turn_passes_each_drivers_own_switch() {
+        let (program, args) = OMP.spawn_argv_for_turn(Some("anthropic/claude-haiku-4-5"), true);
+        assert_eq!(program, "omp");
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "--thinking" && pair[1] == "off"),
+            "omp's documented switch must be on the argv: {args:?}"
+        );
+        // The ordinary spawn (a probe, a pre-warm) is unchanged, so a login command never inherits
+        // a chat preference.
+        assert_eq!(OMP.spawn_argv_for_turn(None, false), OMP.spawn_argv());
+
+        // A driver with no argv switch depends on its session's config option instead.
+        let (_, opencode) = OPENCODE.spawn_argv_for_turn(None, true);
+        assert_eq!(opencode, vec!["acp".to_string()]);
+    }
+
+    #[test]
     fn omp_offers_the_opencode_go_provider_by_the_id_omp_knows() {
         let driver = find("omp").expect("omp entry");
         let ids: Vec<&str> = driver.picker.iter().map(|p| p.id).collect();
@@ -1646,6 +1695,7 @@ mod tests {
             bin_env: None,
             version_args: &["--version"],
             args: &["--acp"],
+            no_thinking_args: &[],
             acp: Acp::Native,
             env: &[("XDG_CONFIG_HOME", "{home}/.config")],
             default_model: Some("provider/model"),

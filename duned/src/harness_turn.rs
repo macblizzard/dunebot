@@ -1614,6 +1614,9 @@ async fn run_turn(
         // The host's one approval policy, read when the turn is claimed: `off` makes this turn
         // answer a permission request itself, on any harness, without showing the owner a card.
         auto_approve: crate::bridge_routes::auto_approve(&st.store),
+        // One answer for every harness: the Settings → Chat switch, read when the turn is claimed
+        // so a change reaches the next turn without a host restart.
+        reasoning_off: crate::bridge_routes::reasoning_disabled(&st.store),
     };
 
     // Running totals across this turn **and its continuations**: one turn, one transcript row, one
@@ -1701,6 +1704,7 @@ async fn run_turn(
             hard_deadline: Some(ceiling.saturating_sub(started.elapsed())),
             owner: (!input.headless).then(|| Arc::clone(&input.owner)),
             auto_approve: crate::bridge_routes::auto_approve(&st.store),
+            reasoning_off: crate::bridge_routes::reasoning_disabled(&st.store),
         };
     };
 

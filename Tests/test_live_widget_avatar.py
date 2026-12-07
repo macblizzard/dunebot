@@ -250,8 +250,8 @@ class TheCardWearsTheBotsState(unittest.TestCase):
         helper = piece(COORDINATOR, "private func botStateLine()")
         self.assertIn("model.activity(forBot: id).rawValue", helper)
         # Every state the card is handed carries it — the start, the progress, and both endings.
-        for marker in ("botState: botStateLine())", "botState: state)",
-                        "botState: BotAvatarActivity.done.rawValue"):
+        for marker in ("botState: botStateLine(),", "botState: state,",
+                        "botState: BotAvatarActivity.done.rawValue,"):
             self.assertIn(marker, COORDINATOR, marker)
 
     def test_a_state_change_under_an_unchanged_line_is_still_an_update(self) -> None:
@@ -284,13 +284,18 @@ class TheCardsContentAndTheActivitySurvive(unittest.TestCase):
         self.assertIn("DuneTurnSnippet(state: state, tone: .card)", card)
         self.assertIn("DuneTurnElapsedLabel(state: state, tone: .card)", card)
 
-    def test_the_compact_pill_is_unchanged(self) -> None:
-        # A face at 13 pt is under `OpenBotAvatarView.animatingFrom` (24) and its width would widen
-        # the island, so the pill keeps the mark it had and the card carries the avatar.
-        for closure in ("compactLeading: {", "compactTrailing: {", "minimal: {"):
-            content = braced(WIDGET, WIDGET.index(closure))
-            self.assertNotIn("DuneTurnAvatar", content, f"{closure} grew a face")
-        self.assertIn("DuneTurnMark(phase: context.state.phase, size: 15)", WIDGET)
+    def test_the_compact_pill_wears_the_bot_face(self) -> None:
+        # The compact slot is what the owner sees without expanding, so it carries the bot's face
+        # too (reported: the Live Activity showed no bot avatars). The trailing slot stays the one
+        # word, and every slot is still pinned to its intrinsic width.
+        self.assertIn("DuneTurnAvatar", braced(WIDGET, WIDGET.index("minimal: {")))
+        lead = braced(WIDGET, WIDGET.index("compactLeading: {"))
+        self.assertIn("DuneTurnCompactLead(", lead)
+        compact_lead = piece(WIDGET, "private struct DuneTurnCompactLead: View")
+        self.assertIn("DuneTurnAvatar(state: state, face: face", compact_lead)
+        trailing = braced(WIDGET, WIDGET.index("compactTrailing: {"))
+        self.assertNotIn("DuneTurnAvatar", trailing, "the trailing slot is the word and nothing else")
+        self.assertNotIn("DuneTurnMark(phase: context.state.phase, size: 15)", WIDGET)
 
     def test_the_animation_still_cannot_be_ended_by_the_app(self) -> None:
         # The card lives until the owner removes it; a view that animates is not a view that ends.

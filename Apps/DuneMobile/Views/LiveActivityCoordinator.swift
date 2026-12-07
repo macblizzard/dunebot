@@ -278,7 +278,8 @@ final class LiveActivityCoordinator: ObservableObject {
         let state = DuneTurnAttributes.ContentState(phase: startPhase,
                                                       startedAt: now,
                                                       step: startStep,
-                                                      botState: botStateLine())
+                                                      botState: botStateLine(),
+                                                      face: faceForSelectedBot())
         let content = ActivityContent(state: state,
                                       staleDate: now.addingTimeInterval(Self.staleAfter))
 
@@ -345,7 +346,8 @@ final class LiveActivityCoordinator: ObservableObject {
             finishedAt: Date(),
             replySnippet: replySnippet(),
             step: Self.doneWords,
-            botState: BotAvatarActivity.done.rawValue
+            botState: BotAvatarActivity.done.rawValue,
+            face: faceForSelectedBot()
         )
         self.startedAt = nil
         replyTail = ""
@@ -460,7 +462,8 @@ final class LiveActivityCoordinator: ObservableObject {
         let content = ActivityContent(state: DuneTurnAttributes.ContentState(phase: phase,
                                                                               startedAt: startedAt,
                                                                               step: step,
-                                                                              botState: state),
+                                                                              botState: state,
+                                                                              face: faceForSelectedBot()),
                                       staleDate: now.addingTimeInterval(Self.staleAfter))
         push(content, to: activity)
     }

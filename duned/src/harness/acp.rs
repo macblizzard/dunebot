@@ -254,6 +254,78 @@ pub struct SessionLoad {
     pub session_id: String,
     #[serde(default)]
     pub modes: Vec<String>,
+    /// The session-scoped options the agent offers, including a reasoning/thinking level when it
+    /// has one (`session/new` and `session/load` both carry this array). Kept so a turn can set
+    /// the owner's Settings → Chat switch on a session that was opened before the switch moved.
+    #[serde(default)]
+    pub config_options: Vec<Value>,
+}
+
+/// The session-scoped options a `session/new` or `session/load` reply carries.
+pub fn config_options(value: &Value) -> Vec<Value> {
+    value
+        .get("configOptions")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The reasoning option to change, and the value that sets it, from a session's config options.
+///
+/// The category is the contract (`omp` calls it `thought_level`), with the id and name checked as
+/// the fallback. `off` asks for an honest off — `off`/`none`/`disabled`/`false` — and returns
+/// `None` when the agent offers none, rather than pretending `low` is off. Restoring asks for
+/// `auto`/`default`, then the first non-off value.
+///
+/// One function, tested against the shapes omp and opencode actually answer, because the two
+/// drivers name the same idea differently and a second parser would drift.
+pub fn reasoning_setting(options: &[Value], off: bool) -> Option<(String, String)> {
+    let is_off = |value: &str| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "off" | "none" | "disabled" | "false" | "no"
+        )
+    };
+    let option = options.iter().find(|option| {
+        let category = option.get("category").and_then(Value::as_str).unwrap_or("");
+        let id = option.get("id").and_then(Value::as_str).unwrap_or("");
+        let name = option.get("name").and_then(Value::as_str).unwrap_or("");
+        if category.eq_ignore_ascii_case("thought_level") || category.eq_ignore_ascii_case("reasoning") {
+            return true;
+        }
+        let words = format!("{id} {name}").to_ascii_lowercase();
+        words.contains("thinking") || words.contains("reasoning")
+    })?;
+    let id = option.get("id").and_then(Value::as_str)?.to_string();
+    let current = option.get("currentValue").and_then(Value::as_str).unwrap_or("");
+    let choices: Vec<String> = option
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| entry.get("value").and_then(Value::as_str).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if off {
+        if is_off(current) {
+            return None;
+        }
+        return choices
+            .iter()
+            .find(|value| is_off(value))
+            .map(|value| (id, value.clone()));
+    }
+    if !is_off(current) {
+        return None;
+    }
+    let preferred = choices.iter().find(|value| {
+        matches!(value.trim().to_ascii_lowercase().as_str(), "auto" | "default")
+    });
+    preferred
+        .or_else(|| choices.iter().find(|value| !is_off(value)))
+        .map(|value| (id, value.clone()))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -908,6 +980,23 @@ impl AcpClient {
         system_prompt: Option<&str>,
         timeout: Duration,
     ) -> Result<String, AcpError> {
+        self.session_new_info(cwd, mcp_servers, system_prompt, timeout)
+            .await
+            .map(|(session, _)| session)
+    }
+
+    /// `session/new`, keeping the session-scoped config options it reports.
+    ///
+    /// The options matter to the owner's reasoning switch: a harness that advertises
+    /// `thinking`/`effort` (omp calls its category `thought_level`) is switched off through
+    /// `session/set_config_option`, and the array is the only honest list of what it accepts.
+    pub async fn session_new_info(
+        &self,
+        cwd: &Path,
+        mcp_servers: Value,
+        system_prompt: Option<&str>,
+        timeout: Duration,
+    ) -> Result<(String, Vec<Value>), AcpError> {
         let mut params = json!({
             "cwd": cwd.to_string_lossy(),
             "mcpServers": mcp_servers,
@@ -923,11 +1012,32 @@ impl AcpClient {
             });
         }
         let value = self.call("session/new", params, timeout).await?;
-        value
+        let session = value
             .get("sessionId")
             .and_then(Value::as_str)
             .map(str::to_string)
-            .ok_or_else(|| AcpError::Protocol("session/new returned no sessionId".to_string()))
+            .ok_or_else(|| AcpError::Protocol("session/new returned no sessionId".to_string()))?;
+        Ok((session, config_options(&value)))
+    }
+
+    /// `session/set_config_option` — one session-scoped setting, e.g. its thinking level.
+    ///
+    /// ACP's shape is `{sessionId, configId, value}`; the reply is the updated option array, which
+    /// this discards. A caller that asks for an option the agent never advertised gets its own
+    /// `-32602`, and `harness::apply_reasoning` treats that as "this harness has no such switch".
+    pub async fn set_config_option(
+        &self,
+        session_id: &str,
+        config_id: &str,
+        value: &str,
+        timeout: Duration,
+    ) -> Result<Value, AcpError> {
+        self.call(
+            "session/set_config_option",
+            json!({"sessionId": session_id, "configId": config_id, "value": value}),
+            timeout,
+        )
+        .await
     }
 
     /// `session/load` — reopen a session id a *previous* child created. Only sent when
@@ -1771,4 +1881,65 @@ mod tests {
         assert_eq!(reply.stop_reason, "end_turn");
         assert!(client.pending.lock().unwrap().is_empty(), "no slot outlives its reply");
     }
+    #[test]
+    fn a_thinking_option_is_turned_off_and_restored() {
+        let options = vec![json!({
+            "id": "thinking",
+            "name": "Thinking",
+            "category": "thought_level",
+            "type": "select",
+            "currentValue": "auto",
+            "options": [
+                {"value": "off", "name": "Off"},
+                {"value": "auto", "name": "Auto"}
+            ]
+        })];
+        assert_eq!(
+            reasoning_setting(&options, true),
+            Some(("thinking".to_string(), "off".to_string()))
+        );
+        assert_eq!(
+            reasoning_setting(&options, false),
+            None,
+            "a session that already thinks keeps the agent's own default"
+        );
+
+        let off = vec![json!({
+            "id": "thinking",
+            "category": "thought_level",
+            "currentValue": "off",
+            "options": [{"value": "off"}, {"value": "auto"}]
+        })];
+        assert_eq!(
+            reasoning_setting(&off, false),
+            Some(("thinking".to_string(), "auto".to_string())),
+            "turning the switch back on restores a real level"
+        );
+        assert_eq!(reasoning_setting(&off, true), None, "already off is not a write");
+    }
+
+    #[test]
+    fn a_harness_with_no_off_level_is_not_pretended_off() {
+        // opencode's `effort` option for a reasoning model: low/high/max/default, no off.
+        let options = vec![json!({
+            "id": "effort",
+            "name": "Effort",
+            "category": "thought_level",
+            "currentValue": "default",
+            "options": [{"value": "low"}, {"value": "high"}, {"value": "max"},
+                        {"value": "default"}]
+        })];
+        assert_eq!(reasoning_setting(&options, true), None);
+    }
+
+    #[test]
+    fn config_options_reads_the_session_reply_and_tolerates_absence() {
+        let value = json!({
+            "sessionId": "s-1",
+            "configOptions": [{"id": "thinking", "category": "thought_level"}]
+        });
+        assert_eq!(config_options(&value).len(), 1);
+        assert!(config_options(&json!({"sessionId": "s-1"})).is_empty());
+    }
+
 }

@@ -193,6 +193,13 @@ public protocol HostClientProtocol: Sendable {
     func approvalSettings() async throws -> ApprovalSettings
     func setApprovalMode(_ mode: ApprovalMode) async throws -> ApprovalSettings
 
+    /// `GET`/`PUT /v1/settings/reasoning` — the host-wide "no reasoning" switch.
+    ///
+    /// Host-wide, not per device: the switch changes how every harness runs every bot's turn, so
+    /// the answer the host enforces is the answer both apps draw.
+    func reasoningDisabled() async throws -> Bool
+    func setReasoningDisabled(_ disabled: Bool) async throws -> Bool
+
     func setModelSettings(_ profile: String, effort: String?,
                           visionProvider: String?, visionModel: String?) async throws -> BotModelSettings
 
@@ -408,6 +415,10 @@ public extension HostClientProtocol {
     func modelSettings(_ profile: String) async throws -> BotModelSettings { throw BotAdminUnavailable() }
     func approvalSettings() async throws -> ApprovalSettings { throw BotAdminUnavailable() }
     func setApprovalMode(_ mode: ApprovalMode) async throws -> ApprovalSettings {
+        throw BotAdminUnavailable()
+    }
+    func reasoningDisabled() async throws -> Bool { throw BotAdminUnavailable() }
+    func setReasoningDisabled(_ disabled: Bool) async throws -> Bool {
         throw BotAdminUnavailable()
     }
     func setModelSettings(_ profile: String, effort: String?, visionProvider: String?,
@@ -1171,6 +1182,24 @@ enum Failure: Error, Equatable, LocalizedError {
         let data = try await bridgePUT("v1/bots/approvals", body: ["mode": mode.rawValue], timeout: 60)
         guard let settings = ApprovalSettings.decode(data) else { throw BotAdminUnavailable() }
         return settings
+    }
+
+    public func reasoningDisabled() async throws -> Bool {
+        let data = try await bridgeGET("v1/settings/reasoning", timeout: 20)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let disabled = object["disabled"] as? Bool
+        else { throw BotAdminUnavailable() }
+        return disabled
+    }
+
+    public func setReasoningDisabled(_ disabled: Bool) async throws -> Bool {
+        let data = try await bridgePUT("v1/settings/reasoning",
+                                       body: ["disabled": disabled],
+                                       timeout: 60)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let answer = object["disabled"] as? Bool
+        else { throw BotAdminUnavailable() }
+        return answer
     }
 
 

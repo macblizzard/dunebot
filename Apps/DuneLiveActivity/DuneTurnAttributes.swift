@@ -124,18 +124,31 @@ public struct DuneTurnAttributes: ActivityAttributes {
         /// normaliser, and `BotStateWord` is the vocabulary it validates against.
         public var botState: String
 
+        /// The bot's face, carried with every update.
+        ///
+        /// Attributes are immutable after `Activity.request`, and the app deliberately keeps one
+        /// card for a bot across turns. A face stamped only into the attributes therefore could
+        /// never reach a card that was left showing `Done` by an earlier turn — and a card
+        /// requested before the app's avatar map finished loading could never grow one. The state
+        /// is writable, so the coordinator restates the face here on every update; the extension
+        /// prefers it and keeps the attributes' face as the fallback for cards written by a build
+        /// that only had that half.
+        public var face: Face?
+
         public init(phase: Phase,
                     startedAt: Date,
                     finishedAt: Date? = nil,
                     replySnippet: String = "",
                     step: String = "",
-                    botState: String = "") {
+                    botState: String = "",
+                    face: Face? = nil) {
             self.phase = phase
             self.startedAt = startedAt
             self.finishedAt = finishedAt
             self.replySnippet = Self.clipped(replySnippet)
             self.step = Self.stepLine(step, phase: phase)
             self.botState = Self.state(from: botState, phase: phase)
+            self.face = face
         }
 
         /// The step, flattened to one line and capped — or the neutral word for the phase.
@@ -224,7 +237,7 @@ public struct DuneTurnAttributes: ActivityAttributes {
         // by hand it is clearer to name the keys than to lean on which half the compiler still
         // synthesises.
         private enum CodingKeys: String, CodingKey {
-            case phase, startedAt, finishedAt, replySnippet, step, botState
+            case phase, startedAt, finishedAt, replySnippet, step, botState, face
         }
 
         // Decoded by hand for one reason: an activity requested by the previous build has no
@@ -248,6 +261,9 @@ public struct DuneTurnAttributes: ActivityAttributes {
             // face is the bot's (a drawn avatar in `working`/`waiting`/`done`) rather than nothing.
             self.botState = Self.state(from: try container.decodeIfPresent(String.self, forKey: .botState),
                                        phase: phase)
+            // Absent on every card written before the face moved into the state: those keep the
+            // face in the attributes, which `DuneTurnAvatar` falls back to.
+            self.face = try container.decodeIfPresent(Face.self, forKey: .face)
         }
     }
 

@@ -307,6 +307,7 @@ struct SettingsScreen: View {
         .task { await model.loadBotDefaults() }
         .task { await model.loadCacheState() }
         .task { await loadApprovals() }
+        .task { await loadReasoning() }
         // The version board, read beside the other panes' facts so the Providers row can say
         // whether anything is waiting before the pane behind it is opened.
         .task { await model.refreshHarnesses() }
@@ -344,6 +345,10 @@ struct SettingsScreen: View {
 
     @State private var approvalSettings: ApprovalSettings?
     @State private var pendingApprovalMode: ApprovalMode?
+    /// The host's Settings → Chat reasoning switch. `loaded` stays false until the host answers,
+    /// so the row cannot show a made-up "off" on a screen that is still reading.
+    @State private var reasoningOff = false
+    @State private var reasoningLoaded = false
 
     private var approvalsSection: some View {
         Section {
@@ -435,6 +440,27 @@ struct SettingsScreen: View {
             approvalSettings = try await model.setApprovalMode(mode)
         } catch {
             approvalSettings = nil
+        }
+    }
+
+    private func loadReasoning() async {
+        do {
+            reasoningOff = try await model.reasoningDisabled()
+            reasoningLoaded = true
+        } catch {
+            reasoningLoaded = false
+        }
+    }
+
+    /// Optimistic and reverted on failure: the toggle must move under the finger, but it may only
+    /// stay where the host actually stored it.
+    private func applyReasoning(_ off: Bool) async {
+        let previous = reasoningOff
+        reasoningOff = off
+        do {
+            reasoningOff = try await model.setReasoningDisabled(off)
+        } catch {
+            reasoningOff = previous
         }
     }
 
@@ -716,6 +742,25 @@ struct SettingsScreen: View {
                 }
             }
             .tint(Tokens.success)
+            .duneFocusQuiet()
+
+            // One host-wide switch, not a per-bot effort level: the owner asked for every harness
+            // and provider to stop thinking. The host writes it and every turn obeys it, so the
+            // toggle reads the host's answer instead of keeping a local copy that could disagree.
+            Toggle(isOn: Binding(get: { reasoningOff },
+                                 set: { off in Task { await applyReasoning(off) } })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Disable reasoning")
+                        .font(TypeScale.font(TypeScale.md))
+                        .foregroundStyle(Tokens.textPrimary)
+                    Text("Turn the model's thinking off before it answers, wherever the harness offers it.")
+                        .font(TypeScale.font(TypeScale.label))
+                        .foregroundStyle(Tokens.textGroupedSecondary)
+                }
+            }
+            .tint(Tokens.success)
+            .disabled(!reasoningLoaded)
+            .accessibilityIdentifier("chatDisableReasoning")
             .duneFocusQuiet()
 
             Toggle(isOn: $model.showToolCalls) {

@@ -160,6 +160,8 @@ can grep for `| MISSING`.
 | The models one harness can run | the Providers panel — a driver's model list | bridge HTTP | `GET /v1/providers/{id}/models`, `GET /v1/models?bot=` | host — each driver's own catalogue: opencode's `models --standalone`, Codex's `debug models --bundled` parsed as `provider/model`, omp's `models --json` (chat entries only, with each `contextWindow`), and a labelled stub when a driver has told us nothing |
 | Approvals: one policy for every bot | `Apps/DuneMac/Views/ApprovalSettingsTab.swift`, `Apps/DuneMobile/Views/SettingsScreen.swift` | bridge HTTP | `GET /v1/bots/approvals` | host |
 | Set the approval policy | same tabs — the mode picker | bridge HTTP | `PUT /v1/bots/approvals` | host |
+| Reasoning off for every harness | `Apps/DuneMac/Views/MacSettingsView.swift`, `Apps/DuneMobile/Views/SettingsScreen.swift` — Chat | bridge HTTP | `GET /v1/settings/reasoning` | host |
+| Turn reasoning off, or back on | same Chat panes — Disable reasoning | bridge HTTP | `PUT /v1/settings/reasoning` | host |
 
 ## Secure entry: cards and the vault
 
