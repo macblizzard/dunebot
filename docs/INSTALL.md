@@ -79,7 +79,7 @@ published binary without `sudo`, from the app:
    `launchctl bootstrap gui/$UID`, so the host starts at login and restarts if it exits.
 
 Same loopback listener (`127.0.0.1:8788`), same sign-in. Nothing is published: reach other devices
-with `tailscale serve --bg http://127.0.0.1:8788`, exactly as for a system install. The app installs
+by publishing the service with `tailscale serve`, exactly as for a system install. The app installs
 **duned only** — bots still need a harness CLI (`opencode`, `omp`, `codex` or `dsh`) on the Mac's
 `PATH`. Uninstalling is `launchctl bootout gui/$UID/dev.dunebot.host` and deleting the folder.
 
