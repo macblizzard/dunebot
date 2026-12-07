@@ -225,11 +225,15 @@ class NothingIsInvented(unittest.TestCase):
             self.assertNotIn("count", value, f"`context{field}` counts rows, not tokens")
 
     def test_the_host_report_is_the_only_shape_it_understands(self) -> None:
-        # A harness host reports its running total on the turn's final frame; the only writer is
-        # `claimContextUsage`, reached from that frame's numbers and the catalogue's window.
-        self.assertIn('usage["session_total_tokens"]', DECODER,
-                      "the turn's usage block is the only source")
-        self.assertIn("claimContextUsage(used: sessionTotal, max: 0", MODEL)
+        # The turn's final frame carries the gauge (`context_used` / `context_max`) beside the spend.
+        # The decoder reads the pair, `.contextUsage` claims it, and the spend never enters the gauge.
+        self.assertIn('usage["context_used"]', DECODER,
+                      "the frame's own gauge is the only source on the wire")
+        self.assertIn(".contextUsage(session: session,", DECODER)
+        turn = MODEL.split("case .turnUsage(let session, _, _, let total, let sessionTotal):", 1)[1]
+        turn = turn.split("\n        case ", 1)[0]
+        self.assertNotIn("claimContextUsage", turn,
+                         "`session_total_tokens` is spend, not occupancy")
         self.assertIn("case .contextUsage(let session, let used, let max, _):", MODEL)
 
     def test_nothing_on_open_reports_it_so_the_stored_number_stands(self) -> None:

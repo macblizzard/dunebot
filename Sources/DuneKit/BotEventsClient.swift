@@ -251,16 +251,32 @@ public enum BotEventDecoder {
             // driver that reports nothing sends `null`, and a completion with no numbers must not
             // be drawn as "0 tokens".
             var events: [ClientEvent] = []
-            if let usage = body["usage"]?.objectValue,
-               let total = usage["total_tokens"]?.intValue {
-                events.append(.turnUsage(session: session,
-                                         input: Int(usage["input_tokens"]?.intValue ?? 0),
-                                         output: Int(usage["output_tokens"]?.intValue ?? 0),
-                                         total: Int(total),
-                                         // The daemon's running total already includes this turn;
-                                         // a host that omits it (an older build) falls back to the
-                                         // turn itself rather than to zero.
-                                         sessionTotal: Int(usage["session_total_tokens"]?.intValue ?? total)))
+            if let usage = body["usage"]?.objectValue {
+                // The gauge rides the same frame and means something *different* from the spend:
+                // `context_used` is the request this turn was handed (or the engine's own
+                // `usage_update`), `context_max` the window it was sent into. The daemon keeps the
+                // two apart on purpose, and this decoder used to read only the spend — leaving the
+                // composer to fill its gauge with `session_total_tokens`, which is why a row read
+                // `over 1M` after every turn. Read the pair the daemon sent, and let the total stay
+                // the total.
+                if let used = usage["context_used"]?.intValue {
+                    events.append(.contextUsage(session: session,
+                                                used: Int(used),
+                                                max: Int(usage["context_max"]?.intValue ?? 0),
+                                                // The host states `used`/`max`; a rounded percentage
+                                                // would be a second, less exact statement.
+                                                percent: nil))
+                }
+                if let total = usage["total_tokens"]?.intValue {
+                    events.append(.turnUsage(session: session,
+                                             input: Int(usage["input_tokens"]?.intValue ?? 0),
+                                             output: Int(usage["output_tokens"]?.intValue ?? 0),
+                                             total: Int(total),
+                                             // The daemon's running total already includes this turn;
+                                             // a host that omits it (an older build) falls back to the
+                                             // turn itself rather than to zero.
+                                             sessionTotal: Int(usage["session_total_tokens"]?.intValue ?? total)))
+                }
             }
             events.append(.messageComplete(session: session, text: body["text"]?.stringValue ?? ""))
             return events

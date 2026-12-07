@@ -78,7 +78,7 @@ in the workflow.
 
 ## 7. Release rhythm
 
-Next cut: **duned `0.11.21`.** The app's build number is its own (`v0.1.<n>`, bumped by whoever
+Next cut: **duned `0.11.22`.** The app's build number is its own (`v0.1.<n>`, bumped by whoever
 ships that app build) and does not move the service. The rules around them:
 
 - any change under `duned/src/` or `duned/assets/` moves the crate version, and **every pin moves in

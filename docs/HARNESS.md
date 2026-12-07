@@ -1269,7 +1269,9 @@ the session total. In order:
    dropped (the row falls back to the prompt size). Nothing on the path adds two turns together.
 
 The row the apps draw is `used/window` (`SessionLine.context(used:limit:)`, `123k/1M`); the spend
-stays in its tooltip. A number that genuinely exceeds the window is drawn **at limit** with the word
+stays in its tooltip. The apps read that pair from the turn's own frame (`context_used` /
+`context_max`), and the frame's `session_total_tokens` only ever updates the spend — a client that
+wrote the running total into the gauge read `over 1M` after every turn. A number that genuinely exceeds the window is drawn **at limit** with the word
 `over` (`over 1M`) on the page and the apps, and `AppModel.contextFraction` clamps at `1`: an
 impossible pair teaches the reader to distrust the row, and the exact figure is still spelled out in
 the tooltip and the accessibility label. `GET /v1/bots/{bot}/usage` answers the same gauge as
