@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.755
+
+- **The Mac app can install the host on the Mac.** The sign-in screen (fresh install and
+  Settings → Connection → Add a host) now opens with one question — **This Mac** or **Another
+  machine** — instead of assuming a host already exists somewhere. **This Mac** offers to install
+  `duned` locally: it downloads the published `duned-darwin-arm64` / `duned-darwin-x86_64` asset
+  from the newest `duned-v*` release, checks it against the release's `SHA256SUMS` (a mismatch
+  installs nothing), and starts it as a per-user LaunchAgent with its state under
+  `~/Library/Application Support/Dunebot/Host`. No administrator password, no Docker, no terminal,
+  and nothing outside the home folder. The host listens on loopback (`127.0.0.1:8788`) like a Linux
+  install; publishing it to the tailnet stays a separate `tailscale serve` decision.
+
+  The login itself is unchanged and still the only door: the local address goes through the same
+  `/v1/account/login` call as a remote one. On a host with no account yet, the username and password
+  typed there create its first account — the host allows that only from loopback, which is exactly
+  what this is.
+
 ## 0.1.754
 
 - **A picture in the chat no longer re-decodes on every frame (Mac).** A transcript row's body is

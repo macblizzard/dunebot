@@ -31,6 +31,10 @@ struct OnboardingView: View {
     @State private var fieldNote: String?
     /// Which command was just copied, for the two seconds the row says "Copied".
     @State private var copied: String?
+    /// This Mac's host: the "This Mac" half of the first question, installed on a press.
+    @StateObject private var localHost = LocalHostInstaller()
+    /// The first question on the connect screen: the host is this Mac, or another machine.
+    @State private var location: MacHostLocation
     @FocusState private var focus: Field?
 
     private enum Field: Hashable {
@@ -43,6 +47,7 @@ struct OnboardingView: View {
         self.store = store
         self.flow = flow
         _current = State(initialValue: flow.step)
+        _location = State(initialValue: MacHostLocation.preferred(savedHosts: store.hostRows))
     }
 
     private var step: OnboardingStep { current }
@@ -73,6 +78,7 @@ struct OnboardingView: View {
         }
         .preferredColorScheme(.dark)
         .onAppear(perform: prefill)
+        .task { await loadLocalHost() }
     }
 
     // MARK: Header
@@ -153,9 +159,16 @@ struct OnboardingView: View {
                     current = .connect
                 }
                 fieldNote = nil
-                focus = .host
+                focus = firstField
             }
             .padding(.top, 4)
+
+            // The native alternative, one line: the next screen can put the host on this Mac
+            // without Docker, a container or a terminal.
+            Text("On this Mac? The next screen installs the host here in one press — no Docker, no terminal.")
+                .font(TypeScale.font(TypeScale.label))
+                .foregroundStyle(Tokens.textDim)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -163,19 +176,27 @@ struct OnboardingView: View {
 
     private var connectStep: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if !store.hostRows.isEmpty {
+            HostLocationChoice(location: $location)
+
+            if location == .thisMac {
+                LocalHostCard(installer: localHost)
+            } else if !store.hostRows.isEmpty {
                 savedHosts
             }
 
             VStack(spacing: 1) {
-                field(title: "Host",
-                      placeholder: "dune.example.ts.net, or 127.0.0.1:8788",
-                      text: $host,
-                      secure: false,
-                      identity: .host)
-                Hairline(color: Tokens.borderGrouped)
+                if location == .anotherMachine {
+                    field(title: "Host",
+                          placeholder: "dune.example.ts.net, or 127.0.0.1:8788",
+                          text: $host,
+                          secure: false,
+                          identity: .host)
+                    Hairline(color: Tokens.borderGrouped)
+                }
                 field(title: "Username",
-                      placeholder: "the name you created on /setup",
+                      placeholder: location == .thisMac
+                          ? "the name for this host, or an existing one"
+                          : "the name you created on /setup",
                       text: $username,
                       secure: false,
                       identity: .username)
@@ -188,7 +209,9 @@ struct OnboardingView: View {
             }
             .groupedSurface()
 
-            if let origin = typedOrigin, let setup = OnboardingGuide.setupURL(for: origin) {
+            if location == .anotherMachine,
+               let origin = typedOrigin,
+               let setup = OnboardingGuide.setupURL(for: origin) {
                 // The link the first step's note promised: the same address, plus `/setup`.
                 Link(destination: setup) {
                     HStack(spacing: 5) {
@@ -360,16 +383,36 @@ struct OnboardingView: View {
 
     // MARK: Acting
 
-    /// The address as the field's rule reads it: nil while it is not one.
+    /// The address as the field's rule reads it: the local host while **This Mac** is chosen, the
+    /// typed address otherwise. Nil while the typed one is not an address.
     private var typedOrigin: URL? {
+        if location == .thisMac { return LocalHostInstaller.origin }
         guard case .success(let origin) = HostAddress.origin(from: host) else { return nil }
         return origin
     }
 
+    /// Where a first keystroke belongs: the local choice has no address field, so it starts at the
+    /// account name.
+    private var firstField: Field {
+        if location == .thisMac { return username.isEmpty ? .username : .password }
+        return host.isEmpty ? .host : (username.isEmpty ? .username : .password)
+    }
+
     private var canConnect: Bool {
-        !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hostReady = location == .thisMac ? localHost.isRunning : !host
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hostReady
             && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && !password.isEmpty
+    }
+
+    /// What the first visit finds: a host already answering on this Mac — from an earlier install,
+    /// or launched at login — is the answer the screen should start on.
+    private func loadLocalHost() async {
+        await localHost.refresh()
+        if localHost.isRunning, store.hostRows.isEmpty {
+            location = .thisMac
+        }
     }
 
     /// Prefill from the row that opened this sheet. Never a password: only the address and the
@@ -379,7 +422,7 @@ struct OnboardingView: View {
             host = prefill.address
             username = prefill.username ?? ""
         }
-        focus = host.isEmpty ? .host : (username.isEmpty ? .username : .password)
+        focus = firstField
     }
 
     /// Check the address here, then hand it to `WorkspaceStore.signIn` — the one route both doors
@@ -387,12 +430,13 @@ struct OnboardingView: View {
     private func submit() {
         guard canConnect, !store.isSigningIn else { return }
         fieldNote = nil
-        if case .failure(let refusal) = HostAddress.origin(from: host) {
+        if location == .anotherMachine,
+           case .failure(let refusal) = HostAddress.origin(from: host) {
             fieldNote = refusal.sentence
             focus = .host
             return
         }
-        let typedHost = host
+        let typedHost = location == .thisMac ? LocalHostInstaller.address : host
         let typedUser = username
         let typedPassword = password
         Task {

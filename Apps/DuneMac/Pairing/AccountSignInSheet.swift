@@ -23,6 +23,10 @@ struct AccountSignInSheet: View {
     @State private var username = ""
     @State private var password = ""
     @State private var errorText: String?
+    /// This Mac's host: the "This Mac" half of the first question, installed on a press.
+    @StateObject private var localHost = LocalHostInstaller()
+    /// Where the host is. The choice is on screen, not inferred from an empty field.
+    @State private var location: MacHostLocation = .anotherMachine
     @FocusState private var focus: Field?
 
     private enum Field: Hashable {
@@ -37,7 +41,12 @@ struct AccountSignInSheet: View {
             Hairline()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    rememberedHosts
+                    HostLocationChoice(location: $location)
+                    if location == .thisMac {
+                        LocalHostCard(installer: localHost)
+                    } else {
+                        rememberedHosts
+                    }
                     fields
                     if let message = errorText ?? store.signInNotice {
                         errorRow(message)
@@ -52,6 +61,7 @@ struct AccountSignInSheet: View {
         .frame(width: 460)
         .background(Tokens.sheet)
         .onAppear {
+            location = MacHostLocation.preferred(savedHosts: store.hostRows)
             if host.isEmpty {
                 host = store.pairing?.displayHost
                     ?? store.knownHosts.hosts.first?.display
@@ -61,8 +71,9 @@ struct AccountSignInSheet: View {
                 username = account.username ?? ""
             }
             errorText = nil
-            focus = username.isEmpty ? .host : .username
+            focus = firstField
         }
+        .task { await loadLocalHost() }
         .preferredColorScheme(.dark)
     }
 
@@ -124,14 +135,18 @@ struct AccountSignInSheet: View {
 
     private var fields: some View {
         VStack(spacing: 1) {
-            insetField(title: "Host",
-                       placeholder: "dune.example.ts.net",
-                       text: $host,
-                       field: .host,
-                       secure: false)
-            Hairline(color: Tokens.borderGrouped)
+            if location == .anotherMachine {
+                insetField(title: "Host",
+                           placeholder: "dune.example.ts.net",
+                           text: $host,
+                           field: .host,
+                           secure: false)
+                Hairline(color: Tokens.borderGrouped)
+            }
             insetField(title: "Username",
-                       placeholder: "the name `duned user add` created",
+                       placeholder: location == .thisMac
+                           ? "the name for this host, or an existing one"
+                           : "the name `duned user add` created",
                        text: $username,
                        field: .username,
                        secure: false)
@@ -215,6 +230,7 @@ struct AccountSignInSheet: View {
             DuneButton("Sign in",
                        systemImage: "person.crop.circle",
                        kind: .primary,
+                       isDisabled: !canSubmit,
                        isBusy: store.isSigningIn,
                        action: submit)
         }
@@ -224,11 +240,38 @@ struct AccountSignInSheet: View {
 
     // MARK: Signing in
 
+    /// Where a first keystroke belongs: the local choice has no address field, so it starts at the
+    /// account name.
+    private var firstField: Field {
+        if location == .thisMac { return username.isEmpty ? .username : .password }
+        return username.isEmpty ? .host : .username
+    }
+
+    /// A host already answering on this Mac — from an earlier install, or launched at login — is
+    /// the answer the screen should start on when nothing else is remembered.
+    private func loadLocalHost() async {
+        await localHost.refresh()
+        if localHost.isRunning, store.hostRows.isEmpty {
+            location = .thisMac
+            focus = firstField
+        }
+    }
+
+    /// A local sign-in needs a host that answers; a remote one needs its address typed.
+    private var canSubmit: Bool {
+        if location == .thisMac, !localHost.isRunning { return false }
+        return !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty
+    }
+
     private func submit() {
         guard !store.isSigningIn else { return }
         errorText = nil
         store.dismissSignInNotice()
-        let typedHost = host
+        if location == .thisMac, !localHost.isRunning {
+            errorText = "Install the host on this Mac first — the button above does it."
+            return
+        }
+        let typedHost = location == .thisMac ? LocalHostInstaller.address : host
         let typedUser = username
         let typedPassword = password
         Task {
