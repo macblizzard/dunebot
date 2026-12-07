@@ -79,8 +79,17 @@ class TheHostCanReachTheOwnerLab(unittest.TestCase):
         install = text[text.index("RUN apk add --no-cache tini bash"):]
         install = install[:install.index("\n\n")]
         self.assertIn("tzdata", install, "tzdata belongs in the runtime stage")
-        self.assertIn("cp /usr/share/zoneinfo/UTC /etc/localtime", install,
-                      "the image's own clock is UTC, not the build host's")
+        self.assertIn("cp /usr/share/zoneinfo/Europe/Berlin /etc/localtime", install,
+                      "the image's clock is the owner's zone, not UTC and not the build host's")
+        self.assertIn("printf 'Europe/Berlin\\n' > /etc/timezone", install,
+                      "the bot's browser reads /etc/timezone; it must not fall back to UTC")
+        self.assertIn("ENV TZ=Europe/Berlin", text,
+                      "a process with no zone of its own has to inherit Berlin")
+        # The installer names the same zone explicitly, so a swap does not depend on the image
+        # having been rebuilt after this change.
+        script = (ROOT / "setup" / "install-container.sh").read_text(encoding="utf-8")
+        self.assertIn("-e TZ=Europe/Berlin -e DUNE_BROWSER_TIMEZONE=Europe/Berlin", script,
+                      "the run script must pass the owner's zone to the container")
 
     def test_no_key_is_baked_into_the_image(self) -> None:
         for name in ("id_rsa", "id_ed25519", "known_hosts", "/.ssh"):

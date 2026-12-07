@@ -266,6 +266,7 @@ say "Starting $NAME on $BIND:$PORT"
 docker run -d --name "$NAME" --restart unless-stopped \
     -p "$BIND:$PORT:8788" \
     -e DUNE_HOME=/data -e DUNED_HOME=/data -e HOME=/data \
+    -e TZ=Europe/Berlin -e DUNE_BROWSER_TIMEZONE=Europe/Berlin \
     -e DUNED_PORT=8788 -e DUNED_BIND=0.0.0.0 -e DUNED_ALLOW_NON_LOOPBACK=1 \
     -e OPENCODE_DISABLE_AUTOUPDATE=1 \
     $NETARG \
