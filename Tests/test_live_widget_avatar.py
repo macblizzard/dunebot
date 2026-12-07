@@ -42,6 +42,7 @@ EXT = ROOT / "Apps" / "DuneLiveActivity"
 AVATAR = ROOT / "Sources" / "DuneUI" / "OpenBotAvatar"
 
 FACE = (EXT / "DuneTurnFace.swift").read_text(encoding="utf-8")
+CLASSIC = (EXT / "DuneTurnClassicFace.swift").read_text(encoding="utf-8")
 WIDGET = (EXT / "DuneTurnLiveActivity.swift").read_text(encoding="utf-8")
 ATTRIBUTES = (EXT / "DuneTurnAttributes.swift").read_text(encoding="utf-8")
 VIEW = (AVATAR / "OpenBotAvatarView.swift").read_text(encoding="utf-8")
@@ -183,8 +184,8 @@ class TheFaceIsResolvedNotSnapshotted(unittest.TestCase):
         # Static, not per update: a turn belongs to one bot, so the face is written at `request`.
         self.assertIn("let attributes = DuneTurnAttributes(botName: name, face: faceForSelectedBot())",
                       COORDINATOR)
-        self.assertIn("document.definitionJSON()", COORDINATOR)
-        self.assertIn("document.material.rawValue", COORDINATOR)
+        self.assertIn("stored.avatar?.definitionJSON()", COORDINATOR)
+        self.assertIn("stored.avatar?.material.rawValue", COORDINATOR)
 
     def test_it_is_resolved_through_the_library(self) -> None:
         prepared = piece(FACE, "static func prepare(_ face:")
@@ -214,12 +215,16 @@ class TheFaceIsResolvedNotSnapshotted(unittest.TestCase):
         for forbidden in ("BotAvatarDocument(", "BotAvatarLibrary(", "JSONDecoder", "decode("):
             self.assertNotIn(forbidden, face, f"a frame decodes: {forbidden}")
 
-    def test_a_bot_without_a_face_keeps_the_old_card(self) -> None:
-        # No definition, or one this build refuses: the phase's own symbol, at the size the card has
-        # always drawn it. Nothing invents a face.
+    def test_the_branch_order_is_definition_then_classic_then_symbol(self) -> None:
+        # A drawn definition first (the app's own precedence), the classic `#RRGGBB::shape_N` face
+        # second — the family the host actually stores — and the phase's symbol only when the bot
+        # has neither. Nothing invents a face.
         avatar = piece(WIDGET, "private struct DuneTurnAvatar: View")
-        self.assertIn("if let prepared = DuneTurnFaceStore.prepare(face)", avatar)
-        self.assertIn("DuneTurnMark(phase: state.phase, size: size * 0.65)", avatar)
+        drawn = avatar.index("if let prepared = DuneTurnFaceStore.prepare(face)")
+        classic = avatar.index("else if let color = face?.classicColor, let shape = face?.classicShape")
+        mark = avatar.index("DuneTurnMark(phase: state.phase, size: size * 0.65)")
+        self.assertLess(drawn, classic)
+        self.assertLess(classic, mark)
         self.assertIn("static func prepare(_ face: DuneTurnAttributes.Face?) -> DuneTurnPreparedFace?",
                       FACE)
         self.assertIn("guard let face, face.isDrawn, let definition = face.definition else { return nil }",
@@ -307,8 +312,49 @@ class TheCardsContentAndTheActivitySurvive(unittest.TestCase):
 
     def test_the_shell_hands_the_faces_over_at_attach(self) -> None:
         # One entry point into the coordinator's life, as before: the faces ride the attach.
-        self.assertIn("liveActivity.attach(to: app.model) { id in app.botAvatars[id] }", SHELL)
+        self.assertIn("liveActivity.attach(to: app.model) { id in (app.botAvatars[id], app.botFaces[id]) }", SHELL)
         self.assertEqual(re.findall(r"liveActivity\.\w+", SHELL), ["liveActivity.attach"])
+
+
+class TheClassicFaceTravels(unittest.TestCase):
+    """The `#RRGGBB::shape_N` face — the family the host's `bot_icons` document actually holds.
+
+    The owner's report (2026-12-07): the Lock Screen card still drew a checkmark while every bot in
+    the app wore its face. The host's document has no `avatars` at all, so the card had never been
+    handed anything to draw.
+    """
+
+    def test_the_face_carries_the_resolved_pair(self) -> None:
+        self.assertIn("public var classicColor: String?", ATTRIBUTES)
+        self.assertIn("public var classicShape: Int?", ATTRIBUTES)
+        # Both halves are written together, so a colour without a body is not drawn.
+        self.assertIn("guard let classicColor, !classicColor.isEmpty else { return false }",
+                      ATTRIBUTES)
+
+    def test_the_app_resolves_the_identity_not_the_extension(self) -> None:
+        helper = piece(COORDINATOR, "private func faceForSelectedBot()")
+        self.assertIn("BotAvatarIdentity.resolve(identity: id, explicitColor: $0.raw)", helper)
+        self.assertIn("classicColor: classicColor", helper)
+        self.assertIn("classicShape: classicShape", helper)
+        # The rendered face is the app's own choice: a `data:` photo face is not this drawing.
+        self.assertIn("classic?.isImage == false", helper)
+        # And the shell hands over both maps, not just the drawn one.
+        self.assertIn("(app.botAvatars[id], app.botFaces[id])", SHELL)
+
+    def test_the_extension_draws_the_one_artwork(self) -> None:
+        self.assertIn('BotAvatarShape.shipped(index: shapeIndex)', CLASSIC)
+        self.assertIn(".path(inSide: size)", CLASSIC)
+        self.assertIn("BotAvatarGeometry.shipped", CLASSIC)
+        self.assertIn("BotAvatarPalette.eyeTone(forBody: colorHex)", CLASSIC)
+        # No second copy of the path data, and no hand-placed eye.
+        for forbidden in ("pathData", "M217.73", "C228.49", "eyeX", "eyeY", "sin("):
+            self.assertNotIn(forbidden, CLASSIC, f"the classic face re-derives {forbidden}")
+
+    def test_the_drawing_files_are_compiled_in(self) -> None:
+        self.assertIn("- path: Sources/DuneUI/BotAvatarPaths.swift", PROJECT)
+        self.assertIn("- path: Sources/DuneUI/BotAvatarShape.swift", PROJECT)
+        self.assertIn("- path: Sources/DuneUI/BotAvatarGeometry.swift", PROJECT)
+        self.assertIn("- path: Sources/DuneUI/BotAvatarPalette.swift", PROJECT)
 
 
 if __name__ == "__main__":

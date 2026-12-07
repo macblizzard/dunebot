@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.754
+
+- **A picture in the chat no longer re-decodes on every frame (Mac).** A transcript row's body is
+  rebuilt about 25 times a second while a turn streams, and the row built a full-size `NSImage` from
+  the attachment's bytes in that body. Nothing decodes at the initialiser: the work lands in
+  SwiftUI's image preparation, which the next transaction then waits on — so one 1170×2532 screenshot
+  in the conversation pinned the main thread and held the app near 100 % CPU for the whole turn
+  (sampled 2026-12-07: `_SwiftUIProxyImage finish` blocked, PNG decode on the prepare-image queues).
+  Thumbnails now decode once per attachment, downsampled to the box they are drawn in, and are
+  cached; the original bytes are still what a press opens. The composer's attachment strip and the
+  `@image:` reference rows (both platforms) use the same cache.
+
+- **The Live Activity draws the face most bots actually wear.** The card carried only a *drawn*
+  avatar, and the host's `bot_icons` document can hold none at all — every bot then wears the
+  classic `#RRGGBB::shape_N` face, which is exactly what the roster and the chat header draw. Those
+  bots got the phase's checkmark on the Lock Screen and in the island. The activity now carries the
+  classic face too, already resolved through `BotAvatarIdentity` (the app's own body/colour choice),
+  and the extension draws it from the same `BotAvatarShape` / `BotAvatarGeometry` files the app uses.
+  Precedence is the app's: drawn definition, classic face, then the symbol.
+
 ## 0.1.753
 
 - **The Live Activity wears the bot's face everywhere.** The card and the expanded island already

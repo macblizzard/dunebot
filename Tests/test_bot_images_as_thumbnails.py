@@ -193,10 +193,19 @@ class TheThumbnailIsTheOwnersOwn(unittest.TestCase):
 
     def test_the_mac_draws_its_own_pictures_through_the_same_view(self) -> None:
         mac = code(read(MAC_ROW))
-        body = member(mac, "private func imageThumbnail(_ attachment: SentAttachment, image: NSImage)")
-        self.assertIn("AttachmentPictureThumbnail(image: Image(nsImage: image)", body)
+        body = member(mac, "private func imageThumbnail(_ attachment: SentAttachment, picture: Image)")
+        self.assertIn("AttachmentPictureThumbnail(image: picture", body)
         # The old hand-rolled 96×96 / radius 8 drawing is gone: one drawing, not two that can drift.
         self.assertNotIn("clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))", body)
+
+    def test_the_mac_never_decodes_a_picture_in_a_body_pass(self) -> None:
+        # The row's body runs about 25 times a second while a turn streams, and `NSImage(data:)`
+        # there decoded the full-size picture in SwiftUI's image preparation while the transaction
+        # waited — the 100 % CPU report of 2026-12-07. The cache decodes once, downsampled, outside
+        # the body; the row only asks for the result.
+        mac = code(read(MAC_ROW))
+        self.assertNotIn("NSImage(data:", mac)
+        self.assertIn("AttachmentThumbnailImages.image(", mac)
 
     def test_a_picture_is_a_button_that_opens_the_image(self) -> None:
         view = code(read(UI))

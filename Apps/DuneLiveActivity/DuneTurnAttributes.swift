@@ -278,14 +278,23 @@ public struct DuneTurnAttributes: ActivityAttributes {
     /// Already a display string — the extension never resolves an id, because it has no bot list.
     public var botName: String
 
-    /// The bot's own face, carried into the extension as three primitives.
+    /// The bot's own face, carried into the extension as primitives.
     ///
     /// The card draws the avatar every other surface draws — the same renderer, the same motion —
     /// and a widget is a second process with no store, no bot list and (deliberately) no app group,
-    /// so the face has to arrive in the activity itself. Three strings rather than a
+    /// so the face has to arrive in the activity itself. Primitives rather than a
     /// `BotAvatarDocument` on purpose: that type lives in `DuneUI`, the extension compiles the
     /// *drawing* in rather than linking the package, and this file is the one file both processes
     /// compile — a shared model type here would make one of them import the other's module.
+    ///
+    /// **Two families, one precedence.** A bot either saved a drawn avatar (a definition) or wears
+    /// the classic one (`#RRGGBB::shape_N`). The host's `bot_icons` document may hold either, and
+    /// most hold only the classic one — which is why a card that carried just the definition drew
+    /// the phase's symbol for every bot on the host. The app resolves classic values through
+    /// `BotAvatarIdentity.resolve` (the identity hash picks the body when the stored string has only
+    /// a colour), so the card is handed the *resolved* colour and body index rather than re-running
+    /// the hash in a second process. Precedence is the app's: `definition` first, verbatim shape
+    /// face second, the phase's symbol last.
     ///
     /// Static, because a turn belongs to one bot from start to finish: the face cannot change
     /// mid-turn, so it is written once at `request` and never re-sent on an update.
@@ -302,10 +311,30 @@ public struct DuneTurnAttributes: ActivityAttributes {
         /// One of `BotAvatarMaterial`'s names, or nil for `solid`.
         public var material: String?
 
-        public init(definition: String? = nil, color: String? = nil, material: String? = nil) {
+        /// The classic face's `#RRGGBB`, already resolved by the app. nil when the bot has no
+        /// classic face either.
+        public var classicColor: String?
+        /// The classic face's body, already resolved by the app: an index into
+        /// `BotAvatarShape.shipped` (`shape_N`).
+        public var classicShape: Int?
+
+        public init(definition: String? = nil,
+                    color: String? = nil,
+                    material: String? = nil,
+                    classicColor: String? = nil,
+                    classicShape: Int? = nil) {
             self.definition = definition
             self.color = color
             self.material = material
+            self.classicColor = classicColor
+            self.classicShape = classicShape
+        }
+
+        /// Whether there is a classic face to draw. Both halves are written together by the app, so
+        /// a colour without a body is a card written by something else and is not drawn.
+        public var hasClassic: Bool {
+            guard let classicColor, !classicColor.isEmpty else { return false }
+            return classicShape != nil
         }
 
         /// Whether there is a definition to draw at all. False for a bot that never chose an avatar,
