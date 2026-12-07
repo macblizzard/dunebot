@@ -534,9 +534,9 @@ local bearer; everything else answers <code>401</code> without it.</p>
 
 <h2 id="downloads">Download URLs</h2>
 {table(["", "URL"], [
-  ["iOS source", "<code>https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json</code>"],
-  ["macOS download", "<code>https://macblizzard.github.io/dunebot-downloads/</code>"],
-  ["Latest release", "<code>https://github.com/macblizzard/dunebot/releases/latest</code>"],
+  ["iOS source", "<code>https://dunebot.app/altstore.json</code>"],
+  ["macOS download", "<code>https://dunebot.app/#platforms</code>"],
+  ["Latest release", "<code>https://github.com/macblizzard/dunebot-releases/releases/latest</code>"],
 ])}
 
 <h2 id="updates">How updates arrive</h2>
@@ -998,7 +998,7 @@ def page_html(index: int, version: str = "") -> str:
 <title>{html.escape(title)}</title>
 <meta name="description" content="{html.escape(plain(page["lede"]))}">
 <meta name="theme-color" content="#faf9f5">
-<link rel="canonical" href="https://macblizzard.github.io/dune/docs/{'' if slug == 'index' else slug + '.html'}">
+<link rel="canonical" href="https://dunebot.app/docs/{'' if slug == 'index' else slug + '.html'}">
 <meta property="og:type" content="article">
 <meta property="og:title" content="{html.escape(title)}">
 <meta property="og:description" content="{html.escape(plain(page["lede"]))}">

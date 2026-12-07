@@ -1,0 +1,839 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dunebot — run AI agents on your own machine</title>
+<meta name="description" content="Dunebot is a free, open-source home for AI agents you run yourself. Pick a harness for each bot, bring your own model, and talk to it from the browser, the Mac or the iPhone — in one conversation that never resets.">
+<meta name="theme-color" content="#F5EFE6">
+<meta name="color-scheme" content="light">
+<link rel="canonical" href="https://dunebot.app/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Dunebot — run AI agents on your own machine">
+<meta property="og:description" content="Browser, macOS and iOS clients for the agents on your own host. Any harness, your model, no account.">
+<meta property="og:url" content="https://dunebot.app/">
+<meta property="og:image" content="https://dunebot.app/shots/mac-chat.webp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon-512.png">
+<link rel="apple-touch-icon" href="icon-512.png">
+<link rel="preload" as="image" href="shots/bots-list.webp">
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #F5EFE6;
+    --paper-2: #EFE7DA;
+    --card: #E8DCC9;
+    --line: #DCCDB5;
+    --line-soft: #E9DDCC;
+    --ink: #0B1020;
+    --body: #3A4150;
+    --muted: #6B6155;
+    --faint: #8C8274;
+    --ember: #E07A3F;
+    --ember-deep: #C4551F;
+    --ember-hot: #F0904A;
+    --night: #0B1020;
+    --on-night: #F5EFE6;
+    --on-night-muted: #A9A294;
+    --max: 1140px;
+    --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, "Times New Roman", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Seravek", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --step: clamp(2.75rem, 7vw, 6rem);
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+
+  body {
+    margin: 0;
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 17px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  .wrap { width: min(var(--max), calc(100% - 3rem)); margin-inline: auto; }
+  @media (max-width: 640px) { .wrap { width: calc(100% - 2.25rem); } }
+
+  a { color: inherit; }
+  a:focus-visible, summary:focus-visible, button:focus-visible {
+    outline: 2px solid var(--ember);
+    outline-offset: 3px;
+    border-radius: 2px;
+  }
+
+  .skip {
+    position: absolute; left: -9999px; top: 0;
+    background: var(--ink); color: var(--on-night);
+    padding: .7rem 1rem; border-radius: 8px; z-index: 20;
+  }
+  .skip:focus { left: 1rem; top: 1rem; }
+
+  /* ── typography ─────────────────────────────────────────────── */
+  h1, h2, h3 {
+    font-family: var(--serif);
+    font-weight: 400;
+    letter-spacing: -0.022em;
+    text-wrap: balance;
+    margin: 0;
+  }
+  h1 { font-size: clamp(2.7rem, 6.6vw, 4.75rem); line-height: 1.03; letter-spacing: -0.032em; }
+  h2 { font-size: clamp(1.9rem, 3.6vw, 3rem); line-height: 1.12; }
+  h3 { font-size: 1.3rem; line-height: 1.3; letter-spacing: -0.012em; }
+
+  p { margin: 0 0 1.1rem; }
+  p:last-child { margin-bottom: 0; }
+  .lede {
+    font-family: var(--serif);
+    font-size: clamp(1.15rem, 1.9vw, 1.35rem);
+    line-height: 1.55;
+    color: var(--body);
+    max-width: 44ch;
+  }
+  .eyebrow {
+    font-family: var(--sans);
+    font-size: .72rem;
+    font-weight: 500;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: flex; align-items: center; gap: .6rem;
+    margin: 0 0 1.4rem;
+  }
+  .eyebrow::before {
+    content: ""; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--ember); flex: none;
+  }
+  .dark .eyebrow { color: var(--on-night-muted); }
+  .accent { color: var(--ember); }
+  .fineprint { font-size: .84rem; color: var(--muted); line-height: 1.6; }
+
+  /* ── header ─────────────────────────────────────────────────── */
+  .site-head {
+    position: sticky; top: 0; z-index: 10;
+    background: var(--paper);
+    border-bottom: 1px solid var(--line-soft);
+  }
+  @supports (backdrop-filter: blur(1px)) {
+    .site-head { background: rgba(245, 239, 230, .88); backdrop-filter: saturate(140%) blur(10px); }
+  }
+  .head-row { display: flex; align-items: center; gap: 2rem; height: 64px; }
+  .brand {
+    font-family: var(--serif); font-size: 1.3rem; letter-spacing: -0.02em;
+    text-decoration: none; color: var(--ink); flex: none;
+    display: inline-flex; align-items: center; gap: .55rem;
+  }
+  .brand img { width: 28px; height: 28px; border-radius: 7px; display: block; }
+  .brand .dot { color: var(--ember); }
+  .head-nav { display: flex; gap: 1.55rem; margin-left: auto; }
+  .head-nav a {
+    font-size: .88rem; color: var(--muted); text-decoration: none;
+    padding: .4rem 0; border-bottom: 1px solid transparent;
+  }
+  .head-nav a:hover { color: var(--ink); border-bottom-color: var(--ember); }
+  @media (max-width: 900px) { .head-nav { display: none; } }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+    min-height: 44px; padding: 0 1.15rem;
+    border-radius: 8px; border: 1px solid transparent;
+    font-family: var(--sans); font-size: .92rem; font-weight: 500;
+    text-decoration: none; cursor: pointer;
+    transition: background-color .18s ease, border-color .18s ease, color .18s ease;
+  }
+  .btn-primary { background: var(--ink); color: var(--on-night); }
+  .btn-primary:hover { background: #1B2440; }
+  .btn-quiet { border-color: var(--line); color: var(--ink); background: transparent; }
+  .btn-quiet:hover { border-color: var(--ink); }
+  @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
+
+  /* ── hero ───────────────────────────────────────────────────── */
+  .hero { padding: clamp(3.5rem, 8vw, 6.5rem) 0 0; }
+  .hero-grid {
+    display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
+    gap: clamp(2.5rem, 6vw, 5rem); align-items: center;
+  }
+  @media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; } }
+
+  .hero-copy h1 { margin-bottom: 1.6rem; }
+  .cta-row { display: flex; flex-wrap: wrap; gap: .75rem; margin: 2rem 0 1.5rem; }
+
+  .build {
+    font-family: var(--mono); font-size: .78rem; color: var(--muted);
+    margin: 0 0 1rem; padding-top: .2rem;
+  }
+  .build strong { color: var(--ink); font-weight: 500; }
+  .build code { font-family: var(--mono); font-size: .95em; color: var(--faint); }
+
+  .hero-shot { margin: 0; justify-self: center; width: min(100%, 330px); }
+  @media (max-width: 900px) {
+    .hero-grid { grid-template-columns: 1fr; }
+    .hero-shot { justify-self: start; width: min(100%, 300px); }
+    .hero-shot figcaption { text-align: left; }
+  }
+  .hero-shot figcaption {
+    margin-top: 1.1rem; font-size: .78rem; letter-spacing: .1em;
+    text-transform: uppercase; color: var(--faint); text-align: center;
+  }
+
+  /* device frames — the screenshots carry their own status bar, so this is a bezel only */
+  .phone-frame {
+    border: 9px solid var(--ink);
+    border-radius: 40px;
+    background: var(--ink);
+    overflow: hidden;
+    box-shadow: 0 34px 60px -44px rgba(11, 16, 32, .55);
+  }
+  .phone-frame img { display: block; width: 100%; height: auto; }
+
+  .mac-frame {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--ink);
+    box-shadow: 0 40px 70px -50px rgba(11, 16, 32, .5);
+  }
+  .mac-frame img { display: block; width: 100%; height: auto; }
+  .dark .mac-frame { border-color: #2A3450; }
+
+  /* facts strip */
+  .facts {
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0; margin: clamp(3rem, 6vw, 5rem) 0 0;
+    border-top: 1px solid var(--line);
+    padding: 0;
+  }
+  .facts div { padding: 1.3rem 1.4rem 1.3rem 0; border-right: 1px solid var(--line-soft); }
+  .facts div:last-child { border-right: 0; }
+  .facts dt { font-family: var(--serif); font-size: 1rem; letter-spacing: -0.01em; }
+  .facts dd { margin: .3rem 0 0; font-size: .84rem; color: var(--muted); line-height: 1.5; }
+  @media (max-width: 860px) {
+    .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .facts div:nth-child(2n) { border-right: 0; }
+  }
+  @media (max-width: 480px) {
+    .facts { grid-template-columns: 1fr; }
+    .facts div { border-right: 0; border-bottom: 1px solid var(--line-soft); }
+    .facts div:last-child { border-bottom: 0; }
+  }
+
+  /* ── sections ───────────────────────────────────────────────── */
+  .block { padding: var(--step) 0; border-top: 1px solid var(--line); }
+  .block-head { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: clamp(1.5rem, 5vw, 4rem); align-items: end; }
+  .block-head p { color: var(--body); margin-bottom: 0; }
+  @media (max-width: 860px) { .block-head { grid-template-columns: 1fr; gap: 1.1rem; } }
+
+  /* gallery */
+  /* Every grid/flex child that holds unbreakable content (a command line, a URL) needs
+     `min-width: 0`, or its automatic minimum size wins and the column grows past the page
+     gutter. */
+  .dark-grid > *, .steps > *, .platforms > *, .feature > *, .gallery > * { min-width: 0; }
+  .snippet code, .cmd { min-width: 0; max-width: 100%; }
+
+  .gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1.5rem, 4vw, 2.75rem); margin-top: 3rem; }
+  @media (max-width: 860px) {
+    .gallery { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 74%; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: 0; padding-bottom: 1rem; }
+    .gallery figure { scroll-snap-align: start; }
+  }
+  .gallery figure { margin: 0; }
+  .gallery .phone-frame { border-width: 7px; border-radius: 32px; }
+  .gallery figcaption { margin-top: 1rem; font-size: .86rem; color: var(--muted); line-height: 1.5; }
+  .gallery figcaption b { display: block; color: var(--ink); font-weight: 500; font-size: .9rem; margin-bottom: .15rem; }
+
+  /* feature list — numbered editorial column, no icons */
+  .feature-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 clamp(2rem, 6vw, 4.5rem); margin-top: 3rem; border-top: 1px solid var(--line-soft); }
+  @media (max-width: 780px) { .feature-list { grid-template-columns: 1fr; } }
+  .feature { display: grid; grid-template-columns: 2.6rem 1fr; gap: 1.1rem; padding: 1.7rem 0; border-bottom: 1px solid var(--line-soft); }
+  .feature .n { font-family: var(--mono); font-size: .76rem; color: var(--ember); padding-top: .35rem; letter-spacing: .04em; }
+  .feature h3 { margin-bottom: .35rem; }
+  .feature p { font-size: .95rem; color: var(--body); margin: 0; }
+
+  /* dark band */
+  .dark { background: var(--night); color: var(--on-night); border-top: 0; }
+  .dark h2, .dark h3 { color: var(--on-night); }
+  .dark p { color: var(--on-night-muted); }
+  .dark .fineprint { color: var(--on-night-muted); }
+  .dark-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: clamp(2rem, 5vw, 4rem); align-items: start; }
+  @media (max-width: 900px) { .dark-grid { grid-template-columns: 1fr; } }
+  .dark-shots { display: grid; gap: 1.5rem; }
+  .dark-shots figure { margin: 0; }
+  .dark-shots figcaption { margin-top: .8rem; font-size: .8rem; color: #8C98A9; }
+
+  .rule-list { list-style: none; margin: 1.6rem 0 0; padding: 0; border-top: 1px solid #2A3450; }
+  .rule-list li { padding: .85rem 0; border-bottom: 1px solid #2A3450; font-size: .93rem; color: var(--on-night-muted); display: grid; grid-template-columns: 1.3rem 1fr; gap: .6rem; }
+  .rule-list li::before { content: "—"; color: var(--ember-hot); font-family: var(--mono); font-size: .85rem; }
+
+  .cmd {
+    font-family: var(--mono); font-size: .8rem; line-height: 1.7;
+    background: #0E1426; border: 1px solid #2A3450; border-radius: 8px;
+    padding: .9rem 1rem; margin: 1.6rem 0 0; overflow-x: auto; color: #D9D2C7;
+  }
+  .cmd .c { color: #8C98A9; }
+  .cmd .k { color: var(--ember-hot); }
+
+  /* steps */
+  .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1.5rem, 4vw, 3rem); margin-top: 3rem; }
+  @media (max-width: 900px) { .steps { grid-template-columns: 1fr; } }
+  .step { border-top: 1px solid var(--ink); padding-top: 1.2rem; }
+  .step .n { font-family: var(--mono); font-size: .74rem; letter-spacing: .12em; text-transform: uppercase; color: var(--ember); }
+  .step h3 { margin: .6rem 0 .5rem; }
+  .step p { font-size: .93rem; color: var(--body); }
+  .step code { font-family: var(--mono); font-size: .88em; }
+
+  .snippet {
+    display: flex; align-items: stretch; gap: 0; margin: 1rem 0 0;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--paper-2);
+    overflow: hidden;
+  }
+  .snippet code {
+    font-family: var(--mono); font-size: .79rem; line-height: 1.55;
+    padding: .8rem .9rem; flex: 1 1 auto; overflow-x: auto; white-space: nowrap;
+    color: #3E3A33;
+  }
+  .copy {
+    flex: none; border: 0; border-left: 1px solid var(--line);
+    background: transparent; color: var(--muted);
+    font-family: var(--sans); font-size: .76rem; letter-spacing: .06em; text-transform: uppercase;
+    padding: 0 .85rem; cursor: pointer; min-height: 44px;
+  }
+  .copy:hover { background: var(--card); color: var(--ink); }
+  .copy[data-done="1"] { color: var(--ember-deep); }
+
+  /* platforms */
+  .platforms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(1.5rem, 4vw, 3rem); margin-top: 3rem; }
+  @media (max-width: 860px) { .platforms { grid-template-columns: 1fr; } }
+  .platform { border: 1px solid var(--line); border-radius: 14px; padding: clamp(1.5rem, 3vw, 2.2rem); background: var(--paper-2); }
+  .platform h3 { font-size: 1.5rem; }
+  .platform .kicker { font-size: .8rem; color: var(--muted); margin: .3rem 0 1.3rem; }
+  .platform ul { list-style: none; margin: 0 0 1.5rem; padding: 0; }
+  .platform li { position: relative; padding-left: 1.15rem; margin-bottom: .6rem; font-size: .93rem; color: var(--body); }
+  .platform li::before { content: ""; position: absolute; left: 0; top: .62em; width: 6px; height: 1px; background: var(--ember); }
+  .platform .links { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; align-items: center; font-size: .9rem; }
+  .platform a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line); padding-bottom: 1px; }
+  .platform a:hover { border-bottom-color: var(--ember); }
+
+  /* faq */
+  .faq { margin-top: 2.5rem; border-top: 1px solid var(--line); }
+  .faq details { border-bottom: 1px solid var(--line); }
+  .faq summary {
+    cursor: pointer; list-style: none; padding: 1.35rem 0;
+    display: flex; align-items: baseline; gap: 1rem;
+    font-family: var(--serif); font-size: 1.16rem; letter-spacing: -0.012em;
+  }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary::after { content: "+"; margin-left: auto; font-family: var(--mono); color: var(--ember); font-size: 1rem; }
+  .faq details[open] summary::after { content: "–"; }
+  .faq .answer { padding: 0 0 1.5rem; max-width: 62ch; color: var(--body); font-size: .97rem; }
+
+  /* docs band */
+  .doc-links { list-style: none; margin: 1.2rem 0 0; padding: 0; display: grid; gap: .9rem; }
+  .doc-links li { display: grid; gap: .1rem; }
+  .doc-links a { font-size: 1rem; color: var(--ink); border-bottom: 1px solid rgba(224,122,63,.35); justify-self: start; }
+  .doc-links a:hover { border-bottom-color: var(--ember); }
+  .doc-links span { font-size: .86rem; color: var(--muted); }
+  .docs-more { margin-top: 1.6rem; font-size: .95rem; }
+
+  /* footer */
+  .site-foot { border-top: 1px solid var(--line); padding: 3rem 0 4rem; }
+  .foot-row { display: flex; flex-wrap: wrap; gap: 1.5rem 2.5rem; align-items: baseline; justify-content: space-between; }
+  .foot-links { display: flex; flex-wrap: wrap; gap: 1.4rem; }
+  .foot-links a { font-size: .88rem; color: var(--muted); text-decoration: none; }
+  .foot-links a:hover { color: var(--ink); }
+  .colophon { margin-top: 2rem; font-size: .78rem; color: var(--faint); }
+
+  .signin-more { margin: 2rem 0 0; font-size: .95rem; }
+  .signin-more a { color: var(--ember-deep); text-decoration: none; border-bottom: 1px solid currentColor; padding-bottom: 1px; }
+  .block.dark .signin-more a { color: var(--sand, #E3B77F); }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-head">
+  <div class="wrap head-row">
+    <a class="brand" href="#top"><img src="icon-512.png" alt="" width="28" height="28">Dunebot<span class="dot">.</span></a>
+    <nav class="head-nav" aria-label="Sections">
+      <a href="#bots">Bots</a>
+      <a href="#chat">Chat</a>
+      <a href="#files">Files</a>
+      <a href="#computer">Computer</a>
+      <a href="#integrations">Integrations</a>
+      <a href="#faq">Questions</a>
+      <a href="docs/">Docs</a>
+    </nav>
+    <a class="btn btn-primary" href="#install">Install</a>
+  </div>
+</header>
+
+<main id="main">
+
+  <section class="hero" id="top">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">Browser · macOS · iOS · self-hosted</p>
+        <h1>Your agents.<br>Your machine<span class="accent">.</span></h1>
+        <p class="lede">A free, open-source home for the agents you run yourself. Pick a harness for each bot, bring your own model, and talk to it from the browser, the Mac or the iPhone — in one conversation that never resets.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="docs/prerequisites.html">Get started</a>
+          <a class="btn btn-quiet" href="https://github.com/macblizzard/dunebot">View source</a>
+        </div>
+        <p class="build" id="build">Latest release: <a href="https://github.com/macblizzard/dunebot-releases/releases/latest">see the release page</a></p>
+    <script>
+    // Ask the same-origin manifest at load time instead of shipping a build number that the next
+    // release turns into a lie. The sentence above stays when the fetch fails: a link, never a
+    // stale or invented number.
+    (function () {
+      var el = document.getElementById('build');
+      if (!el || !window.fetch) return;
+      fetch('altstore.json', {cache: 'no-store'})
+        .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+        .then(function (doc) {
+          var v = doc && doc.apps && doc.apps[0] && doc.apps[0].versions && doc.apps[0].versions[0];
+          if (!v || !v.version) throw new Error('no version');
+          var esc = function (s) {
+            return String(s).replace(/[&<>"']/g, function (c) {
+              return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c];
+            });
+          };
+          var file = (v.downloadURL || '').split('/').pop();
+          el.innerHTML = 'Serving build <strong>' + esc(v.version) + '</strong>'
+            + (v.buildVersion ? ' (build ' + esc(v.buildVersion) + ')' : '')
+            + (file ? ' \u00b7 <code>' + esc(file) + '</code>' : '');
+        })
+        .catch(function () { /* the fallback sentence is the failure state */ });
+    })();
+    </script>
+        <p class="fineprint">MIT licensed. The host is one container; the apps are the only thing you install on your devices.</p>
+      </div>
+
+      <figure class="hero-shot">
+        <div class="phone-frame">
+          <img src="shots/bots-list.webp" width="806" height="1752"
+               alt="Dunebot on iPhone: the bot list, with pinned bots above the lab group" fetchpriority="high">
+        </div>
+        <figcaption>Your bots, first thing, every time</figcaption>
+      </figure>
+    </div>
+
+    <div class="wrap">
+      <dl class="facts">
+        <div><dt>Yours alone</dt><dd>Your host, your network, your state.</dd></div>
+        <div><dt>Web · macOS · iOS</dt><dd>Three clients, one host.</dd></div>
+        <div><dt>Any harness</dt><dd>OpenCode, Oh My Pi, Codex, DeepSeek.</dd></div>
+        <div><dt>MIT licensed</dt><dd>Read it, fork it, host it. Free.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <!-- bots -->
+  <section class="block dark" id="bots">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">One host, many bots</p>
+          <h2>A bot for each job.</h2>
+        </div>
+        <p>Each bot has its own instructions, workspace, model, skills and routines. Give two bots the same task and they do not overwrite each other. Run a fleet from one host, or one bot that does everything.</p>
+      </div>
+
+      <div class="feature-list">
+        <article class="feature"><span class="n">01</span><div><h3>A harness per bot</h3><p>OpenCode, Oh My Pi, OpenAI Codex or the DeepSeek harness, chosen per bot. Configure the provider and model on the host; the apps only talk to the bot.</p></div></article>
+        <article class="feature"><span class="n">02</span><div><h3>Its own workspace</h3><p>Files, notes, soul and memory belong to the bot. Send a bot to another host and take all of it with you.</p></div></article>
+        <article class="feature"><span class="n">03</span><div><h3>Routines that keep going</h3><p>Schedule the recurring work, then read what it did later. Approvals and owner questions still arrive as cards while a turn runs.</p></div></article>
+        <article class="feature"><span class="n">04</span><div><h3>One conversation per bot</h3><p>No session list to tidy. Open a bot and you are exactly where you left off, on whichever device you picked up.</p></div></article>
+      </div>
+
+      <p class="signin-more"><a href="docs/apps.html">How the apps connect →</a></p>
+    </div>
+  </section>
+
+  <!-- chat -->
+  <section class="block" id="chat">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">The conversation</p>
+          <h2>Reads like a document. Works like a console.</h2>
+        </div>
+        <p>Streaming answers, markdown tables, folded tool runs and reasoning you can open. Every state word carries the turn's own timer, from the first step to the finished answer.</p>
+      </div>
+
+      <div class="gallery">
+        <figure>
+          <div class="phone-frame">
+            <img src="shots/chat-table.webp" width="806" height="1752" loading="lazy"
+                 alt="A reply in Dunebot showing a markdown table of machine update state">
+          </div>
+          <figcaption><b>Reads like a document</b>Tables, quotes and headings, not a wall of plain text.</figcaption>
+        </figure>
+        <figure>
+          <div class="phone-frame">
+            <img src="shots/chat-tools.webp" width="806" height="1752" loading="lazy"
+                 alt="A turn in Dunebot with folded tool runs and a reasoning section">
+          </div>
+          <figcaption><b>Work you can audit</b>Thirty tool calls, one line. Reasoning opens if you want it.</figcaption>
+        </figure>
+        <figure>
+          <div class="phone-frame">
+            <img src="shots/bot-settings.webp" width="806" height="1752" loading="lazy"
+                 alt="A bot's settings screen in Dunebot: Computer, Library, Model, Skills, MCP, Routines, Notes, Soul and Memory">
+          </div>
+          <figcaption><b>Every dial in reach</b>Model, skills, routines, memory — no shell required.</figcaption>
+        </figure>
+        <figure>
+          <div class="phone-frame">
+            <img src="shots/ios-light-themes.webp" width="900" height="1957" loading="lazy"
+                 alt="The Parchment light theme selected in Dunebot's Appearance settings">
+          </div>
+          <figcaption><b>Light when you want it</b>Eight palettes, from Midnight to Parchment.</figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- files -->
+  <section class="block" id="files">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">Files, both ways</p>
+          <h2>Hand it a spreadsheet.<br>Get one back.</h2>
+        </div>
+        <p>Send a workbook, a document, a PDF or a picture and the bot reads what is actually inside it. Ask for a file and it arrives in the reply, one press from open.</p>
+      </div>
+
+      <div class="feature-list">
+        <article class="feature"><span class="n">01</span><div><h3>It really reads them</h3><p>Sheets by name, tables row by row, PDF pages in order — so the bot answers about what is in the file, not what the filename suggests.</p></div></article>
+        <article class="feature"><span class="n">02</span><div><h3>And it hands them back</h3><p>When a bot writes a report, a sheet or a PDF, the reply carries it. Press once: Quick Look on the Mac, the share sheet on the phone.</p></div></article>
+        <article class="feature"><span class="n">03</span><div><h3>Attachments stay on the host</h3><p>Files move between your device and your host. There is no upload to a service of ours, because there is no service of ours.</p></div></article>
+        <article class="feature"><span class="n">04</span><div><h3>The browser too</h3><p>The built-in web app sends and receives the same files, so a machine without the apps is still a full client.</p></div></article>
+      </div>
+    </div>
+  </section>
+
+  <!-- approvals -->
+  <section class="block dark" id="approvals">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">Approvals and answers</p>
+          <h2>A bot that asks before it acts.</h2>
+        </div>
+        <p>When a bot needs permission, a choice, a credential or your attention, the request arrives as a card in the conversation. You answer on the device you have; the turn waits for you.</p>
+      </div>
+
+      <div class="feature-list">
+        <article class="feature"><span class="n">01</span><div><h3>Cards, not prose</h3><p>Approvals, task progress and email drafts are rendered as controls, with the bot's own words around them.</p></div></article>
+        <article class="feature"><span class="n">02</span><div><h3>Passwords stay yours</h3><p>A credential card is filled on your device. The bot is told whether it worked — never what you typed.</p></div></article>
+        <article class="feature"><span class="n">03</span><div><h3>Ask, then continue</h3><p>Answer a question mid-turn and the bot picks up where it stopped, on every device watching that bot.</p></div></article>
+        <article class="feature"><span class="n">04</span><div><h3>Nothing silent</h3><p>Blocked is a state you can see in the list, on the lock screen and in the chat. A bot that needs you does not look busy.</p></div></article>
+      </div>
+
+      <p class="signin-more"><a href="docs/credentials.html">How the cards work →</a></p>
+    </div>
+  </section>
+
+  <!-- computer use -->
+  <section class="block dark" id="computer">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">Local computer use</p>
+          <h2>Your Mac, without Remote Login.</h2>
+        </div>
+        <p>Switch it on and your bots can build, click, type and drive the machine under your desk — while you watch, take over, or switch it off again. No SSH, no port opened, nothing listening.</p>
+      </div>
+
+      <div class="dark-grid" style="margin-top: clamp(2.5rem, 5vw, 4rem);">
+        <div>
+          <h3>What they can do</h3>
+          <ul class="rule-list">
+            <li>Run commands and local builds in a workspace you choose.</li>
+            <li>See the screen, then click, type, scroll or focus an app.</li>
+            <li>Drive a browser and open a page without leaving the chat.</li>
+          </ul>
+
+          <h3 style="margin-top: 2.4rem;">And only when you say so</h3>
+          <ul class="rule-list">
+            <li>Off until you turn it on, with each macOS permission granted separately.</li>
+            <li>One action at a time, attributed to the bot that asked.</li>
+            <li>Revoke the Mac and the link closes immediately.</li>
+          </ul>
+
+          <p class="signin-more" style="margin-top: 2rem;"><a href="docs/computer-use.html">Permissions, and what stays contained →</a></p>
+        </div>
+
+        <div class="dark-shots">
+          <figure>
+            <div class="mac-frame">
+              <img src="shots/mac-chat.webp" width="1600" height="935" loading="lazy"
+                   alt="Dunebot for macOS: a bot sidebar beside a conversation answering a question about self-hosting n8n">
+            </div>
+            <figcaption>One window: bots on the left, the conversation on the right.</figcaption>
+          </figure>
+          <figure>
+            <div class="mac-frame">
+              <img src="shots/mac-table.webp" width="1600" height="944" loading="lazy"
+                   alt="Dunebot for macOS showing a wide markdown table of node versions across a fleet">
+            </div>
+            <figcaption>Wide answers get the room they need — tables stay readable.</figcaption>
+          </figure>
+          <figure>
+            <div class="mac-frame">
+              <img src="shots/mac-light-connection.webp" width="1400" height="1005" loading="lazy"
+                   alt="Dunebot for macOS on the Parchment light theme, showing the Connection settings with a paired host">
+            </div>
+            <figcaption>The same window on Parchment — settings and body text follow the palette.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- integrations -->
+  <section class="block" id="integrations">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">Integrations</p>
+          <h2>Your accounts, already there.</h2>
+        </div>
+        <p>Mail, calendar, drive, docs, sheets and maps, plus Cloudflare and Vercel — connected once, through your own Composio key, with as many accounts as you really have.</p>
+      </div>
+
+      <div class="feature-list">
+        <article class="feature"><span class="n">01</span><div><h3>Two inboxes, two names</h3><p>Name each account the way you say it out loud, so “send it from the work one” means the work one.</p></div></article>
+        <article class="feature"><span class="n">02</span><div><h3>Speech on the host</h3><p>Dictate a prompt or have a long answer read aloud. The speech providers run server-side, so the phone holds no key.</p></div></article>
+        <article class="feature"><span class="n">03</span><div><h3>Yours, not ours</h3><p>Connections sit under your key, on your host. Your mail and calendars are never copied into Dunebot.</p></div></article>
+        <article class="feature"><span class="n">04</span><div><h3>A Live Activity while it works</h3><p>Follow a turn from the iPhone lock screen, then jump back into the conversation when it ends.</p></div></article>
+      </div>
+
+      <p class="signin-more"><a href="docs/integrations.html">What each service can do →</a></p>
+    </div>
+  </section>
+
+  <!-- install -->
+  <section class="block" id="install">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">Install</p>
+          <h2>Three steps.<br>One command.</h2>
+        </div>
+        <p>One command puts the host in a container on a machine with Docker. It is safe to re-run as an upgrade, and everything it keeps lives in a named volume.</p>
+      </div>
+
+      <div class="steps">
+        <div class="step">
+          <span class="n">Step one</span>
+          <h3>Install the host</h3>
+          <p>On the machine that will run the bots. The script finds or installs Docker, pulls the image, starts one container and waits until it answers.</p>
+          <div class="snippet">
+            <code>curl -fsSL https://dunebot.app/install | sh</code>
+            <button class="copy" type="button" aria-label="Copy the host install command">Copy</button>
+          </div>
+          <p class="fineprint" style="margin-top: .9rem;"><a href="https://github.com/macblizzard/dunebot/blob/main/deploy/docker/README.md">The container, its flags and its volumes →</a></p>
+        </div>
+
+        <div class="step">
+          <span class="n">Step two</span>
+          <h3>Create the owner</h3>
+          <p>Open the address the installer printed — <code>/setup</code> on the host — and create the owner account. Headless? Use the account CLI.</p>
+          <div class="snippet">
+            <code>docker exec -it dunebot duned user add owner</code>
+            <button class="copy" type="button" aria-label="Copy the account command">Copy</button>
+          </div>
+          <p class="fineprint" style="margin-top: .9rem;"><a href="docs/prerequisites.html">Prerequisites, and the first run →</a></p>
+        </div>
+
+        <div class="step">
+          <span class="n">Step three</span>
+          <h3>Connect a client</h3>
+          <p>The browser opens the same host at <code>/app</code>. The Mac and iPhone apps pair with the host's address and token; each keeps its own place in the same thread.</p>
+          <p class="fineprint" style="margin-top: .8rem;">cody · atlas · crony · sage — whatever your host runs.</p>
+        </div>
+      </div>
+
+      <div class="platform" style="margin-top: clamp(2rem, 4vw, 3rem);">
+        <h3 style="font-size: 1.2rem; margin-bottom: .4rem;">Optional: let bots use the Mac</h3>
+        <p style="font-size: .95rem; max-width: 62ch;">One switch in <strong>Settings → Computer</strong>, then grant only the macOS permissions you want to grant. Keep Remote Login off — the app does the work.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- platforms -->
+  <section class="block" id="platforms">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">Platforms</p>
+          <h2>Three ways in. One host.</h2>
+        </div>
+        <p>The phone is for away from the desk; the Mac is for when you are not; the browser is wherever you already are. All three talk to the same host and keep their own place in the same thread.</p>
+      </div>
+
+      <div class="platforms">
+        <div class="platform">
+          <h3>iPhone &amp; iPad</h3>
+          <p class="kicker">iOS 17 or later · AltStore or SideStore</p>
+          <ul>
+            <li>Add the source once, install and update from it</li>
+            <li>Re-signs with your own certificate</li>
+            <li>Pair with the host's address and token</li>
+          </ul>
+          <div class="links">
+            <a href="altstore.json">AltStore source</a>
+            <a href="docs/apps.html">Sideloading guide</a>
+          </div>
+        </div>
+
+        <div class="platform">
+          <h3>macOS</h3>
+          <p class="kicker">macOS 14 or later · disk image, unsigned</p>
+          <ul>
+            <li>Drag Dunebot onto Applications</li>
+            <li>Sidebar, chat and the bot's computer in one window</li>
+            <li>⌘K for the palette, / for commands, ⌘↩ to send</li>
+          </ul>
+          <p style="font-size: .88rem; color: var(--muted); margin-bottom: .6rem;">Unsigned, so macOS quarantines the first launch. Authorise it once:</p>
+          <div class="snippet">
+            <code>xattr -dr com.apple.quarantine /Applications/Dunebot.app</code>
+            <button class="copy" type="button" aria-label="Copy the quarantine removal command">Copy</button>
+          </div>
+          <div class="links" style="margin-top: 1rem;">
+            <a href="https://github.com/macblizzard/dunebot-releases/releases/latest">Download for macOS</a>
+            <a href="https://github.com/macblizzard/dunebot">Build it yourself</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- docs -->
+  <section class="block" id="docs">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">Documentation</p>
+          <h2>Read it before you install.</h2>
+        </div>
+        <p>Every flag, every permission and every failure we know about, on its own site with a search box.</p>
+      </div>
+
+      <div class="platforms">
+        <div class="platform">
+          <ul class="doc-links">
+            <li><a href="docs/install.html">Install the host</a><span>Flags, paths, uninstall.</span></li>
+            <li><a href="docs/apps.html">The apps</a><span>Sideloading, first launch, pairing.</span></li>
+            <li><a href="docs/computer-use.html">Computer use</a><span>Permissions and containment.</span></li>
+            <li><a href="docs/agents.html">For agents</a><span>The install runbook, written for an executor.</span></li>
+          </ul>
+        </div>
+        <div class="platform">
+          <ul class="doc-links">
+            <li><a href="docs/troubleshooting.html">Troubleshooting</a><span>Symptom, cause, fix.</span></li>
+            <li><a href="docs/security.html">Security</a><span>The threat model, plainly.</span></li>
+            <li><a href="docs/reference.html">Reference</a><span>Ports, paths, URLs.</span></li>
+            <li><a href="docs/integrations.html">Integrations</a><span>Accounts, keys and what each service can do.</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <p class="docs-more"><a href="docs/">Read the documentation →</a></p>
+    </div>
+  </section>
+
+  <!-- faq -->
+  <section class="block" id="faq">
+    <div class="wrap">
+      <div class="block-head">
+        <div>
+          <p class="eyebrow">Questions</p>
+          <h2>The things people ask first.</h2>
+        </div>
+        <p>If something here is wrong or missing, the repo takes issues — and the whole host is small enough to read.</p>
+      </div>
+
+      <div class="faq">
+        <details>
+          <summary>Do I need an agent CLI already installed?</summary>
+          <div class="answer">Dunebot runs a harness, so one has to be there. The full container image bundles OpenCode; Oh My Pi, OpenAI Codex and the DeepSeek harness are installed on the host and configured once. The host guide covers each one.</div>
+        </details>
+        <details>
+          <summary>Which model does it use?</summary>
+          <div class="answer">Whichever you configure. You bring your own provider key or local endpoint to the harness, per bot. Dunebot does not resell inference and has no model of its own.</div>
+        </details>
+        <details>
+          <summary>Am I sending my data to you?</summary>
+          <div class="answer">No. The host talks to the model provider you configured and to nothing else of ours. There are no analytics, no crash reports and no account. Your bots, files and conversations stay on your machine.</div>
+        </details>
+        <details>
+          <summary>Is it signed? Do I need a developer account?</summary>
+          <div class="answer">The Apple builds are unsigned on purpose — signing ties them to one team. On iPhone, AltStore or SideStore re-signs with a certificate you already have. On the Mac you open it once.</div>
+        </details>
+        <details>
+          <summary>Why Tailscale?</summary>
+          <div class="answer">It gives your host a private address from anywhere without exposing a port to the internet. The apps dial it directly. You can also put the host behind your own reverse proxy or reach it on the LAN.</div>
+        </details>
+        <details>
+          <summary>Does the Mac need Remote Login or SSH?</summary>
+          <div class="answer">No. With Computer use on, the Mac app connects out to your host and runs commands there. Remote Login stays off and no inbound port opens.</div>
+        </details>
+        <details>
+          <summary>Can two bots drive my Mac at once?</summary>
+          <div class="answer">Not at the same time. One queue serialises desktop actions and each one is attributed to the bot that asked. All bots share one workspace folder.</div>
+        </details>
+        <details>
+          <summary>What does it cost?</summary>
+          <div class="answer">Nothing. MIT licensed, source on GitHub, no in-app purchases and nothing to subscribe to. Model inference and connected services follow the providers you configure.</div>
+        </details>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="foot-row">
+      <a class="brand" href="#top"><img src="icon-512.png" alt="" width="28" height="28">Dunebot<span class="dot">.</span></a>
+      <nav class="foot-links" aria-label="Elsewhere">
+        <a href="https://github.com/macblizzard/dunebot">Source</a>
+        <a href="docs/">Docs</a>
+        <a href="https://github.com/macblizzard/dunebot/issues">Issues</a>
+        <a href="https://github.com/macblizzard/dunebot-releases/releases/latest">Releases</a>
+      </nav>
+    </div>
+    <p class="colophon disclaimer">Dunebot is an independent project — not affiliated with, endorsed by, or supported by the maintainers of the agent engine it connects to, and not an official client of theirs. <a href="docs/prerequisites.html">Getting Dunebot running</a></p>
+    <p class="colophon">MIT licensed · no analytics, no accounts · built for a host you own.</p>
+  </div>
+</footer>
+
+<script>
+  // Copy buttons: these commands appear only here, so a copy that fails silently is worse than none.
+  // The label reports what actually happened and resets itself.
+  document.querySelectorAll('.copy').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var code = button.parentElement.querySelector('code');
+      if (!code) return;
+      var text = code.textContent.trim();
+      var reset = function (label) {
+        button.textContent = label;
+        button.dataset.done = '1';
+        setTimeout(function () { button.textContent = 'Copy'; delete button.dataset.done; }, 1600);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { reset('Copied'); },
+                                                 function () { reset('Select it'); });
+      } else {
+        reset('Select it');
+      }
+    });
+  });
+</script>
+</body>
+</html>
