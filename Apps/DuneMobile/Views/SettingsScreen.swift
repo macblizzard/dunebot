@@ -25,6 +25,9 @@ struct SettingsScreen: View {
     /// The connect page, presented by **this** sheet. Settings is itself a sheet on iOS, and a
     /// second page presented from the root while this one is up would be a sheet nobody can see.
     @State private var showAddHost = false
+    /// The saved host being renamed, and what the alert's field holds.
+    @State private var renamingHost: SavedHostRow?
+    @State private var renameText = ""
     /// Whether the log sheet is up. The log is a tool, not a setting, so it opens from a row and
     /// closes with nothing remembered.
     @State private var showLog = false
@@ -270,15 +273,11 @@ struct SettingsScreen: View {
     }
 
     var body: some View {
-        // The same four groups the Mac's settings sidebar draws, in the same order. The phone has no
-        // sidebar, so each group is a heading over the sections that belong to it: conversations,
-        // the host, the owner's account, and this device — not one flat scroll of fourteen rows.
+        // The same four groups the Mac's settings sidebar draws, in the same order — **Host first**,
+        // because the window is about one host and the conversation panes below are about bots that
+        // already exist. The phone has no sidebar, so each group is a heading over the sections that
+        // belong to it: the host, the conversations, the owner's account, and this device.
         List {
-            groupHeader("Conversations")
-            chatSection
-            rosterSection
-            approvalsSection
-
             groupHeader("Host")
             connectionSection
             desktopSection
@@ -286,6 +285,11 @@ struct SettingsScreen: View {
             accountsSection
             savedHostsSection
             setupInstructionsSection
+
+            groupHeader("Conversations")
+            chatSection
+            rosterSection
+            approvalsSection
 
             groupHeader("Account")
             vaultSection
@@ -338,6 +342,23 @@ struct SettingsScreen: View {
         .sheet(isPresented: $showAddHost) {
             OnboardingScreen(flow: .anotherHost)
                 .duneSheetChrome()
+        }
+        // The row's name, edited where it is printed. An empty field goes back to the name the
+        // host announced, which is what the store does with an empty string.
+        .alert("Rename host", isPresented: Binding(get: { renamingHost != nil },
+                                                   set: { if !$0 { renamingHost = nil } })) {
+            TextField("Name", text: $renameText)
+                .textInputAutocapitalization(.never)
+            Button("Save") {
+                if let row = renamingHost { app.renameSavedHost(row, to: renameText) }
+                renamingHost = nil
+            }
+            .duneFocusQuiet()
+            Button("Cancel", role: .cancel) { renamingHost = nil }
+                .duneFocusQuiet()
+        } message: {
+            Text("The name this phone calls the host — in this list and in the app. Its address and "
+                 + "its sign-in are untouched.")
         }
     }
 
@@ -616,6 +637,16 @@ struct SettingsScreen: View {
                                 .buttonStyle(.plain)
                                 .duneFocusQuiet()
                             }
+                            // The name is the row's own word for the host, so it is edited here
+                            // rather than by typing the address again.
+                            Button("Rename") {
+                                renamingHost = row
+                                renameText = row.display
+                            }
+                            .font(TypeScale.font(TypeScale.label))
+                            .foregroundStyle(Tokens.textMuted)
+                            .buttonStyle(.plain)
+                            .duneFocusQuiet()
                             if row.origin != app.store.host?.baseURL.absoluteString {
                                 Button("Forget") {
                                     app.forgetSavedHost(row)

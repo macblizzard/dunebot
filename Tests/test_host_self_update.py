@@ -99,12 +99,18 @@ class TheHostReportsItsOwnNextVersion(unittest.TestCase):
         self.assertIn("wants_refresh", self.get)
 
     def test_only_published_host_releases_are_candidates(self) -> None:
-        parse = block(UPDATE_RS, "pub fn parse_releases(", "/// Ask the feed.")
+        # The walk lives in `fetch_latest`; the rules for what counts live in the page parser, and
+        # both exist because app releases sit in the same listing (`v0.1.N` carries no host binary).
+        parse = block(UPDATE_RS, "fn page_releases(", "pub fn best_release_in_page")
         self.assertIn("TAG_PREFIX", parse)
         self.assertIn('"draft"', parse)
         self.assertIn('"prerelease"', parse, "an automatic updater must not walk onto an rc")
         self.assertIn("compare_versions(&candidate.version, &current.version)", parse,
                       "the newest is compared, not taken from the feed's order")
+        walk = block(UPDATE_RS, "pub async fn fetch_latest(", "async fn read_feed_page(")
+        self.assertIn("for page in 1..=FEED_PAGES", walk,
+                      "one page of forty is crowded out by a day of app releases")
+        self.assertIn("page_url(api, page)", walk)
 
 
 class TheInstallIsVerifiedAndReversible(unittest.TestCase):

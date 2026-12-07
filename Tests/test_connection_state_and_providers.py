@@ -182,7 +182,6 @@ class NoEngineNameInConnectionCopy(unittest.TestCase):
         self.assertIn('"Check that \\(host) is reachable on the tailnet, then try again."', PANE)
         self.assertIn('private var host: String { store.pairing?.displayHost ?? model.hostName }', SIDEBAR)
         self.assertIn('"\\(host) isn\'t answering. Check that it is reachable, then try again."', SIDEBAR)
-        self.assertIn('Text("\\(app.hostLabel) has no bots yet.', MOBILE_LIST)
 
 
 class EmptyRosterHasItsOwnMessage(unittest.TestCase):
@@ -192,16 +191,24 @@ class EmptyRosterHasItsOwnMessage(unittest.TestCase):
         self.assertIn('Text("No bots yet")', MOBILE_LIST)
         self.assertIn('if model.bots.isEmpty { return "No bots yet" }', PANE)
 
-    def test_the_message_points_at_the_hosts_web_app(self):
-        # Derived from the pairing, at `/app/bots` — the daemon's own page.
-        self.assertIn("var webAppURL: URL? {", PAIRING)
-        self.assertIn('origin.appendingPathComponent("app/bots")', PAIRING)
-        self.assertIn("var webAppURL: URL? { baseURL.appendingPathComponent(\"app/bots\") }", PAIRED_HOST)
-        self.assertIn("if let webApp = store.pairing?.webAppURL {", SIDEBAR)
-        self.assertIn("NSWorkspace.shared.open(webApp)", SIDEBAR)
-        self.assertIn("if let webApp = store.pairing?.webAppURL {", PANE)
-        self.assertIn("if let webApp = app.store.host?.webAppURL {", MOBILE_LIST)
-        # And the route really is the web app's bot page.
+    def test_the_empty_roster_points_at_settings_and_the_plus_menu(self):
+        # The owner's correction (2026-12-07): the first bot is made in the app — a provider signed
+        # in under Settings, then the ＋ — so the host's web app is not the door and no button may
+        # send anyone to it. The page itself still exists on the daemon; this app just never points
+        # at it from an empty roster.
+        sentence = ("Sign in to your preferred provider under Settings → Providers, "
+                    "then create your first bot from the + menu.")
+        self.assertIn(sentence, PANE)
+        self.assertIn(sentence, SIDEBAR)
+        self.assertIn(sentence, MOBILE_LIST)
+        for name, source in (("ConversationPane", PANE), ("BotSidebarView", SIDEBAR),
+                             ("BotListScreen", MOBILE_LIST)):
+            self.assertNotIn("Create a bot in the web app", source, f"{name} still offers it")
+            self.assertNotIn("Open the web app", source, f"{name} still offers it")
+            self.assertNotIn("has no bots yet. Create one in", source, f"{name} still says it")
+        # A derivation kept for a button that no longer exists is dead code waiting to be reused.
+        self.assertNotIn("webAppURL", PAIRING)
+        self.assertNotIn("webAppURL", PAIRED_HOST)
         self.assertIn('"/app/bots"', WEB)
 
     def test_an_unreachable_host_is_a_different_state_from_an_empty_roster(self):

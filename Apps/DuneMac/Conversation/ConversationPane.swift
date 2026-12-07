@@ -194,7 +194,6 @@ struct ConversationPane: View {
 private struct ConversationEmptyState: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: WorkspaceStore
-    @Environment(\.openURL) private var openURL
 
     /// The host this Mac is paired to — never the engine's name. Every sentence below is about
     /// *it*, because a host with no engine at all is a normal host now.
@@ -251,9 +250,11 @@ private struct ConversationEmptyState: View {
                 : "Check that \(host) is reachable on the tailnet, then try again."
         }
         if model.bots.isEmpty {
-            // The host answered and has nothing to open: a state to act on, in the host's own web
-            // app, not a failure to retry forever.
-            return "This host has no bots yet. Create one in \(host)'s web app, then check again."
+            // The host answered and has nothing to open: a state to act on in this window, not a
+            // failure to retry forever. The first bot is made here — a provider signed in under
+            // Settings, then the sidebar's ＋ — so the sentence names those two steps and never
+            // sends anybody to the host's web app instead.
+            return "Sign in to your preferred provider under Settings → Providers, then create your first bot from the + menu."
         }
         if model.selectedBotID == nil {
             return "Choose a bot in the panel on the left; its conversation opens beside it."
@@ -327,12 +328,6 @@ private struct ConversationEmptyState: View {
                     Task { await store.reconnect() }
                 }
             } else if model.bots.isEmpty {
-                if let webApp = store.pairing?.webAppURL {
-                    DuneButton("Create a bot in the web app",
-                               systemImage: "safari",
-                               kind: .primary,
-                               size: .small) { openURL(webApp) }
-                }
                 DuneButton("Check again", systemImage: "arrow.clockwise", kind: .secondary, size: .small) {
                     Task { await store.loadBots() }
                 }

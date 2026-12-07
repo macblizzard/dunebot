@@ -102,7 +102,8 @@ class EveryPaneIsReachable(unittest.TestCase):
         # Conversations / Host / Account carry the panes the report asked for.
         mapping = section_body(MAC_SRC)
         self.assertIn("case .chat, .bots, .approvals: return .conversations", mapping)
-        self.assertIn("case .providers, .integrations, .computer, .connection, .desktop: return .host", mapping)
+        # Connection leads the Host group (owner, 2026-12-07): the enum's order is the sidebar's.
+        self.assertIn("case .connection, .providers, .integrations, .computer, .desktop: return .host", mapping)
         self.assertIn("case .vault, .appearance, .notifications, .caching: return .account", mapping)
 
     def test_every_settings_view_is_still_constructed(self):
@@ -116,9 +117,11 @@ class EveryPaneIsReachable(unittest.TestCase):
 
 class ThePhoneSettingsAreGrouped(unittest.TestCase):
     def test_the_same_four_groups_in_the_same_order(self):
+        # Host leads on both apps (owner, 2026-12-07): the screen is about one host, and the
+        # conversation panes under it are about bots that already exist.
         body = PHONE_SRC[PHONE_SRC.index("    var body: some View {"):]
         body = body[:body.index(".listStyle(.insetGrouped)")]
-        groups = ["Conversations", "Host", "Account", "This phone"]
+        groups = ["Host", "Conversations", "Account", "This phone"]
         positions = [body.index(f'groupHeader("{group}")') for group in groups]
         self.assertEqual(positions, sorted(positions), "the groups are out of order")
 
@@ -129,12 +132,12 @@ class ThePhoneSettingsAreGrouped(unittest.TestCase):
         def order(*names: str) -> list[int]:
             return [body.index(name) for name in names]
 
-        conversations = order('groupHeader("Conversations")', "chatSection", "rosterSection",
-                              "approvalsSection", 'groupHeader("Host")')
-        self.assertEqual(conversations, sorted(conversations))
         host = order('groupHeader("Host")', "connectionSection", "desktopSection", "providersSection",
-                     "accountsSection", 'groupHeader("Account")')
+                     "accountsSection", "savedHostsSection", 'groupHeader("Conversations")')
         self.assertEqual(host, sorted(host))
+        conversations = order('groupHeader("Conversations")', "chatSection", "rosterSection",
+                              "approvalsSection", 'groupHeader("Account")')
+        self.assertEqual(conversations, sorted(conversations))
         account = order('groupHeader("Account")', "vaultSection", "appearanceSection",
                         "notificationsSection", "storageSection", 'groupHeader("This phone")')
         self.assertEqual(account, sorted(account))

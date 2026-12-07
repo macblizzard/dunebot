@@ -112,7 +112,6 @@ struct HostLocationChoice: View {
 /// button that changes it. The install is a press, never a side effect of opening the screen.
 struct LocalHostCard: View {
     @ObservedObject var installer: LocalHostInstaller
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -126,7 +125,22 @@ struct LocalHostCard: View {
                 Spacer(minLength: 0)
             }
 
-            if case .installing(let step) = installer.phase {
+            if let install = installer.dockerInstall {
+                VStack(alignment: .leading, spacing: 7) {
+                    HStack(spacing: 7) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(install.step.words(for: install.runtime))
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textPrimary)
+                    }
+                    Text("This runs in the background. macOS may ask for your password once — "
+                         + "leave this window open.")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else if case .installing(let step) = installer.phase {
                 HStack(spacing: 7) {
                     ProgressView()
                         .controlSize(.small)
@@ -159,23 +173,23 @@ struct LocalHostCard: View {
                     in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
     }
 
-    /// The requirements are shown wherever a press is the next move, so nobody starts a 1.1 GB
-    /// download only to learn Docker has 1 GB of memory or the disk is full.
+    /// Only actual blockers bring this list back: during a runtime install the screen is one
+    /// progress sentence, not a checklist.
     private var showsRequirements: Bool {
         switch installer.phase {
         case .absent, .dockerMissing, .dockerProblem: return true
-        case .installing, .running, .stopped, .unknown: return false
+        case .installing, .installingDocker, .running, .stopped, .unknown: return false
         }
     }
 
     private var requirements: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("What it needs")
+            Text("Good to know")
                 .font(TypeScale.font(TypeScale.label, weight: .medium))
                 .foregroundStyle(Tokens.textGroupedSecondary)
             ForEach([
-                "Docker Desktop, running, with Linux containers",
-                "At least 2 GB of memory for Docker (4 GB if you run more than one bot)",
+                "Docker (Docker Desktop, Colima or OrbStack), running, with Linux containers",
+                "2 GB of memory for Docker is recommended — less still starts, it may just be slower",
                 "About 3 GB of free disk — the image is 1.1 GB and the host's data lives beside it",
                 "Port 127.0.0.1:8788 free on this Mac",
             ], id: \.self) { line in
@@ -198,7 +212,7 @@ struct LocalHostCard: View {
         case .running: return Tokens.accent
         case .absent: return Tokens.borderStrong
         case .stopped, .dockerMissing, .dockerProblem: return Tokens.warning
-        case .installing, .unknown: return Tokens.textDim
+        case .installing, .installingDocker, .unknown: return Tokens.textDim
         }
     }
 
@@ -206,9 +220,10 @@ struct LocalHostCard: View {
         switch installer.phase {
         case .running: return "The host is running on this Mac"
         case .installing: return "Installing the host"
+        case .installingDocker(let runtime, _): return "Installing \(runtime.title)"
         case .stopped: return "The host container is installed, but not running"
         case .absent: return "The full host is not on this Mac yet"
-        case .dockerMissing: return "Docker Desktop is needed"
+        case .dockerMissing: return "Docker is not on this Mac yet"
         case .dockerProblem: return "Docker cannot run the host yet"
         case .unknown: return "Checking for a host on this Mac…"
         }
@@ -222,17 +237,18 @@ struct LocalHostCard: View {
                 + "the bot browser are inside it. First time on this host? The name and password "
                 + "you enter below create its first account."
         case .stopped:
-            return "Start it, then sign in with an account on this host. Docker Desktop has to be "
-                + "running."
+            return "Start it, then sign in with an account on this host. The Docker runtime has to "
+                + "be running."
         case .unknown:
             return "One moment — nothing is installed or started without your press."
         case .dockerMissing:
-            return "The host is one container — duned, opencode/omp/codex/dsh, the bot desktop and "
-                + "the browser. Install Docker Desktop (free for personal use), open it once, then "
-                + "check again. No administrator password is needed for the host itself."
+            return "The host runs in Docker. Pick Docker Desktop, Colima or OrbStack below: the app "
+                + "downloads, installs and starts it, then sets up the host. Nothing needs Terminal."
         case .dockerProblem:
             return "Docker is here, but the host cannot start in it as it is. The reason is below; "
                 + "fix it, then check again."
+        case .installingDocker(let runtime, let step):
+            return step.words(for: runtime)
         case .absent, .installing:
             return "One container with everything inside: duned, four harnesses, the bot desktop and "
                 + "the bot browser. About 1.1 GB, published on this Mac's loopback only."
@@ -243,11 +259,12 @@ struct LocalHostCard: View {
     private var action: some View {
         switch installer.phase {
         case .dockerMissing:
-            HStack(spacing: 8) {
-                DuneButton("Get Docker Desktop",
-                           systemImage: "arrow.up.right.square",
-                           kind: .primary) {
-                    openURL(LocalHostInstaller.dockerDownload)
+            VStack(alignment: .leading, spacing: 7) {
+                Text("Install a Docker runtime")
+                    .font(TypeScale.font(TypeScale.label, weight: .medium))
+                    .foregroundStyle(Tokens.textGroupedSecondary)
+                ForEach(LocalHostInstaller.Runtime.allCases) { runtime in
+                    runtimeRow(runtime)
                 }
                 TextButton("Check again") {
                     Task { await installer.refresh() }
@@ -271,8 +288,84 @@ struct LocalHostCard: View {
                        isBusy: installer.isBusy) {
                 Task { await installer.start() }
             }
-        case .installing, .running, .unknown:
+        case .installing, .installingDocker, .running, .unknown:
             EmptyView()
+        }
+    }
+
+    /// One runtime, as a whole-row target: the press is the confirmation, and the sentence under
+    /// the name is the whole difference between the three ways to run Linux containers here.
+    private func runtimeRow(_ runtime: LocalHostInstaller.Runtime) -> some View {
+        Button {
+            Task { await installer.installDocker(runtime) }
+        } label: {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: runtime.symbol)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Tokens.accentText)
+                    .frame(width: 14)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(runtime.title)
+                        .font(TypeScale.font(TypeScale.sm, weight: .medium))
+                        .foregroundStyle(Tokens.textPrimary)
+                    Text(runtime.detail)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Tokens.accentText)
+                    .padding(.top, 1)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Tokens.canvas,
+                        in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous)
+                    .stroke(Tokens.borderGrouped, lineWidth: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .duneFocusQuiet()
+        .accessibilityLabel("Install \(runtime.title). \(runtime.detail)")
+    }
+}
+
+/// The one screen an owner sees while a Docker runtime is being installed and started. The card
+/// carries the same sentence; this is the full-window version so the form behind it does not look
+/// like something to fill in while nothing is listening yet.
+struct DockerInstallProgress: View {
+    @ObservedObject var installer: LocalHostInstaller
+
+    var body: some View {
+        if let install = installer.dockerInstall {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 9) {
+                    ProgressView()
+                        .controlSize(.regular)
+                    Text("Installing \(install.runtime.title)…")
+                        .font(TypeScale.font(TypeScale.md, weight: .medium))
+                        .foregroundStyle(Tokens.textPrimary)
+                }
+                Text(install.step.words(for: install.runtime))
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textMuted)
+                Text("Dunebot is downloading, installing and starting it in the background. macOS may "
+                     + "ask for your password once. You do not need Terminal or a browser.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Tokens.sheetInset,
+                        in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
         }
     }
 }

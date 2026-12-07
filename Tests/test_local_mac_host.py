@@ -63,15 +63,21 @@ class TheRuntimeIsCheckedBeforeTheDownload(unittest.TestCase):
         self.assertIn('"/Applications/Docker.app/Contents/Resources/bin/docker"', INSTALLER)
         self.assertIn('["version", "--format", "{{.Server.Version}}"]', INSTALLER)
 
-    def test_linux_containers_architecture_and_memory(self):
-        self.assertIn('"{{.OSType}}|{{.Architecture}}|{{.MemTotal}}"', INSTALLER)
+    def test_linux_containers_and_architecture_are_the_hard_limits(self):
+        self.assertIn('"{{.OSType}}|{{.Architecture}}"', INSTALLER)
         self.assertIn('osType == "linux"', INSTALLER)
-        self.assertIn('2 * 1024 * 1024 * 1024', INSTALLER)
-        self.assertIn("switch Docker Desktop back to Linux containers", INSTALLER)
+        self.assertIn("switch Docker back to Linux containers", INSTALLER)
+
+    def test_memory_is_advice_not_a_gate(self):
+        # The owner asked for the host to start on a Docker VM below 2 GB; the app may say it is
+        # slower, not refuse the press.
+        self.assertNotIn("MemTotal", INSTALLER)
+        self.assertNotIn("2 * 1024 * 1024 * 1024", INSTALLER)
+        self.assertIn("2 GB of memory for Docker is recommended", CHOICE)
 
     def test_disk_and_port(self):
         self.assertIn(".volumeAvailableCapacityForImportantUsageKey", INSTALLER)
-        self.assertIn("4 * 1024 * 1024 * 1024", INSTALLER)
+        self.assertIn("3 * 1024 * 1024 * 1024", INSTALLER)
         self.assertIn("portOpen(8788)", INSTALLER)
         self.assertIn("Something is already listening on 127.0.0.1:8788", INSTALLER)
 
@@ -81,25 +87,81 @@ class TheRuntimeIsCheckedBeforeTheDownload(unittest.TestCase):
 
     def test_the_app_does_not_start_anything_before_the_press(self):
         for text in (ONBOARDING, SHEET):
-            on_appear = text.split(".onAppear", 1)[1].split(".preferredColorScheme", 1)[0]
-            self.assertNotIn("install()", on_appear)
+            self.assertNotIn("installer.install()", text,
+                             "only the card's own buttons start the container")
         self.assertIn("Task { await installer.install() }", CHOICE)
+
+
+class TheCardSetsItUpWithoutATerminal(unittest.TestCase):
+    def test_the_setup_button_is_under_the_requirements(self):
+        self.assertIn('DuneButton("Set up this Mac"', CHOICE)
+        self.assertIn("Task { await installer.install() }", CHOICE)
+        # Rendered after the requirement list, which is what "under the requirements" means.
+        self.assertLess(CHOICE.index("if showsRequirements { requirements }"),
+                        CHOICE.index("DuneButton(\"Set up this Mac\""))
+
+    def test_a_stopped_host_is_started_from_the_card(self):
+        self.assertIn('DuneButton("Start the host"', CHOICE)
+        self.assertIn("Task { await installer.start() }", CHOICE)
+
+    def test_a_docker_problem_can_open_docker_desktop(self):
+        self.assertIn("var canOpenDockerApp: Bool", INSTALLER)
+        self.assertIn('Self.installedApplication(named: "Docker.app")', INSTALLER)
+        self.assertIn("NSWorkspace.shared.openApplication(at: app", INSTALLER)
+        self.assertIn('DuneButton("Open Docker Desktop"', CHOICE)
+        self.assertIn("installer.openDocker()", CHOICE)
+
+    def test_a_new_local_host_is_detected_and_the_button_says_it_creates_the_account(self):
+        # `/setup` is served only while the host has no user; its status is the whole check.
+        self.assertIn("private func setupPending() async -> Bool?", INSTALLER)
+        self.assertIn('appendingPathComponent("setup")', INSTALLER)
+        self.assertIn("http.statusCode == 200", INSTALLER)
+        self.assertIn("firstRun = await setupPending()", INSTALLER)
+        self.assertIn('"Create account & connect"', ONBOARDING)
+        self.assertIn("localHost.firstRun == true", ONBOARDING)
+        # And that press uses the one account route, which creates the first user in the container.
+        self.assertIn("await store.signIn(host: typedHost", ONBOARDING)
+        self.assertIn('"DUNED_ACCOUNT_BOOTSTRAP=1"', INSTALLER)
 
 
 class TheRequirementsAreOnScreen(unittest.TestCase):
     def test_the_card_states_them_before_a_press(self):
         for line in (
-            "Docker Desktop, running, with Linux containers",
-            "At least 2 GB of memory for Docker",
+            "Docker (Docker Desktop, Colima or OrbStack), running, with Linux containers",
+            "2 GB of memory for Docker is recommended",
             "About 3 GB of free disk",
             "Port 127.0.0.1:8788 free on this Mac",
         ):
             self.assertIn(line, CHOICE)
+        self.assertIn('Text("Good to know")', CHOICE)
 
-    def test_the_card_has_a_docker_door_and_a_retry(self):
-        self.assertIn("https://www.docker.com/products/docker-desktop/", INSTALLER)
-        self.assertIn('DuneButton("Get Docker Desktop"', CHOICE)
+    def test_the_card_offers_three_runtimes_and_a_retry(self):
+        self.assertIn("ForEach(LocalHostInstaller.Runtime.allCases)", CHOICE)
+        self.assertIn("func runtimeRow(_ runtime: LocalHostInstaller.Runtime)", CHOICE)
         self.assertIn('TextButton("Check again")', CHOICE)
+
+    def test_the_docker_runtime_is_downloaded_and_started_without_a_terminal(self):
+        self.assertIn("func installDocker(_ runtime: Runtime) async", INSTALLER)
+        self.assertIn("case .dockerDesktop", INSTALLER)
+        self.assertIn("case .colima", INSTALLER)
+        self.assertIn("case .orbstack", INSTALLER)
+        self.assertIn("https://desktop.docker.com/mac/main/\\(LocalHostInstaller.architecture)/Docker.dmg",
+                      INSTALLER)
+        self.assertIn("https://orbstack.dev/download/stable/latest/\\(LocalHostInstaller.architecture)",
+                      INSTALLER)
+        self.assertIn('"install", "colima", "docker"', INSTALLER)
+        self.assertIn('"attach", "-nobrowse", "-readonly", "-quiet", "-mountpoint"', INSTALLER)
+        self.assertIn('"/usr/bin/ditto"', INSTALLER)
+        self.assertIn('"/usr/bin/open"', INSTALLER)
+        self.assertIn("waitUntilDockerReady", INSTALLER)
+        self.assertIn("Task { await installer.installDocker(runtime) }", CHOICE)
+
+    def test_the_runtime_install_replaces_the_form_with_one_progress_screen(self):
+        self.assertIn("var dockerInstall:", INSTALLER)
+        self.assertIn("var isInstallingDocker: Bool", INSTALLER)
+        self.assertIn("DockerInstallProgress(installer: localHost)", ONBOARDING)
+        self.assertIn('Text("Docker is being installed and set up")', ONBOARDING)
+        self.assertIn("DockerInstallProgress(installer: localHost)", SHEET)
 
     def test_the_linux_installer_checks_the_same_list(self):
         for needle in (

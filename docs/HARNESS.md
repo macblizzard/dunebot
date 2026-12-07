@@ -1647,9 +1647,10 @@ connected". A genuinely unreachable host still says so: health failing is the on
 take the connection back, and `Retry` reconnects.
 
 A third state is its own message rather than a failure: health ok and the roster empty is
-**"No bots yet — create one in this host's web app"**, with a button to the paired origin at
-`/app/bots` (`PairingAddress.webAppURL`, `PairedHost.webAppURL`). Every one of these sentences names
-the paired host (or "this host").
+**"No bots yet — sign in to your preferred provider under Settings → Providers, then create your
+first bot from the + menu"**, with one **Check again**. The first bot is made in the app, not in the
+host's web app: `/app/bots` exists on the daemon but no empty-roster surface in either app links to
+it. Every one of these sentences names the paired host (or "this host").
 
 Two routes this client calls are the daemon's own and must be served for the table above to hold —
 `GET /v1/bots` and `POST /v1/bots/{bot}/attachments`. A host that answers `404` for them is an older

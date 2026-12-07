@@ -56,6 +56,9 @@ struct BotSidebarView: View {
     @State private var isSearching = false
     /// The bell's popover: everything waiting, drawn from the same unread state the rows are.
     @State private var showsNotifications = false
+    /// The provider-usage popover. One press opens it, and opening it is the only thing that asks
+    /// the host for numbers — there is no timer behind this button.
+    @State private var showsUsage = false
     /// Where the keyboard is in the combined answer (findings first, then bots). Owned here because
     /// the keys arrive here; drawn by `SidebarBotList` because the rows live there.
     @State private var searchSelection = SidebarSearchSelection()
@@ -205,6 +208,7 @@ struct BotSidebarView: View {
             // that eats the control's press (see the band's own comment).
             HStack(spacing: 2) {
                 notificationsButton
+                usageButton
                 addMenu
             }
             .background(
@@ -289,6 +293,23 @@ struct BotSidebarView: View {
             .duneFocusQuiet()
         }
         .accessibilityIdentifier("sidebar.notifications")
+    }
+
+    /// What each provider has left, between "what is waiting" and "what can I start".
+    ///
+    /// The glyph is a gauge because the answer is a fraction: a bell says something happened, the
+    /// ＋ says do something, and this says how much of the month is already spent. The numbers are
+    /// the host's (`GET /v1/providers/usage`), so the popover never invents one.
+    private var usageButton: some View {
+        DuneIconButton("gauge.with.dots.needle.50percent", label: "Provider usage", size: .bar) {
+            showsUsage.toggle()
+        }
+        .help("Provider usage")
+        .popover(isPresented: $showsUsage, arrowEdge: .top) {
+            ProviderUsagePane(store: store)
+                .duneFocusQuiet()
+        }
+        .accessibilityIdentifier("sidebar.usage")
     }
 
     // MARK: Floor
@@ -725,9 +746,9 @@ struct BotSidebarView: View {
     /// The host is paired and reachable. Its name, never the engine's.
     private var host: String { store.pairing?.displayHost ?? model.hostName }
 
-    /// The host answered and named no bots. This is a state the user can act on — in the host's own
-    /// web app — not a failure to retry forever, so it says what happened and offers one refresh
-    /// rather than a spinner.
+    /// The host answered and named no bots. This is a state the user can act on in this window — a
+    /// provider signed in under Settings, then the ＋ — not a failure to retry forever, so it says
+    /// what happened and offers one refresh rather than a spinner.
     private var noBotsState: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionCaption("NO BOTS YET")
@@ -737,20 +758,11 @@ struct BotSidebarView: View {
                 .foregroundStyle(Tokens.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
-            Text("This host has no bots yet. Create one in \(host)'s web app, then check again.")
+            Text("Sign in to your preferred provider under Settings → Providers, then create your first bot from the + menu.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
-            if let webApp = store.pairing?.webAppURL {
-                DuneButton("Open the web app",
-                              systemImage: "safari",
-                              kind: .secondary,
-                              size: .small) {
-                    _ = NSWorkspace.shared.open(webApp)
-                }
-                .padding(.horizontal, 8)
-            }
             DuneButton("Check again",
                           systemImage: "arrow.clockwise",
                           kind: .secondary,

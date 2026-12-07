@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.1.762
+
+- **The Mac installs its Docker runtime too.** When no Docker is on the Mac, **This Mac** now offers
+  **Docker Desktop**, **Colima** and **OrbStack** as three whole-row choices. Each is downloaded,
+  installed and started by the app — a disk image copied into Applications, or Colima installed with
+  Homebrew — and the window becomes one progress screen until Docker answers. No Terminal, no browser,
+  no manually fetched `.dmg`.
+- **The requirements are information, not gates.** Docker memory is no longer checked: the app says
+  2 GB is recommended and starts anyway, including on a Docker VM with less. Linux containers, the
+  architecture, free disk (about 3 GB) and port 8788 remain real blockers because the container
+  cannot be created without them.
+- **An empty bot list says how to make the first bot.** A host with no bots now reads: sign in to your
+  preferred provider under **Settings → Providers**, then create your first bot from the **+** menu.
+  The buttons that sent you to the host's web app are gone, on the Mac and on the phone.
+- **Settings opens on the host.** The **Host** group is the first thing in the Mac's settings sidebar
+  and in the phone's settings screen, with **Connection** as its first row — the panes a person opens
+  to change where the app points come before the ones about bots that already exist.
+- **A saved host can be renamed.** **Rename** on a saved host's row gives it the name you want to see
+  in the list, the sidebar and the window; its address and its sign-in are untouched, and clearing
+  the name puts the host's own name back.
+- **Remove this host.** When the host is the container this Mac installed, Settings → Connection →
+  **Remove this host** deletes everything the app put there in one press, after one confirmation: the
+  container, the `dunebot-local-data` volume with its bots and account, and the cached image. There
+  is no undo, and setting the host up again starts from nothing.
+- **A usage pane in the Mac's header.** The new gauge button between the bell and the **+** opens what each provider has left: **Codex**'s rolling five-hour and weekly allowances, and **opencode**'s daily, weekly and monthly budgets, each with a ring, the percentage left and when it resets. The numbers are read on the host, where the provider logins are, so nothing is estimated; a provider that cannot report says why instead of showing zero.
+- **The host version check finds host releases again.** The host read only the newest forty releases
+  of the download feed, and a day of app builds pushed every `duned-v*` release off that page, so
+  About said "no duned release in the feed" on a current host. It now reads on through the listing's
+  pages until it finds one.
+
+## 0.1.757
+
+- **The Mac opens on Connect, and installs its host from that screen.** The commands page is gone
+  from the Mac's onboarding: a fresh install lands on the one screen that asks where the host is.
+  **This Mac** lists the requirements and, under them, a **Set up this Mac** button that pulls and
+  starts the full container in one press. When Docker is installed but not running, the same card
+  offers **Open Docker Desktop** and **Check again** instead of only a sentence.
+- **The first account is made in the app.** When the local host reports no account (`/setup` is
+  still the wizard), the connect button becomes **Create account & connect**: the username and
+  password typed above go through `POST /v1/account/login`, which creates the first account because
+  the local container sets `DUNED_ACCOUNT_BOOTSTRAP=1`. No terminal, no browser, no copy-paste.
+  Returning hosts and remote hosts keep **Connect**.
+- **Another machine keeps its instructions, folded away.** Choosing it still shows the address form
+  and that host's `/setup` link; the one-time compose command moved into a collapsed **Setting up a
+  host on that machine** disclosure rather than a page of its own.
+
 ## 0.1.756
 
 - **The Mac host is the full container.** **This Mac** no longer downloads a bare `duned` binary —

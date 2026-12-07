@@ -127,7 +127,7 @@ class BothAppsDrawTheOneSection(unittest.TestCase):
                 self.assertNotIn("UIPasteboard", source)
 
     def test_the_mac_pane_exists_and_is_reachable(self) -> None:
-        self.assertIn("connection, desktop", self.MAC)
+        self.assertIn("computer, desktop", self.MAC)
         self.assertIn('case .desktop: return "Desktop"', self.MAC)
         self.assertIn("case .desktop:", self.MAC)
         # The sidebar is `SettingsSection.allCases`, so a case without a pane is a compile error.
@@ -139,7 +139,9 @@ class BothAppsDrawTheOneSection(unittest.TestCase):
         self.assertLess(order.index("connection"), order.index("desktop"),
                         "the Mac's sidebar must put Desktop after Connection")
         groups = self.MAC.split("var group: SettingsGroup {", 1)[1]
-        self.assertIn(".connection, .desktop: return .host", groups)
+        host = [line for line in groups.splitlines() if ": return .host" in line][0]
+        self.assertLess(host.index("connection"), host.index("desktop"),
+                        "Connection leads the Host group; Desktop is its last row")
 
         body = self.PHONE.split("var body: some View {", 1)[1].split("groupHeader(\"Account\")", 1)[0]
         self.assertLess(body.index("connectionSection"), body.index("desktopSection"))

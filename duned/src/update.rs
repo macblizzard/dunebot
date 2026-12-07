@@ -20,9 +20,11 @@
 //! ```
 //!
 //! `latest` is the newest published `duned-v*` release of `macblizzard/dunebot`, read from the
-//! GitHub API and cached for [`CACHE_SECONDS`]. A host with no route to GitHub answers **unknown**
-//! (`latest: null`, an `error` string, `available: false`) — never a version it invented; an
-//! update check that guesses is worse than one that says it could not tell.
+//! GitHub API and cached for [`CACHE_SECONDS`]. The listing holds app releases too, so the check
+//! walks its pages ([`FEED_PAGES`]) until one carries a host release: a day of app builds is enough
+//! to push every `duned-v*` tag off the first page. A host with no route to GitHub answers
+//! **unknown** (`latest: null`, an `error` string, `available: false`) — never a version it
+//! invented; an update check that guesses is worse than one that says it could not tell.
 //!
 //! ## The install, in order
 //!
@@ -91,6 +93,16 @@ pub const DOWNLOAD_BASE: &str = "https://github.com/macblizzard/dunebot-releases
 
 /// The release tag series this service publishes under, and the one the installer reads.
 const TAG_PREFIX: &str = "duned-v";
+
+/// How many pages of that listing one check may read.
+///
+/// The listing is ordered by *creation date*, and every app release is in it too. Shipping several
+/// app builds in a day (0.1.714…0.1.757 on 2026-12-07) pushed every `duned-v*` release off the first
+/// page of forty, so a single-page read answered **"no duned release in the feed"** on a host that
+/// was up to date — reported from the Mac app's About pane. Five pages is 200 releases: far more
+/// than the gap between two host releases has ever been, and the walk stops at the first page that
+/// lists nothing at all.
+const FEED_PAGES: u32 = 5;
 
 /// The file names beside the binary. `duned.new` is written only after a download verifies, and
 /// lives beside the binary so the final `rename` cannot cross a filesystem boundary.
@@ -389,12 +401,12 @@ pub struct Release {
     pub notes_url: String,
 }
 
-/// The newest `duned-v*` release in a GitHub releases listing.
-///
-/// Drafts and prereleases are skipped: an automatic updater must not walk a fleet onto an rc.
-/// The newest is chosen by [`compare_versions`] rather than by the array's order, because the
-/// feed is ordered by creation date and a re-cut release can be newer than the one above it.
-pub fn parse_releases(text: &str) -> Result<Release, String> {
+/// What a check says when the listing held no host release at all — on any page it read.
+const NO_HOST_RELEASE: &str = "no duned release in the feed";
+
+/// One page of the listing, parsed once: its newest `duned-v*` release, if it listed one, and
+/// whether the page listed anything at all (which is how the walk knows it reached the end).
+fn page_releases(text: &str) -> Result<(Option<Release>, bool), String> {
     let doc: Value = serde_json::from_str(text)
         .map_err(|_| "the release feed did not answer with JSON".to_string())?;
     let list = doc
@@ -437,13 +449,67 @@ pub fn parse_releases(text: &str) -> Result<Release, String> {
             best = Some(candidate);
         }
     }
-    best.ok_or_else(|| "no duned release in the feed".to_string())
+    Ok((best, !list.is_empty()))
+}
+
+/// The newest `duned-v*` release in one page of a GitHub releases listing.
+///
+/// Drafts and prereleases are skipped: an automatic updater must not walk a fleet onto an rc.
+/// The newest is chosen by [`compare_versions`] rather than by the array's order, because a page
+/// is ordered by creation date and a re-cut release can be newer than the one above it.
+pub fn best_release_in_page(text: &str) -> Result<Option<Release>, String> {
+    Ok(page_releases(text)?.0)
+}
+
+/// The newest `duned-v*` release in one page, or a sentence saying the page carried none.
+pub fn parse_releases(text: &str) -> Result<Release, String> {
+    best_release_in_page(text)?.ok_or_else(|| NO_HOST_RELEASE.to_string())
+}
+
+/// The listing's URL for `page`, which is the configured one for page one.
+///
+/// The configured URL carries its own query (`?per_page=40`), so a page is added with `&` rather
+/// than replacing anything — a mirror that points `DUNED_UPDATE_API` at its own listing keeps
+/// working, pages included.
+fn page_url(api: &str, page: u32) -> String {
+    if page <= 1 {
+        return api.to_string();
+    }
+    let separator = if api.contains('?') { '&' } else { '?' };
+    format!("{api}{separator}page={page}")
 }
 
 /// Ask the feed. Any failure is a string — the caller reports "unknown", never a version.
 pub async fn fetch_latest(client: &reqwest::Client, api: &str) -> Result<Release, String> {
+    let mut best: Option<Release> = None;
+    for page in 1..=FEED_PAGES {
+        let text = read_feed_page(client, &page_url(api, page)).await?;
+        let (candidate, listed_anything) = page_releases(&text)?;
+        if let Some(candidate) = candidate {
+            let newer = match &best {
+                None => true,
+                Some(current) => {
+                    compare_versions(&candidate.version, &current.version) == Ordering::Greater
+                }
+            };
+            if newer {
+                best = Some(candidate);
+            }
+            // Deeper pages are older still: the newest host release is the one just found.
+            break;
+        }
+        if !listed_anything {
+            // An empty page is the end of the listing, not a host with nothing published.
+            break;
+        }
+    }
+    best.ok_or_else(|| NO_HOST_RELEASE.to_string())
+}
+
+/// One page of the listing, as text. Any failure is a sentence — never a version.
+async fn read_feed_page(client: &reqwest::Client, url: &str) -> Result<String, String> {
     let response = client
-        .get(api)
+        .get(url)
         .header(reqwest::header::USER_AGENT, concat!("duned/", env!("CARGO_PKG_VERSION")))
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         // The feed is small; fifteen seconds is slow, not busy.
@@ -465,11 +531,10 @@ pub async fn fetch_latest(client: &reqwest::Client, api: &str) -> Result<Release
             code => format!("the release feed answered {code}"),
         });
     }
-    let text = response
+    response
         .text()
         .await
-        .map_err(|e| format!("the release feed stopped answering ({e})"))?;
-    parse_releases(&text)
+        .map_err(|e| format!("the release feed stopped answering ({e})"))
 }
 
 /// The cached answer, and how old it is.
@@ -1457,6 +1522,33 @@ cccc  dune-genui-plugin.tar.gz\n";
     }
 
     // ---- the feed and the cache -----------------------------------------------------
+
+    #[test]
+    fn a_page_of_app_releases_has_no_host_release_but_is_not_a_failure() {
+        // The reported state on 2026-12-07: forty releases, all `v0.1.x` app builds. That page is
+        // a *fact* about the listing, and the walk must read on rather than answer "nothing
+        // published" — `parse_releases` keeps its one-page meaning, the walk is what changes.
+        let page: Vec<Value> = (0..40)
+            .map(|n| json!({"tag_name": format!("v0.1.{}", 757 - n), "draft": false, "prerelease": false}))
+            .collect();
+        let text = Value::Array(page).to_string();
+        assert!(best_release_in_page(&text).unwrap().is_none());
+        assert!(parse_releases(&text).unwrap_err().contains(NO_HOST_RELEASE));
+        assert!(page_releases(&text).unwrap().1, "the page listed releases");
+        assert!(!page_releases("[]").unwrap().1, "an empty page is the end of the listing");
+    }
+
+    #[test]
+    fn deeper_pages_are_asked_for_by_number() {
+        // The configured URL keeps its own query: a mirror's listing with parameters must not have
+        // its first one dropped by a bare `?page=`.
+        assert_eq!(page_url(RELEASES_API, 1), RELEASES_API);
+        assert_eq!(page_url(RELEASES_API, 2), format!("{RELEASES_API}&page=2"));
+        assert_eq!(page_url("https://mirror.invalid/releases", 3),
+                   "https://mirror.invalid/releases?page=3");
+        // Bounded: the walk cannot ask GitHub for an unbounded list.
+        assert!((2..=FEED_PAGES).all(|page| page_url(RELEASES_API, page).contains(&format!("page={page}"))));
+    }
 
     #[test]
     fn the_newest_host_release_wins_and_app_releases_are_ignored() {

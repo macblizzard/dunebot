@@ -20,7 +20,6 @@ struct BotListScreen: View {
     /// navigation stack a bot's conversation pushes onto, instead of covering the app.
     var onOpenRoom: ((RoomSummary) -> Void)? = nil
     @EnvironmentObject private var app: AppEnvironment
-    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var query = ""
@@ -1131,23 +1130,15 @@ struct BotListScreen: View {
             Text("No bots yet")
                 .font(TypeScale.font(TypeScale.xl, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
-            // The host answered and has nothing to open. That is a state to act on, and the door is
-            // the host's own web app — not a "profile" the engine was supposed to list.
-            Text("\(app.hostLabel) has no bots yet. Create one in its web app, then look again.")
+            // The host answered and has nothing to open. That is a state to act on in this app — a
+            // provider signed in under Settings, then the toolbar's ＋ — not a "profile" the engine
+            // was supposed to list, and not a page to go and visit instead.
+            Text("Sign in to your preferred provider under Settings → Providers, then create your first bot from the + menu.")
                 .font(TypeScale.font(TypeScale.lg))
                 .foregroundStyle(Tokens.textMuted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if let webApp = app.store.host?.webAppURL {
-                DuneButton("Create a bot in the web app",
-                              systemImage: "safari",
-                              kind: .secondary,
-                              corners: .capsule) {
-                    openURL(webApp)
-                }
-                .padding(.top, 2)
-            }
             DuneButton("Check again",
                           systemImage: "arrow.clockwise",
                           kind: .secondary,

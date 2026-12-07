@@ -897,6 +897,29 @@ final class WorkspaceStore: ObservableObject {
         ClientLog.note("signed out of \(record.displayHost) (kept in the list)", category: "pairing")
     }
 
+    /// Rename one saved host: the row, the chip and this window's own name for it.
+    ///
+    /// A label, not an identity. Everything that connects — the credential, the cache directory,
+    /// the known-host entry — is keyed by the origin, so renaming touches nothing on the wire and
+    /// nothing has to be re-paired. An empty name clears the label and the host goes back to the
+    /// first DNS label the address implies.
+    func renameSavedHost(_ record: PairingAddress, to newName: String) {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        var renamed = record
+        renamed.name = trimmed.isEmpty ? nil : trimmed
+        pairingStore.save(renamed)
+        savedHosts = pairingStore.savedAddresses()
+        pairingStorage = pairingStore.storage
+        if pairing?.originString == renamed.originString {
+            // The open host is the same record: take the new name on screen too, so the sidebar's
+            // chip, the window's title text and About follow without a reconnect.
+            pairing = renamed
+            model.nameHost(renamed.displayHost)
+        }
+        ClientLog.note("renamed host \(record.displayHost) to \(renamed.displayHost)",
+                       category: "pairing")
+    }
+
     /// Forget a saved host outright: its row and its credential.
     func forgetSavedHost(_ record: PairingAddress) {
         if pairing?.originString == record.originString {
@@ -1805,6 +1828,9 @@ final class WorkspaceStore: ObservableObject {
         // The host's own updater: the same access token as the computer and the workspace clients,
         // against whatever host this window is paired to now.
         model.hostUpdateClient = HostUpdateClient(endpoint: api)
+        // What each provider has left this period, read on the host where the provider credentials
+        // are: the header's usage pane asks this, and nothing else in the window does.
+        model.providerUsageClient = ProviderUsageClient(endpoint: api)
         // The owner's groups of bots: the host's own file, so the Mac and the phone show one
         // grouping. Same credential as every other HTTP client in this window.
         model.hostCategories = HostCategoriesClient(endpoint: api)

@@ -79,7 +79,9 @@ struct MacSettingsView: View {
 /// therefore reachable by construction — no bar can hide a pane and no case can be forgotten.
 enum SettingsSection: String, CaseIterable, Identifiable {
     case chat, bots, approvals
-    case providers, integrations, computer, connection, desktop
+    // The host's panes, Connection first: it is the pane a person opens to change where the app
+    // points, and it is the one the sidebar's Host group starts on.
+    case connection, providers, integrations, computer, desktop
     case vault, appearance, notifications, caching
     case shortcuts, about
 
@@ -126,7 +128,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var group: SettingsGroup {
         switch self {
         case .chat, .bots, .approvals: return .conversations
-        case .providers, .integrations, .computer, .connection, .desktop: return .host
+        case .connection, .providers, .integrations, .computer, .desktop: return .host
         case .vault, .appearance, .notifications, .caching: return .account
         case .shortcuts, .about: return .thisMac
         }
@@ -134,9 +136,14 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 }
 
 /// The headings the sidebar groups its rows under. The order of the cases is the order on screen.
+///
+/// **Host leads.** The window is about one host: its providers, its integrations, its computer and
+/// the connection to it are what a person comes here to change, and the conversation panes below are
+/// about the bots that already exist. Connection is the first row under it (the enum's own order),
+/// because that is the pane the other four are read against.
 enum SettingsGroup: String, CaseIterable, Identifiable {
-    case conversations = "Conversations"
     case host = "Host"
+    case conversations = "Conversations"
     case account = "Account"
     case thisMac = "This Mac"
 
@@ -536,6 +543,16 @@ private struct ConnectionSettingsTab: View {
     /// The connect step on its own, adding a host beside the first — or signing one back in. The
     /// host is installed already, so step one is not repeated.
     @State private var showAddHost = false
+    /// The saved host being renamed, and what the alert's field holds. `nil` closes the alert.
+    @State private var renamingHost: SavedHostRow?
+    @State private var renameText = ""
+    /// Whether this Mac holds the container the app installs. Only that host can be removed from
+    /// here: a host somebody runs by hand is not this pane's to delete.
+    @State private var localHostExists = false
+    @State private var confirmingRemove = false
+    @State private var removingLocalHost = false
+    /// Why a removal failed, in the Mac's own words — Docker's last line is the useful one.
+    @State private var removalFailure: String?
     /// Copied-command feedback for the instructions folded away at the bottom.
     @State private var copied: String?
     @State private var showSetupInstructions = false
@@ -557,6 +574,16 @@ private struct ConnectionSettingsTab: View {
                     Text(latencyText)
                         .font(Tokens.mono)
                         .foregroundStyle(Tokens.textMuted)
+                }
+                // One press takes the host away again, and only for the host this app installed on
+                // this Mac: the container is the whole host, so its row is where that lives. The
+                // pressure is a confirmation, not this control — the dialog says what survives.
+                if localHostExists && isThisMacHost {
+                    Button(removingLocalHost ? "Removing" : "Remove this host",
+                           role: .destructive) { confirmingRemove = true }
+                    .disabled(removingLocalHost)
+                    .duneFocusQuiet()
+                    .accessibilityIdentifier("connectionRemoveHost")
                 }
             } header: {
                 Text("Host")
@@ -636,11 +663,48 @@ private struct ConnectionSettingsTab: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(Tokens.canvas)
+        // Read once per visit: whether this Mac holds the container the app installs. It decides
+        // whether "Remove this host" is on the card at all.
+        .task {
+            localHostExists = await LocalHostInstaller.localHostContainerExists()
+        }
         // Step two only: the host is installed already, so the connect form is the whole of it.
         .sheet(isPresented: $showAddHost) {
             OnboardingView(store: store, flow: .anotherHost)
                 .frame(minWidth: 520, minHeight: 520)
                 .duneSheetChrome()
+        }
+        .alert("Rename host", isPresented: Binding(get: { renamingHost != nil },
+                                                   set: { if !$0 { renamingHost = nil } })) {
+            TextField("Name", text: $renameText)
+            Button("Save") { renameSavedHost() }
+                .duneFocusQuiet()
+            Button("Cancel", role: .cancel) { renamingHost = nil }
+                .duneFocusQuiet()
+        } message: {
+            Text("The name this Mac calls the host — in the saved list, the sidebar and the window. "
+                 + "Its address and its sign-in are untouched.")
+        }
+        .confirmationDialog("Remove the host from this Mac?",
+                            isPresented: $confirmingRemove,
+                            titleVisibility: .visible) {
+            Button("Remove host", role: .destructive) { Task { await removeLocalHost() } }
+                .duneFocusQuiet()
+            Button("Cancel", role: .cancel) {}
+                .duneFocusQuiet()
+        } message: {
+            Text("Docker deletes the \(LocalHostInstaller.container) container, its "
+                 + "\(LocalHostInstaller.volume) volume — every bot, the account and every "
+                 + "conversation — and the cached image. This Mac signs out and forgets the host. "
+                 + "There is no undo.")
+        }
+        .alert("Could not remove the host",
+               isPresented: Binding(get: { removalFailure != nil },
+                                    set: { if !$0 { removalFailure = nil } })) {
+            Button("OK") { removalFailure = nil }
+                .duneFocusQuiet()
+        } message: {
+            Text(removalFailure ?? "")
         }
         .confirmationDialog(store.pairing?.isAccount == true ? "Sign out?" : "Unpair this Mac?",
                             isPresented: $confirmingUnpair,
@@ -696,6 +760,12 @@ private struct ConnectionSettingsTab: View {
             .duneFocusQuiet()
 
             if let record = store.savedHosts.first(where: { $0.originString == row.origin }) {
+                // The row's words are the app's own name for the host, so the name is where it is
+                // edited — beside Forget, because both are about this row and nothing else.
+                TextButton("Rename", tone: Tokens.textDim) {
+                    renamingHost = row
+                    renameText = row.display
+                }
                 TextButton("Forget", tone: Tokens.textDim) { store.forgetSavedHost(record) }
             }
         }
@@ -707,6 +777,40 @@ private struct ConnectionSettingsTab: View {
                     Task { await store.signOutSavedHost(record) }
                 }
             }
+        }
+    }
+
+    /// Whether the open host is the container this app installs on this Mac — the only host whose
+    /// container this window may delete. Read from the origin, not from the address text: another
+    /// service on loopback is a different host.
+    private var isThisMacHost: Bool {
+        guard let pairing = store.pairing, let origin = try? pairing.apiOrigin() else { return false }
+        return origin == LocalHostInstaller.origin
+    }
+
+    /// Save the typed name on the row the alert was opened for. Empty means "back to the name the
+    /// host announced", which is the store's rule for the same field.
+    private func renameSavedHost() {
+        guard let row = renamingHost,
+              let record = store.savedHosts.first(where: { $0.originString == row.origin }) else {
+            renamingHost = nil
+            return
+        }
+        store.renameSavedHost(record, to: renameText)
+        renamingHost = nil
+    }
+
+    /// Delete the host's container, then sign out and forget the row: a saved host whose container
+    /// is gone is a row that can only ever say "can't reach the host".
+    private func removeLocalHost() async {
+        removingLocalHost = true
+        defer { removingLocalHost = false }
+        do {
+            try await LocalHostInstaller.removeInstalledHost()
+            localHostExists = false
+            await store.unpair()
+        } catch {
+            removalFailure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         }
     }
 

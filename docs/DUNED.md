@@ -243,7 +243,10 @@ POST /v1/update                                               (bearer)
 from the GitHub releases API and cached for six hours (`?refresh=1` asks again now); a failed check
 is remembered for one minute, so a host whose link just came back stops saying "unknown" promptly.
 An app release (`v0.1.N`) carries no host binary and is never a candidate — the same trap
-`setup/install.sh:newest_host_tag()` guards against.
+`setup/install.sh:newest_host_tag()` guards against. The listing holds app releases too, so the check
+**walks its pages** (up to five) until one carries a host release: on 2026-12-07 a day of app builds
+filled the first page of forty, and a host that read only that page answered "no duned release in the
+feed" for a build that was current.
 
 The install, in the order it happens after the 202:
 
@@ -611,6 +614,7 @@ The harness panel, and the only provider surface:
 | POST | `/v1/providers/{id}/login` · `GET …/{login_id}` · `POST …/cancel` | a driver's own sign-in flow, polled to completion |
 | PUT/DELETE | `/v1/providers/{id}/providers/{provider}` | write or clear one provider key for a driver |
 | GET | `/v1/providers/{id}/models` | that driver's own model catalogue |
+| GET | `/v1/providers/usage` | what each provider has left: `{checked_at, providers:[{id,label,state,note,observed_at,windows:[{kind,label,used_percent,remaining_percent,window_minutes,resets_at}]}]}`. Codex from the `rate_limits` snapshot its newest session wrote (no network, no secret); opencode from its own `GET /api/experimental/usage/limits`, over a short-lived `opencode serve` the host starts and stops for the question, cached 60 s. Tolerant of both field spellings; a provider that cannot answer is `state: "unavailable"` with a sentence |
 | GET | `/v1/models` | the host's combined catalogue for pickers |
 
 A bot's pin is a field of its binding: `PATCH /v1/bots/{bot}` with `model`/`effort`, and

@@ -237,7 +237,7 @@ class TheTitleBarBandCannotReachAControl(unittest.TestCase):
         self.assertLess(keep_out, width)
 
     def test_no_control_is_drawn_inside_the_catcher(self) -> None:
-        for control in ("notificationsButton", "addMenu", "DuneIconButton", "PointerButton"):
+        for control in ("notificationsButton", "usageButton", "addMenu", "DuneIconButton", "PointerButton"):
             self.assertNotIn(control, self.band, f"{control} is inside the title-bar band")
 
     def test_the_keep_out_is_measured_not_typed(self) -> None:
@@ -246,10 +246,11 @@ class TheTitleBarBandCannotReachAControl(unittest.TestCase):
         self.assertIn("if abs(width - verbsWidth) > 0.5 { verbsWidth = width }", self.header)
         self.assertNotIn("frame(width: 62)", self.band)
 
-    def test_the_row_is_still_exactly_the_two_verbs(self) -> None:
+    def test_the_row_is_the_bell_the_gauge_and_the_plus(self) -> None:
+        # Three verbs since 2026-12-07: what is waiting, what is left, and what can be started.
         inner = self.verbs.split("HStack(spacing: 2) {", 1)[1].split("}", 1)[0]
         children = [line.strip() for line in inner.strip().splitlines() if line.strip()]
-        self.assertEqual(children, ["notificationsButton", "addMenu"])
+        self.assertEqual(children, ["notificationsButton", "usageButton", "addMenu"])
 
 
 class TheClickBoxIsTheDrawnBox(unittest.TestCase):

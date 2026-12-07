@@ -639,6 +639,19 @@ final class AppEnvironment: ObservableObject {
         Haptics.selection()
     }
 
+    /// Rename a saved host: the row, the chip and this app's own name for the open host.
+    ///
+    /// The label is all that changes — the credential, the cache and the connection are keyed by the
+    /// origin, so nothing is signed out and nothing re-pairs.
+    func renameSavedHost(_ row: SavedHostRow, to newName: String) {
+        guard let record = store.hosts.first(where: { $0.baseURL.absoluteString == row.origin }) else { return }
+        store.rename(record, to: newName)
+        if store.host?.baseURL.absoluteString == row.origin, let renamed = store.host {
+            model.nameHost(renamed.displayName)
+        }
+        Haptics.selection()
+    }
+
     /// Forget a saved host outright: row and credential.
     func forgetSavedHost(_ row: SavedHostRow) {
         guard let record = store.hosts.first(where: { $0.baseURL.absoluteString == row.origin }) else { return }

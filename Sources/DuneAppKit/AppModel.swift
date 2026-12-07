@@ -974,6 +974,17 @@ public final class AppModel: ObservableObject {
         if let name, !name.isEmpty { hostName = name }
     }
 
+    /// Call this host by a new name, without rebuilding anything.
+    ///
+    /// `hostName` is what the banners, About and the log call the host. A renamed saved host must
+    /// not wait for the next reconnect to be called by its new name, and a rename has no reason to
+    /// touch the cache or the socket — which is why this is not `pointCache`.
+    public func nameHost(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        hostName = trimmed
+    }
+
     /// Turn one section of the cache on or off. Turning it off deletes what it kept, in the store,
     /// before this returns — and never touches anything on the host.
     public func setCacheSection(_ section: CacheSection, enabled: Bool) async {
@@ -1032,6 +1043,45 @@ public final class AppModel: ObservableObject {
     /// The HTTP client, injected by each app once a host is paired. One freshly minted ticket per
     /// call, exactly like `BotComputerClient`.
     public var hostUpdateClient: HostUpdateClient?
+
+    // MARK: Provider usage
+
+    /// What each provider has left this period, as the host last answered. `nil` until the pane has
+    /// asked — the check costs a request and, on the host, a short-lived opencode server.
+    @Published public private(set) var providerUsage: ProviderUsage?
+
+    /// Why the last usage check could not be answered, in the words the pane prints. `nil` after an
+    /// answer, so a provider with no limits is never painted as a fault.
+    @Published public private(set) var providerUsageFailure: String?
+
+    /// A check is on the wire: the pane's refresh reads it and refuses a second press.
+    @Published public private(set) var providerUsageLoading = false
+
+    /// The client for `GET /v1/providers/usage`, injected by each app like `hostUpdateClient`.
+    public var providerUsageClient: ProviderUsageClient?
+
+    /// Ask the host what each provider has left.
+    ///
+    /// One press, one answer: the host caches the opencode half for a minute and the codex half is
+    /// the newest snapshot its own sessions wrote, so this is not a request per keystroke.
+    public func loadProviderUsage() async {
+        if providerUsageLoading { return }
+        guard let client = providerUsageClient else {
+            providerUsageFailure = "no usage client for this window"
+            return
+        }
+        providerUsageLoading = true
+        defer { providerUsageLoading = false }
+        do {
+            providerUsage = try await client.load()
+            providerUsageFailure = nil
+        } catch {
+            providerUsageFailure = (error as? LocalizedError)?.errorDescription
+                ?? error.localizedDescription
+            ClientLog.note("provider usage check failed: \(providerUsageFailure ?? "")",
+                           level: .info, category: "providers")
+        }
+    }
 
     /// The bytes of an attachment the host holds — a picture, a PDF, a Word document, a
     /// spreadsheet — over one freshly minted device ticket per request. Injected by each app for

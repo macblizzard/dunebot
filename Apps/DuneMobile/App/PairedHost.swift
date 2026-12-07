@@ -46,16 +46,23 @@ struct PairedHost: Codable, Equatable, Identifiable {
     /// When this host was **signed out of but kept**: the row is in the roster and the credential is
     /// not. Optional on the way in, so every record written before multi-host still decodes.
     var signedOutAt: Date? = nil
+    /// The name the owner gave this host, when they renamed it. Optional, so every record written
+    /// before the list could be renamed decodes with `nil` — the host's own first label.
+    var name: String? = nil
 
     /// Which way this phone got in.
     var credentialKind: Kind { kind ?? (account == nil ? .device : .account) }
 
     var id: String { deviceID }
 
-    /// The first DNS label, which is what the picker and the connection chip call it:
-    /// `dune.example.ts.net` → `dune`.
+    /// The name this host goes by: the owner's, when they gave it one, and otherwise the first DNS
+    /// label — `dune.example.ts.net` → `dune`. That is what the picker and the connection chip call
+    /// it.
     var displayName: String {
-        SavedHostRow.displayName(for: host)
+        if let named = name?.trimmingCharacters(in: .whitespacesAndNewlines), !named.isEmpty {
+            return named
+        }
+        return SavedHostRow.displayName(for: host)
     }
 
     /// This host as one row of a saved-host list. `signedIn` comes from the caller because the
@@ -66,13 +73,6 @@ struct PairedHost: Codable, Equatable, Identifiable {
                      username: account?.username,
                      signedIn: signedIn)
     }
-
-    /// The host's web app — the same origin as every bridge call, at `/app/bots`.
-    ///
-    /// The page that creates a bot on a host with no engine. Derived, never guessed: the relay and
-    /// the web app are one process on one origin (`duned/src/web/mod.rs`), and the anchor is only
-    /// drawn when this can be built.
-    var webAppURL: URL? { baseURL.appendingPathComponent("app/bots") }
 
     /// `https://host` in, `https://host` out. Anything that parsed as http(s) keeps its origin;
     /// a bare host gets https unless it is a loopback address, which is the only case the bridge
@@ -306,6 +306,25 @@ final class HostStore: ObservableObject {
             row.signedOutAt = Date()
             hosts[index] = row
             writeHosts()
+        }
+    }
+
+    /// Give one saved host a name of the owner's choosing: the row, the chip and the open host.
+    ///
+    /// A label, not an identity: the credential's Keychain key is the origin, so a rename re-pairs
+    /// nothing and connects nothing. An empty name clears it and the host goes back to its first
+    /// DNS label.
+    func rename(_ record: PairedHost, to newName: String) {
+        let origin = record.baseURL.absoluteString
+        guard let index = hosts.firstIndex(where: { $0.baseURL.absoluteString == origin }) else { return }
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        hosts[index].name = trimmed.isEmpty ? nil : trimmed
+        writeHosts()
+        if host?.baseURL.absoluteString == origin {
+            host = hosts[index]
+            if let data = try? JSONEncoder().encode(hosts[index]) {
+                defaults.set(data, forKey: hostKey)
+            }
         }
     }
 

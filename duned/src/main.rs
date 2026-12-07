@@ -71,6 +71,7 @@ mod preflight;
 mod qr;
 mod previews;
 mod providers;
+mod provider_usage;
 mod push;
 mod routines_host;
 mod routines_schedule;
@@ -760,6 +761,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             put(providers::put_provider_key).delete(providers::delete_provider_key),
         )
         .route("/v1/providers/{id}/models", get(providers::driver_models))
+        // What each provider has left this period (`usage.rs`): codex's 5-hour and weekly
+        // allowances from its newest session snapshot, opencode's budgets from its own usage
+        // route. A provider that cannot answer is a row with a sentence, never a guess.
+        .route("/v1/providers/usage", get(provider_usage::provider_usage))
         // The host's own routines (`routines_host.rs`): one scheduler, one store.
         .route(
             "/v1/routines",

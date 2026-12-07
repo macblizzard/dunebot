@@ -56,6 +56,9 @@ struct PairingAddress: Equatable, Sendable, Codable {
     /// The account name the host last accepted, kept across a sign-out for the row's second line.
     /// Never a credential — it is what the host calls the person, not what opens the door.
     var lastUser: String? = nil
+    /// The name the owner gave this host, when they renamed it. Nil for every host that still goes
+    /// by its first DNS label — the name the host itself announced is the default, not a choice.
+    var name: String? = nil
 
     init(baseURL: String,
          deviceID: String = "",
@@ -63,7 +66,8 @@ struct PairingAddress: Equatable, Sendable, Codable {
          kind: Kind = .device,
          account: AccountSession? = nil,
          signedOutAt: Date? = nil,
-         lastUser: String? = nil) {
+         lastUser: String? = nil,
+         name: String? = nil) {
         self.baseURL = baseURL
         self.deviceID = deviceID
         self.refreshToken = refreshToken
@@ -71,6 +75,7 @@ struct PairingAddress: Equatable, Sendable, Codable {
         self.account = account
         self.signedOutAt = signedOutAt
         self.lastUser = lastUser
+        self.name = name
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -81,6 +86,9 @@ struct PairingAddress: Equatable, Sendable, Codable {
         case account
         case signedOutAt = "signed_out_at"
         case lastUser = "last_user"
+        /// The owner's name for this host, when they renamed it. Absent in every record written
+        /// before the saved list could be renamed, which is why it is decoded as optional.
+        case name
 
         /// What every record written before the split called the same field. A ticket, for those
         /// records; a refresh token, for a device pairing written by this build's predecessor.
@@ -105,6 +113,7 @@ struct PairingAddress: Equatable, Sendable, Codable {
         account = try container.decodeIfPresent(AccountSession.self, forKey: .account)
         signedOutAt = try container.decodeIfPresent(Date.self, forKey: .signedOutAt)
         lastUser = try container.decodeIfPresent(String.self, forKey: .lastUser)
+        name = try container.decodeIfPresent(String.self, forKey: .name)
         if let token = try container.decodeIfPresent(String.self, forKey: .refreshToken) {
             refreshToken = token
         } else {
@@ -121,6 +130,7 @@ struct PairingAddress: Equatable, Sendable, Codable {
         try container.encodeIfPresent(account, forKey: .account)
         try container.encodeIfPresent(signedOutAt, forKey: .signedOutAt)
         try container.encodeIfPresent(lastUser, forKey: .lastUser)
+        try container.encodeIfPresent(name, forKey: .name)
     }
 
     /// Whether this record still holds something that opens the host.
@@ -148,7 +158,10 @@ struct PairingAddress: Equatable, Sendable, Codable {
                               kind: kind,
                               account: nil,
                               signedOutAt: date,
-                              lastUser: who)
+                              lastUser: who,
+                              // A name is the owner's label for the host, not part of the door:
+                              // signing out must not rename the row back.
+                              name: name)
     }
 
     /// The canonical origin, which is this host's identity: the key its credential is stored under,
@@ -178,9 +191,13 @@ struct PairingAddress: Equatable, Sendable, Codable {
     /// that mints nothing. An account record is never this shape: it holds a session.
     var isLegacyTicketBearer: Bool { isTicketOnly }
 
-    /// The first DNS label: `dune.example.ts.net` → `dunebot`. That is the name the
-    /// connection chip shows; the full host is in the context panel.
+    /// The name this host goes by: the owner's, when they gave it one, and otherwise the first DNS
+    /// label — `dune.example.ts.net` → `dunebot`. That is the name the connection chip shows and
+    /// the saved-host row prints; the full host is in the context panel.
     var displayHost: String {
+        if let named = name?.trimmingCharacters(in: .whitespacesAndNewlines), !named.isEmpty {
+            return named
+        }
         let host = URLComponents(string: baseURL)?.host ?? baseURL
         guard let first = host.split(separator: ".").first, !first.isEmpty else { return host }
         return String(first)
@@ -319,17 +336,6 @@ struct PairingAddress: Equatable, Sendable, Codable {
         components.fragment = nil
         guard let url = components.url else { throw PairingError.malformedURL }
         return url
-    }
-
-    /// The host's web app — the same origin as the socket, at `/app/bots`.
-    ///
-    /// The page that creates a bot, and the only door a host with no engine needs: the daemon serves
-    /// the relay and this app from one process (`duned/src/web/mod.rs`), so the origin is the one
-    /// already paired. `nil` when the address cannot be parsed, and the caller then says the
-    /// sentence without the button rather than offering a broken link.
-    var webAppURL: URL? {
-        guard let origin = try? apiOrigin() else { return nil }
-        return origin.appendingPathComponent("app/bots")
     }
 
     /// An origin from what a person typed, without a token.

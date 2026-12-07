@@ -63,13 +63,28 @@ The record is **one per host** (`PairingAddress` on the Mac, `PairedHost` + Keyc
 session from a credential written before pairing was removed: the roster, a conversation, the
 providers, the settings and the device list are the same code.
 
-A fresh install — the Mac app, or the iPhone app — opens on **two screens**, and there is no other
-way in. **No pairing code is minted, pasted or scanned** anywhere on either of them.
+A fresh install opens on the **connect** screen, and there is no other way in. **No pairing code is minted, pasted or scanned** anywhere on it.
+
+**On the Mac that is the whole flow.** The screen's first question is **where the host is**.
+**This Mac** shows what the host uses, a **Set up this Mac** button that pulls and starts the one
+container (duned, the four harnesses, the bot desktop and the bot browser), and the account fields.
+If Docker is missing, the same card offers **Docker Desktop**, **Colima** and **OrbStack**; the app
+downloads, installs and starts the chosen one and shows a single progress screen meanwhile, then
+returns to **Set up this Mac**. Nothing on that path needs a terminal or the host's own `/setup`
+page: once the container answers, the username and password create the first account through
+`POST /v1/account/login`, and the button says **Create account & connect** while the host reports that
+it has no account. The requirements are advice: Docker memory is not checked, and the host starts
+below 2 GB. **Another machine** keeps the address form and the link to that host's own `/setup` page.
+The old command list is folded under **Setting up a host on that machine**, because a host elsewhere
+still has to be installed there once.
+
+**On the iPhone there are two pages**, moved between with a paged slide: **Setup done** pushes
+forward, **Back** in the bar pulls the first page back.
 
 ### 1. Set up your host
 
-The first screen is not a form: there is nothing yet to fill in. It says how the host is installed
-and what happens the first time it is opened.
+The first phone page is not a form: there is nothing yet to fill in. It says how the host is
+installed and what happens the first time it is opened.
 
 - **The command.** One line, with a **Copy** button:
   `git clone https://github.com/macblizzard/dunebot && cd dunebot/deploy/docker && docker compose up -d`
@@ -79,11 +94,11 @@ and what happens the first time it is opened.
   and asks the owner to create the first username and password there. The screen carries the address
   for the machine in front of you (`http://127.0.0.1:8788/setup`, also copy-able) and says that from
   another machine it is the address you will type next, plus `/setup`. That account is what the app
-  signs in with — the app cannot create it and does not pretend to.
+  signs in with — the phone cannot create it and does not pretend to.
 - **Tailnet, if wanted.** One line: adding the `tailscale` compose profile with a Tailscale auth key
   gives the host an `https://…ts.net` address, and that is the address to paste instead. Optional —
   a host on the LAN works without it.
-- **Setup done** is the only button. It moves to the second screen; it does not connect to anything.
+- **Setup done** is the only button. It moves to the second page; it does not connect to anything.
 
 ### 2. Connect
 
@@ -130,8 +145,10 @@ These are stated on the screen, not discovered later:
   nowhere else; `127.0.0.1` is the machine the app is running on, which for a phone means the phone.
 - A **tailnet** address needs Tailscale running on *this device* as well as on the host. The address
   is not a password-protected public URL.
-- The account must exist. `/setup` is one-time: on a host that already has a user it answers 404 and
-  the account already exists — sign in, or create another one on the host.
+- The account must exist. On the iPhone, `/setup` is one-time: on a host that already has a user it
+  answers 404 and the account already exists — sign in, or create another one on the host. On the
+  Mac's **This Mac** path the app creates that first account from the fields on screen; `/setup` is
+  never opened.
 - Nothing is stored until the host answers the sign-in. A failed attempt leaves no record behind.
 
 ### After the first connection
@@ -152,11 +169,20 @@ Three actions, and only three:
 
 There is no **Disconnect**: the wire redials on its own, and an explicit disconnect is a menu-bar
 command for anyone who wants to stop it by hand. Saved hosts below the three actions are rows, not
-buttons — a press opens (or signs in to) that host, and the one quiet **Forget** beside it removes
-the row.
+buttons — a press opens (or signs in to) that host, and the two quiet words beside it: **Rename**
+gives the row the name you want to see everywhere the app says the host's name (clearing it puts the
+host's own first label back — the address and the sign-in are untouched), and **Forget** removes the
+row.
+
+When the open host is the container this Mac installed, the host card also carries **Remove this
+host**: one press, one confirmation, and everything the app put there goes — `docker rm -f
+dunebot-local`, the `dunebot-local-data` volume (bots, the account, every transcript) and the cached
+image. This Mac then signs out and forgets the row, because a saved host whose container is gone can
+only ever say "can't reach the host". The dialog says what is being deleted before the press; there
+is no undo, and setting the host up again starts from nothing.
 
 **The phone carries the same three** (Settings → Connection: *Connect a server*, *Manage Devices*,
-*Sign out*).
+*Sign out*), and the same **Rename** on a saved host's row.
 
 **One panel per kind of thing, in both apps.** *Skills* holds the folders the bot's harness loads
 (`GET /v1/bots/{bot}/skills`) and nothing else: name, the one line its `SKILL.md` says about itself,
@@ -177,10 +203,11 @@ Tailscale / LAN / this-machine badge derived from the URL. Tapping a signed-in r
 credential switch — nothing is signed out on either host); tapping a signed-out row opens the
 connect page for that address; **Add another host** is the row underneath.
 
-**Signing in.** On the Mac the screen's first question is **where the host is**: *This Mac* offers
-to install the full host here — one Docker container with duned, the four harnesses, the bot desktop
-and the bot browser, published on loopback, no administrator password — and *Another machine* is the
-address form. Both end in the same form.
+**Signing in.** On the Mac the screen's first question is **where the host is**: *This Mac* installs
+and starts the full host here — one Docker container with duned, the four harnesses, the bot desktop
+and the bot browser, published on loopback, no administrator password — and the same screen creates
+the first account from the fields below it. *Another machine* is the address form, with that host's
+own `/setup` page as a link. Both end in the same account route.
 The sign-in screen asks for the host, a username and a password, offers the hosts this device has
 used before, and shows the host's own refusal sentence verbatim. The password is a request body and
 nothing else — it is not stored, not logged, and not repeated in the error. On success the session
@@ -572,9 +599,9 @@ is a host route, which is every bot this host serves.
 
 ## The bell, and what is waiting
 
-The top row of the bot list holds the bell and the ＋. The bell wears a dot, not a number, when any bot
-has replies this device has not read: *something is waiting* is what the dot says, and the list behind
-it is where the names and counts live.
+The top row of the bot list holds the bell, the usage gauge and the ＋. The bell wears a dot, not a
+number, when any bot has replies this device has not read: *something is waiting* is what the dot
+says, and the list behind it is where the names and counts live.
 
 - **One row per bot that spoke**, most waiting first, each with the bot's picture, its name, how many
   replies are waiting, and the first line of its newest message. A bot with nothing waiting is not a
@@ -586,6 +613,27 @@ it is where the names and counts live.
   it in a popover, from the bell or from ⇧⌘N.
 - **The bars sit at the edges.** Settings is bottom left, search and the sidebar toggle bottom right,
   and the list fades into both ends over the same 26 points so no edge cuts a row.
+
+## The usage pane
+
+Between the bell and the ＋ is a gauge. It opens what each provider has left to spend, read by the
+host from the providers themselves (`GET /v1/providers/usage`, `duned/src/provider_usage.rs`):
+
+- **Codex** — its rolling five-hour window and its weekly window, from the `rate_limits` snapshot the
+  newest session on this host wrote. No network call, and `as of HH:MM` says how old the snapshot is.
+- **opencode** — its daily, weekly and monthly budgets, from the usage route the opencode server
+  answers for this host's own login. The host starts a short-lived server for the question and caches
+  the answer for a minute.
+- **A ring per window**, its percentage left and `resets in …`; the ring turns from the accent to
+  warning to danger as a window runs out. A provider that cannot report is a card with the host's
+  sentence — "not signed in to a plan that has them", "no codex session yet" — never a zero drawn as
+  if it were measured.
+- **Nothing is asked until the pane opens**, and the small refresh button asks again. There is no
+  timer: the numbers are a report, not a gauge to watch.
+
+**The phone does not draw this pane yet.** The numbers are a host route, so porting it is a client
+screen and nothing else; until then the phone's Providers screen is the only place the phone says
+anything about a provider, and it says whether it is signed in, never how much is left.
 
 ## Updating from the app
 

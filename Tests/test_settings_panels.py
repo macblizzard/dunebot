@@ -433,8 +433,9 @@ class TheConnectionPaneHasThreeActions(unittest.TestCase):
         self.assertIn("store.connectPrefill = row", row,
                       "a signed-out host opens the connect step filled in — the signing-in door")
         self.assertIn('TextButton("Forget"', row)
-        self.assertEqual(row.count("Button("), 2,
-                         "`Forget` and the context menu's sign-out, and nothing else")
+        self.assertIn('TextButton("Rename"', row)
+        self.assertEqual(row.count("Button("), 3,
+                         "`Rename`, `Forget` and the context menu's sign-out, and nothing else")
 
 
 if __name__ == "__main__":
