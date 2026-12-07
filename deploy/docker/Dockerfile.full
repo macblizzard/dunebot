@@ -127,18 +127,18 @@ RUN --mount=type=cache,target=/cargo/registry,sharing=locked \
 FROM alpine:3.22 AS harness
 
 ARG TARGETARCH
-ARG OPENCODE_VERSION=2.4.3
+ARG OPENCODE_VERSION=2.4.5
 # sha256 of the upstream release assets, from the GitHub release's own asset digest:
-#   opencode-linux-x64-musl.tar.gz   (v2.4.3)
-#   opencode-linux-arm64-musl.tar.gz (v2.4.3)
-ARG OPENCODE_SHA256_X64=c20fcaac71aec0b6d34c474f5679406862e4cd6dd307a10a2fc8f59b229ac09f
-ARG OPENCODE_SHA256_ARM64=25523be398c27925efb7265a1834e8544eec9f95ebbf33583ed268f81f726979
+#   opencode-linux-x64-musl.tar.gz   (v2.4.5)
+#   opencode-linux-arm64-musl.tar.gz (v2.4.5)
+ARG OPENCODE_SHA256_X64=1e6462599dc1ba45bd94a5c8a30b7a58939a1296ef801512f962cdd1758ed546
+ARG OPENCODE_SHA256_ARM64=77e69cecf73860933f9b6ef2f5950fb93c54a81ab8fa85908ca01f5167db9af5
 # `omp` (Oh My Pi) — skip the upstream release asset, not an npm package: see the note at the top.
-#   omp-linux-musl-x64   (v19.4.0)
-#   omp-linux-musl-arm64 (v19.4.0)
-ARG OMP_VERSION=19.4.0
-ARG OMP_SHA256_X64=280d96afec3d2efedcc573ea112018bfb070a4d9cc608e7db1f401eec15168ac
-ARG OMP_SHA256_ARM64=00197eca3f997f58a14b5f84865a4e9a59d333a06d9ad55e49bf7c4fddb4a450
+#   omp-linux-musl-x64   (v19.4.8)
+#   omp-linux-musl-arm64 (v19.4.8)
+ARG OMP_VERSION=19.4.8
+ARG OMP_SHA256_X64=e0336b8203ea110a3050302d69aa15cf9a32edf456dc27b54b5f4015236642ee
+ARG OMP_SHA256_ARM64=1b882b4a45eea41aa15d40a4188722df1dfd159d810bda0102994402df9849f0
 
 # The musl build of opencode is dynamically linked, but only against musl's libc and libstdc++ —
 # `readelf -d` lists exactly those two. curl is for the download; libstdc++ is so the version check
@@ -195,7 +195,7 @@ FROM node:24-alpine AS codex
 # dependency names — an adapter and a CLI from different releases are not a supported pair. The npm
 # registry serves integrity hashes for both tarballs, so the install is verified by npm itself.
 ARG CODEX_VERSION=0.172.0
-ARG CODEX_ACP_VERSION=2.12.1
+ARG CODEX_ACP_VERSION=2.13.0
 
 RUN npm install -g --no-audit --no-fund \
       "@openai/codex@${CODEX_VERSION}" \
@@ -224,10 +224,10 @@ FROM alpine:3.22
 
 ARG TARGETARCH
 ARG DUNED_VERSION=0.11.24
-ARG OPENCODE_VERSION=2.4.3
-ARG OMP_VERSION=19.4.0
+ARG OPENCODE_VERSION=2.4.5
+ARG OMP_VERSION=19.4.8
 ARG CODEX_VERSION=0.172.0
-ARG CODEX_ACP_VERSION=2.12.1
+ARG CODEX_ACP_VERSION=2.13.0
 ARG DSH_VERSION=0.2.2-rc.5
 # The tag the deployment names at run time, for the board's "comes with this image (`tag`)" note.
 # Empty by default: a build cannot know the tag it will be pushed under, and a guessed one is worse
