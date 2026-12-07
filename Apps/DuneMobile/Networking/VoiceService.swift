@@ -15,6 +15,10 @@ struct VoiceService {
     static let acceptedAudioMimeTypes: Set<String> = [
         "audio/mpeg", "audio/mp4", "audio/x-m4a", "audio/wav", "audio/x-wav", "audio/ogg",
     ]
+    /// What `/v1/voice/synthesize` may answer. ElevenLabs and OpenAI send `audio/mpeg`; Gemini
+    /// returns raw PCM, which the host wraps as `audio/wav`. `AVAudioPlayer` sniffs the container,
+    /// so this is the wire contract's rule, not the player's.
+    static let acceptedSynthesisMimeTypes: Set<String> = ["audio/mpeg", "audio/wav"]
 
     let baseURL: URL
     let freshTicket: () async throws -> String
@@ -44,7 +48,9 @@ struct VoiceService {
 
         let reply: SynthesizeReply = try await post("v1/voice/synthesize",
                                                     body: SynthesizeBody(text: trimmed))
-        guard reply.mimeType == "audio/mpeg" else { throw VoiceTransportError.unsupportedAudio }
+        guard Self.acceptedSynthesisMimeTypes.contains(reply.mimeType) else {
+            throw VoiceTransportError.unsupportedAudio
+        }
         guard let audio = Data(base64Encoded: reply.contentBase64), !audio.isEmpty else {
             throw VoiceTransportError.emptyAudio
         }

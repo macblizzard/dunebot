@@ -227,6 +227,7 @@ what it says when it has nobody: [`APPS.md`](APPS.md#the-bots-computer-on-a-dune
 | Dictate a message | `Apps/DuneMac/Conversation/MacVoiceController.swift`, `Sources/DuneVoice/VoiceLoopController.swift`, `Apps/DuneMobile/Networking/VoiceService.swift` — the mic | bridge HTTP | `POST /v1/voice/transcribe` | host |
 | Read an answer aloud | `Apps/DuneMac/Support/SpeechReader.swift`, `Sources/DuneVoice/VoiceAudio.swift` | bridge HTTP | `POST /v1/voice/synthesize` | host |
 | Hands-free loop (VAD, barge-in) | `Sources/DuneVoice/VoiceLoopController.swift` | client-only | — | client-only |
+| Set the voice providers and their keys | `Apps/DuneMobile/Views/SettingsScreen.swift`, `Apps/DuneMac/Views/MacSettingsView.swift` — Settings → Chat → Voice | bridge HTTP | `GET /v1/settings/voice`, `PUT /v1/settings/voice` | host — the host holds the keys and writes its own `.env`; `configured` is the only fact it answers about one |
 
 ## Notifications
 

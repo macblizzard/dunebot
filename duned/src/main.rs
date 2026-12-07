@@ -959,6 +959,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/settings/reasoning",
             get(bridge_routes::get_reasoning).put(bridge_routes::put_reasoning),
         )
+        // Settings → Voice: which provider hears and which speaks, and the keys for them. The
+        // write lands in this host's own `.env`, so the apps never need a shell on the host.
+        .route(
+            "/v1/settings/voice",
+            get(voice::get_settings).put(voice::put_settings),
+        )
         .route(
             "/v1/bots/{profile}/state",
             post(bridge_routes::post_bot_state),

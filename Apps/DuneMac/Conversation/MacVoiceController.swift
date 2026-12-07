@@ -96,9 +96,9 @@ enum MacVoiceWire {
     /// The bridge's `MAX_TEXT_CHARS`: one synthesize request may carry this many characters. The
     /// loop splits a reply into sentences well under it, so this only fires on a pathological input.
     static let maxTextCharacters = 4_000
-    /// What the bridge returns from `/v1/voice/synthesize`, and the only type `AVAudioPlayer` is
-    /// handed here.
-    static let synthesisMimeType = "audio/mpeg"
+    /// What the bridge returns from `/v1/voice/synthesize`: `audio/mpeg` for ElevenLabs and OpenAI,
+    /// `audio/wav` for Gemini (raw PCM that the host wraps). `AVAudioPlayer` sniffs the container.
+    static let acceptedSynthesisMimeTypes: Set<String> = ["audio/mpeg", "audio/wav"]
 
     /// Local mirrors of the host's limits: fail fast with a sentence to act on instead of
     /// uploading bytes the bridge would reject anyway.
@@ -206,7 +206,8 @@ struct MacVoiceService {
         switch status {
         case 200..<300:
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  object["mime_type"] as? String == MacVoiceWire.synthesisMimeType,
+                  let mime = object["mime_type"] as? String,
+                  MacVoiceWire.acceptedSynthesisMimeTypes.contains(mime),
                   let base64 = object["content_base64"] as? String,
                   let audio = Data(base64Encoded: base64),
                   !audio.isEmpty else {

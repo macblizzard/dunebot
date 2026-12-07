@@ -200,6 +200,13 @@ public protocol HostClientProtocol: Sendable {
     func reasoningDisabled() async throws -> Bool
     func setReasoningDisabled(_ disabled: Bool) async throws -> Bool
 
+    /// `GET`/`PUT /v1/settings/voice` — which provider hears, which speaks, and their keys.
+    ///
+    /// Host-side by construction: the keys belong to the machine that calls Groq and ElevenLabs, not
+    /// to a phone, so the screen that collects them writes them to the host's own env file.
+    func voiceSettings() async throws -> VoiceSettings
+    func setVoiceSettings(_ body: [String: Any]) async throws -> VoiceSettings
+
     func setModelSettings(_ profile: String, effort: String?,
                           visionProvider: String?, visionModel: String?) async throws -> BotModelSettings
 
@@ -419,6 +426,10 @@ public extension HostClientProtocol {
     }
     func reasoningDisabled() async throws -> Bool { throw BotAdminUnavailable() }
     func setReasoningDisabled(_ disabled: Bool) async throws -> Bool {
+        throw BotAdminUnavailable()
+    }
+    func voiceSettings() async throws -> VoiceSettings { throw BotAdminUnavailable() }
+    func setVoiceSettings(_ body: [String: Any]) async throws -> VoiceSettings {
         throw BotAdminUnavailable()
     }
     func setModelSettings(_ profile: String, effort: String?, visionProvider: String?,
@@ -1200,6 +1211,21 @@ enum Failure: Error, Equatable, LocalizedError {
               let answer = object["disabled"] as? Bool
         else { throw BotAdminUnavailable() }
         return answer
+    }
+
+    /// `GET /v1/settings/voice` — which provider hears and which speaks, and whether each has a key.
+    public func voiceSettings() async throws -> VoiceSettings {
+        let data = try await bridgeGET("v1/settings/voice", timeout: 20)
+        guard let settings = VoiceSettings.decode(data) else { throw BotAdminUnavailable() }
+        return settings
+    }
+
+    /// `PUT /v1/settings/voice` — the host writes its own env file and answers with the new state,
+    /// so the pane redraws from the host rather than from what the phone hoped it saved.
+    public func setVoiceSettings(_ body: [String: Any]) async throws -> VoiceSettings {
+        let data = try await bridgePUT("v1/settings/voice", body: body, timeout: 60)
+        guard let settings = VoiceSettings.decode(data) else { throw BotAdminUnavailable() }
+        return settings
     }
 
 

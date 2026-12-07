@@ -380,7 +380,7 @@ final class AppEnvironment: ObservableObject {
     /// Built from the *current* pairing, so a re-pair or a host switch cannot leave the
     /// controller talking to the old host; each request then mints its own single-use
     /// ticket inside `VoiceService` — the voice routes consume tickets by contract
-    /// (`duned/src/voice.rs::device_from_ticket`), which is the only place a ticket is a bearer.
+    /// (`duned/src/voice.rs` calls `routes::require_device`), which is the only place a ticket is a bearer.
     /// Unpaired means `.unavailable`, which reports itself instead of guessing a host.
     func makeVoiceTransport() -> VoiceTransport {
         guard let host = store.host, let source = store.credentialSource else { return .unavailable }

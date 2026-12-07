@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.766
+
+- **Voice keys are set in the app now.** Settings → Chat gains a **Voice** section on the phone and in
+  the Mac's Chat tab: which provider hears (Groq, OpenAI, Gemini) and which speaks (ElevenLabs,
+  OpenAI, Gemini), plus one masked field per provider. The keys go to the host's own `.env` through
+  `PUT /v1/settings/voice` — written at `0600`, preserving every other line, reloaded in the same
+  request — so no restart and no shell are needed. The host answers *configured*, never a value, so a
+  typed key is cleared on save and there is nothing on the phone to leak.
+- **Gemini can speak.** It answers raw PCM, which the host wraps as `audio/wav`; both apps now accept
+  either container from `/v1/voice/synthesize`. An OpenAI key drives one-shot speech
+  (`gpt-4o-mini-transcribe`, `gpt-4o-mini-tts`) — the realtime `gpt-live` API is not what this relay
+  does, and the pane says "speech to text and text to speech" instead of promising it.
+- **Shortcuts and Siri on the iPhone.** Four actions, no setup: *List Bots*, *Open a Bot*, *Send a
+  Message* (returns the turn id; the reply arrives as a banner) and *Talk to a Bot*, which opens the
+  conversation and starts the hands-free loop. A locked phone cannot read the pairing yet, and the
+  Mac does not publish these actions — both limits are documented.
+
 ## 0.1.764
 
 - **The usage gauge is on the phone too.** The bot list's header gains the gauge the Mac has, beside

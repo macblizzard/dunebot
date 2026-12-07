@@ -166,7 +166,7 @@ class NoTicketIsEverABearer(unittest.TestCase):
             self.assertNotIn("ws_ticket", source.replace("`ws_ticket`", ""), name)
 
     def test_a_ticket_interpolation_only_survives_on_the_voice_routes(self):
-        # The two voice routes consume tickets by contract (`duned/src/voice.rs::device_from_ticket`).
+        # The two voice routes consume tickets by contract (`duned/src/voice.rs` → `require_device`).
         allowed = {
             "Apps/DuneMobile/Networking/VoiceService.swift",
             "Apps/DuneMac/Conversation/MacVoiceController.swift",

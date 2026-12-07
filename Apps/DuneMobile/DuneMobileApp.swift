@@ -197,6 +197,9 @@ struct BotsTab: View {
     /// The room's voice: the same host TTS a conversation uses, in its own controller because a
     /// room never records and must not share a session with a conversation.
     @StateObject private var roomVoice = VoiceController()
+    /// What a Shortcut asked for. Observed here because this tab is the one surface that can turn a
+    /// bot id into a push, and it outlives every conversation pushed onto its stack.
+    @ObservedObject private var shortcuts = ShortcutInbox.shared
 
     /// Render each bot's face for the banner cache, and upload it when a relay is registered.
     ///
@@ -232,6 +235,20 @@ struct BotsTab: View {
         path.append(bot)
     }
 
+    /// A Shortcut's ask, turned into the push it names.
+    ///
+    /// Only claimed once the roster proves the bot exists: a cold launch from Siri performs the
+    /// intent before `GET /v1/bots` has answered, and a dropped request is a phrase that did
+    /// nothing. The request stays pending until the list arrives.
+    private func consumeShortcutRequest() {
+        guard let request = shortcuts.pending else { return }
+        guard let bot = model.bots.first(where: { $0.id == request.botID }) else { return }
+        shortcuts.consume(request)
+        // Talk's half is a flag the conversation screen reads when it opens — the path holds a
+        // `Bot` and nothing else, and the ask is not part of that value.
+        openOnTheStack(bot)
+    }
+
     /// One screen per open.
     ///
     /// `beginOpen` has already accepted this tap, so this is the navigation half of it and nothing
@@ -261,6 +278,9 @@ struct BotsTab: View {
                     // is showing. Without this a chat left open at lock time silenced that bot until
                     // the app was reopened (a reply went unheard for eight hours).
                     Task { await model.reportPresence(bot: phase == .active ? model.selectedBotID : nil) }
+                    // A cold launch from Siri can post its ask in the frames between this tab's task
+                    // and its first body update; the foreground transition is the second door.
+                    if phase == .active { consumeShortcutRequest() }
                 }
                 // A banner shows the bot's own face; the host holds the render, not the geometry.
                 .task { await uploadPushFaces() }
@@ -294,6 +314,11 @@ struct BotsTab: View {
             app.botToOpenRequest = nil
         }
         .badge(model.pendingRequests.count)
+        // A Shortcut is an event like a tapped banner, with one extra wait: the push cannot happen
+        // before the roster knows the bot's name, so the ask is retried when the list lands.
+        .task { consumeShortcutRequest() }
+        .onChange(of: shortcuts.request) { _, _ in consumeShortcutRequest() }
+        .onChange(of: model.bots) { _, _ in consumeShortcutRequest() }
     }
 }
 

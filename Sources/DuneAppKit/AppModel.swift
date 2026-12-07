@@ -5988,6 +5988,24 @@ public final class AppModel: ObservableObject {
         try await client.setReasoningDisabled(disabled)
     }
 
+    /// Settings → Voice: which provider hears and which speaks, and whether each has a key.
+    ///
+    /// Not a `@Published` copy either — the host owns the keys and the choice, so the pane reads it
+    /// when it appears and writes through when the owner types.
+    public func voiceSettings() async throws -> VoiceSettings {
+        try await client.voiceSettings()
+    }
+
+    public func setVoiceSettings(keys: [String: String],
+                                 clear: [String] = [],
+                                 sttProvider: String? = nil,
+                                 ttsProvider: String? = nil) async throws -> VoiceSettings {
+        try await client.setVoiceSettings(VoiceSettings.body(keys: keys,
+                                                             clear: clear,
+                                                             sttProvider: sttProvider,
+                                                             ttsProvider: ttsProvider))
+    }
+
 
     /// The bot's effort level and aux/vision model, read from its own config on the host.
     public func modelSettings(for profile: String) async throws -> BotModelSettings {

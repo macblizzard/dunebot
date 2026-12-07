@@ -120,6 +120,13 @@ struct ConversationScreen: View {
     /// The hands-free conversation, one per open chat. It shares the microphone with `voice` by
     /// taking turns: while the loop is on, the dictation control is disabled.
     @StateObject private var voiceLoop = VoiceLoopController()
+    /// What a Shortcut asked for. A talk ask waits here while the conversation opens, and lands as a
+    /// start once the host session exists — the loop sends turns, so it needs one.
+    @ObservedObject private var shortcuts = ShortcutInbox.shared
+    /// A talk ask is armed until both facts it needs are true: an open session and a front app.
+    /// `scenePhase` is a value read, not a live clock, so the wait is retried on the view's own
+    /// `onChange` rather than spun inside one async call.
+    @State private var voiceStartRequested = false
     /// Opt-in and never persisted: speaking replies is a per-visit choice.
     @State private var speakReplies = false
     @State private var lastSpokenEntryID: String?
@@ -314,11 +321,36 @@ struct ConversationScreen: View {
             // next one was pushed cannot cancel the next one.
             model.endOpen(bot.id)
             Task { await model.reportPresence(bot: nil) }
+            // A talk ask belongs to the screen that was asked for: leaving it unspent is a
+            // microphone that opens under the next chat.
+            if voiceStartRequested {
+                voiceStartRequested = false
+                _ = shortcuts.takeTalk(botID: bot.id)
+            }
         }
         .task(id: bot.id) {
             voice.transport = app.makeVoiceTransport()
             wireVoiceLoop()
+            // Arm before the open: the ask may already be waiting from the push that created this
+            // screen (a Shortcut sets it before the push, so no `onChange` is left to fire).
+            voiceStartRequested = shortcuts.talkBotID == bot.id
             await openConversation()
+            // After the open, never before it: a talk ask that runs without a session is a
+            // microphone the loop refuses to open. A failed open is said once here, because no
+            // later event is coming to say it.
+            if voiceStartRequested, sessionID == nil {
+                voiceStartRequested = false
+                _ = shortcuts.takeTalk(botID: bot.id)
+                voiceLoop.reportUnavailable("The conversation could not open, so voice did not start. Try again in a moment.")
+            } else {
+                await startRequestedVoiceIfPossible()
+            }
+        }
+        // The ask can also arrive while this chat is already the top of the stack — a second "talk
+        // to Aria" from Siri, or the same bot without a push to re-create this screen.
+        .onChange(of: shortcuts.talkBotID) { _, botID in
+            guard botID == bot.id else { return }
+            Task { await startVoiceFromShortcut() }
         }
         // Another chat's unread is this screen's badge, so the rooms are swept while the
         // conversation is open instead of waiting for the list to reappear. The *bots* are not
@@ -355,6 +387,9 @@ struct ConversationScreen: View {
         // conversation. Calls and Siri are handled by the audio session's own interruption.
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { voiceLoop.noteBackgrounded() }
+            if phase == .active, voiceStartRequested {
+                Task { await startRequestedVoiceIfPossible() }
+            }
         }
         .onChange(of: model.pendingRequests.count) { count in
             let arrived = hasLoaded && count > lastSeenRequestCount
@@ -1784,6 +1819,45 @@ struct ConversationScreen: View {
         // Close dictation first: one microphone, one listener.
         if voice.state != .idle { voice.cancel() }
         voiceLoop.start()
+    }
+
+    /// A Shortcut's "Talk to this bot", from the moment the screen opens.
+    ///
+    /// The ask stays in `voiceStartRequested` until it can actually run, and the wait is bounded by
+    /// the screen's own events: the open's task, the `scenePhase` change that delivers the
+    /// foreground, and a fresh ask on a chat that is already open. Claiming the inbox entry only at
+    /// the start is what lets a failing condition retry instead of dropping the phrase.
+    private func startVoiceFromShortcut() async {
+        guard shortcuts.talkBotID == bot.id else { return }
+        voiceStartRequested = true
+        await startRequestedVoiceIfPossible()
+    }
+
+    /// The armed talk ask, started the moment both facts it needs are true.
+    ///
+    /// Siri hands the foreground over a beat after the screen appears and tears its audio session
+    /// down a beat after that; opening the capture inside that window comes back silent. So this
+    /// waits for `.active`, then one settled moment. Called from the open's task, from the
+    /// `scenePhase` change that may deliver the foreground, and from a fresh ask on this screen.
+    private func startRequestedVoiceIfPossible() async {
+        guard voiceStartRequested, sessionID != nil,
+              UIApplication.shared.applicationState == .active else { return }
+        // Siri tears its own audio session down a beat after the app comes forward; a capture opened
+        // inside that window comes back silent.
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        // Re-read live facts after the wait. The sleep swallows cancellation (a pop during it would
+        // otherwise fall through), and `scenePhase` is a value captured from the view, not a clock:
+        // `applicationState` and the model's visible bot are what actually say "still here".
+        guard voiceStartRequested, sessionID != nil,
+              model.visibleBotID == bot.id,
+              UIApplication.shared.applicationState == .active,
+              !voiceLoop.isActive else { return }
+        voiceStartRequested = false
+        // Claimed only when the capture is about to open, so a failed condition can retry.
+        _ = shortcuts.takeTalk(botID: bot.id)
+        // Dictation is cancelled inside `toggleVoiceMode`; refusing here would claim the ask and
+        // drop it with no sentence, which is the dead-button report this file keeps answering.
+        toggleVoiceMode()
     }
 
     /// Put the transcript where the user can read it before it is sent: replace an empty

@@ -288,6 +288,7 @@ struct SettingsScreen: View {
 
             groupHeader("Conversations")
             chatSection
+            voiceSection
             rosterSection
             approvalsSection
 
@@ -312,6 +313,7 @@ struct SettingsScreen: View {
         .task { await model.loadCacheState() }
         .task { await loadApprovals() }
         .task { await loadReasoning() }
+        .task { await loadVoice() }
         // The version board, read beside the other panes' facts so the Providers row can say
         // whether anything is waiting before the pane behind it is opened.
         .task { await model.refreshHarnesses() }
@@ -829,6 +831,169 @@ struct SettingsScreen: View {
             .duneFocusQuiet()
         } header: {
             sectionHeader("Chat")
+        }
+    }
+
+    // MARK: Voice
+
+    /// The host's voice providers: which one hears, which one speaks, and the keys for each.
+    ///
+    /// The keys go *to the host* — `PUT /v1/settings/voice` writes the daemon's own `.env` — because
+    /// the machine that calls Groq, ElevenLabs, OpenAI and Gemini is the daemon, not this phone. A
+    /// field starts empty on every visit and is cleared the moment the host accepts, since the host
+    /// never sends a key back: there is nothing here to seed it from, and nothing to leak.
+    @State private var voice: VoiceSettings?
+    @State private var voiceStt = ""
+    @State private var voiceTts = ""
+    @State private var voiceDrafts: [String: String] = [:]
+    @State private var voiceBusy = false
+    @State private var voiceError: String?
+
+    private var voiceSection: some View {
+        Section {
+            if let settings = voice {
+                Picker(selection: Binding(get: { voiceStt.isEmpty ? settings.sttProvider : voiceStt },
+                                          set: { id in Task { await saveVoice(stt: id) } })) {
+                    ForEach(settings.listeningProviders) { provider in
+                        Text(provider.label).tag(provider.id)
+                    }
+                } label: {
+                    voicePickerLabel("Hears", detail: "Turns your speech into text.")
+                }
+                .accessibilityIdentifier("voiceSttPicker")
+                .duneFocusQuiet()
+
+                Picker(selection: Binding(get: { voiceTts.isEmpty ? settings.ttsProvider : voiceTts },
+                                          set: { id in Task { await saveVoice(tts: id) } })) {
+                    ForEach(settings.speakingProviders) { provider in
+                        Text(provider.label).tag(provider.id)
+                    }
+                } label: {
+                    voicePickerLabel("Speaks", detail: "Reads the bot's replies aloud.")
+                }
+                .accessibilityIdentifier("voiceTtsPicker")
+                .duneFocusQuiet()
+
+                ForEach(settings.providers) { provider in
+                    voiceKeyRow(provider)
+                }
+            } else {
+                HStack(spacing: 10) {
+                    if voiceError == nil { ProgressView() }
+                    Text(voiceError ?? "Reading the host's voice settings…")
+                        .font(TypeScale.font(TypeScale.label))
+                        .foregroundStyle(voiceError == nil ? Tokens.textGroupedSecondary : Tokens.danger)
+                }
+                .listRowBackground(Tokens.surface)
+            }
+        } header: {
+            sectionHeader("Voice")
+        } footer: {
+            Text(voice?.detail ?? "Voice needs one key for hearing and one for speaking, both on the host.")
+                .font(TypeScale.font(TypeScale.label))
+        }
+    }
+
+    private func voicePickerLabel(_ title: String, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(TypeScale.font(TypeScale.md))
+                .foregroundStyle(Tokens.textPrimary)
+            Text(detail)
+                .font(TypeScale.font(TypeScale.label))
+                .foregroundStyle(Tokens.textGroupedSecondary)
+        }
+    }
+
+    /// One provider: what it can do, whether it holds a key, and the field that replaces it. The
+    /// save button only exists while there is something typed, so an empty field cannot overwrite a
+    /// stored key with nothing.
+    @ViewBuilder
+    private func voiceKeyRow(_ provider: VoiceProviderStatus) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(provider.label)
+                    .font(TypeScale.font(TypeScale.md))
+                    .foregroundStyle(Tokens.textPrimary)
+                Text(provider.configured ? "key set" : "no key")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(provider.configured ? Tokens.success : Tokens.textMuted)
+                Spacer(minLength: 8)
+                if provider.configured {
+                    Button("Remove") { Task { await saveVoice(clear: provider.id) } }
+                        .font(TypeScale.font(TypeScale.caption))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Tokens.danger)
+                        .disabled(voiceBusy)
+                        .duneFocusQuiet()
+                }
+            }
+            Text(provider.stt && provider.tts ? "Speech to text and text to speech."
+                 : provider.stt ? "Speech to text." : "Text to speech.")
+                .font(TypeScale.font(TypeScale.label))
+                .foregroundStyle(Tokens.textGroupedSecondary)
+            SecureField(provider.configured ? "Replace the key" : "Paste the key",
+                        text: Binding(get: { voiceDrafts[provider.id] ?? "" },
+                                      set: { voiceDrafts[provider.id] = $0 }))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .textContentType(.password)
+                .font(.system(size: TypeScale.md, design: .monospaced))
+                .accessibilityIdentifier("voiceKey-\(provider.id)")
+            if !(voiceDrafts[provider.id] ?? "").isEmpty {
+                Button {
+                    Task { await saveVoice(provider: provider.id) }
+                } label: {
+                    Text("Save \(provider.label) key")
+                        .font(TypeScale.font(TypeScale.label, weight: .semibold))
+                        .foregroundStyle(Tokens.accentText)
+                }
+                .buttonStyle(.plain)
+                .disabled(voiceBusy)
+                .duneFocusQuiet()
+            }
+        }
+        .listRowBackground(Tokens.surface)
+    }
+
+    private func loadVoice() async {
+        do {
+            let settings = try await model.voiceSettings()
+            voice = settings
+            voiceStt = settings.sttProvider
+            voiceTts = settings.ttsProvider
+            voiceError = nil
+        } catch {
+            voice = nil
+            voiceError = "This host does not answer its voice settings — update the host to set keys here."
+        }
+    }
+
+    /// One save, one answer. The host returns what it now enforces, so the pane draws that instead
+    /// of a local guess, and the typed key is dropped from this view the moment it is accepted.
+    private func saveVoice(provider: String? = nil, clear: String? = nil,
+                           stt: String? = nil, tts: String? = nil) async {
+        guard !voiceBusy else { return }
+        var keys: [String: String] = [:]
+        if let provider,
+           let typed = voiceDrafts[provider]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !typed.isEmpty {
+            keys[provider] = typed
+        }
+        voiceBusy = true
+        defer { voiceBusy = false }
+        do {
+            let updated = try await model.setVoiceSettings(keys: keys,
+                                                           clear: clear.map { [$0] } ?? [],
+                                                           sttProvider: stt,
+                                                           ttsProvider: tts)
+            voice = updated
+            voiceStt = updated.sttProvider
+            voiceTts = updated.ttsProvider
+            if let provider { voiceDrafts[provider] = "" }
+            voiceError = nil
+        } catch {
+            voiceError = "The host did not accept that change."
         }
     }
 

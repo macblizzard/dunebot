@@ -668,6 +668,62 @@ its last line; a **conversation** in the picker by title and preview. A phrase t
 says `Nothing matches “…”` — and stays quiet while the host's transcript search is still answering,
 so a slow answer is never reported as an empty one.
 
+## Shortcuts and Siri
+
+The iPhone app publishes four actions to the Shortcuts app and to Siri, with no setup beyond having
+the app installed:
+
+- **List Bots** returns the names on the connected host.
+- **Open a Bot** pushes that bot's conversation.
+- **Send a Message** posts one turn and returns its turn id. The reply arrives in Dunebot — a banner,
+  or the open chat — never in the shortcut's result, because a turn can run for hours and a Shortcuts
+  action gets seconds.
+- **Talk to a Bot** opens the conversation and starts the hands-free voice loop: it listens, speaks
+  the answer, and listens again. This is the shortest path from "Hey Siri, talk to Aria in Dunebot"
+  to a spoken conversation.
+
+The bot parameter accepts a name typed in the Shortcuts editor or spoken to Siri; the picker is the
+same roster `GET /v1/bots` lists, cached so an unreachable host does not disable the action. The
+actions use whichever host the app last had open.
+
+Two limits are deliberate:
+
+- **A locked phone cannot read the pairing.** The refresh token is in the Keychain as
+  `WhenUnlockedThisDeviceOnly`, so Siri invoked before the first unlock cannot reach the host and the
+  action says to open Dunebot. The hands-free loop itself needs the app in front for the microphone,
+  so **Talk** also unlocks the phone first.
+- **The macOS app does not publish these actions yet.** Its window has no intent provider or
+  `dunebot://` handler to route an ask into, so the four actions are iPhone-only for now.
+
+## Voice, and where its keys live
+
+Hands-free conversation is two host routes — `/v1/voice/transcribe` and `/v1/voice/synthesize` — each
+paid for with a fresh single-use `ws_ticket`. The providers are **the host's**: the daemon holds the
+keys and calls Groq, ElevenLabs, OpenAI or Gemini, so a phone or a Mac never carries a key and never
+talks to a provider itself.
+
+Settings → Chat → **Voice** — the same section in both apps — sets which provider hears, which
+speaks, and takes the keys:
+
+- **Hears** — Groq, OpenAI or Gemini. Groq and OpenAI share the multipart `/audio/transcriptions`
+  dialect; Gemini takes the recording inline and answers with text.
+- **Speaks** — ElevenLabs, OpenAI or Gemini. ElevenLabs and OpenAI answer `audio/mpeg`; Gemini
+  answers raw PCM, which the host wraps as `audio/wav` before either app hands it to `AVAudioPlayer`.
+- **The field starts empty on every visit.** `GET /v1/settings/voice` answers *configured* and never
+  the value, so nothing seeds the field and a screen cannot leak what the host already holds. The
+  typed key is cleared the moment the host accepts it, and **Save** only exists while there is
+  something to save — an empty field cannot wipe a stored key.
+- **The write is the host's own `.env`** (`$DUNE_HOME/.env`, `0600`). Only the lines for the keys and
+  the two provider names change; comments and unrelated assignments stay exactly as they were, and
+  the file is written through a temp file and a rename. The daemon reloads its cached configuration
+  in the same request, so a new key works on the next sentence with no host restart.
+- **`gpt-live` is not this route.** OpenAI's realtime API is a full-duplex WebSocket carrying audio
+  both ways; this relay takes one recording and returns one clip. An OpenAI key here drives
+  `gpt-4o-mini-transcribe` and `gpt-4o-mini-tts`, and the pane says "speech to text and text to
+  speech" rather than offering a live mode it cannot serve.
+- A host that predates the route answers 404 and the pane says to update the host, instead of drawing
+  fields that would do nothing.
+
 ## Desktop pets
 
 On the Mac a bot can put its own picture on your desktop: no frame, no window background, just the icon
