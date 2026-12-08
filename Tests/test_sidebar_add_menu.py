@@ -288,7 +288,7 @@ class ThePhoneIsUntouched(unittest.TestCase):
 
     def test_the_phones_plus_keeps_its_toolbar_behaviour(self) -> None:
         add = block(IOS, 'Image(systemName: "plus")', ".accessibilityIdentifier(\"botList.add\")")
-        self.assertIn(".frame(width: 36, height: 36)", add)
+        self.assertIn(".frame(width: Geometry.touchTarget, height: Geometry.touchTarget)", add)
         self.assertIn(".buttonStyle(.plain)", add)
         self.assertNotIn("onHover", add, "there is no pointer on the phone")
 

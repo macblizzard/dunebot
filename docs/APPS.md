@@ -78,7 +78,7 @@ below 2 GB. **Another machine** keeps the address form and the link to that host
 The old command list is folded under **Setting up a host on that machine**, because a host elsewhere
 still has to be installed there once.
 
-**On the iPhone there are two pages**, moved between with a paged slide: **Setup done** pushes
+**On the iPhone there are two pages**, moved between with a paged slide: **Continue to connect** pushes
 forward, **Back** in the bar pulls the first page back.
 
 ### 1. Set up your host
@@ -95,10 +95,11 @@ installed and what happens the first time it is opened.
   for the machine in front of you (`http://127.0.0.1:8788/setup`, also copy-able) and says that from
   another machine it is the address you will type next, plus `/setup`. That account is what the app
   signs in with — the phone cannot create it and does not pretend to.
-- **Tailnet, if wanted.** One line: adding the `tailscale` compose profile with a Tailscale auth key
-  gives the host an `https://…ts.net` address, and that is the address to paste instead. Optional —
-  a host on the LAN works without it.
-- **Setup done** is the only button. It moves to the second page; it does not connect to anything.
+- **Connection security.** LAN HTTP is unencrypted. Use it only on a trusted network; for access from
+  elsewhere, add the `tailscale` compose profile and use the host's HTTPS `https://…ts.net` address.
+- **Continue to connect** opens the address and account form. It does not claim that setup succeeded;
+  the next page checks that the host answers when you tap **Connect**. If the host already exists,
+  this is the route to use.
 
 ### 2. Connect
 
@@ -633,8 +634,8 @@ host from the providers themselves (`GET /v1/providers/usage`, `duned/src/provid
   timer: the numbers are a report, not a gauge to watch.
 
 **The phone does not draw this pane yet.** The numbers are a host route, so porting it is a client
-screen and nothing else; until then the phone's Providers screen is the only place the phone says
-anything about a provider, and it says whether it is signed in, never how much is left.
+screen and nothing else; until then the phone's Agent runtimes screen says which runtimes are
+signed in, but does not show provider usage.
 
 ## Updating from the app
 
@@ -821,29 +822,29 @@ hop, so a list of bots reads as alive before you open any of them.
 
 ## Settings: a sidebar, not a tab strip
 
-**Providers** is a row per harness, and the row says what that harness really reads: `opencode` gets a
+**Agent runtimes** is a row per harness, and the row says what that harness really reads: `opencode` gets a
 key form and its `auth.json`; `omp` gets its agent directory, the `models.yml` and `agent.db` paths with
 *whether they exist*, the provider variables with *whether they are set*, and the login command to run —
 no form, because the daemon does not write that store.
 
 Settings, opened with ⌘, is a vertical sidebar of sections with icons, in four groups — **Conversations**
-(Chat, Bots, Approvals), **Host** (Providers, Integrations, Computer, Connection), **Account** (Vault,
+(Chat, Bots, Approvals), **Host** (Agent runtimes, Integrations, Computer, Connection), **Account** (Vault,
 Appearance, Notifications, Caching) and **This Mac** (Shortcuts, About). The selected row carries the
 brand accent; the sidebar scrolls and the window resizes, so no pane is ever pushed behind an overflow
 chevron the way the old thirteen-tab bar did. The phone's Settings screen is the same four groups as
 headings over the same sections, in the same order — a list to scroll, not a shelf of unrelated rows.
 Nothing moved out of Settings: every pane that existed before is one click away in its group.
 
-## Settings: the Providers table
+## Settings: agent runtime sign-ins
 
-**Providers** is one table: a `STATUS · HARNESS · LOGIN · ACTIONS` header over a hairline, one row per
+**Agent runtimes** is one table: a `STATUS · RUNTIME · LOGIN · ACTIONS` header over a hairline, one row per
 harness — **OpenCode**, **OhMyPi** and **Codex** — with its version and transport under the name and,
 where the harness cannot take a login from an app, the reason under that; the harness's **true login
 state** in a column of its own; **Sign in** when there is no login, **Continue** and **Cancel** while
 one waits, and **Replace** with a red **Remove** when one exists; and the one-login-per-harness note
 in a footer below the last row. The pane insets its whole table by the settings window's own 20 pt,
 scrolls when the window is short, and rows are tall enough that no divider touches their text. The
-phone's **Settings → Providers** draws the same three rows and the same verbs.
+phone's **Settings → Agent runtimes** draws the same three rows and the same verbs.
 
 The LOGIN column is the state, not a mask: **Not signed in**, **Waiting for you** — with the URL or
 the one-time code and a **Copy** button beside it — or **Signed in as** the account the host named.
@@ -867,7 +868,7 @@ Three harnesses, and which one a bot runs is a fact about the bot:
 
 Two states are drawn plainly on each row, because they mean different things:
 
-* **not signed in — Sign in in Providers** — the harness is installed and **selectable**. A bot may
+* **not signed in — Sign in in Agent runtimes** — the harness is installed and **selectable**. A bot may
   be given a harness that has never been signed in; the app says where to fix it rather than greying
   the row out and leaving the owner to guess.
 * **not installed on this host** — the row is **disabled** with that reason, because a bot bound to a
@@ -876,7 +877,7 @@ Two states are drawn plainly on each row, because they mean different things:
 ### Signing in, one harness at a time
 
 A login belongs to the **host**, not to a bot: one login per harness serves every bot that runs it.
-**Sign in** (or **Replace**) on a Providers row opens one sheet, and the host's own `login.setup.kind`
+**Sign in** (or **Replace**) on an Agent runtimes row opens one sheet, and the host's own `login.setup.kind`
 decides what it asks for:
 
 * **Codex — a ChatGPT sign-in.** **Start sign-in** asks the host, which answers a URL and a one-time

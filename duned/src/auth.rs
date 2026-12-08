@@ -127,6 +127,7 @@ impl RateLimiter {
     pub fn check(&self, key: &str) -> Result<(), u64> {
         let mut h = self.hits.lock().unwrap();
         let ts = now();
+        h.retain(|_, (_, reset_at)| *reset_at > ts);
         let entry = h.entry(key.to_string()).or_insert((0, ts + self.window));
         if ts >= entry.1 {
             *entry = (0, ts + self.window);
@@ -137,6 +138,21 @@ impl RateLimiter {
         entry.0 += 1;
         Ok(())
     }
+}
+
+/// Shared budget for authenticated API work, keyed by the principal returned by `require_device`.
+/// Login has a separate source/user gate; this one bounds an already-authenticated device or
+/// account session so a stolen credential cannot issue unlimited cheap requests.
+pub fn authenticated_limiter() -> &'static RateLimiter {
+    static LIMITER: std::sync::OnceLock<RateLimiter> = std::sync::OnceLock::new();
+    LIMITER.get_or_init(|| {
+        let configured = std::env::var("DUNED_AUTH_REQUESTS_PER_MINUTE")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .filter(|value| (30..=3_600).contains(value))
+            .unwrap_or(300);
+        RateLimiter::new(configured, 60.0)
+    })
 }
 
 pub fn random_token(bytes: usize) -> String {

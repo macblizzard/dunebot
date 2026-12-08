@@ -12,9 +12,9 @@
 #      same command again;
 #   4. waits for `/v1/health` to answer and prints the URL to open, plus the first-run steps.
 #
-# It binds the host's own address on port 8788 — one host address for everyone, stated plainly in the
-# output rather than hidden. A private deployment puts a reverse proxy or `tailscale serve` in front;
-# DUNE_BIND=127.0.0.1 and DUNE_PORT change what it binds.
+# It binds to loopback by default. Publishing on a network interface is an explicit opt-in because
+# the service uses plaintext HTTP; a private deployment should put HTTPS or Tailscale Serve in front.
+# DUNE_BIND and DUNE_PORT change the address and port.
 #
 # Requirements, stated before the 1.1 GB pull and checked where this script can check them: Docker
 # with Linux containers, 2 GB of memory for Docker (4 GB when more than one bot will run), about 3 GB
@@ -28,7 +28,7 @@
 # Environment:
 #   DUNE_TAG=full-0.34        the image tag (default: latest)
 #   DUNE_PORT=8788            the published port on the host
-#   DUNE_BIND=0.0.0.0         the address it binds (127.0.0.1 for a proxy-only host)
+#   DUNE_BIND=0.0.0.0         publish on every interface (plaintext HTTP; explicit opt-in)
 #   DUNE_NAME=dunebot         the container name
 #   DUNE_VOLUME=dunebot-data  the volume that holds every bot, session and credential
 #   DUNE_NO_INSTALL=1         never touch the package manager; fail if Docker is missing
@@ -44,7 +44,7 @@ TAG=${DUNE_TAG:-latest}
 NAME=${DUNE_NAME:-dunebot}
 VOLUME=${DUNE_VOLUME:-dunebot-data}
 PORT=${DUNE_PORT:-8788}
-BIND=${DUNE_BIND:-0.0.0.0}
+BIND=${DUNE_BIND:-127.0.0.1}
 HEALTH_TIMEOUT=${DUNE_HEALTH_TIMEOUT:-120}
 # The optional accessibility sidecar. `AGENT_DESKTOP=1` is set by `--with-agent-desktop`.
 AGENT_DESKTOP=${DUNE_AGENT_DESKTOP:-0}
@@ -261,6 +261,11 @@ if [ "$AGENT_DESKTOP" = "1" ]; then
     NETARG="--network $NETWORK"
 fi
 
+if [ "$BIND" != "127.0.0.1" ] && [ "$BIND" != "::1" ]; then
+    printf '\nSECURITY WARNING: DUNE_BIND=%s exposes a plaintext HTTP service. Passwords and traffic\n' "$BIND"
+    printf 'may be observed by other devices on the network. Continue only on a trusted LAN or behind HTTPS.\n\n'
+fi
+
 say "Starting $NAME on $BIND:$PORT"
 # shellcheck disable=SC2086
 docker run -d --name "$NAME" --restart unless-stopped \
@@ -293,16 +298,28 @@ LAN=$(hostname -I 2>/dev/null | awk '{print $1}')
 # this output is executed.
 printf '\nDunebot is running.\n\n'
 printf '  On this machine      http://127.0.0.1:%s/app\n' "$PORT"
-printf '  From your network    http://%s:%s/app      (the host listens on %s)\n\n' "$LAN" "$PORT" "$BIND"
-printf '  First run: open either URL. The setup page asks for a username and password — that account\n'
+if [ "$BIND" = "127.0.0.1" ] || [ "$BIND" = "::1" ]; then
+    printf '  Network access       off by default; this host only listens on %s\n\n' "$BIND"
+else
+    printf '  From your network    http://%s:%s/app      (the host listens on %s)\n\n' "$LAN" "$PORT" "$BIND"
+    printf '  SECURITY WARNING: this service uses plaintext HTTP. Only expose it on a trusted LAN,\n'
+    printf '  or put it behind HTTPS. Anyone on the network may observe passwords and traffic.\n\n'
+fi
+printf '  First run: open the host URL above. The setup page asks for a username and password — that account\n'
 printf '  is the only one, and it is what every app signs in with. Then install a built-in harness in\n'
-printf '  Settings -> Providers, and pick a model for a bot.\n\n'
-printf '  The apps connect to this host with the same address, on the server screen:\n'
-printf '  http://%s:%s\n\n' "$LAN" "$PORT"
+    printf '  Settings -> Agent runtimes, and choose a model for a bot.\n\n'
+if [ "$BIND" = "127.0.0.1" ] || [ "$BIND" = "::1" ]; then
+    printf '  Devices on your network cannot reach this loopback-only host. Use Tailscale/HTTPS,\n'
+    printf '  or deliberately opt in to LAN exposure with DUNE_BIND=0.0.0.0.\n\n'
+else
+    printf '  The apps connect to this host with the same address, on the server screen:\n'
+    printf '  http://%s:%s\n\n' "$LAN" "$PORT"
+fi
 printf '  State lives in the Docker volume %s — an upgrade is this command again, nothing is lost.\n' "$VOLUME"
 printf '  Tailscale instead of an open port? Run: tailscale serve --bg %s — that puts this behind the\n' "$PORT"
 printf '  tailnet, prints the name to use, and keeps the port closed to the rest of the network.\n'
-printf '  Reverse proxy instead? Re-run with DUNE_BIND=127.0.0.1 so only the proxy can reach it.\n\n'
+printf '  Reverse proxy instead? The default loopback binding is already suitable for a local proxy.\n'
+printf '  To deliberately expose on the LAN, run with DUNE_BIND=0.0.0.0 after reviewing the warning.\n\n'
 printf '  Logs     docker logs -f %s\n' "$NAME"
 if [ "$AGENT_DESKTOP" = "1" ]; then
     printf '\n  Bot desktop accessibility is on: %s runs beside this host with no published port.\n' "$DESKTOP_NAME"

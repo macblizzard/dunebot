@@ -196,7 +196,7 @@ class EmptyRosterHasItsOwnMessage(unittest.TestCase):
         # in under Settings, then the ＋ — so the host's web app is not the door and no button may
         # send anyone to it. The page itself still exists on the daemon; this app just never points
         # at it from an empty roster.
-        sentence = ("Sign in to your preferred provider under Settings → Providers, "
+        sentence = ("Sign in to an agent runtime in Settings → Agent runtimes, "
                     "then create your first bot from the + menu.")
         self.assertIn(sentence, PANE)
         self.assertIn(sentence, SIDEBAR)

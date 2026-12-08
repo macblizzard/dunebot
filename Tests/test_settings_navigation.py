@@ -27,7 +27,7 @@ PHONE_SRC = PHONE.read_text(encoding="utf-8")
 
 #: Every pane the window had before the sidebar, and still has after it.
 PANES = [
-    "Chat", "Bots", "Approvals", "Providers", "Integrations", "Computer", "Connection",
+    "Chat", "Bots", "Approvals", "Agent runtimes", "Integrations", "Computer", "Connection",
     "Desktop", "Vault", "Appearance", "Notifications", "Caching", "Shortcuts", "About",
 ]
 

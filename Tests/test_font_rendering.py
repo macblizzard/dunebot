@@ -22,7 +22,8 @@ class OneFaceEverywhere(unittest.TestCase):
 
     def test_swiftui_uses_the_system_face_at_the_weight_asked_for(self) -> None:
         scale = (ROOT / "Sources/DuneUI/Components.swift").read_text(encoding="utf-8")
-        self.assertIn(".system(size: pointSize(size), weight: weight)", scale)
+        self.assertIn(".system(size: pointSize(size), weight: weight", scale)
+        self.assertIn("relativeTo: .body", scale)
 
     def test_uikit_uses_real_weight_faces_and_the_same_size_grid(self) -> None:
         prose = (ROOT / "Apps/DuneMobile/Views/MobileSelectableText.swift").read_text(encoding="utf-8")

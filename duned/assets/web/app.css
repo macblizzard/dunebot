@@ -35,6 +35,7 @@
   --sidebar-compact:       72px;   /* Tokens.swift sidebarCompact · the rail folded to a strip of faces */
   --sidebar-max:           480px;   /* Tokens.swift sidebarMax · its widest, and a pill's ceiling */
   --sidebar-inset:         12px;   /* Tokens.swift sidebarInset · the panel's own inset */
+  --touch-target:          44px;   /* Tokens.swift touchTarget · minimum hit frame for touch controls */
   --roster-row:            58px;   /* Tokens.swift rosterRow · a chat row's height */
   --roster-avatar:         38px;   /* Tokens.swift rosterAvatar · the face */
   --roster-avatar-compact: 28px;   /* Tokens.swift rosterAvatarCompact · a finding's face */
@@ -452,7 +453,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .group-add {
   margin-left: auto; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; height: 20px; border-radius: 6px;
+  width: var(--touch-target); height: var(--touch-target); border-radius: 8px;
   color: var(--db-text-dim); text-decoration: none;
 }
 .group-add:hover { color: var(--db-text-primary); background: var(--db-control-hover); }
@@ -485,7 +486,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .railfoot form { margin: 0; }
 .foot-btn {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 28px; height: 28px; padding: 0;
+  width: var(--touch-target); height: var(--touch-target); padding: 0;
   border: 1px solid transparent; border-radius: var(--radius-control);
   background: none; color: var(--db-text-muted);
   font: inherit; cursor: pointer;
@@ -1325,17 +1326,19 @@ td.meta { color: var(--db-text-muted); }
 mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-radius: var(--radius-small); padding: 0 2px; }
 
 
-/* The Appearance row: the apps' eight palettes as one wrapped list of radios. A list of names rather
-   than a row of swatches, because the page repaints when the form is posted and the name is the whole
-   choice; each option is a real label, so the radio is clickable by its word. */
-.theme-form { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; }
+/* Theme choices are swatches with visible names; the native radio keeps them keyboard-accessible. */
+.theme-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); align-items: stretch; gap: 8px; width: 100%; }
 .theme-option {
-  display: inline-flex; align-items: center; gap: 5px;
+  display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 6px 9px;
+  border: 1px solid var(--db-border); border-radius: var(--radius-control);
+  background: var(--db-surface);
   font-size: var(--text-md); color: var(--db-text-secondary); cursor: pointer;
 }
 .theme-option input { margin: 0; accent-color: var(--db-accent); }
-.theme-option:has(input:checked) { color: var(--db-text-primary); font-weight: 600; }
-.theme-form button { margin-left: 4px; }
+.theme-swatch { flex: none; width: 28px; height: 28px; border-radius: 7px; background: var(--db-canvas); border: 1px solid var(--db-border); box-shadow: inset 12px 0 var(--db-sidebar), inset -10px 0 var(--db-accent); }
+.theme-option:has(input:checked) { color: var(--db-text-primary); font-weight: 600; border-color: var(--db-accent); }
+.theme-option:focus-within { outline: 2px solid var(--db-accent); outline-offset: 2px; }
+.theme-form button { grid-column: 1 / -1; justify-self: start; }
 
 /* ---- login ---------------------------------------------------------------- */
 
@@ -1384,29 +1387,32 @@ mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-
 
 /* ---- phone ---------------------------------------------------------------- */
 
-/* On a phone the panel is a strip: the same rows, laid out across the top, with the footer's three
-   controls in one line under them. Nothing else about the shell changes. */
+/* On a phone the roster stays a real list: preserve previews and let it scroll vertically instead
+   of forcing people to swipe sideways through names they cannot distinguish. */
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .rail { border-right: 0; border-bottom: 1px solid var(--db-border); }
   .brandrow { padding: 9px 12px 8px; min-height: 0; }
   .brandrow img { width: 24px; height: 24px; border-radius: 7px; }
   .roster {
-    display: flex; gap: 10px; overflow-x: auto; overflow-y: hidden;
-    padding: 6px 10px; flex: none;
+    display: block; max-height: min(38vh, 300px); overflow-x: hidden; overflow-y: auto;
+    padding: 6px 10px; flex: none; overscroll-behavior: contain;
   }
   .group { flex: none; }
   .group-head { padding: 0 2px 4px; }
-  .rows { flex-direction: row; gap: 6px; }
+  .rows { flex-direction: column; gap: 2px; }
   .row {
-    min-height: 0; padding: 6px 10px;
+    min-height: 54px; padding: 7px 10px;
     background: var(--db-canvas);
     border-color: var(--db-border);
   }
   .row .face { width: var(--roster-avatar-compact); height: var(--roster-avatar-compact); }
-  .row-main { max-width: 44vw; }
-  .row-preview, .row-time, .group-note { display: none; }
+  .row-main { max-width: none; }
+  .row-preview, .row-time { display: block; }
+  .group-note { display: none; }
   .railfoot { flex-direction: row; align-items: center; gap: 6px; padding: 6px 10px 8px; }
+  .railfoot .foot-btn { width: var(--touch-target); height: var(--touch-target); }
+  .group-add { width: var(--touch-target); height: var(--touch-target); }
   .railfoot .foot-btn.spacer { margin-left: auto; }
   .chat-head { padding: 6px 14px 0; height: auto; }
   .chat-inner, .page { padding-left: 14px; padding-right: 14px; }

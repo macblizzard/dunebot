@@ -100,7 +100,7 @@ public enum TypeScale {
     /// other native clients use. Sizes land on a half-point grid so a scaled step like 17 × 1.06
     /// draws at 18 pt instead of a soft 18.02 pt.
     public static func font(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: pointSize(size), weight: weight)
+        .system(size: pointSize(size), weight: weight, design: .default, relativeTo: .body)
     }
 
     /// The same scale at a fixed pitch, for text that *is* a file rather than prose.
@@ -108,7 +108,7 @@ public enum TypeScale {
     /// Only the memory editor uses it: what is on screen there is the bot's memory file character for
     /// character, and a proportional face would misrepresent a text the owner is asked to edit as text.
     public static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: pointSize(size), weight: weight, design: .monospaced)
+        .system(size: pointSize(size), weight: weight, design: .monospaced, relativeTo: .body)
     }
 
     /// The size a step actually draws at: the design size times the user's step, on a half-point grid

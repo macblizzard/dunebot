@@ -260,7 +260,7 @@ private struct ConversationEmptyState: View {
             // failure to retry forever. The first bot is made here — a provider signed in under
             // Settings, then the sidebar's ＋ — so the sentence names those two steps and never
             // sends anybody to the host's web app instead.
-            return "Sign in to your preferred provider under Settings → Providers, then create your first bot from the + menu."
+            return "Sign in to an agent runtime in Settings → Agent runtimes, then create your first bot from the + menu."
         }
         if model.selectedBotID == nil {
             return "Choose a bot in the panel on the left; its conversation opens beside it."

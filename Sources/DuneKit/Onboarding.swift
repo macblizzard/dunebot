@@ -44,7 +44,7 @@ public enum OnboardingStep: String, Sendable, Equatable, CaseIterable {
 /// Which step is on screen, and the two moves between them.
 ///
 /// Kept as a value with mutating transitions so a preview, a test or a Settings sheet can walk the
-/// phone's flow without a view, and so "Setup done" and "Back" are the same two functions there.
+/// phone's flow without a view, and so "Continue to connect" and "Back" are the same two functions there.
 public struct OnboardingFlow: Equatable, Sendable {
 
     public private(set) var step: OnboardingStep
@@ -68,7 +68,7 @@ public struct OnboardingFlow: Equatable, Sendable {
         OnboardingFlow(step: .connect, connectsOnly: true)
     }
 
-    /// **Setup done** — the only way forward from step one.
+    /// Move from the host instructions to the connection form; this does not verify the host.
     public mutating func setupDone() {
         step = .connect
     }
@@ -83,7 +83,7 @@ public struct OnboardingFlow: Equatable, Sendable {
     /// false when the run started at the connect step.
     public var canGoBack: Bool { step == .connect && !connectsOnly }
 
-    /// Whether this is the phone's installation page — the one with the commands and **Setup done**.
+    /// Whether this is the phone's installation page — the one with the host instructions.
     public var showsInstallInstructions: Bool { step == .setUpHost }
 
     /// Whether this is the form — the one with the address field and **Connect**.
@@ -131,7 +131,7 @@ public enum OnboardingGuide {
     /// The tailnet option, in one line — the spec's own wording, and the whole of what the app says
     /// about it. The sidecar is optional; a host on the LAN works without it.
     public static let tailnetNote =
-        "Tailnet only? Add the `tailscale` compose profile with your Tailscale auth key: the host then answers at an `https://…ts.net` address — paste that one instead."
+        "On your own network, LAN access works but uses unencrypted HTTP. Do not use it over untrusted Wi-Fi. For access from elsewhere, add the `tailscale` compose profile and use its HTTPS address."
 
     /// The honest limit of the second step, under the form.
     public static let reachabilityNote =

@@ -371,7 +371,7 @@ EXIT STATUS
 
 NOTE
   In the container image: `docker exec -it dunebot duned auth set opencode anthropic`. Without a
-  shell to spare, the app's Settings → Providers screen does the same thing over the same routes.
+  shell to spare, the app's Settings → Agent runtimes screen does the same thing over the same routes.
 "
     .to_string()
 }

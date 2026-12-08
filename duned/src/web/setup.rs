@@ -439,8 +439,8 @@ pub(super) async fn settings_page(
 
 /// The Appearance row: the apps' eight palettes, as a list of radios.
 ///
-/// A radio list rather than a set of swatches: the page repaints when the form is posted, and the
-/// names are the whole choice — the same names, in the same order, `ThemeCatalog.all` gives the apps.
+/// A set of labelled swatches: the page repaints when the form is posted, and the palette name stays
+/// available to screen readers while the sample colors make the choice easier to preview.
 fn appearance_control(session: &Session) -> Markup {
     let picked = super::theme::current();
     html! {
@@ -450,7 +450,8 @@ fn appearance_control(session: &Session) -> Markup {
                 label class="theme-option" data-theme=(option.id) {
                     input type="radio" name="theme" value=(option.id)
                           checked[option.id == picked.id];
-                    span { (option.name) }
+                    span class="theme-swatch" aria-hidden="true" {}
+                    span class="theme-name" { (option.name) }
                 }
             }
             button type="submit" class="button small" { "Use this palette" }
@@ -661,7 +662,7 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                     section class="settings-group" aria-labelledby="settings-host" {
                         h2 id="settings-host" { "Host" }
                         div class="settings-card" {
-                            (settings_link("Providers", "", "/app/providers", "Providers"))
+                            (settings_link("Agent runtimes", "", "/app/providers", "Agent runtimes"))
                             (settings_link("Integrations", "", "/app/providers", "Integrations"))
                             // The address a bot's file link is minted on when the request came from
                             // inside the box. This is the setting that stops a phone receiving
