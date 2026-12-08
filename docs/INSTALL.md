@@ -55,7 +55,9 @@ What it does, in order:
 2. **Downloads the matching binary** from the newest release of the host service — the `duned-vX.Y.Z`
    tag series, which is separate from the apps' `v0.1.N` tags — plus `SHA256SUMS`, and verifies the
    **SHA-256 before installing**. A missing or mismatched entry aborts with nothing installed: the
-   checksum is the whole trust anchor for a prebuilt binary.
+   checksum is the whole trust anchor for a prebuilt binary. It walks up to five pages of the release
+   listing, because a day of app builds can fill the first page — the same rule the daemon's updater
+   follows, so install and upgrade agree on which release is newest. `--version` pins one instead.
 3. **Installs** it to `/opt/dune/bin/duned`.
 4. **Creates state** at `/var/lib/duned` (`0700`, owned by the service account).
 5. **Writes `/etc/dune/duned.env`** with ports, the public host and the token path. An existing

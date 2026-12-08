@@ -78,13 +78,21 @@ in the workflow.
 
 ## 7. Release rhythm
 
-Next cut: **duned `0.11.38`** (`0.11.31` is the published one). The app's build number is its own (`v0.1.<n>`, bumped by whoever
-ships that app build) and does not move the service. The rules around them:
+Latest published cut: **duned `0.11.38`** (tag `duned-v0.11.38`, 2026-12-08, all four binaries) and
+the reference host runs it. The next change under `duned/src/` or `duned/assets/` cuts `0.11.39`. The
+app's build number is its own (`v0.1.<n>`, bumped by whoever ships that app build) and does not move
+the service. The rules around them:
 
 - any change under `duned/src/` or `duned/assets/` moves the crate version, and **every pin moves in
   the same commit**;
 - `python3 Tools/check_duned_version_bump.py --base origin/main` is green before the push;
-- app version and build number are the same number.
+- app version and build number are the same number;
+- the Darwin targets build on `macos-26-intel` (an arm64 host that cross-compiles both), because
+  `macos-latest` is the arm64 image and its jobs are never acquired — that left `0.11.33`, `0.11.35`
+  and `0.11.36` with no host release at all (`2122328` is the fix);
+- `setup/install.sh` and the daemon's updater walk up to five pages of the release listing: a day of
+  app builds fills page one, so a single-page read settles on a `v0.1.N` release that carries no host
+  binary (`d08de76`).
 
 The host developer does the container recreate and the Mac build.
 

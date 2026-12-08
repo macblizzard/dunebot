@@ -145,9 +145,13 @@ def newest_tag() -> str | None:
 
 
 FEED_URL = "https://macblizzard.github.io/dunebot-downloads/altstore.json"
+# What the published landing page actually asks: `publish_site.sh` stages the release's own manifest
+# beside `index.html`, so the fetch is same-origin and cannot disagree with the build it names. A page
+# that still points at the absolute feed counts too; either way the version is read, never typed.
+SAME_ORIGIN_MANIFEST = "fetch('altstore.json'"
 
 
-def page_reads_the_feed() -> bool:
+def page_reads_the_feed(text: str | None = None) -> bool:
     """Whether the landing page still resolves its version from the feed.
 
     It used to carry a number that the release pipeline rewrote. Every release therefore had to keep
@@ -155,8 +159,9 @@ def page_reads_the_feed() -> bool:
     described. The page now asks the feed, so the check is that the wiring is intact — plus, when
     online, that the feed itself agrees with the newest tag.
     """
-    text = read(SITE_DIR / "index.html")
-    return 'id="build"' in text and FEED_URL in text
+    if text is None:
+        text = read(SITE_DIR / "index.html")
+    return 'id="build"' in text and (FEED_URL in text or SAME_ORIGIN_MANIFEST in text)
 
 
 def feed_version() -> str | None:

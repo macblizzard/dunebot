@@ -47,6 +47,19 @@ class ThePageAsksTheFeed(unittest.TestCase):
         self.assertNotIn("Serving build", source.split('"""', 2)[-1],
                          "the prose-version regex is back in the checker's body")
 
+    def test_the_shipped_page_counts_as_reading_the_feed(self):
+        """The publisher stages `altstore.json` beside `index.html`, so the page fetches it same-origin.
+
+        The check required the absolute feed URL and therefore called a correctly wired page drift.
+        Both forms read the version at load time; only a typed number is the failure.
+        """
+        page = (ROOT / "site" / "index.html").read_text()
+        self.assertTrue(check_drift.page_reads_the_feed(page))
+
+    def test_a_typed_version_is_still_drift(self):
+        page = '<p class="build" id="build">Serving build <strong>0.1.580</strong></p>'
+        self.assertFalse(check_drift.page_reads_the_feed(page))
+
 
 if __name__ == "__main__":
     unittest.main()

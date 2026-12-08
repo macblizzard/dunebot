@@ -17,10 +17,11 @@ Run AI agents on your own host and work with them from the browser, macOS, or iO
 | Capability | What DuneBot provides |
 | --- | --- |
 | **Run a fleet of bots** | Give bots their own instructions, skills, conversations, and workspaces. Pick a harness and configure its provider and model. |
+| **Keep its own memory** | Each bot replays its own memory document every turn and can edit it mid-turn with a `memory` tool. The Memory pane saves the same document. |
 | **Work across devices** | Open the built-in web app or connect the native macOS and iOS apps. Follow streaming responses and tool activity. Native clients also offer bot rooms and message reactions. |
 | **Work with files** | Send images, PDFs, Word documents, and Excel spreadsheets, including while a turn is running. A harness that negotiates image input receives an `image_blocks` content block; otherwise the host sends a `text_fallback` notice naming the host path, and the bot can still read the file through its tools. Open files the bot returns from the conversation. |
 | **Review actions and answer questions** | Respond to permission requests and owner questions, or send a correction, while a turn is running. A correction can carry the same pictures and files as a first message. Supported clients render interactive cards for approvals, task progress, and email drafts. |
-| **Give a bot a computer** | Run a desktop and Chromium on a host with the required packages, or grant access to a paired Mac for computer use. |
+| **Give a bot a computer** | Run a desktop and Chromium on a host with the required packages, or grant access to a paired Mac for computer use. The bot's Chromium loads the sign-in extension, so a login from a credential card is typed into the page and the bot is told only that it worked. |
 | **Schedule recurring work** | Configure routines for repeat tasks and manage bot notes and instructions. Availability and controls vary by backend and client. |
 | **Connect external services** | Connect Gmail, Google Calendar, Drive, Docs, Sheets, Maps, Cloudflare, and Vercel through your own Composio configuration. |
 | **Use native device features** | Dictate prompts and play replies with host speech services, follow a turn in an iPhone Live Activity, or keep a bot on your Mac desktop as an animated pet. |
