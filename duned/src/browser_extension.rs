@@ -139,7 +139,10 @@ pub fn stage_from(root: &Path, state_home: &Path, port: u16) -> Result<Option<St
         return Ok(None);
     };
     let dir = staged_dir(state_home, &installed.version, port);
-    if dir.join("manifest.json").is_file() {
+    // A directory from an earlier launch is reused — unless its dial line is not this port, which is
+    // what a staging killed between the copy and the rewrite leaves behind. Trusting the directory
+    // name alone would start a mute browser and report it as loaded.
+    if dir.join("manifest.json").is_file() && dials(&dir.join(WORKER), port) {
         return Ok(Some(Staged {
             version: installed.version,
             dir,
@@ -198,6 +201,14 @@ pub fn launch_flags(staged: &Staged) -> [String; 2] {
         format!("--load-extension={dir}"),
         format!("--disable-extensions-except={dir}"),
     ]
+}
+
+/// Whether a staged worker dials `port` — the check that keeps a half-staged copy from counting as
+/// ready.
+fn dials(worker: &Path, port: u16) -> bool {
+    std::fs::read_to_string(worker)
+        .map(|source| source.contains(&format!("ws://127.0.0.1:{port}/v1/browser/ws")))
+        .unwrap_or(false)
 }
 
 /// Replace the dial address's port, and say whether the line was there to replace.
@@ -305,6 +316,25 @@ mod tests {
         // Idempotent: the second call reuses the directory rather than rewriting it.
         let again = stage_from(&root, &home, 8791).expect("stage").expect("installed");
         assert_eq!(again.dir, staged.dir);
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn a_half_staged_copy_is_staged_again() {
+        // Killed between the copy and the rewrite: the directory looks ready and is not.
+        let root = scratch("half-root");
+        let home = scratch("half-home");
+        install(&root, "1.0.3", WORKER_SOURCE);
+        let dir = staged_dir(&home, "1.0.3", 8790);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), "{\"version\":\"1.0.3\"}").unwrap();
+        std::fs::write(dir.join("background.js"), WORKER_SOURCE).unwrap();
+
+        let staged = stage_from(&root, &home, 8790).expect("stage").expect("installed");
+        assert!(staged.port_written);
+        let worker = std::fs::read_to_string(staged.dir.join("background.js")).unwrap();
+        assert!(worker.contains("ws://127.0.0.1:8790/v1/browser/ws"), "{worker}");
         std::fs::remove_dir_all(&root).ok();
         std::fs::remove_dir_all(&home).ok();
     }
