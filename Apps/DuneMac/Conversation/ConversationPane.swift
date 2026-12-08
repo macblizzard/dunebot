@@ -300,7 +300,7 @@ private struct ConversationEmptyState: View {
             } else {
                 Image(systemName: icon)
                     .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
 
             Text(title)
@@ -348,7 +348,7 @@ private struct ConversationEmptyState: View {
 
             Text("⌘K commands · ⌘↩ send · ⌘. interrupt")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .padding(.top, 4)
 
             Spacer(minLength: 0)

@@ -37,7 +37,7 @@ struct MacClarifyCard: View {
 
                 Text(presentation.method)
                     .font(Tokens.mono)
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
 
             Text(presentation.command)

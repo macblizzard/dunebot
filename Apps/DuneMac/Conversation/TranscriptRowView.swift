@@ -79,6 +79,7 @@ struct TranscriptRowView: View {
     /// takes the speaker away from it.
     @ObservedObject private var speech = SpeechReader.shared
     @State private var isHovered = false
+    @State private var commentaryExpanded = false
     /// Which glyph the pointer is over. One shared flag lit every button at once, which read as a
     /// selection rather than a hover.
     @State private var hoveredAction: String?
@@ -659,7 +660,7 @@ struct TranscriptRowView: View {
         let files = replyScan.map { scan in
             WorkspaceLinkScan(prose: scan.body, links: WorkspaceLinkScan.scan(entry.text).links)
         } ?? WorkspaceLinkScan.scan(entry.text)
-        return VStack(alignment: .leading, spacing: 6) {
+        let content = VStack(alignment: .leading, spacing: 6) {
             // An A2UI surface arrives as one `::a2ui{…}` line: the compiled, validated wire JSON
             // the plugin produced. The prose around it is the reply; the surfaces are drawn in its
             // place, in order. Turning `a2ui.surfaces.disabled` on falls through to `::blocks`.
@@ -756,6 +757,19 @@ struct TranscriptRowView: View {
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
         .task(id: cardTaskKey) { await loadCards() }
+        return Group {
+            if entry.presentation == .commentary {
+                DisclosureGroup(isExpanded: $commentaryExpanded) {
+                    content
+                } label: {
+                    Label("Working notes · \(entry.commentaryUpdateCount) updates", systemImage: "text.alignleft")
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textTertiary)
+                }
+            } else {
+                content
+            }
+        }
     }
 
     // MARK: Native cards
@@ -847,7 +861,7 @@ struct TranscriptRowView: View {
             }
             Text("Shared across your devices")
                 .font(TypeScale.font(10))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
@@ -1037,7 +1051,7 @@ struct TranscriptRowView: View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "sparkles")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .padding(.top, 3)
 
             // Reasoning can be as long as the answer: a body like any other, clamped past fifty
@@ -1077,7 +1091,7 @@ struct TranscriptRowView: View {
                     messageID: entry.id,
                     alignment: .center,
                     font: TypeScale.font(TypeScale.label),
-                    color: Tokens.textDim,
+                    color: Tokens.textTertiary,
                     lineSpacing: 0,
                     whole: {
                         HStack(spacing: 8) {
@@ -1085,7 +1099,7 @@ struct TranscriptRowView: View {
                                 .frame(width: 18)
                             Text(entry.text)
                                 .font(TypeScale.font(TypeScale.label))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .multilineTextAlignment(.center)
                                 .fixedSize(horizontal: false, vertical: true)
                             Hairline(color: Tokens.borderStrong)
@@ -1099,7 +1113,7 @@ struct TranscriptRowView: View {
                                 .frame(width: 18)
                             Text(entry.text)
                                 .font(TypeScale.font(TypeScale.label))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .multilineTextAlignment(.center)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)

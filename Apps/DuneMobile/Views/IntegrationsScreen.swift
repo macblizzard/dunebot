@@ -193,7 +193,7 @@ struct IntegrationsScreen: View {
                 }
                 .buttonStyle(.plain)
                 .font(TypeScale.font(TypeScale.sm, weight: .semibold))
-                .foregroundStyle((keyDrafts[entry.name] ?? "").isEmpty ? Tokens.textDim : Tokens.accentText)
+                .foregroundStyle((keyDrafts[entry.name] ?? "").isEmpty ? Tokens.textTertiary : Tokens.accentText)
                 .disabled(keyBusy != nil || (keyDrafts[entry.name] ?? "").isEmpty)
                 .duneFocusQuiet()
             }

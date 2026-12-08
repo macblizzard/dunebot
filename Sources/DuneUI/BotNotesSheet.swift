@@ -143,7 +143,7 @@ public struct BotNotesSheet: View {
         HStack(spacing: 10) {
             Text("\(text.count) characters")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .monospacedDigit()
 
             if let error {

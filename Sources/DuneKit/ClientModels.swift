@@ -310,6 +310,13 @@ public struct HistoryPage: Sendable, Equatable {
 }
 
 public struct TranscriptEntry: Identifiable, Hashable, Sendable {
+    /// Commentary is transient progress narration, separate from the assistant's final answer.
+    /// Both native clients can keep it available without letting a long turn bury the reply.
+    public enum Presentation: String, Hashable, Sendable {
+        case message
+        case commentary
+    }
+
     public enum Role: String, Sendable {
         case user, assistant, tool, system
         /// The model's reasoning for the turn. Never sent by the host as a row — the client
@@ -413,6 +420,7 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
     public let id: String
     public let rowID: Int64?
     public let role: Role
+    public let presentation: Presentation
     public let text: String
     public let at: Date?
     /// Present on `role: "tool"` rows that came from the host's projection.
@@ -442,9 +450,15 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
     /// transcript, so this is the client's own memory of the send (see `SentAttachmentVault`).
     public var attachments: [SentAttachment]
 
+    /// Number of progress updates grouped into this commentary entry.
+    public var commentaryUpdateCount: Int {
+        text.components(separatedBy: "\n\n").filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+    }
+
     public init(id: String,
                 rowID: Int64? = nil,
                 role: Role,
+                presentation: Presentation = .message,
                 text: String,
                 at: Date? = nil,
                 tool: ToolDetail? = nil,
@@ -453,6 +467,7 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
         self.id = id
         self.rowID = rowID
         self.role = role
+        self.presentation = presentation
         self.text = text
         self.at = at
         self.tool = tool

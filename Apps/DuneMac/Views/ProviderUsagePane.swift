@@ -36,7 +36,7 @@ struct ProviderUsagePane: View {
                          ? "Neither provider is reporting limits on this host yet."
                          : "Nothing left to show until a provider reports.")
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             } else if model.providerUsageLoading {
@@ -44,7 +44,7 @@ struct ProviderUsagePane: View {
             } else {
                 Text("Ask the host what is left")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
 
             footer
@@ -71,7 +71,7 @@ struct ProviderUsagePane: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(model.providerUsageLoading ? Tokens.textDim : Tokens.textSecondary)
+                    .foregroundStyle(model.providerUsageLoading ? Tokens.textTertiary : Tokens.textSecondary)
                     .frame(width: 20, height: 20)
                     .contentShape(Rectangle())
             }
@@ -87,7 +87,7 @@ struct ProviderUsagePane: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 7) {
                 Circle()
-                    .fill(provider.available && !provider.windows.isEmpty ? Tokens.accent : Tokens.textDim)
+                    .fill(provider.available && !provider.windows.isEmpty ? Tokens.accent : Tokens.textTertiary)
                     .frame(width: 7, height: 7)
                 Text(provider.label)
                     .font(TypeScale.font(Tokens.textSM, weight: .semibold))
@@ -96,7 +96,7 @@ struct ProviderUsagePane: View {
                 if provider.available, let observed = provider.observedAt {
                     Text("as of \(Self.clock(observed))")
                         .font(TypeScale.font(TypeScale.micro))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .monospacedDigit()
                 }
             }
@@ -140,7 +140,7 @@ struct ProviderUsagePane: View {
                     .foregroundStyle(Tokens.textPrimary)
                 Text(resetLine(window))
                     .font(TypeScale.font(TypeScale.micro))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
@@ -173,7 +173,7 @@ struct ProviderUsagePane: View {
     /// The colour of "how much is left": the accent while there is room, the warning when a window
     /// is nearly spent, the danger tone when it is gone. A number the eye can sort without reading.
     private func tone(_ window: ProviderUsage.Window) -> Color {
-        guard let remaining = window.remainingPercent else { return Tokens.textDim }
+        guard let remaining = window.remainingPercent else { return Tokens.textTertiary }
         if remaining <= 2 { return Tokens.danger }
         if remaining <= 20 { return Tokens.warning }
         return Tokens.accentText
@@ -226,7 +226,7 @@ struct ProviderUsagePane: View {
         HStack(spacing: 6) {
             Text(footerLine)
                 .font(TypeScale.font(TypeScale.micro))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
             Spacer(minLength: 0)
         }
     }

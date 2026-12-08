@@ -47,7 +47,7 @@ public struct DuneCommandsHelpSheet: View {
                                             if command.isHostCommand {
                                                 Text("host")
                                                     .font(TypeScale.font(TypeScale.caption))
-                                                    .foregroundStyle(Tokens.textDim)
+                                                    .foregroundStyle(Tokens.textTertiary)
                                             }
                                         }
                                         Text(command.detail)
@@ -58,7 +58,7 @@ public struct DuneCommandsHelpSheet: View {
                                     if let argument = command.argument {
                                         Text(argument)
                                             .font(TypeScale.font(TypeScale.caption))
-                                            .foregroundStyle(Tokens.textDim)
+                                            .foregroundStyle(Tokens.textTertiary)
                                     }
                                 }
                                 .contentShape(Rectangle())

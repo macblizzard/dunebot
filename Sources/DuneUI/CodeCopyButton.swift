@@ -22,6 +22,14 @@ public struct CodeCopyButton: View {
     @State private var copied = false
     @State private var resetTask: Task<Void, Never>?
 
+    private var hitFrame: CGSize {
+        #if os(iOS)
+        CGSize(width: Geometry.touchTarget, height: Geometry.touchTarget)
+        #else
+        CGSize(width: 24, height: 22)
+        #endif
+    }
+
     public init(code: String, confirmation: TimeInterval = 1.5) {
         self.code = code
         self.confirmation = confirmation
@@ -31,8 +39,8 @@ public struct CodeCopyButton: View {
         Button(action: copy) {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(copied ? Tokens.success : Tokens.textDim)
-                .frame(width: 24, height: 22)
+                .foregroundStyle(copied ? Tokens.success : Tokens.textTertiary)
+                .frame(width: hitFrame.width, height: hitFrame.height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

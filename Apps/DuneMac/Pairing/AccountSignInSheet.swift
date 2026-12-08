@@ -240,7 +240,7 @@ struct AccountSignInSheet: View {
         HStack(spacing: 8) {
             Text("⌘↩ signs in")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
 
             Spacer(minLength: 0)
 

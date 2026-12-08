@@ -46,7 +46,7 @@ public struct ConversationRenameField: View {
                      : "\(draft.count) of \(Self.titleLimit)")
                     .font(TypeScale.font(TypeScale.micro))
                     .monospacedDigit()
-                    .foregroundStyle(draft.count > Self.titleLimit ? Tokens.danger : Tokens.textDim)
+                    .foregroundStyle(draft.count > Self.titleLimit ? Tokens.danger : Tokens.textTertiary)
 
                 Spacer(minLength: 8)
 
@@ -191,13 +191,13 @@ public struct ArchivedConversationList: View {
                     .lineLimit(1)
                 Text(ArchivedConversationRecord.subtitle(row))
                     .font(TypeScale.font(TypeScale.micro))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             Image(systemName: "lock")
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
         }
         .padding(.horizontal, 14)
         .frame(height: 46)
@@ -208,7 +208,7 @@ public struct ArchivedConversationList: View {
         VStack(spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: 24, weight: .light))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
             Text(text)
                 .font(TypeScale.font(TypeScale.sm))
                 .foregroundStyle(Tokens.textSecondary)
@@ -272,7 +272,7 @@ public struct ArchivedConversationRecord: View {
         HStack(spacing: 8) {
             Text(label)
                 .font(TypeScale.font(TypeScale.sm))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .frame(width: 90, alignment: .leading)
             Text(value)
                 .font(TypeScale.font(TypeScale.sm))

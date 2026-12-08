@@ -122,7 +122,7 @@ public struct BotMemorySheet: View {
                 // app — the bot reads it every turn and can repeat it in any conversation.
                 Text("Anything written here is visible to \(botName) on every turn — secrets do not belong in it.")
                     .font(TypeScale.font(TypeScale.micro))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)
@@ -147,7 +147,7 @@ public struct BotMemorySheet: View {
 
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
 
                 // The size is not decoration: this text is replayed into every turn, so its length
@@ -155,19 +155,19 @@ public struct BotMemorySheet: View {
                 Text(document.budgetText)
                     .font(TypeScale.font(TypeScale.micro))
                     .foregroundStyle(document.chars > document.limit && document.limit > 0
-                                     ? Tokens.danger : Tokens.textDim)
+                                     ? Tokens.danger : Tokens.textTertiary)
                     .monospacedDigit()
 
                 HStack(spacing: 8) {
                     if !document.label.isEmpty {
                         Text(document.label)
                             .font(TypeScale.font(TypeScale.micro))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                     }
                     if let edited = document.editedText {
                         Text("· \(edited)")
                             .font(TypeScale.font(TypeScale.micro))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                     }
                 }
 

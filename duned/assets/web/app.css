@@ -76,6 +76,7 @@ html, [data-theme="midnight"] {
   --db-text-secondary:     #C1C1C1;   /* Theme.swift midnight · text-secondary */
   --db-text-muted:         #A5A5A5;   /* Theme.swift midnight · text-muted */
   --db-text-dim:           #898989;   /* Theme.swift midnight · text-dim */
+  --db-text-tertiary:     #A0A0A0;   /* Theme.swift midnight · text-tertiary */
   --db-text-placeholder:   #C1C1C1;   /* Theme.swift midnight · text-placeholder */
   --db-accent:             #4D9BFF;   /* Theme.swift midnight · accent */
   --db-accent-hover:       #4D9BFF;   /* Theme.swift midnight · accent-hover */
@@ -105,6 +106,7 @@ html, [data-theme="midnight"] {
   --db-text-secondary:     #CDCDCD;   /* Theme.swift graphite · text-secondary */
   --db-text-muted:         #979797;   /* Theme.swift graphite · text-muted */
   --db-text-dim:           #6A6A6A;   /* Theme.swift graphite · text-dim */
+  --db-text-tertiary:     #A0A0A0;   /* Theme.swift graphite · text-tertiary */
   --db-text-placeholder:   #BBBBBB;   /* Theme.swift graphite · text-placeholder */
   --db-accent:             #007CF7;   /* Theme.swift graphite · accent */
   --db-accent-hover:       #42A0FF;   /* Theme.swift graphite · accent-hover */
@@ -134,6 +136,7 @@ html, [data-theme="midnight"] {
   --db-text-secondary:     #474645;   /* Theme.swift parchment · text-secondary */
   --db-text-muted:         #3D3D3A;   /* Theme.swift parchment · text-muted */
   --db-text-dim:           #6C6A64;   /* Theme.swift parchment · text-dim */
+  --db-text-tertiary:     #6C6A64;   /* Theme.swift parchment · text-tertiary */
   --db-text-placeholder:   #7F7F7B;   /* Theme.swift parchment · text-placeholder */
   --db-accent:             #CC6543;   /* Theme.swift parchment · accent */
   --db-accent-hover:       #D87554;   /* Theme.swift parchment · accent-hover */
@@ -163,6 +166,7 @@ html, [data-theme="midnight"] {
   --db-text-secondary:     #C0B494;   /* Theme.swift gruvbox · text-secondary */
   --db-text-muted:         #A89984;   /* Theme.swift gruvbox · text-muted */
   --db-text-dim:           #928374;   /* Theme.swift gruvbox · text-dim */
+  --db-text-tertiary:     #B6A78F;   /* Theme.swift gruvbox · text-tertiary */
   --db-text-placeholder:   #BFB094;   /* Theme.swift gruvbox · text-placeholder */
   --db-accent:             #D65D0E;   /* Theme.swift gruvbox · accent */
   --db-accent-hover:       #FE8019;   /* Theme.swift gruvbox · accent-hover */
@@ -192,6 +196,7 @@ html, [data-theme="midnight"] {
   --db-text-secondary:     #9BA4C7;   /* Theme.swift tokyo-night · text-secondary */
   --db-text-muted:         #7A88C0;   /* Theme.swift tokyo-night · text-muted */
   --db-text-dim:           #565F89;   /* Theme.swift tokyo-night · text-dim */
+  --db-text-tertiary:     #A3AFD9;   /* Theme.swift tokyo-night · text-tertiary */
   --db-text-placeholder:   #939FD3;   /* Theme.swift tokyo-night · text-placeholder */
   --db-accent:             #7AA2F7;   /* Theme.swift tokyo-night · accent */
   --db-accent-hover:       #7DCFFF;   /* Theme.swift tokyo-night · accent-hover */
@@ -221,6 +226,7 @@ html, [data-theme="midnight"] {
   --db-text-secondary:     #A7AEC8;   /* Theme.swift catppuccin · text-secondary */
   --db-text-muted:         #A6ADC8;   /* Theme.swift catppuccin · text-muted */
   --db-text-dim:           #7F849C;   /* Theme.swift catppuccin · text-dim */
+  --db-text-tertiary:     #B8BED5;   /* Theme.swift catppuccin · text-tertiary */
   --db-text-placeholder:   #B4BBD7;   /* Theme.swift catppuccin · text-placeholder */
   --db-accent:             #89B4FA;   /* Theme.swift catppuccin · accent */
   --db-accent-hover:       #B4BEFE;   /* Theme.swift catppuccin · accent-hover */
@@ -250,6 +256,7 @@ html, [data-theme="midnight"] {
   --db-text-secondary:     #CACBC9;   /* Theme.swift dracula · text-secondary */
   --db-text-muted:         #B0B4CC;   /* Theme.swift dracula · text-muted */
   --db-text-dim:           #6272A4;   /* Theme.swift dracula · text-dim */
+  --db-text-tertiary:     #B9BDD1;   /* Theme.swift dracula · text-tertiary */
   --db-text-placeholder:   #C9CCD9;   /* Theme.swift dracula · text-placeholder */
   --db-accent:             #BD93F9;   /* Theme.swift dracula · accent */
   --db-accent-hover:       #FF79C6;   /* Theme.swift dracula · accent-hover */
@@ -279,6 +286,7 @@ html, [data-theme="midnight"] {
   --db-text-secondary:     #C2C6CC;   /* Theme.swift nord · text-secondary */
   --db-text-muted:         #AAB3C4;   /* Theme.swift nord · text-muted */
   --db-text-dim:           #7B8598;   /* Theme.swift nord · text-dim */
+  --db-text-tertiary:     #B7C0D0;   /* Theme.swift nord · text-tertiary */
   --db-text-placeholder:   #C1C8D5;   /* Theme.swift nord · text-placeholder */
   --db-accent:             #88C0D0;   /* Theme.swift nord · accent */
   --db-accent-hover:       #8FBCBB;   /* Theme.swift nord · accent-hover */
@@ -388,7 +396,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 }
 .group-head .group-count {
   font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
-  font-weight: 500; color: var(--db-text-dim);
+  font-weight: 500; color: var(--db-text-tertiary);
 }
 /* The fallback sentence, when this host has no categories to group by yet. It is the markup's own
    admission, not a decoration: a reader must know that one heading means "unfiled", not "one
@@ -432,7 +440,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 }
 .row-time {
   margin-left: auto; flex: none;
-  font-size: var(--text-roster-meta); color: var(--db-text-dim);
+  font-size: var(--text-roster-meta); color: var(--db-text-tertiary);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .row-preview {
@@ -454,7 +462,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   margin-left: auto; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
   width: var(--touch-target); height: var(--touch-target); border-radius: 8px;
-  color: var(--db-text-dim); text-decoration: none;
+  color: var(--db-text-tertiary); text-decoration: none;
 }
 .group-add:hover { color: var(--db-text-primary); background: var(--db-control-hover); }
 .group-add svg { width: 14px; height: 14px; display: block; }
@@ -497,7 +505,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .foot-btn[aria-current="page"] { color: var(--db-accent); background: var(--db-accent-soft); }
 /* Nothing here is a button the page can answer yet. It is drawn, so the shape of the shell is
    honest, and it says why rather than pretending to work. */
-.foot-btn[disabled] { color: var(--db-text-dim); cursor: not-allowed; background: none; }
+.foot-btn[disabled] { color: var(--db-text-tertiary); cursor: not-allowed; background: none; }
 .drawer-btn { display: none; }
 .foot-btn.spacer { margin-left: auto; }
 .foot-form { margin: 0; }
@@ -532,15 +540,21 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .row-pin { margin: 0; flex: none; }
 .pin-btn {
   display: inline-flex; align-items: center; justify-content: center;
-  width: var(--roster-avatar-compact); height: var(--roster-avatar-compact);
+  width: 44px; height: 44px;
   padding: 0; border: 0; border-radius: var(--radius-small);
-  background: none; color: var(--db-text-dim); cursor: pointer;
+  background: none; color: var(--db-text-tertiary); cursor: pointer;
   opacity: 0.55;
   transition: opacity var(--motion) var(--ease), color var(--motion) var(--ease);
 }
 .pin-btn svg { width: 14px; height: 14px; display: block; }
 .row-item:hover .pin-btn, .pin-btn:focus-visible { opacity: 1; color: var(--db-text-primary); }
 .pin-btn[aria-pressed="true"] { opacity: 1; color: var(--db-accent); }
+
+/* Kept available to assistive technology while visually hidden. */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
 
 
 /* ---- pages ---------------------------------------------------------------- */
@@ -780,10 +794,10 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
   font-size: var(--text-caption); color: var(--db-text-muted);
 }
-.md-code-state { font-size: var(--text-caption); color: var(--db-text-dim); }
+.md-code-state { font-size: var(--text-caption); color: var(--db-text-tertiary); }
 .md-copy {
   margin-left: auto; display: inline-flex; align-items: center; gap: 5px;
-  padding: 2px 6px; border: 0; border-radius: var(--radius-small);
+  min-width: 44px; min-height: 44px; padding: 2px 6px; border: 0; border-radius: var(--radius-small);
   background: none; color: var(--db-text-muted);
   font: inherit; font-size: var(--text-caption); font-weight: 500; cursor: pointer;
   transition: color var(--motion) var(--ease), background var(--motion) var(--ease);
@@ -842,7 +856,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .react-pick[data-selected] { background: var(--db-accent-soft); box-shadow: inset 0 0 0 1px var(--db-accent); }
 .react-note {
   margin: 4px 2px 0; font-size: var(--text-caption);
-  color: var(--db-text-dim); white-space: nowrap;
+  color: var(--db-text-tertiary); white-space: nowrap;
 }
 .msg.user .react-menu { left: auto; right: 0; }
 
@@ -888,6 +902,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 
 .stream .body::after { content: "▍"; color: var(--db-accent); animation: blink 1.1s steps(2, start) infinite; }
 .stream .body:not(:empty)::after { margin-left: 2px; }
+.stream.complete .body::after { display: none; }
 @keyframes blink { to { visibility: hidden; } }
 
 /* A turn that failed is not something the bot said. It is a rule down the page, a label, and the
@@ -1101,7 +1116,7 @@ button, .button {
 }
 button:hover, .button:hover { background: var(--db-accent-hover); color: var(--db-text-primary); }
 button:active:not([disabled]) { background: var(--db-control-active); transform: translateY(1px); }
-button[disabled] { background: var(--db-control); color: var(--db-text-dim); cursor: not-allowed; }
+button[disabled] { background: var(--db-control); color: var(--db-text-tertiary); cursor: not-allowed; }
 button.ghost, .button.ghost, summary.button {
   background: transparent; color: var(--db-accent); border: 1px solid var(--db-border);
 }
@@ -1119,7 +1134,7 @@ button.danger:hover, .button.danger:hover { background: var(--db-danger-soft); c
   background: var(--db-accent); color: var(--db-text-primary);
 }
 .composer-row .send svg { width: 16px; height: 16px; display: block; }
-.composer-row .send[disabled] { background: var(--db-border); color: var(--db-text-dim); }
+.composer-row .send[disabled] { background: var(--db-border); color: var(--db-text-tertiary); }
 
 /* The shelf, when a bot has one, unfolds under the row rather than in front of it. */
 .shelf { margin: 8px 0 0; }
@@ -1149,7 +1164,7 @@ button.danger:hover, .button.danger:hover { background: var(--db-danger-soft); c
 .harness-marker { margin: 0 0 8px; font-size: var(--text-md); color: var(--db-text-muted); }
 .harness-marker.available { color: var(--db-warning); }
 .harness-marker.current { color: var(--db-success); }
-.harness-marker.unknown { color: var(--db-text-dim); }
+.harness-marker.unknown { color: var(--db-text-tertiary); }
 .harness-actions { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .harness-progress { margin: 0; }
 .harness-progress.bad { color: var(--db-danger); }
@@ -1231,7 +1246,7 @@ td.meta { color: var(--db-text-muted); }
   display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 10px;
   border: 1px dashed var(--db-border); border-radius: var(--radius-control);
-  color: var(--db-text-dim); font-size: var(--text-roster-meta);
+  color: var(--db-text-tertiary); font-size: var(--text-roster-meta);
   cursor: not-allowed;
 }
 
@@ -1321,7 +1336,7 @@ td.meta { color: var(--db-text-muted); }
   transition: background var(--motion) var(--ease), border-color var(--motion) var(--ease);
 }
 .search-hit:hover { background: var(--db-control-hover); border-color: var(--db-border-strong); }
-.search-role { font-size: var(--text-roster-meta); color: var(--db-text-dim); }
+.search-role { font-size: var(--text-roster-meta); color: var(--db-text-tertiary); }
 .search-line { font-size: var(--text-md); line-height: 1.45; overflow-wrap: anywhere; }
 mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-radius: var(--radius-small); padding: 0 2px; }
 

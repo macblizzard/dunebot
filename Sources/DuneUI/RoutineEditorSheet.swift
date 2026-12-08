@@ -60,7 +60,7 @@ public struct RoutineEditorSheet: View {
                         if draft.prompt.isEmpty {
                             Text("Every morning, check the weather and my calendar and send me a short summary of the day…")
                                 .font(TypeScale.font(TypeScale.md))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .padding(.top, 8)
                                 .padding(.leading, 4)
                                 .allowsHitTesting(false)
@@ -103,7 +103,7 @@ public struct RoutineEditorSheet: View {
                     Section {
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .font(TypeScale.font(TypeScale.sm))
-                            .foregroundStyle(problem == failure ? Tokens.danger : Tokens.textDim)
+                            .foregroundStyle(problem == failure ? Tokens.danger : Tokens.textTertiary)
                             .accessibilityIdentifier("routine.problem")
                     }
                 }

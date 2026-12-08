@@ -48,6 +48,7 @@ public enum Tokens {
     public static var textSecondary: Color { ThemeRuntime.active.textSecondary }
     public static var textMuted: Color { ThemeRuntime.active.textMuted }
     public static var textDim: Color { ThemeRuntime.active.textDim }
+    public static var textTertiary: Color { ThemeRuntime.active.textTertiary }
     public static var textPlaceholder: Color { ThemeRuntime.active.textPlaceholder }
     public static var textGroupedSecondary: Color { ThemeRuntime.active.textGroupedSecondary }
 
@@ -119,7 +120,7 @@ public enum Tokens {
     /// The floating chat header's one title line: 15/22 medium.
     public static let chatHeaderTitle: CGFloat = 15
 
-    public static let mono = Font.system(size: 11.5, weight: .regular, design: .monospaced)
+    public static var mono: Font { TypeScale.mono(11.5) }
 }
 
 // MARK: - Geometry (src/renderer/src/layout-constants.ts)

@@ -32,10 +32,9 @@ import AppKit
 
 /// The type scale the components draw with.
 ///
-/// The sizes are the token values from `Tokens` (10–16 pt, never larger inside UI
-/// chrome); the platform constants are the two rows of the UX spec's typography table,
-/// which are the desktop and mobile tables Graphite keeps separately
-/// (`chat-text-styles.ts`). Nothing here invents a size.
+/// The sizes are the token values from `Tokens` (10–16 pt inside UI chrome), with the
+/// platform constants from the desktop and mobile typography tables. iOS fonts scale from
+/// the user's body text preference; macOS keeps its separate text-size step control.
 public enum TypeScale {
     /// Section captions and the smallest meta line. `--graphite-text-*` starts at 12, so
     /// 10 and 11 are the two label steps the desktop uses below it.
@@ -93,23 +92,30 @@ public enum TypeScale {
     /// that reaches the spec's line height (22 pt on iOS, 1.62 on the desktop).
     public static var chatLineSpacing: CGFloat { max(0, chatLine - chatBody * 1.2) }
 
-    /// The system face at the weight asked for, on a hinted size.
+    /// The system face at the requested size and weight.
     ///
     /// Inter was only ever used when the machine happened to have it installed — it is not bundled —
     /// which made the same app render in two different faces and, where it was installed, applied a
     /// synthesized weight. The system family has real weight faces on both platforms and is what the
     /// other native clients use. Sizes land on a half-point grid so a scaled step like 17 × 1.06
     /// draws at 18 pt instead of a soft 18.02 pt.
-    public static func font(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: pointSize(size), weight: weight)
+    public static func font(
+        _ size: CGFloat,
+        weight: Font.Weight = .regular,
+        design: Font.Design = .default
+    ) -> Font {
+        #if os(iOS)
+        return .system(size: pointSize(size), weight: weight, design: design, relativeTo: .body)
+        #else
+        return .system(size: pointSize(size), weight: weight, design: design)
+        #endif
     }
 
-    /// The same scale at a fixed pitch, for text that *is* a file rather than prose.
+    /// The same scale at a fixed pitch, for code and text that must preserve character columns.
     ///
-    /// Only the memory editor uses it: what is on screen there is the bot's memory file character for
-    /// character, and a proportional face would misrepresent a text the owner is asked to edit as text.
+    /// A proportional face would misrepresent a file or code snippet the owner is asked to read or edit.
     public static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
-        .system(size: pointSize(size), weight: weight, design: .monospaced)
+        font(size, weight: weight, design: .monospaced)
     }
 
     /// The size a step actually draws at: the design size times the user's step, on a half-point grid
@@ -408,7 +414,7 @@ public struct SectionCaption: View {
     private let text: String
     private let color: Color
 
-    public init(_ text: String, color: Color = Tokens.textDim) {
+    public init(_ text: String, color: Color = Tokens.textTertiary) {
         self.text = text
         self.color = color
     }
@@ -434,7 +440,7 @@ public struct DisclosureGlyph: View {
     public var body: some View {
         Image(systemName: "chevron.down")
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(Tokens.textDim)
+            .foregroundStyle(Tokens.textTertiary)
             .rotationEffect(.degrees(expanded ? 180 : 0))
             .accessibilityHidden(true)
     }
@@ -562,7 +568,7 @@ public struct GroupedListRow<Accessory: View>: View {
                 if showsChevron {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .accessibilityHidden(true)
                 }
             }

@@ -173,7 +173,7 @@ struct BotSessionsSheet: View {
                         if let at = session.updatedAt {
                             Text(RelativeTime.stamp(at))
                                 .font(TypeScale.font(Tokens.rosterMeta))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .layoutPriority(1)
@@ -232,7 +232,7 @@ struct BotSessionsSheet: View {
         VStack {
             Spacer()
             HStack(spacing: 8) {
-                SpinningRing(color: Tokens.textDim, size: 12, lineWidth: 1.4)
+                SpinningRing(color: Tokens.textTertiary, size: 12, lineWidth: 1.4)
                 Text("Reading this bot's sessions…")
                     .font(TypeScale.font(Tokens.textSM))
                     .foregroundStyle(Tokens.textMuted)

@@ -140,7 +140,7 @@ public struct ToolCard: View {
                 if let summary, !summary.isEmpty {
                     Text(summary)
                         .font(Tokens.mono)
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -151,7 +151,7 @@ public struct ToolCard: View {
                     Text(durationText)
                         .font(.system(size: 10, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .fixedSize()
                 }
 
@@ -193,7 +193,7 @@ public struct ToolCard: View {
             ClampedBody(TranscriptClamp.Body(text: outputText),
                         messageID: messageID.isEmpty ? name + ":output" : messageID + ":output",
                         font: Tokens.mono,
-                        color: output == nil || output?.isEmpty == true ? Tokens.textDim : Tokens.textSecondary,
+                        color: output == nil || output?.isEmpty == true ? Tokens.textTertiary : Tokens.textSecondary,
                         lineSpacing: 6,
                         whole: {
                             ToolBodyView(text: outputText,
@@ -207,7 +207,7 @@ public struct ToolCard: View {
                                          color: Tokens.textSecondary,
                                          gutterColor: Tokens.textMuted)
                         })
-                .foregroundStyle(output == nil || output?.isEmpty == true ? Tokens.textDim : Tokens.textSecondary)
+                .foregroundStyle(output == nil || output?.isEmpty == true ? Tokens.textTertiary : Tokens.textSecondary)
                 .lineSpacing(6)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -254,7 +254,7 @@ public struct ToolCard: View {
         HStack(spacing: 6) {
             if let exitCode = resolvedExitCode {
                 Text("exit \(exitCode)")
-                    .foregroundStyle(exitCode == 0 ? Tokens.textDim : Tokens.danger)
+                    .foregroundStyle(exitCode == 0 ? Tokens.textTertiary : Tokens.danger)
                 if resolvedStdoutLines != nil || workingDirectory?.isEmpty == false {
                     separator
                 }
@@ -262,7 +262,7 @@ public struct ToolCard: View {
 
             if let stdoutLines = resolvedStdoutLines {
                 Text(stdoutLines == 1 ? "1 line" : "\(stdoutLines) lines")
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                 if workingDirectory?.isEmpty == false {
                     separator
                 }
@@ -270,7 +270,7 @@ public struct ToolCard: View {
 
             if let workingDirectory, !workingDirectory.isEmpty {
                 Text(workingDirectory)
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -281,7 +281,7 @@ public struct ToolCard: View {
     }
 
     private var separator: some View {
-        Text("·").foregroundStyle(Tokens.textDim)
+        Text("·").foregroundStyle(Tokens.textTertiary)
     }
 
     // MARK: Values

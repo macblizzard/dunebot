@@ -178,7 +178,7 @@ struct AboutSettingsTab: View {
             if let state = store.model.hostUpdate?.stateText {
                 Text(state)
                     .font(TypeScale.font(TypeScale.micro))
-                    .foregroundStyle(store.model.hostUpdate?.isSettled == true ? Tokens.textMuted : Tokens.textDim)
+                    .foregroundStyle(store.model.hostUpdate?.isSettled == true ? Tokens.textMuted : Tokens.textTertiary)
                     .accessibilityIdentifier("aboutHostState")
             } else if let checked = store.model.hostCheckedAt {
                 // A press whose answer is the same line it started with must still leave a mark:
@@ -186,7 +186,7 @@ struct AboutSettingsTab: View {
                 // that does nothing, which is exactly how it was reported.
                 Text("checked \(checked.formatted(date: .omitted, time: .shortened))")
                     .font(TypeScale.font(TypeScale.micro))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .accessibilityIdentifier("aboutHostChecked")
             }
         }

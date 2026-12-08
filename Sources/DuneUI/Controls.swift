@@ -271,7 +271,7 @@ public struct TextButton: View {
         } label: {
             Text(title)
                 .font(TypeScale.font(TypeScale.label, weight: .semibold))
-                .foregroundStyle(isDisabled ? Tokens.textDim : tone)
+                .foregroundStyle(isDisabled ? Tokens.textTertiary : tone)
                 // 6 pt above and below an 11 pt line clears the 24 pt minimum hit target.
                 .padding(.vertical, 6)
                 .padding(.horizontal, 2)

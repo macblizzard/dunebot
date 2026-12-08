@@ -196,7 +196,7 @@ struct LocalHostCard: View {
                 HStack(alignment: .top, spacing: 5) {
                     Text("·")
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                     Text(line)
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textMuted)
@@ -212,7 +212,7 @@ struct LocalHostCard: View {
         case .running: return Tokens.accent
         case .absent: return Tokens.borderStrong
         case .stopped, .dockerMissing, .dockerProblem: return Tokens.warning
-        case .installing, .installingDocker, .unknown: return Tokens.textDim
+        case .installing, .installingDocker, .unknown: return Tokens.textTertiary
         }
     }
 
@@ -378,7 +378,7 @@ struct DockerInstallProgress: View {
                 Text("Dunebot is downloading, installing and starting it in the background. macOS may "
                      + "ask for your password once. You do not need Terminal or a browser.")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)

@@ -90,7 +90,7 @@ struct BotSessionsSheet: View {
             } footer: {
                 Text("Newest first. OPEN is the conversation this bot opens with.")
                     .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
         }
         .listStyle(.insetGrouped)
@@ -132,7 +132,7 @@ struct BotSessionsSheet: View {
                     if let at = session.updatedAt {
                         Text(RelativeTime.stamp(at))
                             .font(TypeScale.font(TypeScale.caption))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .monospacedDigit()
                             .lineLimit(1)
                             .layoutPriority(1)
@@ -182,7 +182,7 @@ struct BotSessionsSheet: View {
             Task { await model.loadSessions() }
         } label: {
             if model.sessionsLoading {
-                SpinningRing(color: Tokens.textDim, size: 12, lineWidth: 1.4)
+                SpinningRing(color: Tokens.textTertiary, size: 12, lineWidth: 1.4)
             } else {
                 Image(systemName: "arrow.clockwise")
             }
@@ -194,7 +194,7 @@ struct BotSessionsSheet: View {
 
     private var loading: some View {
         VStack(spacing: 8) {
-            SpinningRing(color: Tokens.textDim, size: 12, lineWidth: 1.4)
+            SpinningRing(color: Tokens.textTertiary, size: 12, lineWidth: 1.4)
             Text("Reading this bot's sessions…")
                 .font(TypeScale.font(TypeScale.sm))
                 .foregroundStyle(Tokens.textMuted)

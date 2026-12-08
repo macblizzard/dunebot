@@ -38,7 +38,7 @@ struct MacRoutineEditorSheet: View {
                     if let problem = failure ?? draft.problem {
                         Label(problem, systemImage: "exclamationmark.triangle")
                             .font(TypeScale.font(TypeScale.sm))
-                            .foregroundStyle(problem == failure ? Tokens.danger : Tokens.textDim)
+                            .foregroundStyle(problem == failure ? Tokens.danger : Tokens.textTertiary)
                     }
                 }
                 .padding(16)
@@ -176,7 +176,7 @@ struct MacRoutineEditorSheet: View {
                     if draft.prompt.isEmpty {
                         Text("Every morning, check the weather and my calendar and send me a short summary of the day…")
                             .font(TypeScale.font(TypeScale.md))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .padding(.horizontal, 11)
                             .padding(.vertical, 12)
                             .allowsHitTesting(false)
@@ -199,7 +199,7 @@ struct MacRoutineEditorSheet: View {
 
                 Text("Results are always kept in the routine's history too.")
                     .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
         }
     }

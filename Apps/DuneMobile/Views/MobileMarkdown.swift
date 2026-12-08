@@ -123,7 +123,7 @@ private struct MobileMarkdownBlock: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("•")
                     .font(TypeScale.font(bodySize))
-                    .foregroundColor(Tokens.textDim)
+                    .foregroundColor(Tokens.textTertiary)
                 inline(text)
                     .lineSpacing(TypeScale.chatLineSpacing)
             }
@@ -132,7 +132,7 @@ private struct MobileMarkdownBlock: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(index).")
                     .font(TypeScale.font(bodySize))
-                    .foregroundColor(Tokens.textDim)
+                    .foregroundColor(Tokens.textTertiary)
                 inline(text)
                     .lineSpacing(TypeScale.chatLineSpacing)
             }
@@ -181,15 +181,13 @@ private struct MobileMarkdownBlock: View {
             HStack(spacing: 6) {
                 Text(language.flatMap { $0.isEmpty ? nil : $0 } ?? "code")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
 
                 CodeCopyButton(code: body)
-                    // A glyph in a card corner is a small target on a phone; the button's own 24 × 22
-                    // sits inside this, and the padding is what makes it reachable with a thumb.
-                    .padding(.vertical, 4)
+                    // The button provides its 44 × 44 point touch frame on iOS.
             }
             .padding(.horizontal, 8)
             .padding(.top, 4)
@@ -380,7 +378,22 @@ struct MobileStreamingBubble: View {
         .onAppear { sync(text) }
         .onChange(of: text) { newValue in sync(newValue) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Dunebot is responding")
+        .overlay(alignment: .topLeading) {
+            Text(accessibilityStatus)
+                .font(.system(size: 1))
+                .frame(width: 1, height: 1)
+                .clipped()
+                .accessibilityLiveRegion(.polite)
+        }
+    }
+
+    private var accessibilityStatus: String {
+        switch activity {
+        case .done: "The response is complete."
+        case .blocked: "The response failed."
+        case .waiting: "The bot is waiting for your input."
+        default: "The bot is \(activity.accessibilityDescription)."
+        }
     }
 
     private var caret: some View {

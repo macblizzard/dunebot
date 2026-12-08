@@ -92,7 +92,7 @@ public struct BotRoutinesSheet: View {
                             ProgressView().controlSize(.small)
                             Text("Reading \(botName)'s routines…")
                                 .font(TypeScale.font(TypeScale.sm))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                         }
                     }
                 } else if routines.isEmpty, failure == nil {
@@ -102,7 +102,7 @@ public struct BotRoutinesSheet: View {
                             .foregroundStyle(Tokens.textSecondary)
                         Text("\(botName) has nothing scheduled. Tap + to add one, or ask it in chat.")
                             .font(TypeScale.font(TypeScale.sm))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                     }
                 } else {
                     Section {
@@ -211,7 +211,7 @@ public struct BotRoutinesSheet: View {
                         .padding(.horizontal, 5)
                         .padding(.vertical, 2)
                         .background(Tokens.textDim.opacity(0.16))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .clipShape(Capsule())
                 }
 
@@ -251,7 +251,7 @@ public struct BotRoutinesSheet: View {
             .font(TypeScale.font(TypeScale.micro))
             .foregroundStyle(routine.lastStatus?.lowercased().hasPrefix("fail") == true
                              || routine.lastStatus?.lowercased() == "error"
-                             ? Tokens.danger : Tokens.textDim)
+                             ? Tokens.danger : Tokens.textTertiary)
             .lineLimit(2)
         }
         .padding(.vertical, 4)

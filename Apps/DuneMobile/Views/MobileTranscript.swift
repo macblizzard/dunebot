@@ -28,6 +28,7 @@ struct MobileTranscriptRow: View {
     var running: Set<String> = []
     @EnvironmentObject private var app: AppEnvironment
     @State private var showingSelection = false
+    @State private var commentaryExpanded = false
     /// The host's `@image:` / `@file:` references for this row, resolved once per row off the main
     /// actor. A body pass happens every 40 ms while a turn streams, and a parse (like the disk read
     /// it replaced) has no business in one.
@@ -836,7 +837,7 @@ struct MobileTranscriptRow: View {
         let files = replyScan.map { scan in
             WorkspaceLinkScan(prose: scan.body, links: WorkspaceLinkScan.scan(entry.text).links)
         } ?? WorkspaceLinkScan.scan(entry.text)
-        return VStack(alignment: .leading, spacing: 2) {
+        let content = VStack(alignment: .leading, spacing: 2) {
             // An A2UI surface arrives as one `::a2ui{…}` line: the compiled, validated wire JSON
             // the plugin produced. The prose around it is the reply; the surfaces are drawn in its
             // place, in order. Turning `a2ui.surfaces.disabled` on falls through to `::blocks`.
@@ -934,6 +935,19 @@ struct MobileTranscriptRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: cardTaskKey) { await loadCards() }
+        return Group {
+            if entry.presentation == .commentary {
+                DisclosureGroup(isExpanded: $commentaryExpanded) {
+                    content
+                } label: {
+                    Label("Working notes · \(entry.commentaryUpdateCount) updates", systemImage: "text.alignleft")
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textTertiary)
+                }
+            } else {
+                content
+            }
+        }
     }
 
     // MARK: Native cards
@@ -1078,12 +1092,12 @@ struct MobileTranscriptRow: View {
                     messageID: entry.id,
                     alignment: .center,
                     font: TypeScale.font(TypeScale.sm),
-                    color: Tokens.textDim,
+                    color: Tokens.textTertiary,
                     lineSpacing: 0,
                     whole: {
                         Text(entry.text)
                             .font(TypeScale.font(TypeScale.sm))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 2)
@@ -1092,7 +1106,7 @@ struct MobileTranscriptRow: View {
                         VStack(alignment: .center, spacing: 6) {
                             Text(entry.text)
                                 .font(TypeScale.font(TypeScale.sm))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .multilineTextAlignment(.center)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1215,7 +1229,7 @@ struct MobileToolRow: View {
                 if let summary, !summary.isEmpty {
                     Text(summary)
                         .font(Tokens.mono)
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -1235,7 +1249,7 @@ struct MobileToolRow: View {
                     Text(durationText)
                         .font(.system(size: 10, design: .monospaced))
                         .monospacedDigit()
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .fixedSize()
                 }
 
@@ -1347,7 +1361,7 @@ struct MobileReasoningBlock: View {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
 
                     Text("Reasoning")
                         .font(TypeScale.font(TypeScale.label, weight: .semibold))

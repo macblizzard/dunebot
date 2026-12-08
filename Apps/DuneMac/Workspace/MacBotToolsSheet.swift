@@ -387,7 +387,7 @@ struct MacBotToolsSheet: View {
                 if !skill.enabled {
                     Text("off — its SKILL.md is set aside, so the next turn does not load it")
                         .font(TypeScale.font(TypeScale.micro))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -487,7 +487,7 @@ struct MacBotToolsSheet: View {
                 if let secrets = server.secretSummary {
                     Text(secrets)
                         .font(TypeScale.font(TypeScale.micro))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .lineLimit(1)
                 }
             }

@@ -115,13 +115,13 @@ public struct StartGroupChatSheet: View {
                     if let described = bot.description, !described.isEmpty {
                         Text(described)
                             .font(TypeScale.font(TypeScale.caption))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 6)
                 Image(systemName: isPicked ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isPicked ? Tokens.accent : Tokens.textDim)
+                    .foregroundStyle(isPicked ? Tokens.accent : Tokens.textTertiary)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 7)
@@ -177,7 +177,7 @@ public struct GroupChatsSheet: View {
                     VStack(spacing: 10) {
                         Image(systemName: "person.3")
                             .font(.system(size: 24))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                         Text("No group chats yet")
                             .font(TypeScale.font(TypeScale.lg, weight: .medium))
                             .foregroundStyle(Tokens.textPrimary)
@@ -195,12 +195,12 @@ public struct GroupChatsSheet: View {
                                     .foregroundStyle(Tokens.textPrimary)
                                 Text(room.members.map(\.displayName).joined(separator: ", "))
                                     .font(TypeScale.font(TypeScale.caption))
-                                    .foregroundStyle(Tokens.textDim)
+                                    .foregroundStyle(Tokens.textTertiary)
                                     .lineLimit(1)
                                 if let at = room.updatedAt {
                                     Text(RelativeTime.stamp(at))
                                         .font(TypeScale.font(TypeScale.micro))
-                                        .foregroundStyle(Tokens.textDim)
+                                        .foregroundStyle(Tokens.textTertiary)
                                 }
                             }
                             .padding(.vertical, 2)
@@ -465,7 +465,7 @@ public struct RoomChatView: View {
                     .lineLimit(1)
                 Text(subtitle)
                     .font(TypeScale.font(TypeScale.micro))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
             }
 
@@ -530,7 +530,7 @@ public struct RoomChatView: View {
                     Button("Cancel") { editingName = false; renameFailure = nil }
                         .font(TypeScale.font(TypeScale.caption))
                         .buttonStyle(.plain)
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .duneFocusQuiet()
                 }
                 if let renameFailure {
@@ -569,13 +569,13 @@ public struct RoomChatView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 11))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                     TextField("Find in this group chat", text: $findQuery)
                         .font(TypeScale.font(TypeScale.sm))
                         .textFieldStyle(.plain)
                     Text("\(visibleMessages.count) of \(messages.count)")
                         .font(TypeScale.font(TypeScale.micro))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .monospacedDigit()
                 }
                 .padding(.horizontal, Geometry.chatGutter)
@@ -658,7 +658,7 @@ public struct RoomChatView: View {
                             ProgressView().controlSize(.small)
                             Text("Sent — the bots named in the message are answering")
                                 .font(TypeScale.font(TypeScale.caption))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                         }
                         .padding(.horizontal, 4)
                         .id("pending")
@@ -883,7 +883,7 @@ public struct RoomChatView: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .frame(width: 24, height: 22)
                 .contentShape(Rectangle())
         }
@@ -971,7 +971,7 @@ public struct RoomChatView: View {
                     Button("Dismiss") { self.failure = nil }
                         .font(TypeScale.font(TypeScale.caption))
                         .buttonStyle(.plain)
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .duneFocusQuiet()
                 }
                 .padding(.horizontal, Geometry.chatGutter)
@@ -1067,7 +1067,7 @@ public struct RoomChatView: View {
                 if matches.isEmpty {
                     Text("no bot in this room matches")
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
             }
             .padding(.horizontal, 12)
@@ -1183,7 +1183,7 @@ public struct GroupChatRow: View {
                     if let at = room.lastAt ?? room.updatedAt {
                         Text(RelativeTime.stamp(at))
                             .font(TypeScale.font(Tokens.rosterMeta))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .monospacedDigit()
                             .fixedSize()
                     }
@@ -1201,12 +1201,12 @@ public struct GroupChatRow: View {
                             .foregroundStyle(Tokens.textMuted)
                         Text(speakerLine)
                             .font(TypeScale.font(Tokens.rosterMeta))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .lineLimit(1)
                     } else {
                         Text(room.members.map { "@\($0.mention)" }.joined(separator: " "))
                             .font(TypeScale.font(Tokens.rosterMeta))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .lineLimit(1)
                     }
                 }

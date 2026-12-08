@@ -368,7 +368,7 @@ dependencies = [
 
 [[package]]
 name = "duned"
-version = "0.11.36"
+version = "0.11.37"
 dependencies = [
  "argon2",
  "axum",

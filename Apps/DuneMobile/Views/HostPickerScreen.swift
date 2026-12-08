@@ -91,7 +91,7 @@ struct HostPickerScreen: View {
                     .truncationMode(.middle)
                 Text(row.statusLine)
                     .font(TypeScale.font(TypeScale.label))
-                    .foregroundStyle(row.signedIn ? Tokens.textDim : Tokens.danger)
+                    .foregroundStyle(row.signedIn ? Tokens.textTertiary : Tokens.danger)
             }
 
             Spacer(minLength: 6)
