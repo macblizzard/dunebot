@@ -274,6 +274,50 @@ fn write_atomic(path: &FsPath, text: &str) -> Result<(), Fail> {
     write_document(path, text).map_err(|refusal| bad(refusal.status, refusal.message))
 }
 
+// ---------------------------------------------------------------------------------------------
+// The bot's own memory, for its `memory` tool
+// ---------------------------------------------------------------------------------------------
+
+/// The one document a bot may edit itself: `harness/instructions/memory.md`.
+///
+/// The same file the Memory pane saves ([`MEMORY`]) and the turn replays (`context_block`), reached
+/// from a harness home rather than a data home because that is what a turn's grant carries. One
+/// file, so a write from the bot and an edit by the owner cannot become two truths.
+pub(crate) fn memory_document_path(harness_home: &FsPath) -> PathBuf {
+    harness_home.join("instructions").join(format!("{MEMORY}.md"))
+}
+
+/// The memory document as the bot's tool sees it: `""` when nothing has been written yet.
+///
+/// A symlink is refused rather than followed — the same rule the pane's route and
+/// [`write_document`] hold, and for the same reason: a link named `memory.md` must not hand a model
+/// the bytes of a host file.
+pub(crate) fn read_memory_document(harness_home: &FsPath) -> Result<String, String> {
+    let path = memory_document_path(harness_home);
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            Err("the memory document is a symlink; refusing to read through it".to_string())
+        }
+        Ok(_) => std::fs::read_to_string(&path)
+            .map_err(|e| format!("could not read the memory document: {e}")),
+        Err(_) => Ok(String::new()),
+    }
+}
+
+/// Write the memory document back, through the pane route's own temp-then-rename writer.
+///
+/// The ceiling is the document's ([`MAX_DOCUMENT_BYTES`]), checked before the file is touched: a
+/// refused write leaves the previous memory exactly as it was.
+pub(crate) fn write_memory_document(harness_home: &FsPath, text: &str) -> Result<(), String> {
+    if text.len() > MAX_DOCUMENT_BYTES {
+        return Err(format!(
+            "the memory document would be {} bytes, over the {MAX_DOCUMENT_BYTES}-byte ceiling",
+            text.len()
+        ));
+    }
+    write_document(&memory_document_path(harness_home), text).map_err(|refusal| refusal.message)
+}
+
 fn set_private(path: &FsPath) {
     #[cfg(unix)]
     {
@@ -670,7 +714,7 @@ mod tests {
         assert!(block.contains(crate::prompt::fleet::CARDS_RULE), "{block}");
         assert!(block.contains(crate::prompt::TURN_RULE), "{block}");
         assert!(block.contains("Owner's local time: Europe/Berlin."), "{block}");
-        assert!(block.contains("Separate paragraphs with a blank line"), "{block}");
+        assert!(block.contains("Prefer short paragraphs or bullets"), "{block}");
         // The cards rule is the owner's, verbatim, and survives a soul that never mentions cards.
         assert!(block.contains("**Cards first, every bot, every turn.**"), "{block}");
         assert!(block.contains("never prose or a list"), "{block}");

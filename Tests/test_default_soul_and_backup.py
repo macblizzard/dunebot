@@ -140,7 +140,7 @@ class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
                          "the compiled starter is gone, not left behind unused")
         fleet = (DAEMON / "src" / "prompt" / "fleet.rs").read_text(encoding="utf-8")
         self.assertIn("pub const FLEET_RULES: &[&str]", fleet)
-        self.assertIn("**Report as you work.**", fleet)
+        self.assertIn("**Keep progress useful.**", fleet)
         self.assertIn("**Cards first, every bot, every turn.**", fleet)
         # An explicit empty write still writes nothing through the instruction path.
         self.assertIn("if text.trim().is_empty() {\n        return Seed::Nothing;", self.INSTRUCTIONS)

@@ -681,6 +681,7 @@ struct TranscriptRowView: View {
                 // reply, and dropping all but the first made the rest vanish with their markers.
                 ForEach(Array(surfacePayloads.enumerated()), id: \.offset) { _, payload in
                     A2UISurfaceView(payload: payload)
+                        .cardColumn()
                         .padding(.vertical, 2)
                 }
             } else if cardsActive, !cardScan.refs.isEmpty {
@@ -705,6 +706,7 @@ struct TranscriptRowView: View {
                                 expanded: { expandedBody })
                 }
                 GenUICard(blockID: boardID)
+                    .cardColumn()
                     .padding(.vertical, 2)
             } else {
                 ClampedBody(TranscriptClamp.Body(text: files.prose),
@@ -791,11 +793,13 @@ struct TranscriptRowView: View {
             CardView(model: model, theme: cardTheme) { action in
                 choose(action, ref: ref)
             }
+            .cardColumn()
             .padding(.vertical, 2)
         case .unavailable:
             // The one apology the contract allows, shaped like a card so the bubble does not look
             // like it is still loading.
             CardView(model: .unavailable(CardModel.unavailableMessage), theme: cardTheme)
+                .cardColumn()
                 .padding(.vertical, 2)
         case .idle, .loading:
             // Nothing yet. Drawing "Card not available" while the read is in the air is a lie that
@@ -981,6 +985,7 @@ struct TranscriptRowView: View {
                      output: projection.output,
                      startsExpanded: false,
                      messageID: entry.id)
+                .cardColumn()
 
             // A tool that saved a picture — a screenshot, a chart — names it in its result. The
             // card keeps the result verbatim, and the picture is drawn under it in the one

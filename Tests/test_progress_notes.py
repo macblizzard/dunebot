@@ -1,11 +1,11 @@
-"""A turn must not end just because the bot said what it is about to do.
+"""Progress text should help the owner, not crowd out the answer.
 
 The owner's screenshot: a bot explaining that "a message ends my turn", then stopping between
 stages and never finishing. Under ACP that belief is false — text emitted during a turn streams
 into the same assistant message and only `stopReason` ends the turn — so the rule is taught in
 three places, and the host also refuses to be fooled:
 
-* the fleet rules (`prompt::fleet::REPORTING_RULE`, one block every bot gets) carry the bullet;
+* the fleet rules (`prompt::fleet::REPORTING_RULE`, one block every bot gets) keep updates sparse;
 * `progress-notes` ships as a bundled skill, installed by the one install path every skill uses;
 * `prompt::TURN_RULE` is prepended to **every** turn, so a custom soul cannot remove it;
 * `auto_continue.rs` continues a turn that ends on a promise, capped and audited.
@@ -48,17 +48,17 @@ DOCS = (ROOT / "docs" / "HARNESS.md").read_text(encoding="utf-8")
 
 
 def bullet_about_progress() -> str:
-    """The one fleet bullet about reporting as you work."""
-    assert "report as you work" in REPORTING_RULE.lower(), REPORTING_RULE
+    """The one fleet bullet about concise progress updates."""
+    assert "keep progress useful" in REPORTING_RULE.lower(), REPORTING_RULE
     return REPORTING_RULE
 
 
 class TheFleetRulesTeachIt(unittest.TestCase):
-    def test_it_asks_for_a_note_as_work_progresses(self) -> None:
+    def test_it_avoids_routine_narration_and_keeps_meaningful_updates(self) -> None:
         bullet = bullet_about_progress().lower()
-        for moment in ("before your first tool call", "plan changes", "fails"):
+        for moment in ("quick requests", "long or multi-step work", "meaningful finding", "blocker"):
             self.assertIn(moment, bullet, f"the rule does not name the moment: {moment}")
-        self.assertIn("silent", bullet, "going quiet is named as the failure it is")
+        self.assertIn("play-by-play", bullet)
 
     def test_it_is_a_rule_not_a_paragraph(self) -> None:
         # This block rides every turn; a long bullet is a section, not an instruction.
@@ -91,11 +91,11 @@ class TheSkillShipsLikeEveryOtherOne(unittest.TestCase):
         self.assertNotIn("@@CLI@@", SKILL)
         self.assertNotIn("@@BIN@@", SKILL)
 
-    def test_it_shows_the_line_and_the_anti_pattern(self) -> None:
-        self.assertIn("A good mid-turn line", SKILL)
+    def test_it_shows_useful_updates_and_discourages_routine_narration(self) -> None:
+        self.assertIn("A useful progress line", SKILL)
         self.assertIn("The anti-pattern", SKILL)
-        # The exact shape the owner quoted back at us.
-        self.assertIn("I'll now start the build", SKILL)
+        self.assertIn("Do not narrate routine tool calls", SKILL)
+        self.assertIn("without a progress preamble", SKILL)
 
     def test_it_says_a_question_does_end_the_turn(self) -> None:
         self.assertIn("question only the owner can answer", SKILL)
@@ -111,7 +111,11 @@ class TheRuleSurvivesACustomSoul(unittest.TestCase):
         self.assertIn("for rule in fleet::FLEET_RULES", PROMPT)
         self.assertIn("pub const TURN_RULE: &str", PROMPT)
         self.assertIn("out.push_str(TURN_RULE);", PROMPT)
-        self.assertIn("Separate paragraphs with a blank line", PROMPT)
+        self.assertIn("Prefer short paragraphs or bullets", PROMPT)
+        self.assertIn("For a simple question or confirmation, use one or two sentences", PROMPT)
+        self.assertIn("up to three short bullets", PROMPT)
+        self.assertIn("generic closing offers", PROMPT)
+        self.assertIn("Include the facts or caveats needed to act safely", PROMPT)
         # Not behind `if names.is_empty()`: the old early return is what would have skipped it.
         body = INSTRUCTIONS.split("pub fn context_block(", 1)[1]
         head = body.split("let mut omitted", 1)[0]

@@ -860,6 +860,7 @@ struct MobileTranscriptRow: View {
                 // Every surface, not just the first: dropping the rest made their cards vanish.
                 ForEach(Array(surfacePayloads.enumerated()), id: \.offset) { _, payload in
                     A2UISurfaceView(payload: payload)
+                        .cardColumn()
                         .padding(.vertical, 2)
                 }
             } else if cardsActive, !cardScan.refs.isEmpty {
@@ -886,6 +887,7 @@ struct MobileTranscriptRow: View {
                         .padding(.vertical, 4)
                 }
                 GenUICard(blockID: boardID)
+                    .cardColumn()
                     .padding(.vertical, 2)
             } else {
                 Group {
@@ -971,9 +973,11 @@ struct MobileTranscriptRow: View {
             CardView(model: model, theme: cardTheme) { action in
                 choose(action, ref: ref)
             }
+            .cardColumn()
             .padding(.vertical, 2)
         case .unavailable:
             CardView(model: .unavailable(CardModel.unavailableMessage), theme: cardTheme)
+                .cardColumn()
                 .padding(.vertical, 2)
         case .idle, .loading:
             // Nothing while the read is in the air: the prose above is already the whole message,
@@ -1046,6 +1050,7 @@ struct MobileTranscriptRow: View {
                           durationMS: nil,
                           standaloneMenu: false,
                           messageID: entry.id)
+                .cardColumn()
 
             // A tool that saved a picture names it in its result. The card keeps the result
             // verbatim and the picture is drawn under it in the one thumbnail shape: a tool row is
