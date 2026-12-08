@@ -32,6 +32,9 @@
 #   DUNE_NAME=dunebot         the container name
 #   DUNE_VOLUME=dunebot-data  the volume that holds every bot, session and credential
 #   DUNE_NO_INSTALL=1         never touch the package manager; fail if Docker is missing
+#   DUNED_ALLOW_PRIVATE_BARK=1 accept a Bark relay on a private or LAN address (off by default: the
+#                             relay refuses loopback, LAN and tailnet destinations unless this is set)
+#   DUNED_AUTH_REQUESTS_PER_MINUTE=300  the daemon's per-principal /v1 request budget (30-3600)
 #
 # `--with-agent-desktop` adds a second container: the accessibility sidecar (`desktopd`) that lets a
 # bot drive **native** applications by element instead of by pixel. The bot computer itself — an X
@@ -267,15 +270,30 @@ if [ "$BIND" != "127.0.0.1" ] && [ "$BIND" != "::1" ]; then
 fi
 
 say "Starting $NAME on $BIND:$PORT"
+# The published address as Docker spells it: an IPv6 literal needs its brackets.
+case "$BIND" in
+    *:*) PUBLISH="[$BIND]:$PORT:8788" ;;
+    *) PUBLISH="$BIND:$PORT:8788" ;;
+esac
+# Two operator switches that change nothing until they are set. Passed through under the names the
+# daemon itself reads, so the documented opt-in is reachable without editing the container by hand.
+OPT_ENV=""
+if [ -n "${DUNED_ALLOW_PRIVATE_BARK:-}" ]; then
+    OPT_ENV="$OPT_ENV -e DUNED_ALLOW_PRIVATE_BARK=$DUNED_ALLOW_PRIVATE_BARK"
+fi
+if [ -n "${DUNED_AUTH_REQUESTS_PER_MINUTE:-}" ]; then
+    OPT_ENV="$OPT_ENV -e DUNED_AUTH_REQUESTS_PER_MINUTE=$DUNED_AUTH_REQUESTS_PER_MINUTE"
+fi
 # shellcheck disable=SC2086
 docker run -d --name "$NAME" --restart unless-stopped \
-    -p "$BIND:$PORT:8788" \
+    -p "$PUBLISH" \
     -e DUNE_HOME=/data -e DUNED_HOME=/data -e HOME=/data \
     -e TZ=Europe/Berlin -e DUNE_BROWSER_TIMEZONE=Europe/Berlin \
     -e DUNED_PORT=8788 -e DUNED_BIND=0.0.0.0 -e DUNED_ALLOW_NON_LOOPBACK=1 \
     -e OPENCODE_DISABLE_AUTOUPDATE=1 \
     $NETARG \
     $DESKTOP_ENV \
+    $OPT_ENV \
     -v "$VOLUME:/data" \
     "$IMAGE:$TAG" >/dev/null || die "docker run failed"
 

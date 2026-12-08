@@ -290,6 +290,13 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
 }
 
 fn check_authenticated_budget(principal: &str) -> Result<(), (StatusCode, Json<Value>)> {
+    // The host's own token is a 0600 file on this machine, standing behind every script and loop the
+    // daemon itself runs (`duned bot …`, the routines host). Budgeting it would throttle the host
+    // against itself, and it is not a credential that can travel: a leak of any *device* or account
+    // session is what this limit exists to bound.
+    if principal == crate::local_token::LOCAL_PRINCIPAL {
+        return Ok(());
+    }
     crate::auth::authenticated_limiter().check(principal).map_err(|retry_after_seconds| {
         (
             StatusCode::TOO_MANY_REQUESTS,

@@ -126,10 +126,13 @@ skew > 60 s, and rate-limit per device. Until then, keep the refresh token in th
 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and rely on revocation. The unsigned Mac build cannot
 use the Keychain, so there it lives in the `0600` file described above.
 
-**G2 — authenticated request budget (low).** Every authenticated route now shares a per-principal
-fixed-window limit, configurable with `DUNED_AUTH_REQUESTS_PER_MINUTE` (default 300 per minute,
-accepted range 30–3600). A `429` response includes a retry delay. This is a general request budget,
-not a per-route bandwidth limit; upload sizes and expensive routes still need their own bounds.
+**G2 — authenticated request budget (low).** Every authenticated `/v1` route now shares a
+per-principal fixed-window limit, configurable with `DUNED_AUTH_REQUESTS_PER_MINUTE` (default 300 per
+minute, accepted range 30–3600). A `429` response includes a retry delay. The host's own loopback token
+is exempt, because it is a `0600` file that stands behind the scripts the daemon runs itself rather
+than a credential that travels; the browser app's `/app` pages keep their own session gate and are not
+counted here. This is a general request budget, not a per-route bandwidth limit; upload sizes and
+expensive routes still need their own bounds.
 
 ## 5. Operating it
 
