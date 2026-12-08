@@ -714,7 +714,7 @@ mod tests {
         assert!(block.contains(crate::prompt::fleet::CARDS_RULE), "{block}");
         assert!(block.contains(crate::prompt::TURN_RULE), "{block}");
         assert!(block.contains("Owner's local time: Europe/Berlin."), "{block}");
-        assert!(block.contains("Separate paragraphs with a blank line"), "{block}");
+        assert!(block.contains("Prefer short paragraphs or bullets"), "{block}");
         // The cards rule is the owner's, verbatim, and survives a soul that never mentions cards.
         assert!(block.contains("**Cards first, every bot, every turn.**"), "{block}");
         assert!(block.contains("never prose or a list"), "{block}");
