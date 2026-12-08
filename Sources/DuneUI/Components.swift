@@ -105,7 +105,10 @@ public enum TypeScale {
         design: Font.Design = .default
     ) -> Font {
         #if os(iOS)
-        return .system(size: pointSize(size), weight: weight, design: design, relativeTo: .body)
+        // SwiftUI has no `relativeTo` on a system face; the size the user's text setting asks for
+        // comes from UIFontMetrics, then lands on the same half-point grid as every other step.
+        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: pointSize(size))
+        return .system(size: max(1, (scaled * 2).rounded() / 2), weight: weight, design: design)
         #else
         return .system(size: pointSize(size), weight: weight, design: design)
         #endif
