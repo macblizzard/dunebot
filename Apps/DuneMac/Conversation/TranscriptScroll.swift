@@ -809,13 +809,7 @@ struct StreamingAssistantBubble: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .topLeading) {
-            Text(accessibilityStatus)
-                .font(.system(size: 1))
-                .frame(width: 1, height: 1)
-                .clipped()
-                .accessibilityLiveRegion(.polite)
-        }
+        .announcesChanges(of: accessibilityStatus)
     }
 
     private var accessibilityStatus: String {

@@ -378,13 +378,7 @@ struct MobileStreamingBubble: View {
         .onAppear { sync(text) }
         .onChange(of: text) { newValue in sync(newValue) }
         .accessibilityElement(children: .contain)
-        .overlay(alignment: .topLeading) {
-            Text(accessibilityStatus)
-                .font(.system(size: 1))
-                .frame(width: 1, height: 1)
-                .clipped()
-                .accessibilityLiveRegion(.polite)
-        }
+        .announcesChanges(of: accessibilityStatus)
     }
 
     private var accessibilityStatus: String {

@@ -730,3 +730,44 @@ extension View {
         modifier(SheetSizing(minWidth: minWidth, minHeight: minHeight))
     }
 }
+
+// MARK: - Announcements
+
+/// What the reader is told when a turn's state changes.
+///
+/// SwiftUI has no live region on either platform: `.accessibilityLiveRegion` is not in the SwiftUI
+/// SDK, and a hidden `Text` whose label changes is never spoken. These are the two platform calls
+/// that do announce, so a streaming turn says "working" and then "complete" instead of leaving the
+/// reader on whatever it said when the turn started.
+public enum StateAnnouncement {
+    public static func post(_ text: String) {
+        let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !spoken.isEmpty else { return }
+        #if os(iOS)
+        UIAccessibility.post(notification: .announcement, argument: spoken)
+        #elseif os(macOS)
+        NSAccessibility.post(
+            element: NSApp as Any,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: spoken,
+                .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+            ]
+        )
+        #endif
+    }
+}
+
+/// Announces `text` each time it changes, once per state — a streamed turn keeps one state until
+/// it moves on, so this cannot turn into an announcement per token.
+struct AnnouncesChanges: ViewModifier {
+    let text: String
+
+    func body(content: Content) -> some View {
+        content.onChange(of: text) { _, newValue in StateAnnouncement.post(newValue) }
+    }
+}
+
+public extension View {
+    func announcesChanges(of text: String) -> some View { modifier(AnnouncesChanges(text: text)) }
+}
