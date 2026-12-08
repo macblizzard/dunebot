@@ -58,6 +58,19 @@ env:
   APP_BUILD: ${{ inputs.build || github.run_number }}
 
 jobs:
+  osv:
+    name: Dependency advisory scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.3'
+      - name: Scan lockfiles with OSV-Scanner
+        run: go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1 scan source --recursive --config osv-scanner.toml .
+
   # What changed, for the two macOS jobs. Deliberately dependency-free: a `git diff` against the
   # pull request's base, no marketplace action, and it defaults to *true* on anything it cannot
   # read — a guard that silently skips the compiler is worse than a wasted runner.

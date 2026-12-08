@@ -349,7 +349,7 @@ class TheDocsSayIt(unittest.TestCase):
         self.assertIn("## Choosing a harness, and signing each one in", DOCS)
         section = block(DOCS, "## Choosing a harness, and signing each one in", "\n## ")
         for sentence in (
-            "**not signed in — Sign in in Providers**",
+            "**not signed in — Sign in in Agent runtimes**",
             "**not installed on this host**",
             "**Start sign-in**",
             "**masked**",

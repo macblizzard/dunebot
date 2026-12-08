@@ -36,7 +36,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
-use std::sync::{Arc, OnceLock};
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How often the host looks for new replies. Ten seconds is the point where a banner still feels
@@ -74,25 +75,24 @@ fn bad(status: StatusCode, detail: impl Into<String>) -> Fail {
 /// *first* path segment, because Bark's own "copy URL" button can hand back the prefilled example
 /// (`/KEY/title/body`) and taking the last one there registered `body` as the key.
 pub fn split_bark_url(raw: &str) -> Result<(String, String), String> {
-    let url = raw.trim();
-    if url.is_empty() || url.len() > MAX_URL_CHARS {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > MAX_URL_CHARS {
         return Err("a Bark URL is required".to_string());
     }
-    let (scheme, rest) = match url.split_once("://") {
-        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
-        None => return Err("a Bark URL starts with http:// or https://".to_string()),
-    };
-    if scheme != "http" && scheme != "https" {
+    let url = reqwest::Url::parse(raw)
+        .map_err(|_| "a Bark URL starts with http:// or https://".to_string())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
         return Err("a Bark URL starts with http:// or https://".to_string());
     }
-    let (netloc, path) = match rest.find('/') {
-        Some(at) => (&rest[..at], &rest[at..]),
-        None => (rest, ""),
-    };
-    if netloc.is_empty() || netloc.contains(' ') || netloc.contains('@') {
+    let Some(_host) = url.host_str() else {
         return Err("a Bark URL needs a server, e.g. http://host:8080/AbCdEf".to_string());
-    }
-    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    };
+    let segments: Vec<&str> = url.path_segments().into_iter().flatten().filter(|s| !s.is_empty()).collect();
     let Some(key) = segments.first() else {
         return Err("a Bark URL ends in the device key, e.g. http://host:8080/AbCdEf".to_string());
     };
@@ -104,7 +104,8 @@ pub fn split_bark_url(raw: &str) -> Result<(String, String), String> {
     {
         return Err("a Bark URL ends in the device key, e.g. http://host:8080/AbCdEf".to_string());
     }
-    Ok((format!("{scheme}://{netloc}"), (*key).to_string()))
+    // Retain only origin so extra path segments never reach Bark.
+    Ok((url.origin().ascii_serialization(), (*key).to_string()))
 }
 
 /// The endpoint without its scheme, for a log line: the key is never part of this, and neither is
@@ -115,17 +116,62 @@ fn endpoint_host(endpoint: &str) -> String {
 
 // ---- the relay client ----------------------------------------------------------------
 
-fn client() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            // A registered endpoint is a URL a device typed; it does not get to forward this host.
-            // Following a 30x would replay the POST — body included — into whatever it names.
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(8))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
-    })
+fn public_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [a, b, _, _] = ip.octets();
+            !(ip.is_private() || ip.is_loopback() || ip.is_link_local() || ip.is_unspecified()
+                || ip.is_broadcast() || ip.is_multicast() || a == 0 || a >= 240
+                || (a == 100 && (64..=127).contains(&b))
+                || (a == 192 && b == 0) || (a == 198 && (b == 18 || b == 19))
+                || (a == 198 && b == 51) || (a == 203 && b == 0))
+        }
+        IpAddr::V6(ip) => {
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return public_ip(IpAddr::V4(mapped));
+            }
+            let segments = ip.segments();
+            let global_unicast = segments[0] & 0xe000 == 0x2000;
+            global_unicast && !ip.is_loopback() && !ip.is_unspecified()
+                && !(segments[0] == 0x2001 && segments[1] == 0x0db8)
+        }
+    }
+}
+
+fn allow_private_bark() -> bool {
+    std::env::var("DUNED_ALLOW_PRIVATE_BARK").is_ok_and(|v| v == "1")
+}
+
+async fn client(endpoint: &str) -> Result<reqwest::Client, String> {
+    let parsed = reqwest::Url::parse(endpoint).map_err(|_| "invalid relay endpoint".to_string())?;
+    let host = parsed.host_str().ok_or_else(|| "invalid relay endpoint".to_string())?;
+    let port = parsed.port_or_known_default().ok_or_else(|| "invalid relay port".to_string())?;
+    let mut addrs: Vec<SocketAddr> = if let Ok(ip) = host.parse::<IpAddr>() {
+        vec![SocketAddr::new(ip, port)]
+    } else {
+        tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((host, port)))
+            .await
+            .map_err(|_| "relay host lookup timed out".to_string())?
+            .map_err(|_| "could not resolve relay host".to_string())?
+            .collect()
+    };
+    addrs.sort_unstable();
+    addrs.dedup();
+    if addrs.is_empty() {
+        return Err("could not resolve relay host".to_string());
+    }
+    if !allow_private_bark() && addrs.iter().any(|addr| !public_ip(addr.ip())) {
+        return Err("relay host resolves to a private or reserved address; set DUNED_ALLOW_PRIVATE_BARK=1 only for a trusted self-hosted relay".to_string());
+    }
+    let mut builder = reqwest::Client::builder()
+        // A registered endpoint is a URL a device typed; it does not get to forward this host.
+        // Following a 30x would replay the POST — body included — into whatever it names.
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(8));
+    if host.parse::<IpAddr>().is_err() {
+        builder = builder.resolve_to_addrs(host, &addrs);
+    }
+    builder.build().map_err(|_| "could not configure relay client".to_string())
 }
 
 /// `icon` must be a URL the *phone* can fetch; empty means "no image", not a broken one.
@@ -156,7 +202,8 @@ async fn send(
     }
 
     let target = format!("{}/{}", endpoint.trim_end_matches('/'), key);
-    let response = client()
+    let client = client(endpoint).await?;
+    let response = client
         .post(target)
         .header("content-type", "application/json")
         .body(payload.to_string())
@@ -193,6 +240,7 @@ pub async fn register(
     let device = require_device(&st, &headers)?;
     let raw = body.get("url").and_then(|v| v.as_str()).unwrap_or("");
     let (endpoint, key) = split_bark_url(raw).map_err(|d| bad(StatusCode::UNPROCESSABLE_ENTITY, d))?;
+    client(&endpoint).await.map_err(|detail| bad(StatusCode::UNPROCESSABLE_ENTITY, detail))?;
     st.store.set_push_target(&device, "bark", &endpoint, &key);
     eprintln!(
         "push/register: device {} provider=bark endpoint={} key_len={}",
@@ -519,6 +567,18 @@ mod tests {
             split_bark_url("http://h:8080/KEY/title/body").unwrap().1,
             "KEY".to_string()
         );
+    }
+
+    #[test]
+    fn bark_destinations_reject_non_public_addresses_by_default() {
+        for address in ["127.0.0.1", "10.0.0.1", "169.254.1.1", "100.64.0.1", "192.0.2.1", "198.19.0.1", "::1", "fc00::1", "fe80::1", "::ffff:10.0.0.1"] {
+            let ip = address.parse::<IpAddr>().unwrap();
+            assert!(!public_ip(ip), "{address} must not be public");
+        }
+        for address in ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
+            let ip = address.parse::<IpAddr>().unwrap();
+            assert!(public_ip(ip), "{address} should be public");
+        }
     }
 
     #[test]

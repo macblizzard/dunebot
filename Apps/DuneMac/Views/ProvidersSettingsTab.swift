@@ -81,9 +81,14 @@ struct ProvidersSettingsTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Harness logins")
+            Text("Agent runtime sign-ins")
                 .font(TypeScale.font(TypeScale.lg, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
+                .padding(.bottom, 4)
+            Text("One sign-in per runtime, shared by every bot that uses it on this host.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.bottom, 10)
 
             if drivers.isEmpty {

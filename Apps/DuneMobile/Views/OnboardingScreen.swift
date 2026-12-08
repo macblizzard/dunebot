@@ -7,7 +7,7 @@ import UIKit
 ///
 /// A phone has nowhere to put a shell behind an onboarding sheet — the list would be an empty
 /// screen with a modal over it — so the two steps *are* the app until a host is saved. They are two
-/// pages, moved between with a paged slide: **Setup done** pushes forward, **Back** in the bar pulls
+/// pages, moved between with a paged slide: **Continue to connect** pushes forward, **Back** in the bar pulls
 /// the first page back, and the direction of the motion says which way the owner is going.
 ///
 /// Page one is instructions with copy-able commands and a link to the host's own `/setup` page —
@@ -145,7 +145,12 @@ struct OnboardingScreen: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            DuneButton("Setup done", systemImage: "arrow.right", kind: .primary) {
+            Text("Already have a host? Continue here to connect it.")
+                .font(TypeScale.font(TypeScale.label))
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            DuneButton("Continue to connect", systemImage: "arrow.right", kind: .primary) {
                 withAnimation(OnboardingMotion.page) { current = .connect }
                 fieldNote = nil
                 focus = .host

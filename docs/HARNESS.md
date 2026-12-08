@@ -401,7 +401,7 @@ command and the import run with `PI_CODING_AGENT_DIR` set to it, so `agent.db` a
 its top. `Driver::auth_file` names that store file (`.omp/agent/agent.db`, relative to a bot's home),
 which is how one host-level login is linked into every bot's own agent directory — the same one-login
 shape as `opencode` and Codex — and `Driver::store` carries the paths, the command and the variable
-names. The Providers row shows, for this host: the `models.yml` path and whether it exists, the
+names. The Agent runtimes row shows, for this host: the `models.yml` path and whether it exists, the
 `agent.db` path and whether it exists, the provider variables and whether each is set, and the exact
 command to sign in — with the agent directory made explicit, because `omp login` with a different one
 would write a login this daemon never reads:
@@ -925,8 +925,8 @@ compose file someone copied it into) and is never printed. `set` runs the same c
 
 ### In the apps
 
-Settings → **Providers** (Mac), Settings → **Harness logins → Providers** (iPhone), and
-**Providers** in the browser app's rail: one masked list, one form, one delete. `POST` goes through
+Settings → **Agent runtimes** (Mac and iPhone), and **Agent runtimes** in the browser app's settings:
+one masked list, one form, one delete. `POST` goes through
 `BotEventsClient`/`AppModel`; the field is a platform `SecureField` on both apps and a
 `type="password"` input on the web page, which carries the session's CSRF token and no inline script.
 A host older than these routes (`404`/`405`) says "this host does not take harness logins from an app
@@ -1678,7 +1678,7 @@ connected". A genuinely unreachable host still says so: health failing is the on
 take the connection back, and `Retry` reconnects.
 
 A third state is its own message rather than a failure: health ok and the roster empty is
-**"No bots yet — sign in to your preferred provider under Settings → Providers, then create your
+**"No bots yet — sign in to an agent runtime under Settings → Agent runtimes, then create your
 first bot from the + menu"**, with one **Check again**. The first bot is made in the app, not in the
 host's web app: `/app/bots` exists on the daemon but no empty-roster surface in either app links to
 it. Every one of these sentences names the paired host (or "this host").

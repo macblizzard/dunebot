@@ -125,6 +125,8 @@ public enum Tokens {
 // MARK: - Geometry (src/renderer/src/layout-constants.ts)
 
 public enum Geometry {
+    /// Minimum hit frame for compact controls that must remain easy to tap on touch screens.
+    public static let touchTarget: CGFloat = 44
     public static let serverRailMacOS: CGFloat = 72      // MAC_SERVER_RAIL_WIDTH
     public static let serverRail: CGFloat = 64           // SERVER_RAIL_WIDTH
     public static let serverRailNarrow: CGFloat = 56     // NARROW_SERVER_RAIL_WIDTH

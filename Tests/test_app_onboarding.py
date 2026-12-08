@@ -102,7 +102,7 @@ class StepOneComesFirst(unittest.TestCase):
 
     def test_the_phone_page_is_the_instructions_with_one_primary_button(self):
         ios_step = block(MOBILE_VIEW, "private var setUpPage: some View", "// MARK: - Page two")
-        self.assertIn("DuneButton(\"Setup done\"", ios_step)
+        self.assertIn("DuneButton(\"Continue to connect\"", ios_step)
         self.assertIn("OnboardingGuide.composeCommand", ios_step)
         self.assertIn("OnboardingGuide.setupURL", ios_step)
         self.assertNotIn("SecureField", ios_step, "step one asks for nothing")
@@ -450,7 +450,8 @@ class TheDocsSayWhatEachScreenIsFor(unittest.TestCase):
         self.assertIn("Create account & connect", DOCS)
         self.assertIn("### 1. Set up your host", DOCS)
         self.assertIn("### 2. Connect", DOCS)
-        self.assertIn("Setup done", DOCS)
+        self.assertIn("Continue to connect", DOCS)
+        self.assertIn("LAN HTTP is unencrypted", DOCS)
         self.assertIn("No pairing code is minted, pasted or scanned", DOCS)
 
     def test_the_limits_are_stated(self):

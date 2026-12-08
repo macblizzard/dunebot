@@ -2093,7 +2093,7 @@ async fn the_settings_page_lists_every_pane_the_mac_has_and_no_dead_link() {
     let body = browser.get("/app/settings").send().await.expect("settings").text().await.expect("body");
 
     // `SettingsSection` in `Apps/DuneMac/Views/MacSettingsView.swift`, title for title.
-    for pane in ["Chat", "Bots", "Approvals", "Providers", "Integrations", "Computer",
+    for pane in ["Chat", "Bots", "Approvals", "Agent runtimes", "Integrations", "Computer",
                  "Connection", "Desktop", "Vault", "Appearance", "Notifications", "Caching",
                  "Shortcuts", "About"] {
         assert!(body.contains(&format!("class=\"settings-label\">{pane}<")),
@@ -2426,7 +2426,7 @@ mod providers_page {
         for banned in ["onclick=", "onsubmit=", "javascript:"] {
             assert!(!body.contains(banned), "{banned} is not allowed on this page: {body}");
         }
-        assert!(body.contains("Providers"), "{body}");
+        assert!(body.contains("Agent runtimes"), "{body}");
         no_duplicate_attributes("/app/providers", &body);
 
         // A form with no CSRF token is refused before anything is written.

@@ -173,13 +173,12 @@ class EveryBarIconIsAQuarterBigger(unittest.TestCase):
         self.assertEqual(self.floor.count("size: .bar"), 3)
 
     def test_the_phone_toolbar_kept_its_size(self) -> None:
-        # The owner asked for the growth on the Mac only: the phone's header is unchanged, at the sizes
-        # it shipped with, so the search button beside the capsule still matches it.
-        self.assertEqual(self.toolbar.count(".frame(width: 36, height: 36)"), 4,
-                         "the search, bell, gear and plus keep their 36 pt frame")
+        # The icons retain their shipped glyph sizes; only the touch frame grows to the shared target.
+        self.assertEqual(self.toolbar.count(".frame(width: Geometry.touchTarget, height: Geometry.touchTarget)"), 5,
+                         "the search, bell, usage, gear and plus share the 44 pt hit frame")
         self.assertNotIn("BarIconScale", self.toolbar, "no scaling crept into the phone's toolbar")
         self.assertEqual(self.toolbar.count(".font(.system(size: 16,"), 1)
-        self.assertEqual(self.toolbar.count(".font(.system(size: 17,"), 3)
+        self.assertEqual(self.toolbar.count(".font(.system(size: 17,"), 4)
 
     def test_every_base_is_a_shipped_size(self) -> None:
         # Not one rounded result typed in by hand: each `of(N)` still names the size that shipped,

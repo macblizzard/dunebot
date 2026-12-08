@@ -83,7 +83,7 @@ struct SettingsScreen: View {
                 ProviderLoginsScreen(model: model)
             } label: {
                 HStack(spacing: 8) {
-                    Label("Providers", systemImage: "key.horizontal")
+                    Label("Agent runtime sign-ins", systemImage: "key.horizontal")
                     Spacer(minLength: 8)
                     if harnessUpdateCount > 0 {
                         Text(harnessUpdateCount == 1 ? "1 update" : "\(harnessUpdateCount) updates")
@@ -98,7 +98,7 @@ struct SettingsScreen: View {
             .listRowBackground(Tokens.surface)
             .duneFocusQuiet()
         } header: {
-            Text("Harness logins")
+            Text("Agent runtimes")
                 .font(TypeScale.font(TypeScale.label))
                 .foregroundStyle(Tokens.textGroupedSecondary)
                 .textCase(nil)
@@ -314,7 +314,7 @@ struct SettingsScreen: View {
         .task { await loadApprovals() }
         .task { await loadReasoning() }
         .task { await loadVoice() }
-        // The version board, read beside the other panes' facts so the Providers row can say
+        // The version board, read beside the other panes' facts so the Agent runtimes row can say
         // whether anything is waiting before the pane behind it is opened.
         .task { await model.refreshHarnesses() }
         .sheet(isPresented: $showLog) {
@@ -1418,7 +1418,7 @@ struct DevicesScreen: View {
                     }
                 }
             } footer: {
-                Text("Revoke removes a device's access on the host. That cannot be undone — pair it again to give it access. A revoked device can then be removed here for good.")
+                Text("A signed-in device can use this host's bots and approvals. If a device is lost, revoke it here; revocation cannot be undone. To restore access, sign in again on that device. A revoked device can then be removed here for good.")
                     .font(TypeScale.font(TypeScale.label))
             }
         }

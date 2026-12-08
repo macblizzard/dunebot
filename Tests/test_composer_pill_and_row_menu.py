@@ -428,15 +428,17 @@ class TheBotRowHasNoOverflowButton(unittest.TestCase):
         self.assertIn("if model.hasUnread(bot.id) {\n                    UnreadBeacon(diameter: 7)\n                }",
                       row)
 
-    def test_the_phone_keeps_what_it_has(self) -> None:
-        # No hover on a phone, and no ⋯ on its rows either: the long-press menu and the two swipe
-        # actions are the row's doors, so nothing is hidden behind a pointer that never comes.
+    def test_the_phone_has_a_discoverable_overflow_menu(self) -> None:
+        # A visible, touch-sized overflow menu makes management actions discoverable without a
+        # long press; the old context menu and both swipe actions remain available too.
         phone_row = between(self.PHONE_SOURCE,
                             "private func row(for bot: Bot) -> some View {",
                             "/// A description written on the host is the useful line")
-        self.assertNotIn('Image(systemName: "ellipsis")', phone_row)
+        self.assertIn('Image(systemName: "ellipsis")', phone_row)
+        self.assertIn("Geometry.touchTarget", phone_row)
+        self.assertIn('accessibilityLabel("More actions for \\(bot.displayName)")', phone_row)
         self.assertNotIn("overflowButton", phone_row)
-        self.assertNotIn(".overlay(alignment: .trailing)", phone_row)
+        self.assertIn(".overlay(alignment: .trailing)", phone_row)
         # The trailing edge is still the beacon's, and the menus are still the row's own.
         self.assertIn("UnreadBeacon(diameter: 8)", phone_row)
         self.assertIn(".contextMenu {", phone_row)
