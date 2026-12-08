@@ -150,7 +150,7 @@ public struct WaitingBotsInbox: View {
                 if !bots.isEmpty {
                     Text(summary)
                         .font(TypeScale.font(Tokens.rosterMeta))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .monospacedDigit()
                 }
             }
@@ -322,7 +322,7 @@ public struct WaitingBotsInbox: View {
                         if let at = bot.at {
                             Text(RelativeTime.stamp(at))
                                 .font(TypeScale.font(Tokens.rosterMeta))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .layoutPriority(1)

@@ -28,7 +28,7 @@ struct ApprovalSettingsTab: View {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: selectedMode == mode
                                   ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(selectedMode == mode ? Tokens.accent : Tokens.textDim)
+                                .foregroundStyle(selectedMode == mode ? Tokens.accent : Tokens.textTertiary)
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(mode.title)

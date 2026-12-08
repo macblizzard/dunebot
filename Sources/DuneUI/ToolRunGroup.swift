@@ -74,7 +74,7 @@ public struct ToolRunGroup<Row: View>: View {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 9, weight: .bold))
                     .rotationEffect(.degrees(expanded ? 90 : 0))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                 Text(title)
                     .font(TypeScale.font(TypeScale.sm))
                     .foregroundStyle(failures > 0 ? Tokens.warning : Tokens.textSecondary)

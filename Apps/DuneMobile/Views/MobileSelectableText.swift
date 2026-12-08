@@ -160,14 +160,14 @@ enum MobileProse {
         case .bullet(let text):
             output.append(NSAttributedString(string: "• ", attributes: [
                 .font: font(size: TypeScale.chatBody),
-                .foregroundColor: UIColor(Tokens.textDim),
+                .foregroundColor: UIColor(Tokens.textTertiary),
             ]))
             appendInline(text, size: TypeScale.chatBody, color: Tokens.textSecondary, to: output)
 
         case .numbered(let index, let text):
             output.append(NSAttributedString(string: "\(index). ", attributes: [
                 .font: font(size: TypeScale.chatBody),
-                .foregroundColor: UIColor(Tokens.textDim),
+                .foregroundColor: UIColor(Tokens.textTertiary),
             ]))
             appendInline(text, size: TypeScale.chatBody, color: Tokens.textSecondary, to: output)
 
@@ -252,12 +252,12 @@ enum MobileProse {
         ) {
             base = UIFont(descriptor: descriptor, size: points)
         }
-        return base
+        return UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
     }
 
     static func monospacedFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        UIFont.monospacedSystemFont(ofSize: TypeScale.pointSize(size), weight: weight)
+        let base = UIFont.monospacedSystemFont(ofSize: TypeScale.pointSize(size), weight: weight)
+        return UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
     }
 }
-
 

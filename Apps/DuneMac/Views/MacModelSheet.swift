@@ -162,7 +162,7 @@ struct MacModelSheet: View {
                  ? "New turns use this model; the open conversation keeps the one it started with."
                  : "This becomes the bot's default for new conversations with this bot.")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -418,7 +418,7 @@ struct MacModelSheet: View {
 
             Text("Left on inherit, pictures go to the model that answers this bot's turns.")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }

@@ -94,7 +94,7 @@ public struct DefaultSoulPane: View {
                     if text.isEmpty {
                         Text("Type the instructions a new bot should start with.")
                             .font(TypeScale.font(TypeScale.caption))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
                             .allowsHitTesting(false)
@@ -128,7 +128,7 @@ public struct DefaultSoulPane: View {
 
                 Text("\(text.count)")
                     .font(TypeScale.font(Tokens.rosterMeta))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .monospacedDigit()
             }
 

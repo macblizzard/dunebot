@@ -7067,6 +7067,7 @@ public final class AppModel: ObservableObject {
             transcript[index] = TranscriptEntry(id: row.id,
                                                 rowID: row.rowID,
                                                 role: row.role,
+                                                presentation: row.presentation,
                                                 text: row.text + "\n\n" + paragraph,
                                                 at: row.at,
                                                 tool: row.tool,
@@ -7076,7 +7077,7 @@ public final class AppModel: ObservableObject {
         }
         let id = "commentary-\(UUID().uuidString)"
         commentaryRowID = id
-        appendAssistantRow(id: id, text: paragraph, at: Date())
+        appendAssistantRow(id: id, text: paragraph, at: Date(), presentation: .commentary)
     }
 
     private func beginLiveTurn() {
@@ -7101,13 +7102,17 @@ public final class AppModel: ObservableObject {
     /// one used to write its own row, which is the duplicate the user watched appear and then merge.
     /// Identical words at the end of the same turn are the same message.
     @discardableResult
-    private func appendAssistantRow(id: String, text: String, at date: Date?) -> Bool {
+    private func appendAssistantRow(id: String,
+                                    text: String,
+                                    at date: Date?,
+                                    presentation: TranscriptEntry.Presentation = .message) -> Bool {
         // What this turn has not already written. The completion repeats the whole message of the
         // turn, whose sealed commentaries are rows already — appending it verbatim printed them a
         // second time under themselves. Only the unsaid paragraphs are worth a row.
         let fresh = TranscriptVisibility.unsaid(text, by: turnAssistantRows)
         guard !fresh.isEmpty else { return false }
-        transcript.append(TranscriptEntry(id: id, role: .assistant, text: fresh, at: date))
+        transcript.append(TranscriptEntry(id: id, role: .assistant, presentation: presentation,
+                                          text: fresh, at: date))
         return true
     }
 

@@ -297,7 +297,7 @@ class TheProvidersPaneIsATable(unittest.TestCase):
         status = block(PROVIDERS_CODE, "private func statusCell(_ row: Row) -> some View {",
                        "\n    private func harnessCell")
         self.assertIn("Circle()", status)
-        self.assertIn("row.driver.installed ? Tokens.success : Tokens.textDim", status)
+        self.assertIn("row.driver.installed ? Tokens.success : Tokens.textTertiary", status)
         self.assertIn('row.driver.installed ? "installed" : "not installed"', status)
 
     def test_the_table_ends_at_its_last_row(self) -> None:

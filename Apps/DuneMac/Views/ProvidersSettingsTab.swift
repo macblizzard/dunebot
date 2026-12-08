@@ -213,11 +213,11 @@ struct ProvidersSettingsTab: View {
     private func statusCell(_ row: Row) -> some View {
         HStack(spacing: 6) {
             Circle()
-                .fill(row.driver.installed ? Tokens.success : Tokens.textDim)
+                .fill(row.driver.installed ? Tokens.success : Tokens.textTertiary)
                 .frame(width: 7, height: 7)
             Text(row.driver.installed ? "installed" : "not installed")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(row.driver.installed ? Tokens.textMuted : Tokens.textDim)
+                .foregroundStyle(row.driver.installed ? Tokens.textMuted : Tokens.textTertiary)
                 .lineLimit(1)
         }
     }
@@ -234,7 +234,7 @@ struct ProvidersSettingsTab: View {
             if let detail = detailLine(row.driver) {
                 Text(detail)
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
@@ -314,12 +314,12 @@ struct ProvidersSettingsTab: View {
         } else if row.driver.supported {
             Text("Not signed in")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .lineLimit(1)
         } else {
             Text("—")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .lineLimit(1)
         }
     }
@@ -334,7 +334,7 @@ struct ProvidersSettingsTab: View {
         } else {
             Text("Finish it in the harness")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .lineLimit(1)
         }
     }
@@ -487,7 +487,7 @@ private struct RemoveAction: View {
         Button(action: action) {
             Text(title)
                 .font(TypeScale.font(TypeScale.caption, weight: .medium))
-                .foregroundStyle(enabled ? Tokens.danger : Tokens.textDim)
+                .foregroundStyle(enabled ? Tokens.danger : Tokens.textTertiary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
                 .background(hovering ? Tokens.dangerSoft : Color.clear,
@@ -595,7 +595,7 @@ struct ProviderSignInSheet: View {
             HStack {
                 Text(driver.path.isEmpty ? "" : "Written owner-only to \(driver.path)")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(2)
                 Spacer()
                 Button("Close") { close() }
@@ -872,7 +872,7 @@ private struct HarnessVersionCell: View {
                 if harness.hasUpdate, let sentence = harness.notUpdatableSentence {
                     Text(sentence)
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: Self.measure, alignment: .leading)
@@ -919,7 +919,7 @@ private struct HarnessVersionCell: View {
             // `update_available` was null: the image published no pin. Unknown, not up to date.
             Text("No image version to compare against")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
         }
     }
 

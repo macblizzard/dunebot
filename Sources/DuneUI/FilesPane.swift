@@ -220,7 +220,7 @@ public struct FilesPane: View {
                 // draw it has no viewer to open, so it draws no chevron either.
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
         }
         .padding(.horizontal, 11)

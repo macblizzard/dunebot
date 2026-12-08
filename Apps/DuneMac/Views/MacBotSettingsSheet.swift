@@ -317,7 +317,7 @@ struct MacBotSettingsSheet: View {
 
             if harnessBusy {
                 HStack(spacing: 6) {
-                    SpinningRing(color: Tokens.textDim, size: 9, lineWidth: 1.3)
+                    SpinningRing(color: Tokens.textTertiary, size: 9, lineWidth: 1.3)
                     Text("Saving")
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textMuted)
@@ -430,7 +430,7 @@ struct MacBotSettingsSheet: View {
                 }
 
                 if descriptionBusy {
-                    SpinningRing(color: Tokens.textDim, size: 9, lineWidth: 1.3)
+                    SpinningRing(color: Tokens.textTertiary, size: 9, lineWidth: 1.3)
                 } else if let descriptionError {
                     Text(descriptionError)
                         .font(TypeScale.font(TypeScale.caption))

@@ -215,7 +215,7 @@ struct AccountSignInSheet: View {
     private var footnote: some View {
         Text("Sent once, and never stored on this phone.")
             .font(TypeScale.font(TypeScale.label))
-            .foregroundStyle(Tokens.textDim)
+            .foregroundStyle(Tokens.textTertiary)
             .fixedSize(horizontal: false, vertical: true)
     }
 

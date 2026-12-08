@@ -32,7 +32,7 @@ struct MacSidebarSearchField: View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(focused ? Tokens.textMuted : Tokens.textDim)
+                .foregroundStyle(focused ? Tokens.textMuted : Tokens.textTertiary)
 
             TextField("",
                       text: $text,
@@ -66,7 +66,7 @@ struct MacSidebarSearchField: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 10))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

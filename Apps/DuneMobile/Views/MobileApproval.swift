@@ -145,7 +145,7 @@ struct MobilePendingRequestCard: View {
                             .font(TypeScale.font(TypeScale.label, weight: .medium))
                         Spacer(minLength: 0)
                     }
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .padding(.top, 8)
                     .padding(.horizontal, 2)
                     .contentShape(Rectangle())
@@ -191,7 +191,7 @@ struct MobileQuestionCard: View {
                 Spacer(minLength: 8)
                 Text(presentation.method)
                     .font(Tokens.mono)
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
             }
 
@@ -318,7 +318,7 @@ struct MobileApprovalSheet: View {
                         .font(TypeScale.font(TypeScale.label))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .padding(.top, 2)
             }
             .padding(16)

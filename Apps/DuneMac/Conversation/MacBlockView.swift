@@ -72,7 +72,7 @@ struct MacBlockView: View {
             HStack(spacing: 6) {
                 Text(languageLabel(language))
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
 
                 Spacer(minLength: 4)
@@ -80,7 +80,7 @@ struct MacBlockView: View {
                 if !closed {
                     Text("streaming")
                         .font(TypeScale.font(10))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
 
                 CodeCopyButton(code: body)

@@ -136,6 +136,7 @@ ROLES: tuple[str, ...] = (
     "text-secondary",
     "text-muted",
     "text-dim",
+    "text-tertiary",
     "text-placeholder",
     "accent",
     "accent-hover",
@@ -223,6 +224,7 @@ def _theme(arguments: dict[str, str]) -> Theme:
         "text-secondary": _hex(_mix(text, canvas, Decimal("0.22"))),
         "text-muted": _hex(text_muted),
         "text-dim": _hex(_colour(arguments, "textDim")),
+        "text-tertiary": _hex(_colour(arguments, "textTertiary")),
         "text-placeholder": _hex(placeholder),
         "accent": _hex(_colour(arguments, "accent")),
         "accent-hover": _hex(_colour(arguments, "accentHover") if "accentHover" in arguments

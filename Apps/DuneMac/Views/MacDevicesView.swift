@@ -67,7 +67,7 @@ struct MacDevicesView: View {
                                     .foregroundStyle(Tokens.textMuted)
                                 Text(device.deviceID)
                                     .font(TypeScale.font(TypeScale.micro))
-                                    .foregroundStyle(Tokens.textDim)
+                                    .foregroundStyle(Tokens.textTertiary)
                                     .textSelection(.enabled)
                                 if let refusal = rowErrors[device.deviceID] {
                                     Text(refusal)

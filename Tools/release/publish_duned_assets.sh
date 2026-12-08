@@ -49,7 +49,7 @@ for asset in "${assets[@]}"; do
 done
 
 if ! gh release view "$TAG" --repo "$TARGET_REPO" >/dev/null 2>&1; then
-    gh release create "$TAG" --repo "$TARGET_REPO" --title "duned $TAG" \
+    gh release create "$TAG" --repo "$TARGET_REPO" --latest=false --title "duned $TAG" \
         --notes "duned $TAG. The host's own binary; install.sh and SHA256SUMS are beside it."
 fi
 gh release upload "$TAG" --repo "$TARGET_REPO" "${assets[@]/#/$work/}" --clobber
@@ -71,16 +71,13 @@ code_tag=$(curl -s -o /dev/null -w '%{http_code}' -m 30 \
     echo "error: the anonymous feed does not list $TAG (HTTP $code_tag)" >&2; exit 1; }
 
 # `releases/latest/download/mac.json` is how every installed app asks "is there a newer build", and
-# GitHub's "latest" is the newest release of any kind — so uploading a host release here makes it the
-# latest and takes the app's feed down with a 404. Put the newest app release back on top, then read
-# the app's own URL until it answers.
+# New host releases leave the latest flag alone. Restore the newest app release for older host
+# releases that may already have taken over the feed, then read the app's URL until it answers.
 latest_app=$(gh release list --repo "$TARGET_REPO" --limit 40 --json tagName,publishedAt,isPrerelease \
     --jq '[.[] | select(.tagName | startswith("v0.1.")) | select(.isPrerelease | not)] | sort_by(.publishedAt) | last | .tagName')
-# An empty answer is not "nothing to do": the host release we just uploaded is now `latest`, so the
-# app's feed is down until something marks an app release latest. An earlier run skipped this branch
-# silently and left mac.json 404-ing.
+# Without an app tag, the mirror cannot verify or repair the app feed.
 if [ -z "$latest_app" ] || [ "$latest_app" = "null" ]; then
-    echo "error: could not name the newest app release; the app feed is the host release now" >&2
+    echo "error: could not name the newest app release; the app feed could not be verified" >&2
     echo "       fix with: gh release edit v0.1.<n> --repo $TARGET_REPO --latest=true" >&2
     exit 1
 fi

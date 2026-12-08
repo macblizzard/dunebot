@@ -460,24 +460,43 @@ document.addEventListener("change", function (event) {
     window.addEventListener("load", function () { if (pinned) followToEnd(); });
 
     var bubble = document.getElementById("stream-bubble");
+    var streamStatus = document.getElementById("stream-status");
     if (turn) {
       var source = new EventSource("/app/bots/" + encodeURIComponent(bot) + "/events/" + encodeURIComponent(turn), { withCredentials: true });
       var finished = false;
+      var lastAnnouncedTool = "";
 
-      var finish = function () {
+      var finish = function (statusText) {
         if (finished) return;
         finished = true;
+        if (streamStatus && statusText) streamStatus.textContent = statusText;
+        var streamRow = document.getElementById("stream");
+        if (streamRow) streamRow.classList.add("complete");
         source.close();
         // The conversation is the record: reload it rather than trusting anything the stream built.
-        window.setTimeout(function () { window.location.replace("/app/bots/" + encodeURIComponent(bot)); }, 250);
+        window.setTimeout(function () { window.location.replace("/app/bots/" + encodeURIComponent(bot)); }, 1000);
       };
 
       source.addEventListener("turn", function (message) {
         var event;
         try { event = JSON.parse(message.data); } catch (error) { return; }
         var keep = atBottom();
+        if (streamStatus && !streamStatus.textContent) {
+          if (event.type === "approval") streamStatus.textContent = "The bot needs your approval.";
+          else if (event.type === "update") streamStatus.textContent = "The bot is responding.";
+        }
+        if (streamStatus && event.type === "update" && event.kind &&
+            event.kind.indexOf("tool_call") === 0) {
+          var toolUpdate = event.update || {};
+          var toolName = toolUpdate.title || toolUpdate.name || "";
+          if (toolName && toolName !== lastAnnouncedTool) {
+            streamStatus.textContent = "The bot is using " + toolName + ".";
+            lastAnnouncedTool = toolName;
+          }
+        }
 
         if (event.type === "update" && event.kind === "agent_message_chunk" && event.text && bubble) {
+          if (streamStatus && !streamStatus.textContent) streamStatus.textContent = "The bot is responding.";
           bubble.appendChild(document.createTextNode(event.text));
           if (keep) scheduleFollowToEnd();
         } else if (event.type === "approval") {
@@ -488,14 +507,14 @@ document.addEventListener("change", function (event) {
           if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
         } else if (event.type === "error") {
           notice(event.message || "The turn failed.", true);
-          finish();
+          finish("The response failed.");
         } else if (event.type === "turn_done") {
           // How full the context is, before the reload that shows the same numbers from the store:
           // the gauge moves the moment the answer lands rather than a beat later.
           if (event.usage && typeof event.usage.context_used === "number") {
             setContext(event.usage.context_used, event.usage.context_max);
           }
-          finish();
+          finish("The response is complete.");
         }
       });
 
@@ -507,7 +526,8 @@ document.addEventListener("change", function (event) {
           // (`Web::turns` in the server render), so reload it instead of leaving "Answering…" over
           // a turn the host finished. This used to be a notice, and the index stayed busy.
           finished = true;
-          window.setTimeout(function () { window.location.replace("/app/bots/" + encodeURIComponent(bot)); }, 250);
+          if (streamStatus) streamStatus.textContent = "The response has ended.";
+          window.setTimeout(function () { window.location.replace("/app/bots/" + encodeURIComponent(bot)); }, 1000);
         }
       };
     }

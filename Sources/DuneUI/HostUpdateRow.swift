@@ -62,7 +62,7 @@ public struct HostUpdateRow: View {
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .frame(width: 18, height: 18)
                                 .contentShape(Rectangle())
                         }
@@ -92,7 +92,7 @@ public struct HostUpdateRow: View {
                     // decision, not part of it.
                     Link("What's new", destination: notes)
                         .font(TypeScale.font(TypeScale.micro))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .accessibilityIdentifier("hostUpdate.notes")
                         .duneFocusQuiet()
                 }

@@ -209,7 +209,7 @@ struct MacBotRoutinesSheet: View {
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
                             .background(Tokens.textDim.opacity(0.16))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .clipShape(Capsule())
                     }
                 }
@@ -221,7 +221,7 @@ struct MacBotRoutinesSheet: View {
                     .font(TypeScale.font(TypeScale.micro))
                     .foregroundStyle(routine.lastStatus?.lowercased().hasPrefix("fail") == true
                                      || routine.lastStatus?.lowercased() == "error"
-                                     ? Tokens.danger : Tokens.textDim)
+                                     ? Tokens.danger : Tokens.textTertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)

@@ -54,7 +54,7 @@ public struct TurnStatusLine: View {
         HStack(spacing: 6) {
             Text(WorkingStatus.phrase(for: activity))
             TurnClockLabel(clock: clock)
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
         }
         .font(TypeScale.font(TypeScale.sm))
         .foregroundStyle(Tokens.textMuted)

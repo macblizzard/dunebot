@@ -228,7 +228,7 @@ public struct ComposerModelPill: View, Equatable {
     private var chevron: some View {
         Image(systemName: "chevron.down")
             .font(.system(size: 7, weight: .semibold))
-            .foregroundStyle(Tokens.textDim)
+            .foregroundStyle(Tokens.textTertiary)
             .accessibilityHidden(true)
     }
 

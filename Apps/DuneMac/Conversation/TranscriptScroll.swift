@@ -570,7 +570,7 @@ struct TranscriptScroll: View {
         return HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
 
             // "Search this conversation", not "Search messages": the sidebar's field asks the host
             // about every conversation at once, and this one is the transcript you are looking at.
@@ -743,7 +743,7 @@ struct MacReasoningBlock: View {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                     Text("Reasoning")
                         .font(TypeScale.font(TypeScale.label, weight: .semibold))
                         .foregroundStyle(Tokens.textMuted)
@@ -809,6 +809,22 @@ struct StreamingAssistantBubble: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .topLeading) {
+            Text(accessibilityStatus)
+                .font(.system(size: 1))
+                .frame(width: 1, height: 1)
+                .clipped()
+                .accessibilityLiveRegion(.polite)
+        }
+    }
+
+    private var accessibilityStatus: String {
+        switch activity {
+        case .done: "The response is complete."
+        case .blocked: "The response failed."
+        case .waiting: "The bot is waiting for your input."
+        default: "The bot is \(activity.accessibilityDescription)."
+        }
     }
 }
 

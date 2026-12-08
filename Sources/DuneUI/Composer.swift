@@ -378,7 +378,7 @@ public struct Composer: View {
             if let hint, !hint.isEmpty {
                 Text(hint)
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     // Under the first character of the message, which is the card's own padding
                     // plus whatever the paperclip occupies.
                     .padding(.leading, showsAttach ? 8 + controlSide + 8 : 10)
@@ -476,7 +476,7 @@ public struct Composer: View {
                      ? "\(commandMatches.count) commands · scroll for more"
                      : "\(commandMatches.count) of \(DuneCommandCatalogue.all.count)")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
             .foregroundStyle(Tokens.textMuted)
             .padding(.horizontal, 10)
@@ -517,7 +517,7 @@ public struct Composer: View {
                         if command.isHostCommand {
                             Text("host")
                                 .font(TypeScale.font(TypeScale.caption))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                         }
                     }
                     Text(command.detail)
@@ -529,7 +529,7 @@ public struct Composer: View {
                 if let argument = command.argument {
                     Text(argument)
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
             }
             .frame(height: 44)
@@ -772,7 +772,7 @@ public struct Composer: View {
                 .accessibilityLabel("Dismiss the voice hint")
                 .duneFocusQuiet()
             }
-            .foregroundStyle(Tokens.textDim)
+            .foregroundStyle(Tokens.textTertiary)
             // Under the first character of the message, like the state line beside it.
             .padding(.leading, showsAttach ? 8 + controlSide + 8 : 10)
             .padding(.trailing, 10)
@@ -784,7 +784,7 @@ public struct Composer: View {
         Button(action: send) {
             Image(systemName: "arrow.up")
                 .font(.system(size: glyphSize, weight: .bold))
-                .foregroundStyle(canSend ? Tokens.textPrimary : Tokens.textDim)
+                .foregroundStyle(canSend ? Tokens.textPrimary : Tokens.textTertiary)
                 .frame(width: controlSide, height: controlSide)
                 .background(
                     Circle().fill(canSend ? Tokens.accent : Tokens.controlActive)

@@ -46,7 +46,7 @@ struct MacBotPanel: View {
                     panel {
                         row("Computer", icon: "display",
                             detail: store.isComputerPanelPresented ? "open" : nil,
-                            detailTone: store.isComputerPanelPresented ? Tokens.accent : Tokens.textDim) {
+                            detailTone: store.isComputerPanelPresented ? Tokens.accent : Tokens.textTertiary) {
                             store.toggleComputerPanel()
                         }
                         rowDivider
@@ -138,7 +138,7 @@ struct MacBotPanel: View {
                             row(model.isCompressing ? "Compacting…" : "Compact conversation",
                                 icon: model.isCompressing ? "hourglass" : "rectangle.compress.vertical",
                                 detail: model.isCompressing ? "working" : nil,
-                                detailTone: Tokens.textDim,
+                                detailTone: Tokens.textTertiary,
                                 isBusy: model.isCompressing,
                                 isDisabled: !model.canActOnConversation || model.isCompressing) {
                                 Task { await model.compressNow() }
@@ -310,7 +310,7 @@ struct MacBotPanel: View {
     private func row(_ title: String,
                      icon: String,
                      detail: String? = nil,
-                     detailTone: Color = Tokens.textDim,
+                     detailTone: Color = Tokens.textTertiary,
                      tone: Color = Tokens.textPrimary,
                      isBusy: Bool = false,
                      isDisabled: Bool = false,
@@ -319,12 +319,12 @@ struct MacBotPanel: View {
             HStack(spacing: 10) {
                 Image(systemName: icon)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(isDisabled ? Tokens.textDim : tone)
+                    .foregroundStyle(isDisabled ? Tokens.textTertiary : tone)
                     .frame(width: 18, alignment: .center)
 
                 Text(title)
                     .font(TypeScale.font(TypeScale.md))
-                    .foregroundStyle(isDisabled ? Tokens.textDim : tone)
+                    .foregroundStyle(isDisabled ? Tokens.textTertiary : tone)
                     .lineLimit(1)
 
                 Spacer(minLength: 6)
@@ -343,7 +343,7 @@ struct MacBotPanel: View {
                     // The phone's chevron: every row here opens something, so every row says so.
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
             }
             .padding(.horizontal, 12)

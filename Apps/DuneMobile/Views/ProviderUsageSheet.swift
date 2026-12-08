@@ -41,14 +41,14 @@ struct ProviderUsageSheet: View {
                             HStack(spacing: 6) {
                                 Circle()
                                     .fill(provider.available && !provider.windows.isEmpty
-                                          ? Tokens.accent : Tokens.textDim)
+                                          ? Tokens.accent : Tokens.textTertiary)
                                     .frame(width: 6, height: 6)
                                 Text(provider.label)
                                 Spacer(minLength: 0)
                                 if provider.available, let observed = provider.observedAt {
                                     Text("as of \(Self.clock(observed))")
                                         .font(.system(size: TypeScale.label))
-                                        .foregroundStyle(Tokens.textDim)
+                                        .foregroundStyle(Tokens.textTertiary)
                                         .textCase(nil)
                                 }
                             }
@@ -60,7 +60,7 @@ struct ProviderUsageSheet: View {
                                  ? "Neither provider is reporting limits on this host yet."
                                  : "Nothing left to show until a provider reports.")
                                 .font(.system(size: TypeScale.sm))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                         }
                     }
                 } else if model.providerUsageLoading {
@@ -76,7 +76,7 @@ struct ProviderUsageSheet: View {
                     Section {
                         Text("Ask the host what is left")
                             .font(.system(size: TypeScale.sm))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                     }
                 }
             }
@@ -101,7 +101,7 @@ struct ProviderUsageSheet: View {
             .safeAreaInset(edge: .bottom) {
                 Text(footerLine)
                     .font(.system(size: TypeScale.label))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 8)
@@ -119,7 +119,7 @@ struct ProviderUsageSheet: View {
                     .foregroundStyle(Tokens.textPrimary)
                 Text(resetLine(window))
                     .font(.system(size: TypeScale.label))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
             Spacer(minLength: 8)
             Text(remainingLine(window))
@@ -130,7 +130,7 @@ struct ProviderUsageSheet: View {
     }
 
     private func tone(_ window: ProviderUsage.Window) -> Color {
-        guard let remaining = window.remainingPercent else { return Tokens.textDim }
+        guard let remaining = window.remainingPercent else { return Tokens.textTertiary }
         if remaining <= 2 { return Tokens.danger }
         if remaining <= 20 { return Tokens.warning }
         return Tokens.accentText
