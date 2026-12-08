@@ -67,7 +67,30 @@ on that bot's own screen, with:
 | `--lang=<host locale>` | the locale the machine actually runs |
 | `--no-sandbox` | the container is the sandbox: the image's user is unprivileged and has no user namespace |
 | `--disable-gpu` | Xvfb has no GPU; this stops a GPU process crashing in a loop |
+| `--load-extension=<state>/extension/dune-signin-<version>-p<port>` + `--disable-extensions-except=<same>` | the sign-in extension, loaded by construction (see below) |
 | `file://…/desktop/<bot>/start.html` | a start page that renders with no network |
+
+### The sign-in extension
+
+A login card fills the page through the extension in `browser-extension/`, not through a model: the
+host sends the values over `DUNED_BROWSER_PORT`, the extension types them, and nothing it handles
+comes back. Three properties make that true, and each is owned by one place:
+
+* **installed** — `deploy/docker/Dockerfile.full` copies the extension to
+  `/opt/dune-extension/dune-signin-<version>`, reading the version from its own `manifest.json`. One
+  directory per version, because Chrome binds an **unpacked** extension to its path: new files in
+  an old directory are never loaded.
+* **loaded** — `duned/src/browser_extension.rs` stages a copy under `<state>/extension/` and
+  `bot_browser.rs` adds the two flags above. A browser started without them has no sign-in ability,
+  however well the extension is installed.
+* **dialing the right port** — the staged copy's `BRIDGE_URL` line is rewritten to this host's
+  `DUNED_BROWSER_PORT` (8790 unless configured). The source's literal is only the default; the copy
+  always agrees with the port the daemon actually serves.
+
+`GET /v1/bots/{bot}/browser` reports both halves: `extension.running` (the version and directory
+this process was launched with) and `extension.installed` (what the next start would load). A host
+without the extension — an image that is not `full` — says `installed: false` rather than a browser
+quietly lacking half its job.
 
 Then, over CDP, before the first navigation: `Page.addScriptToEvaluateOnNewDocument` (the identity
 shim), `Emulation.setTimezoneOverride` (the host's `/etc/timezone`, or `DUNE_BROWSER_TIMEZONE`),

@@ -183,8 +183,14 @@ ask the owner to paste the password instead.
 - **A card is raised but nothing lands** — the page moved. Check with `probe` (see the `bot-computer` skill):
   if there is no sign-in form, `login` re-enters it; if the browser is on a search page, the site redirected.
 - **The extension is stale after an update** — Chrome binds an unpacked extension to its **path**, so new
-  files in an old directory are never loaded. The installer writes each version to its own
-  `/opt/dune-extension/dune-signin-<version>`; restart the browser, never call `chrome.runtime.reload()`
-  (that unloads a command-line-loaded extension for good).
+  files in an old directory are never loaded. The `full` image installs each version to its own
+  `/opt/dune-extension/dune-signin-<version>`, and duned stages a copy per launch under
+  `<state>/extension/` with this host's `DUNED_BROWSER_PORT` in its dial line. An updated image needs a
+  browser restart (the bot's browser is started again with the new path); never call
+  `chrome.runtime.reload()`, which unloads a command-line-loaded extension for good.
+- **"no browser connected" and the browser is running** — the extension did not load. `GET
+  /v1/bots/<bot>/browser` says whether one is installed, which version the running browser actually
+  loaded, and the port it dials; an `installed: false` there means this host runs an image without the
+  extension (the `full` image carries it).
 - **A "Save password?" prompt covers the field** — the launcher switches the password manager off in the
   profile before every start; if you see it, the profile was edited while the browser was running.
