@@ -483,7 +483,7 @@ struct BotListScreen: View {
                         if let at = model.botPreviewTimes[bot.id] {
                             Text(RelativeTime.stamp(at))
                                 .font(TypeScale.font(metrics.metaSize))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .layoutPriority(1)
@@ -818,11 +818,11 @@ struct BotListScreen: View {
                         .lineLimit(1)
                     Text(hit.isOwner ? "you" : "bot")
                         .font(TypeScale.font(Tokens.rosterMeta))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                     Spacer(minLength: 6)
                     Text(RelativeTime.stamp(hit.at))
                         .font(TypeScale.font(metrics.metaSize))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .monospacedDigit()
                         .lineLimit(1)
                 }
@@ -906,13 +906,13 @@ struct BotListScreen: View {
                 HStack(spacing: 6) {
                     Image(systemName: isCollapsed(group) ? "chevron.right" : "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                     Text(group.name.uppercased())
                         .font(TypeScale.font(TypeScale.caption, weight: .semibold))
                         .foregroundStyle(Tokens.textMuted)
                     Text("\(group.bots.count)")
                         .font(TypeScale.font(metrics.metaSize))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .monospacedDigit()
                     Spacer(minLength: 0)
                 }
@@ -934,7 +934,7 @@ struct BotListScreen: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .frame(width: 26, height: 22)
                         .contentShape(Rectangle())
                 }
@@ -1150,7 +1150,7 @@ struct BotListScreen: View {
         VStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
             Text("Could not list this host's bots")
                 .font(TypeScale.font(TypeScale.xl, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
@@ -1177,7 +1177,7 @@ struct BotListScreen: View {
         VStack(spacing: 10) {
             Image(systemName: "person.2.slash")
                 .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
             Text("No bots yet")
                 .font(TypeScale.font(TypeScale.xl, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
@@ -1207,7 +1207,7 @@ struct BotListScreen: View {
         VStack(spacing: 10) {
             Image(systemName: icon)
                 .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
             Text(title)
                 .font(TypeScale.font(TypeScale.xl, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
@@ -1387,7 +1387,7 @@ struct BotListScreen: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
             TextField("Search bots and messages", text: $query)
                 .focused($searchFocused)
                 .font(TypeScale.font(TypeScale.chatBody))
@@ -1402,7 +1402,7 @@ struct BotListScreen: View {
                     query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear search")

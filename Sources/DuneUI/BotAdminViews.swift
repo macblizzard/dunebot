@@ -136,7 +136,7 @@ public struct AddBotSheet: View {
                 if let hint {
                     Text(hint)
                         .font(TypeScale.font(TypeScale.micro))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .lineLimit(1)
                 }
             }
@@ -250,7 +250,7 @@ public struct ManageBotsSheet: View {
                         if let described = bot.description, !described.isEmpty {
                             Text(described)
                                 .font(TypeScale.font(TypeScale.caption))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .lineLimit(2)
                         }
                         // Which group this bot sits in. The host holds the answer, so the picker's
@@ -453,7 +453,7 @@ public struct SoulEditorSheet: View {
                     if saved {
                         Text("Saved — this is the text \(botName) reads on its next turn.")
                             .font(TypeScale.font(TypeScale.micro))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 8)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -527,7 +527,7 @@ public struct SoulEditorSheet: View {
                     if (drafts[field.id] ?? "").isEmpty {
                         Text(field.empty)
                             .font(TypeScale.font(TypeScale.caption))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 14)

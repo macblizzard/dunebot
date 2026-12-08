@@ -142,7 +142,7 @@ public struct TaskChecklistView: View {
             Text(row.item.content)
                 .font(TypeScale.font(TypeScale.sm))
                 .foregroundStyle(colour(for: row.item.status))
-                .strikethrough(row.item.status == .cancelled, color: Tokens.textDim)
+                .strikethrough(row.item.status == .cancelled, color: Tokens.textTertiary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -159,7 +159,7 @@ public struct TaskChecklistView: View {
         case .completed: return Tokens.textSecondary
         case .inProgress: return Tokens.textPrimary
         case .pending: return Tokens.textMuted
-        case .cancelled: return Tokens.textDim
+        case .cancelled: return Tokens.textTertiary
         }
     }
 
@@ -193,7 +193,7 @@ struct TaskStatusGlyph: View {
         case .cancelled:
             Image(systemName: "circle")
                 .font(.system(size: 10, weight: .regular))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
         }
     }
 }

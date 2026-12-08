@@ -193,7 +193,7 @@ struct OnboardingView: View {
 
                     Text("A host with no account yet asks for the first one on that page. Then sign in here.")
                         .font(TypeScale.font(TypeScale.label))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -215,7 +215,7 @@ struct OnboardingView: View {
 
             Text(OnboardingGuide.reachabilityNote)
                 .font(TypeScale.font(TypeScale.label))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
             // Another machine still needs the host installed somewhere. That is not a step of this
@@ -285,7 +285,7 @@ struct OnboardingView: View {
                                     .foregroundStyle(Tokens.textPrimary)
                                 Text("\(row.address) · \(row.statusLine)")
                                     .font(TypeScale.font(TypeScale.caption))
-                                    .foregroundStyle(row.signedIn ? Tokens.textMuted : Tokens.textDim)
+                                    .foregroundStyle(row.signedIn ? Tokens.textMuted : Tokens.textTertiary)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 6)
@@ -487,7 +487,7 @@ struct SetupCommandRow: View {
             if let caption {
                 Text(caption)
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

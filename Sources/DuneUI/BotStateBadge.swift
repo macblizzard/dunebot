@@ -53,7 +53,7 @@ public struct BotStateBadge: View {
                 if let clock {
                     TurnClockLabel(clock: clock)
                         .font(.system(size: size, weight: .medium, design: .rounded))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
             }
             .accessibilityElement(children: .combine)

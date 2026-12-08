@@ -131,7 +131,7 @@ struct ShortcutsSettingsTab: View {
             if let note = action.note {
                 Text(note)
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -149,7 +149,7 @@ struct ShortcutsSettingsTab: View {
         } label: {
             Image(systemName: "arrow.counterclockwise")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(center.isCustomised(action.id) ? Tokens.textSecondary : Tokens.textDim)
+                .foregroundStyle(center.isCustomised(action.id) ? Tokens.textSecondary : Tokens.textTertiary)
         }
         .buttonStyle(.plain)
         .disabled(!center.isCustomised(action.id))
@@ -179,7 +179,7 @@ struct ShortcutsSettingsTab: View {
             // it, and the registry is the only place the list is written down.
             Text("Two actions cannot share a combination.")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 20)

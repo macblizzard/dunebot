@@ -160,14 +160,14 @@ enum MobileProse {
         case .bullet(let text):
             output.append(NSAttributedString(string: "• ", attributes: [
                 .font: font(size: TypeScale.chatBody),
-                .foregroundColor: UIColor(Tokens.textDim),
+                .foregroundColor: UIColor(Tokens.textTertiary),
             ]))
             appendInline(text, size: TypeScale.chatBody, color: Tokens.textSecondary, to: output)
 
         case .numbered(let index, let text):
             output.append(NSAttributedString(string: "\(index). ", attributes: [
                 .font: font(size: TypeScale.chatBody),
-                .foregroundColor: UIColor(Tokens.textDim),
+                .foregroundColor: UIColor(Tokens.textTertiary),
             ]))
             appendInline(text, size: TypeScale.chatBody, color: Tokens.textSecondary, to: output)
 

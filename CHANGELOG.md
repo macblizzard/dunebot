@@ -18,11 +18,13 @@ Total output lines: 3450
   **Setup done**, which told a returning owner nothing; it ends with **Continue to connect**.
 - **Revoking a device says what it does.** It drops that device's access to the host's bots and
   approvals, cannot be undone, and signing in again restores it.
-- **Small text and controls stay usable.** iOS prose now follows the system text-size setting, code
-  copy and web pin actions have full-size touch targets, and dim text has stronger contrast across
-  the dark palettes. Web screen readers also hear when a streamed answer starts and finishes.
-- **Long work reports stop repeating themselves.** Progress updates must add new information, and
-  build results and artifact links appear once in the concise final reply.
+- **Small text and controls stay usable.** iOS prose follows the system text-size setting; code copy
+  and web pin actions have full-size touch targets. Semantic tertiary labels meet AA contrast across
+  the palettes while decorative dim text stays subtle. Screen readers hear stream state changes
+  without announcing token-by-token updates.
+- **Long work reports stop repeating themselves.** Progress updates must add new information.
+  Repeated progress is grouped into a collapsed, accessible working-notes row, and build results and
+  artifact links appear once in the concise final reply.
 
 ## 0.1.770
 

@@ -490,6 +490,7 @@ document.addEventListener("change", function (event) {
     if (turn) {
       var source = new EventSource("/app/bots/" + encodeURIComponent(bot) + "/events/" + encodeURIComponent(turn), { withCredentials: true });
       var finished = false;
+      var lastAnnouncedTool = "";
 
       var finish = function (statusText) {
         if (finished) return;
@@ -506,6 +507,19 @@ document.addEventListener("change", function (event) {
         var event;
         try { event = JSON.parse(message.data); } catch (error) { return; }
         var keep = atBottom();
+        if (streamStatus && !streamStatus.textContent) {
+          if (event.type === "approval") streamStatus.textContent = "The bot needs your approval.";
+          else if (event.type === "update") streamStatus.textContent = "The bot is responding.";
+        }
+        if (streamStatus && event.type === "update" && event.kind &&
+            event.kind.indexOf("tool_call") === 0) {
+          var toolUpdate = event.update || {};
+          var toolName = toolUpdate.title || toolUpdate.name || "";
+          if (toolName && toolName !== lastAnnouncedTool) {
+            streamStatus.textContent = "The bot is using " + toolName + ".";
+            lastAnnouncedTool = toolName;
+          }
+        }
 
         if (event.type === "update" && event.kind === "agent_message_chunk" && event.text && bubble) {
           if (streamStatus && !streamStatus.textContent) streamStatus.textContent = "The bot is responding.";

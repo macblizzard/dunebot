@@ -387,7 +387,7 @@ struct SettingsScreen: View {
                         Image(systemName: (approvalSettings?.mode ?? .recommended) == mode
                               ? "checkmark.circle.fill" : "circle")
                             .foregroundStyle((approvalSettings?.mode ?? .recommended) == mode
-                                             ? Tokens.accent : Tokens.textDim)
+                                             ? Tokens.accent : Tokens.textTertiary)
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(mode.title)
@@ -542,7 +542,7 @@ struct SettingsScreen: View {
             } label: {
                 Label("Manage Devices", systemImage: "laptopcomputer.and.iphone")
                     .font(TypeScale.font(TypeScale.md))
-                    .foregroundStyle(app.isPaired ? Tokens.accentText : Tokens.textDim)
+                    .foregroundStyle(app.isPaired ? Tokens.accentText : Tokens.textTertiary)
             }
             .disabled(!app.isPaired)
             .duneFocusQuiet()
@@ -1121,7 +1121,7 @@ struct SettingsScreen: View {
 
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
                 .padding(.vertical, 2)
             }
@@ -1455,7 +1455,7 @@ struct DevicesScreen: View {
         HStack(spacing: 12) {
             Image(systemName: device.platform.lowercased() == "ios" ? "iphone" : "desktopcomputer")
                 .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(device.revoked ? Tokens.textDim : Tokens.textMuted)
+                .foregroundStyle(device.revoked ? Tokens.textTertiary : Tokens.textMuted)
                 .frame(width: 26, height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: Tokens.radiusSmall, style: .continuous)
@@ -1466,7 +1466,7 @@ struct DevicesScreen: View {
                 HStack(spacing: 6) {
                     Text(device.name)
                         .font(TypeScale.font(TypeScale.md))
-                        .foregroundStyle(device.revoked ? Tokens.textDim : Tokens.textPrimary)
+                        .foregroundStyle(device.revoked ? Tokens.textTertiary : Tokens.textPrimary)
                         .lineLimit(1)
 
                     if device.deviceID == app.store.host?.deviceID {

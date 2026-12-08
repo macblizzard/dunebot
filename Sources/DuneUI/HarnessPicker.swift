@@ -112,11 +112,11 @@ public struct HarnessPicker: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(option.label)
                         .font(TypeScale.font(TypeScale.sm, weight: chosen ? .semibold : .regular))
-                        .foregroundStyle(option.isSelectable ? Tokens.textPrimary : Tokens.textDim)
+                        .foregroundStyle(option.isSelectable ? Tokens.textPrimary : Tokens.textTertiary)
                         .lineLimit(1)
                     Text(option.note)
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(option.isSelectable ? Tokens.textMuted : Tokens.textDim)
+                        .foregroundStyle(option.isSelectable ? Tokens.textMuted : Tokens.textTertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 6)

@@ -215,7 +215,7 @@ public struct ClientLogView: View {
                 Spacer(minLength: 4)
                 Text(copiedNotice ?? countLine)
                     .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(copied == nil ? Tokens.textDim : Tokens.accentText)
+                    .foregroundStyle(copied == nil ? Tokens.textTertiary : Tokens.accentText)
                     .monospacedDigit()
                     .lineLimit(1)
                     .accessibilityLabel(copiedNotice ?? countLine)
@@ -231,7 +231,7 @@ public struct ClientLogView: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 10, weight: .medium))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
 
             TextField("Search the log", text: $search)
                 .textFieldStyle(.plain)
@@ -245,7 +245,7 @@ public struct ClientLogView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 10))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear the search")
@@ -592,7 +592,7 @@ public struct ClientLogView: View {
         VStack(spacing: 8) {
             Image(systemName: "doc.text.magnifyingglass")
                 .font(.system(size: 22))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
             Text("Nothing logged yet")
                 .font(TypeScale.font(TypeScale.lg, weight: .medium))
                 .foregroundStyle(Tokens.textPrimary)
@@ -606,7 +606,7 @@ public struct ClientLogView: View {
         VStack(spacing: 8) {
             Image(systemName: "line.3.horizontal.decrease.circle")
                 .font(.system(size: 22))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
             Text("No lines match")
                 .font(TypeScale.font(TypeScale.lg, weight: .medium))
                 .foregroundStyle(Tokens.textPrimary)

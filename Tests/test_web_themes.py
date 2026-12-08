@@ -55,7 +55,7 @@ EXPECTED = [
 COLOUR_PROPERTIES = (
     "canvas", "frame", "sidebar", "surface", "surfaceRaised", "control", "controlHover",
     "controlActive", "sheet", "sheetInset", "grouped", "textPrimary", "textSecondary", "textMuted",
-    "textDim", "textPlaceholder", "textGroupedSecondary", "accent", "accentHover", "accentText",
+    "textDim", "textTertiary", "textPlaceholder", "textGroupedSecondary", "accent", "accentHover", "accentText",
     "success", "warning", "danger", "border", "borderStrong", "borderGrouped",
 )
 
@@ -165,6 +165,7 @@ def roles(arguments: dict[str, str]) -> dict[str, str]:
         "textSecondary": _hex(_mix(text, canvas, Fraction(22, 100))),
         "textMuted": _hex(muted),
         "textDim": _hex(_int(arguments, "textDim")),
+        "textTertiary": _hex(_int(arguments, "textTertiary")),
         "textPlaceholder": _hex(_mix(muted, canvas if light else text, Fraction(35, 100))),
         "accent": _hex(_int(arguments, "accent")),
         "accentHover": _hex(_int(arguments, "accentHover") if "accentHover" in arguments

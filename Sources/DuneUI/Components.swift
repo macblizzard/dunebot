@@ -414,7 +414,7 @@ public struct SectionCaption: View {
     private let text: String
     private let color: Color
 
-    public init(_ text: String, color: Color = Tokens.textDim) {
+    public init(_ text: String, color: Color = Tokens.textTertiary) {
         self.text = text
         self.color = color
     }
@@ -440,7 +440,7 @@ public struct DisclosureGlyph: View {
     public var body: some View {
         Image(systemName: "chevron.down")
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(Tokens.textDim)
+            .foregroundStyle(Tokens.textTertiary)
             .rotationEffect(.degrees(expanded ? 180 : 0))
             .accessibilityHidden(true)
     }
@@ -568,7 +568,7 @@ public struct GroupedListRow<Accessory: View>: View {
                 if showsChevron {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .accessibilityHidden(true)
                 }
             }

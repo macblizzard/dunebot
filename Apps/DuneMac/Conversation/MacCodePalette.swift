@@ -19,7 +19,7 @@ enum MacCodePalette {
         case .number:
             return Tokens.warning
         case .comment:
-            return Tokens.textDim
+            return Tokens.textTertiary
         case .punctuation:
             return Tokens.textMuted
         case .property, .variable:

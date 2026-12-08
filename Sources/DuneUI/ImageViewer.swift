@@ -348,7 +348,7 @@ public struct ImageViewer: View {
             Button("Fit") { zoom = 1 }
                 .font(TypeScale.font(TypeScale.label))
                 .buttonStyle(.plain)
-                .foregroundStyle(zoom == 1 ? Tokens.textDim : Tokens.accentText)
+                .foregroundStyle(zoom == 1 ? Tokens.textTertiary : Tokens.accentText)
                 .disabled(zoom == 1)
                 .fixedSize()
                 .duneFocusQuiet()
@@ -396,7 +396,7 @@ public struct ImageViewer: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 14))
-                .foregroundStyle(enabled ? tint : Tokens.textDim)
+                .foregroundStyle(enabled ? tint : Tokens.textTertiary)
                 .frame(width: 30, height: 30)
                 .contentShape(Rectangle())
         }

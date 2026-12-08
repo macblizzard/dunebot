@@ -96,7 +96,7 @@ public struct ApprovalCard: View {
 
                 Text(tool)
                     .font(Tokens.mono)
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
             }
             .accessibilityElement(children: .combine)
@@ -184,7 +184,7 @@ public struct ApprovalCard: View {
 
             Text(command)
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
 
@@ -193,7 +193,7 @@ public struct ApprovalCard: View {
             if let answeredAt {
                 Text(RelativeTime.detailed(answeredAt))
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .fixedSize()
             }
         }
@@ -210,18 +210,18 @@ public struct ApprovalCard: View {
         HStack(spacing: 8) {
             Image(systemName: "clock")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
 
             Text("Expired — the turn moved on")
                 .font(TypeScale.font(TypeScale.sm))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .lineLimit(1)
 
             Spacer(minLength: 8)
 
             Text(tool)
                 .font(Tokens.mono)
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 12)

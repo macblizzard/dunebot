@@ -46,7 +46,7 @@ public struct BotPairSheet: View {
                 } else if let failure {
                     VStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle")
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                         Text(failure)
                             .font(TypeScale.font(TypeScale.md))
                             .foregroundStyle(Tokens.textMuted)
@@ -58,7 +58,7 @@ public struct BotPairSheet: View {
                     VStack(spacing: 8) {
                         Image(systemName: "bubble.left.and.bubble.right")
                             .font(.system(size: 22))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                         Text("Nothing between these two yet")
                             .font(TypeScale.font(TypeScale.md, weight: .medium))
                             .foregroundStyle(Tokens.textPrimary)
@@ -112,7 +112,7 @@ public struct BotPairSheet: View {
                     .lineLimit(1)
                 Image(systemName: "arrow.right")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                 Text(displayName(entry.toProfile))
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
@@ -120,7 +120,7 @@ public struct BotPairSheet: View {
                 Spacer(minLength: 6)
                 Text(RelativeTime.stamp(entry.at))
                     .font(TypeScale.font(Tokens.rosterMeta))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .monospacedDigit()
                     .lineLimit(1)
             }

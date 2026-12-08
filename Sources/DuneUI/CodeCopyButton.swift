@@ -39,7 +39,7 @@ public struct CodeCopyButton: View {
         Button(action: copy) {
             Image(systemName: copied ? "checkmark" : "doc.on.doc")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(copied ? Tokens.success : Tokens.textDim)
+                .foregroundStyle(copied ? Tokens.success : Tokens.textTertiary)
                 .frame(width: hitFrame.width, height: hitFrame.height)
                 .contentShape(Rectangle())
         }

@@ -266,6 +266,24 @@ class EverySurfaceReadsARole(unittest.TestCase):
         # hairline that were the same everywhere would mean the border role was never themed.
         self.assertGreater(len({properties["--db-border-grouped"] for _, properties in BLOCKS}), 4)
 
+    def test_semantic_tertiary_text_meets_aa_on_chat_surfaces(self) -> None:
+        """Small semantic labels keep readable contrast; text-dim remains decoration only."""
+        def luminance(value: str) -> float:
+            channels = [int(value[index:index + 2], 16) / 255 for index in (1, 3, 5)]
+            linear = [channel / 12.92 if channel <= 0.04045
+                      else ((channel + 0.055) / 1.055) ** 2.4 for channel in channels]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+        def contrast(foreground: str, background: str) -> float:
+            first, second = luminance(foreground), luminance(background)
+            return (max(first, second) + 0.05) / (min(first, second) + 0.05)
+
+        for theme, roles in BLOCKS:
+            for background in ("--db-canvas", "--db-surface", "--db-surface-raised"):
+                ratio = contrast(roles["--db-text-tertiary"], roles[background])
+                self.assertGreaterEqual(ratio, 4.5,
+                                        f"{theme} tertiary text is {ratio:.2f}:1 on {background}")
+
     def test_no_rule_keeps_a_brand_colour(self) -> None:
         """The brand's sand and ember are the artwork's; the page's chrome is a palette's."""
         for brand in ("#E07A3F", "#E3B77F", "#F5EFE6", "#0B1020", "#8C7A63", "#C98B52"):

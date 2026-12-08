@@ -28,7 +28,7 @@ struct MacUnknownRequestCard: View {
 
                 Text(presentation.method)
                     .font(Tokens.mono)
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .lineLimit(1)
             }
 
@@ -48,7 +48,7 @@ struct MacUnknownRequestCard: View {
             HStack(spacing: 8) {
                 Text("Declining lets the agent move on.")
                     .font(TypeScale.font(TypeScale.label))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
 
                 Spacer(minLength: 8)
 

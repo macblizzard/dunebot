@@ -48,6 +48,7 @@ public enum Tokens {
     public static var textSecondary: Color { ThemeRuntime.active.textSecondary }
     public static var textMuted: Color { ThemeRuntime.active.textMuted }
     public static var textDim: Color { ThemeRuntime.active.textDim }
+    public static var textTertiary: Color { ThemeRuntime.active.textTertiary }
     public static var textPlaceholder: Color { ThemeRuntime.active.textPlaceholder }
     public static var textGroupedSecondary: Color { ThemeRuntime.active.textGroupedSecondary }
 

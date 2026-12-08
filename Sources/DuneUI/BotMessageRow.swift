@@ -90,7 +90,7 @@ public struct BotMessageRow: View {
                     if showsDisclosure {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                     }
                     Spacer(minLength: 0)
                 }

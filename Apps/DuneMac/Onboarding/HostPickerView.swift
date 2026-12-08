@@ -108,7 +108,7 @@ struct HostPickerView: View {
                     .truncationMode(.middle)
                 Text(row.statusLine)
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(row.signedIn ? Tokens.textDim : Tokens.danger)
+                    .foregroundStyle(row.signedIn ? Tokens.textTertiary : Tokens.danger)
             }
 
             Spacer(minLength: 8)
@@ -121,7 +121,7 @@ struct HostPickerView: View {
             } else {
                 Image(systemName: row.signedIn ? "chevron.right" : "person.crop.circle.badge.exclamationmark")
                     .font(.system(size: 10))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
         }
         .padding(.horizontal, 12)

@@ -377,12 +377,12 @@ struct SidebarBotList: View {
                     // whether the bot said it or the user typed it.
                     Text(hit.isOwner ? "you" : "bot")
                         .font(TypeScale.font(Tokens.rosterMeta))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
                     Text(RelativeTime.stamp(hit.at))
                         .font(TypeScale.font(Tokens.rosterMeta))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .lineLimit(1)
                 }
                 Text(emphasising(hit))
@@ -446,10 +446,10 @@ struct SidebarBotList: View {
             // Between a keystroke and the request: the field is ahead of the host. Claiming "no
             // matches" here is the bug this state exists to prevent.
             HStack(spacing: 6) {
-                SpinningRing(color: Tokens.textDim, size: 9, lineWidth: 1.3)
+                SpinningRing(color: Tokens.textTertiary, size: 9, lineWidth: 1.3)
                 Text("Searching…")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -460,10 +460,10 @@ struct SidebarBotList: View {
                 .padding(.top, 8)
                 .padding(.bottom, 2)
             HStack(spacing: 6) {
-                SpinningRing(color: Tokens.textDim, size: 9, lineWidth: 1.3)
+                SpinningRing(color: Tokens.textTertiary, size: 9, lineWidth: 1.3)
                 Text("Searching…")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -512,7 +512,7 @@ struct SidebarBotList: View {
     private func hintRow(_ text: String) -> some View {
         Text(text)
             .font(TypeScale.font(TypeScale.caption))
-            .foregroundStyle(Tokens.textDim)
+            .foregroundStyle(Tokens.textTertiary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -562,13 +562,13 @@ struct SidebarBotList: View {
             HStack(spacing: 5) {
                 Image(systemName: roomsCollapsed ? "chevron.right" : "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                 Text(BotGrouping.roomsName.uppercased())
                     .font(TypeScale.font(TypeScale.caption, weight: .semibold))
                     .foregroundStyle(Tokens.textMuted)
                 Text("\(roomRows.count)")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -597,13 +597,13 @@ struct SidebarBotList: View {
             HStack(spacing: 5) {
                 Image(systemName: isCollapsed(group) ? "chevron.right" : "chevron.down")
                     .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                 Text(group.name.uppercased())
                     .font(TypeScale.font(TypeScale.caption, weight: .semibold))
                     .foregroundStyle(Tokens.textMuted)
                 Text("\(group.bots.count)")
                     .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -733,7 +733,7 @@ struct SidebarBotList: View {
                         if let at = model.botPreviewTimes[bot.id] {
                             Text(RelativeTime.stamp(at))
                                 .font(TypeScale.font(Tokens.rosterMeta))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .monospacedDigit()
                                 .lineLimit(1)
                                 .layoutPriority(1)
@@ -749,7 +749,7 @@ struct SidebarBotList: View {
                             Text(category.uppercased())
                                 .font(.system(size: 8, weight: .bold))
                                 .tracking(0.4)
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                                 .lineLimit(1)
                                 .layoutPriority(-1)
                         }
@@ -884,7 +884,7 @@ struct SidebarBotList: View {
                     // The host's floor, not ours: one character is a keystroke, not a search.
                     Text("Type at least 2 characters to search messages.")
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Bot names still filter as you type.")
                         .font(TypeScale.font(TypeScale.caption))
@@ -896,10 +896,10 @@ struct SidebarBotList: View {
 
             case .waiting, .searching:
                 HStack(spacing: 8) {
-                    SpinningRing(color: Tokens.textDim, size: 9, lineWidth: 1.3)
+                    SpinningRing(color: Tokens.textTertiary, size: 9, lineWidth: 1.3)
                     Text("Searching every bot's conversation…")
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)
@@ -910,7 +910,7 @@ struct SidebarBotList: View {
                     // phone's list prints, so "nothing matches" means the same thing on both apps.
                     Text(AppSearch.emptyState(query: trimmedQuery) ?? "Nothing matches “\(trimmedQuery)”")
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                     if let detail = AppSearch.emptyStateDetail(query: trimmedQuery) {
                         Text(detail)
@@ -935,7 +935,7 @@ struct SidebarBotList: View {
         } else {
             Text(hiddenBots.isEmpty ? "No bots found on this host." : "All bots are hidden. Use the filter to show them.")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 2)

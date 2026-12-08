@@ -99,7 +99,7 @@ struct ProviderLoginsScreen: View {
             if !driver.installed {
                 Text("Not installed on this host")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
 
             loginLine(driver)
@@ -119,7 +119,7 @@ struct ProviderLoginsScreen: View {
     private func statusWord(_ driver: ProviderDriver) -> some View {
         HStack(spacing: 5) {
             Circle()
-                .fill(driver.installed ? Tokens.success : Tokens.textDim)
+                .fill(driver.installed ? Tokens.success : Tokens.textTertiary)
                 .frame(width: 6, height: 6)
             Text(driver.login.summary)
                 .font(TypeScale.font(TypeScale.caption))
@@ -150,7 +150,7 @@ struct ProviderLoginsScreen: View {
                         if let label = credential.label {
                             Text(label)
                                 .font(TypeScale.font(TypeScale.caption))
-                                .foregroundStyle(Tokens.textDim)
+                                .foregroundStyle(Tokens.textTertiary)
                         }
                     }
                 }
@@ -173,13 +173,13 @@ struct ProviderLoginsScreen: View {
                 } else {
                     Text("Finish it in the harness")
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
             }
         } else {
             Text("Not signed in")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
         }
     }
 
@@ -248,7 +248,7 @@ struct ProviderLoginsScreen: View {
                 HStack(spacing: 6) {
                     Text(versionLine(harness))
                         .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .lineLimit(1)
                     if harness.hasUpdate {
                         HStack(spacing: 3) {
@@ -268,7 +268,7 @@ struct ProviderLoginsScreen: View {
                         // up to date.
                         Text("No image version to compare against")
                             .font(TypeScale.font(TypeScale.caption))
-                            .foregroundStyle(Tokens.textDim)
+                            .foregroundStyle(Tokens.textTertiary)
                     }
                     Spacer(minLength: 0)
                 }
@@ -276,7 +276,7 @@ struct ProviderLoginsScreen: View {
                 if harness.hasUpdate, let sentence = harness.notUpdatableSentence {
                     Text(sentence)
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 

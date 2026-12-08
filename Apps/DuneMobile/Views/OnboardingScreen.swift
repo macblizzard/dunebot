@@ -137,7 +137,7 @@ struct OnboardingScreen: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "network")
                     .font(.system(size: 11))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .padding(.top, 2)
                 Text(OnboardingGuide.tailnetNote)
                     .font(TypeScale.font(TypeScale.label))
@@ -226,7 +226,7 @@ struct OnboardingScreen: View {
 
             Text(OnboardingGuide.reachabilityNote)
                 .font(TypeScale.font(TypeScale.label))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if flow.connectsOnly {
@@ -234,7 +234,7 @@ struct OnboardingScreen: View {
                 // it opens carries the same note as page one.
                 Text(OnboardingGuide.firstOpenNote)
                     .font(TypeScale.font(TypeScale.label))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -260,7 +260,7 @@ struct OnboardingScreen: View {
                                     .foregroundStyle(Tokens.textPrimary)
                                 Text("\(row.address) · \(row.statusLine)")
                                     .font(TypeScale.font(TypeScale.caption))
-                                    .foregroundStyle(row.signedIn ? Tokens.textMuted : Tokens.textDim)
+                                    .foregroundStyle(row.signedIn ? Tokens.textMuted : Tokens.textTertiary)
                                     .lineLimit(1)
                             }
                             Spacer(minLength: 6)
@@ -435,7 +435,7 @@ struct MobileSetupCommandRow: View {
             if let caption {
                 Text(caption)
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

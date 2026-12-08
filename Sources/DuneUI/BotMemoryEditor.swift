@@ -156,13 +156,13 @@ struct BotMemoryEditor: View {
 
                 Text("\(lineCount) line\(lineCount == 1 ? "" : "s")")
                     .font(TypeScale.font(TypeScale.micro))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .monospacedDigit()
             }
 
             Text("Anything written here is visible to \(botName) on every turn — secrets do not belong in it.")
                 .font(TypeScale.font(TypeScale.micro))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 16)
@@ -217,7 +217,7 @@ struct BotMemoryEditor: View {
                 Text(budgetKnown ? "\(used.formatted()) / \(limit.formatted()) characters"
                                  : "\(used.formatted()) characters")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(refusal == nil ? Tokens.textDim : Tokens.danger)
+                    .foregroundStyle(refusal == nil ? Tokens.textTertiary : Tokens.danger)
                     .monospacedDigit()
 
                 if isSaving {

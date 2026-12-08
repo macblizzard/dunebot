@@ -117,7 +117,7 @@ public struct WorkingStatus: View {
             if let clock {
                 TurnClockLabel(clock: clock)
                     .font(TypeScale.font(Tokens.textMD))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
             }
         }
         .padding(.vertical, 2)

@@ -145,7 +145,7 @@ public struct DesktopSettingsSection: View {
             if desktop.enabled, let address = desktop.address {
                 Text(address)
                     .font(TypeScale.mono(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }

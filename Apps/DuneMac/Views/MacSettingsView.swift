@@ -938,7 +938,7 @@ private struct ConnectionSettingsTab: View {
                     Spacer(minLength: 8)
                     Image(systemName: row.signedIn ? "chevron.right" : "person.crop.circle.badge.exclamationmark")
                         .font(.system(size: 10))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
                 .contentShape(Rectangle())
             }
@@ -949,11 +949,11 @@ private struct ConnectionSettingsTab: View {
             if let record = store.savedHosts.first(where: { $0.originString == row.origin }) {
                 // The row's words are the app's own name for the host, so the name is where it is
                 // edited — beside Forget, because both are about this row and nothing else.
-                TextButton("Rename", tone: Tokens.textDim) {
+                TextButton("Rename", tone: Tokens.textTertiary) {
                     renamingHost = row
                     renameText = row.display
                 }
-                TextButton("Forget", tone: Tokens.textDim) { store.forgetSavedHost(record) }
+                TextButton("Forget", tone: Tokens.textTertiary) { store.forgetSavedHost(record) }
             }
         }
         .contextMenu {

@@ -112,14 +112,14 @@ public struct GenUICard: View {
             } else if failed {
                 Text("This board couldn't be drawn.")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 // The same shape the desktop shows while the board is on its way: a quiet line, not
                 // a spinner in the middle of a reply.
                 Text("drawing…")
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: 28)
             }

@@ -59,7 +59,7 @@ struct CommandPaletteView: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(TypeScale.font(Tokens.textMD, weight: .medium))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
 
             TextField("",
                       text: $query,
@@ -88,7 +88,7 @@ struct CommandPaletteView: View {
 
             Text("esc")
                 .font(Tokens.mono)
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .padding(.horizontal, 5)
                 .padding(.vertical, 2)
                 .background(
@@ -141,7 +141,7 @@ struct CommandPaletteView: View {
             HStack(spacing: 9) {
                 Image(systemName: command.systemImage)
                     .font(TypeScale.font(TypeScale.label))
-                    .foregroundStyle(command.isEnabled ? Tokens.textSecondary : Tokens.textDim)
+                    .foregroundStyle(command.isEnabled ? Tokens.textSecondary : Tokens.textTertiary)
                     .frame(width: 24, height: 24)
                     .background(
                         RoundedRectangle(cornerRadius: Tokens.radiusSmall, style: .continuous)
@@ -151,12 +151,12 @@ struct CommandPaletteView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(command.title)
                         .font(TypeScale.font(Tokens.textMD, weight: .medium))
-                        .foregroundStyle(command.isEnabled ? Tokens.textPrimary : Tokens.textDim)
+                        .foregroundStyle(command.isEnabled ? Tokens.textPrimary : Tokens.textTertiary)
                         .lineLimit(1)
 
                     Text(command.subtitle)
                         .font(TypeScale.font(TypeScale.label))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
@@ -166,12 +166,12 @@ struct CommandPaletteView: View {
                 Text(command.group.rawValue.uppercased())
                     .font(TypeScale.font(TypeScale.micro, weight: .semibold))
                     .tracking(0.5)
-                    .foregroundStyle(Tokens.textDim)
+                    .foregroundStyle(Tokens.textTertiary)
 
                 if let shortcut = command.shortcut {
                     Text(shortcut)
                         .font(Tokens.mono)
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                         .frame(minWidth: 30, alignment: .trailing)
                 }
             }
@@ -196,13 +196,13 @@ struct CommandPaletteView: View {
         HStack(spacing: 8) {
             Text(results.count == 1 ? "1 command" : "\(results.count) commands")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
 
             Spacer(minLength: 0)
 
             Text("↑↓ choose · ⏎ run · esc closes")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)

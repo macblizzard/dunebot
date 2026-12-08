@@ -73,7 +73,7 @@ public struct PushRelaySettings: View {
 
             Text("Install **Bark**, copy the URL it shows, and paste it here.")
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
+                .foregroundStyle(Tokens.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .onAppear { draft = storedURL }

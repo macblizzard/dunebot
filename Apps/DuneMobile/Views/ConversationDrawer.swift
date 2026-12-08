@@ -294,7 +294,7 @@ struct ConversationDrawer: View {
                 } else {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textTertiary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
