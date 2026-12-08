@@ -109,6 +109,13 @@ class TestTheHostInstallsAndLoadsIt(unittest.TestCase):
         self.assertIn('"version": "\\([^"]*\\)"', self.image,
                       "the version comes from the manifest, not a second spelling of it")
 
+    def test_the_build_context_carries_the_directory_it_copies(self) -> None:
+        # `.dockerignore` is an allow-list: a path the image COPYs and the context omits fails the
+        # build with "not found", which is one CI round trip nobody needs.
+        ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8")
+        self.assertIn("!browser-extension/", ignored,
+                      "Dockerfile.full COPYs browser-extension, so the context must carry it")
+
     def test_the_browser_is_launched_with_it_loaded(self) -> None:
         self.assertIn("crate::browser_extension::stage(", self.launcher,
                       "the launch stages the extension it will load")
