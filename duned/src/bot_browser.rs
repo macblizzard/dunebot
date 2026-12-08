@@ -149,6 +149,11 @@ pub struct Running {
     /// Whether the identity shim and the emulation overrides were installed. Best effort: a browser
     /// that is running but unprepared is still drivable, and saying so is more useful than hiding it.
     pub prepared: bool,
+    /// The sign-in extension this process was launched with, and where it was staged. `None` means
+    /// the launch carried no `--load-extension`: a browser already running from before the image
+    /// shipped one, or a host with no extension installed.
+    pub extension_version: Option<String>,
+    pub extension_dir: Option<String>,
 }
 
 fn browsers() -> &'static Mutex<HashMap<String, Running>> {
@@ -175,6 +180,8 @@ fn persist(home: &FsPath, running: &Running) {
         "profile_dir": running.profile_dir.display().to_string(),
         "started": running.started,
         "prepared": running.prepared,
+        "extension_version": running.extension_version,
+        "extension_dir": running.extension_dir,
     });
     let path = state_file(home, &running.profile);
     let temporary = path.with_extension("json.tmp");
@@ -196,6 +203,14 @@ fn read_state(home: &FsPath, profile: &str) -> Option<Running> {
         window: (window.first()?.as_u64()? as u16, window.get(1)?.as_u64()? as u16),
         started: document.get("started").and_then(Value::as_u64).unwrap_or(0),
         prepared: document.get("prepared").and_then(Value::as_bool).unwrap_or(false),
+        extension_version: document
+            .get("extension_version")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        extension_dir: document
+            .get("extension_dir")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
 }
 
@@ -333,6 +348,24 @@ pub fn start(home: &FsPath, profile: &str) -> Result<Running, String> {
 
     let log = log_file(home, profile).map_err(|e| format!("cannot open the browser log: {e}"))?;
     let errors = log.try_clone().map_err(|e| format!("cannot open the browser log: {e}"))?;
+    // The sign-in extension: copied under the state dir with this host's port in its dial line, and
+    // loaded by this launch. A host with none installed starts a browser without it — the status
+    // route says `installed: false` rather than a browser quietly lacking half its job.
+    let extension = match crate::browser_extension::stage(home, crate::browser::port()) {
+        Ok(staged) => staged,
+        Err(why) => {
+            eprintln!("browser: {profile}: sign-in extension not staged: {why}");
+            None
+        }
+    };
+    if let Some(staged) = &extension {
+        if !staged.port_written {
+            eprintln!(
+                "browser: {profile}: the sign-in extension's dial line was not found, so it will \
+                 call whatever port its source names"
+            );
+        }
+    }
     let mut command = std::process::Command::new(&binary);
     command
         .arg(format!("--user-data-dir={}", profile_dir.display()))
@@ -353,7 +386,13 @@ pub fn start(home: &FsPath, profile: &str) -> Result<Running, String> {
         .arg("--disable-gpu")
         .arg(format!("--lang={locale}"))
         .arg(format!("--window-size={},{}", window.0, window.1))
-        .arg("--window-position=60,40")
+        .arg("--window-position=60,40");
+    // The sign-in extension, loaded by construction: without these two flags an installed extension
+    // is inert, which is exactly how a login card ended up with no browser to fill.
+    if let Some(staged) = &extension {
+        command.args(crate::browser_extension::launch_flags(staged));
+    }
+    command
         .arg(format!("file://{}", became.start_page.display()))
         .env("DISPLAY", format!(":{display}"))
         .stdin(std::process::Stdio::null())
@@ -377,6 +416,10 @@ pub fn start(home: &FsPath, profile: &str) -> Result<Running, String> {
                 window,
                 started: now(),
                 prepared: false,
+                extension_version: extension.as_ref().map(|staged| staged.version.clone()),
+                extension_dir: extension
+                    .as_ref()
+                    .map(|staged| staged.dir.display().to_string()),
             };
             // Best effort: a browser that refused the shim is still a browser, and the status route
             // says `prepared: false` rather than pretending.
@@ -858,6 +901,16 @@ pub async fn status(
             "window": running.as_ref().map(|r| json!({ "width": r.window.0, "height": r.window.1 })),
             "profileDir": running.as_ref().map(|r| r.profile_dir.display().to_string()),
             "prepared": running.as_ref().map(|r| r.prepared).unwrap_or(false),
+            // A browser can be loaded with the extension while a *newer* image exists, and the two
+            // facts differ after an update — so both are reported: what this process has, and what
+            // the next start would have.
+            "extension": {
+                "running": {
+                    "version": running.as_ref().and_then(|r| r.extension_version.clone()),
+                    "dir": running.as_ref().and_then(|r| r.extension_dir.clone()),
+                },
+                "installed": crate::browser_extension::describe(&home, crate::browser::port()),
+            },
             "targets": targets,
             "startPage": desktop::dir(&home, &profile).join("start.html").display().to_string(),
         })
