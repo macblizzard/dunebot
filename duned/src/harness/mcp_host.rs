@@ -22,7 +22,7 @@
 //!
 //! ## Tools
 //!
-//! `host_time`, `fs_list`, `fs_read`, `shell_exec`, `bot_state`, `ask_owner`, `use_secret`. The file
+//! `host_time`, `fs_list`, `fs_read`, `shell_exec`, `bot_state`, `memory`, `ask_owner`, `use_secret`. The file
 //! tools are confined to the bot's own `workspace/`: absolute paths, `..` components and symlinks (at
 //! any depth) are refused — symlinks because a link named `notes.md` that points at
 //! `~/.ssh/id_ed25519` is otherwise a complete
@@ -535,6 +535,25 @@ pub fn tool_specs() -> Vec<Value> {
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         }),
         json!({
+            "name": "memory",
+            "description": "Your own memory — the note replayed at the start of every future turn \
+                            (`memory.md`). `list` reads it back; `add` appends one entry; `replace` \
+                            rewrites the entry `match` identifies; `remove` drops it. Keep it a short \
+                            list of durable facts and decisions: replace or remove a stale entry \
+                            instead of appending a contradiction. A write takes effect on your NEXT \
+                            turn, not this one.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["list", "add", "replace", "remove"]},
+                    "text": {"type": "string", "description": "The entry's text (`add`, `replace`)"},
+                    "match": {"type": "string", "description": "A substring of the one entry to change (`replace`, `remove`); it must match exactly one entry"}
+                },
+                "required": ["action"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
             "name": "ask_owner",
             "description": "Ask the owner a question and wait for the answer. Use it when the next step \
                             needs a human: an approval, a choice, or information only the owner has. \
@@ -601,6 +620,7 @@ async fn call_tool(owner: &Arc<owner::OwnerHub>, grant: &Grant, name: &str, argu
         "fs_read" => read_tool(grant, arguments),
         "shell_exec" => shell_tool(grant, arguments).await,
         "bot_state" => Ok(bot_state(grant)),
+        "memory" => memory_tool(grant, arguments),
         "ask_owner" => ask_owner_tool(owner, arguments).await,
         "use_secret" => use_secret_tool(owner, grant, arguments).await,
         other => return text_result(&format!("unknown tool `{other}`"), true),
@@ -669,6 +689,182 @@ fn bot_state(grant: &Grant) -> Value {
         "harness_home": grant.harness_home.to_string_lossy(),
         "turn_active": true,
     })
+}
+
+// --- memory -----------------------------------------------------------------------------------
+
+/// One entry's preview in a refusal, so the model can name the entry it meant.
+const MEMORY_PREVIEW_CHARS: usize = 90;
+
+/// `memory`: the bot's own document, read and edited in place.
+///
+/// The entries are the `§`-separated blocks the pane and every other memory surface already use
+/// (`crate::bot_docs::ENTRY_DELIMITER`), so the tool speaks the format the owner sees. Matching is a
+/// case-insensitive substring, and it must name exactly one entry: a tool that silently picked the
+/// first of two matches would rewrite the wrong fact.
+fn memory_tool(grant: &Grant, arguments: &Value) -> Result<Value, String> {
+    let action = arguments
+        .get("action")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim();
+    let raw = crate::instructions::read_memory_document(&grant.harness_home)?;
+    let mut entries = memory_entries(&raw);
+
+    match action {
+        "list" => Ok(json!({
+            "document": "memory.md",
+            "entries": entries,
+            "count": entries.len(),
+            "bytes": raw.len(),
+            "limit_bytes": crate::instructions::MAX_DOCUMENT_BYTES,
+        })),
+        "add" => {
+            let entry = memory_arg(arguments, "text")?;
+            if entries.iter().any(|known| known == &entry) {
+                return Ok(json!({
+                    "action": "add",
+                    "changed": false,
+                    "reason": "that entry is already in your memory",
+                    "count": entries.len(),
+                    "bytes": raw.len(),
+                }));
+            }
+            entries.push(entry.clone());
+            let saved = memory_save(grant, &entries)?;
+            Ok(json!({
+                "action": "add",
+                "changed": true,
+                "entry": entry,
+                "count": entries.len(),
+                "bytes": saved,
+                "limit_bytes": crate::instructions::MAX_DOCUMENT_BYTES,
+                "note": "This rides your next turn's context; the rules you are following now are unchanged.",
+            }))
+        }
+        "replace" => {
+            let needle = memory_arg(arguments, "match")?;
+            let entry = memory_arg(arguments, "text")?;
+            let hits = matching_entries(&entries, &needle);
+            let index = one_match(&entries, &hits, "replace", &needle)?;
+            let replaced = std::mem::replace(&mut entries[index], entry.clone());
+            let saved = memory_save(grant, &entries)?;
+            Ok(json!({
+                "action": "replace",
+                "changed": true,
+                "replaced": replaced,
+                "entry": entry,
+                "count": entries.len(),
+                "bytes": saved,
+                "limit_bytes": crate::instructions::MAX_DOCUMENT_BYTES,
+            }))
+        }
+        "remove" => {
+            let needle = memory_arg(arguments, "match")?;
+            let hits = matching_entries(&entries, &needle);
+            let index = one_match(&entries, &hits, "remove", &needle)?;
+            let removed = entries.remove(index);
+            let saved = memory_save(grant, &entries)?;
+            Ok(json!({
+                "action": "remove",
+                "changed": true,
+                "removed": removed,
+                "count": entries.len(),
+                "bytes": saved,
+                "limit_bytes": crate::instructions::MAX_DOCUMENT_BYTES,
+            }))
+        }
+        other => Err(format!(
+            "`action` must be one of list, add, replace, remove; `{other}` is not"
+        )),
+    }
+}
+
+/// The document's entries: one per `§`-separated block, trimmed, empties dropped.
+fn memory_entries(text: &str) -> Vec<String> {
+    text.split(crate::bot_docs::ENTRY_DELIMITER)
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The file's text for a set of entries: the same delimiter the pane uses, and the trailing newline
+/// every memory document already ends with.
+fn memory_text(entries: &[String]) -> String {
+    if entries.is_empty() {
+        return String::new();
+    }
+    let mut out = entries.join(crate::bot_docs::ENTRY_DELIMITER);
+    out.push('\n');
+    out
+}
+
+fn memory_arg(arguments: &Value, key: &str) -> Result<String, String> {
+    arguments
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| format!("`{key}` is required for this action, and cannot be empty"))
+}
+
+fn matching_entries(entries: &[String], needle: &str) -> Vec<usize> {
+    let needle = needle.to_lowercase();
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.to_lowercase().contains(&needle))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// The single entry a `replace`/`remove` names, or the sentence saying why it does not name one.
+fn one_match(entries: &[String], hits: &[usize], action: &str, needle: &str) -> Result<usize, String> {
+    match hits {
+        [] => Err(format!(
+            "no entry in your memory contains `{needle}`, so nothing was {action}d. Use `list` to see them."
+        )),
+        [one] => Ok(*one),
+        _ => {
+            let previews: Vec<String> = hits
+                .iter()
+                .map(|index| format!("{}. {}", index + 1, preview(&entries[*index])))
+                .collect();
+            Err(format!(
+                "`{needle}` matches {} entries, so nothing was {action}d — say which one with a longer `match`: {}",
+                hits.len(),
+                previews.join(" · ")
+            ))
+        }
+    }
+}
+
+fn preview(entry: &str) -> String {
+    let flat = entry.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= MEMORY_PREVIEW_CHARS {
+        return flat;
+    }
+    let mut cut: String = flat.chars().take(MEMORY_PREVIEW_CHARS).collect();
+    cut.push('…');
+    cut
+}
+
+/// Write the entries back and report the document's size, or the refusal that kept it as it was.
+fn memory_save(grant: &Grant, entries: &[String]) -> Result<usize, String> {
+    let text = memory_text(entries);
+    let limit = crate::instructions::MAX_DOCUMENT_BYTES;
+    if text.len() > limit {
+        return Err(format!(
+            "that would make your memory {} bytes of a {limit}-byte ceiling ({} over). Remove or shorten an entry first — `list` shows them.",
+            text.len(),
+            text.len() - limit
+        ));
+    }
+    crate::instructions::write_memory_document(&grant.harness_home, &text)
+        .map_err(|why| format!("{why}; your memory is unchanged"))?;
+    Ok(text.len())
 }
 
 // --- path confinement -------------------------------------------------------------------------
@@ -1262,14 +1458,14 @@ mod tests {
     }
 
     #[test]
-    fn the_advertised_tools_are_the_seven_the_gateway_implements() {
+    fn the_advertised_tools_are_the_ones_the_gateway_implements() {
         let names: Vec<String> = tool_specs()
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
         assert_eq!(
             names,
-            vec!["host_time", "fs_list", "fs_read", "shell_exec", "bot_state", "ask_owner", "use_secret"]
+            vec!["host_time", "fs_list", "fs_read", "shell_exec", "bot_state", "memory", "ask_owner", "use_secret"]
         );
         for spec in tool_specs() {
             assert_eq!(spec["inputSchema"]["type"], "object", "{spec}");
@@ -1514,7 +1710,9 @@ mod tests {
 
         let (status, reply) = post(&url, Some(token.value()), json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await;
         assert_eq!(status, 200);
-        assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 7);
+        // The advertised list, whatever its length: a literal here breaks on every added tool and
+        // says nothing the list itself does not.
+        assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), tool_specs().len());
 
         // Once the turn ends, the same token is dead — the whole point of a per-turn token.
         token.end();
@@ -1799,6 +1997,111 @@ mod tests {
         assert_eq!(value["bytes_read"], 100);
         assert_eq!(value["truncated"], true);
         assert_eq!(value["size"], 10_000);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    // --- the memory tool ---------------------------------------------------------------------
+
+    /// The file the turn's context is built from — the one a bot's `memory` writes must land in.
+    fn memory_file(root: &Path, bot: &str) -> PathBuf {
+        root.join(bot).join("harness").join("instructions").join("memory.md")
+    }
+
+    fn result_json(value: &Value) -> Value {
+        let text = value["content"][0]["text"].as_str().unwrap_or_default();
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("tool result is not JSON ({e}): {text}"))
+    }
+
+    #[tokio::test]
+    async fn the_memory_tool_edits_the_document_the_turn_reads() {
+        let root = scratch("memory-tool");
+        let grant = grant_for(&root, "aria");
+        let hub = owner::OwnerHub::new();
+
+        let added = call_tool(&hub, &grant, "memory",
+                              &json!({"action": "add", "text": "the build box is anvil"})).await;
+        assert!(!added["isError"].as_bool().unwrap_or(false), "{added}");
+        // The write lands in the instruction document, not a second memory store.
+        assert_eq!(fs::read_to_string(memory_file(&root, "aria")).unwrap(),
+                   "the build box is anvil\n");
+
+        // One fact, one entry: the same text twice is not a second line.
+        let again = call_tool(&hub, &grant, "memory",
+                              &json!({"action": "add", "text": "the build box is anvil"})).await;
+        assert_eq!(result_json(&again)["changed"], false, "{again}");
+        assert_eq!(result_json(&again)["count"], 1, "{again}");
+
+        call_tool(&hub, &grant, "memory",
+                  &json!({"action": "add", "text": "the owner's zone is Europe/Berlin"})).await;
+        let replaced = call_tool(&hub, &grant, "memory",
+                                 &json!({"action": "replace", "match": "anvil",
+                                         "text": "the build box is cloudhome"})).await;
+        assert_eq!(result_json(&replaced)["replaced"], "the build box is anvil", "{replaced}");
+        call_tool(&hub, &grant, "memory",
+                  &json!({"action": "remove", "match": "europe/berlin"})).await;
+
+        let listed = call_tool(&hub, &grant, "memory", &json!({"action": "list"})).await;
+        let value = result_json(&listed);
+        assert_eq!(value["entries"], json!(["the build box is cloudhome"]), "{listed}");
+        assert_eq!(value["count"], 1);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[tokio::test]
+    async fn an_ambiguous_match_changes_nothing() {
+        let root = scratch("memory-ambiguous");
+        let grant = grant_for(&root, "aria");
+        let hub = owner::OwnerHub::new();
+        call_tool(&hub, &grant, "memory", &json!({"action": "add", "text": "ssh refuses on the Mac"})).await;
+        call_tool(&hub, &grant, "memory", &json!({"action": "add", "text": "ssh works through the bridge"})).await;
+        let before = fs::read_to_string(memory_file(&root, "aria")).unwrap();
+
+        let refused = call_tool(&hub, &grant, "memory",
+                                &json!({"action": "remove", "match": "ssh"})).await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        let why = refused["content"][0]["text"].as_str().unwrap();
+        assert!(why.contains("matches 2 entries"), "{why}");
+        assert!(why.contains("1. ") && why.contains("2. "), "the matches are listed: {why}");
+        // Nothing was removed, and nothing else in the document moved.
+        assert_eq!(fs::read_to_string(memory_file(&root, "aria")).unwrap(), before);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[tokio::test]
+    async fn an_over_budget_write_is_refused_before_the_file_changes() {
+        let root = scratch("memory-budget");
+        let grant = grant_for(&root, "aria");
+        let hub = owner::OwnerHub::new();
+        call_tool(&hub, &grant, "memory", &json!({"action": "add", "text": "kept"})).await;
+        let before = fs::read_to_string(memory_file(&root, "aria")).unwrap();
+
+        let huge = "x".repeat(crate::instructions::MAX_DOCUMENT_BYTES + 10);
+        let refused = call_tool(&hub, &grant, "memory", &json!({"action": "add", "text": huge})).await;
+        assert_eq!(refused["isError"], true, "an over-budget entry is refused");
+        let why = refused["content"][0]["text"].as_str().unwrap();
+        assert!(why.contains("ceiling"), "{why}");
+        assert_eq!(fs::read_to_string(memory_file(&root, "aria")).unwrap(), before,
+                   "a refused write leaves the previous memory in place");
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_symlinked_memory_document_is_neither_read_nor_written_through() {
+        let root = scratch("memory-symlink");
+        let grant = grant_for(&root, "aria");
+        let hub = owner::OwnerHub::new();
+        let instructions = root.join("aria/harness/instructions");
+        fs::create_dir_all(&instructions).unwrap();
+        let secret = root.join("host-file.txt");
+        fs::write(&secret, "do not hand this to a model\n").unwrap();
+        std::os::unix::fs::symlink(&secret, memory_file(&root, "aria")).unwrap();
+
+        let listed = call_tool(&hub, &grant, "memory", &json!({"action": "list"})).await;
+        assert_eq!(listed["isError"], true, "{listed}");
+        let refused = call_tool(&hub, &grant, "memory", &json!({"action": "add", "text": "x"})).await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(fs::read_to_string(&secret).unwrap(), "do not hand this to a model\n");
         fs::remove_dir_all(&root).ok();
     }
 }

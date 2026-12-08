@@ -1033,6 +1033,7 @@ an unknown method is `-32601`.
 | `fs_read` | `path`, `mode` (`text` default, `bytes`, `base64`), `max_bytes` 1 MiB cap (default 64 KiB; binary modes default 1 MiB, cap 8 MiB) | `path`, `size`, `bytes_read`, `truncated`, `is_binary`, plus `text` (text mode), `bytes` (bytes mode) or `base64` (base64 mode) |
 | `shell_exec` | `argv` (1–64 strings, each ≤ 4 KiB), `timeout_ms` ≤ 120 s (default 10 s) | `exit_code`, `stdout`, `stderr`, `truncated{stdout,stderr}`, `timed_out`, `duration_ms` |
 | `bot_state` | — | `bot`, `driver`, `model`, `workspace`, `harness_home`, `turn_active` |
+| `memory` | `action` (`list`/`add`/`replace`/`remove`), `text`, `match` | reads or edits the bot's own `memory.md`: the same document the Memory pane saves and the turn replays. Entries are the `§`-separated blocks; a `replace`/`remove` must name exactly one entry, and a write over the 64 KiB document ceiling is refused with the previous memory left in place |
 | `ask_owner` | `kind`, `prompt`, `options?`, `detail?` | blocks until the owner answers — see *Asking the owner* |
 | `use_secret` | `handle`, `argv`? | spends one handle; the value rides one child's environment, never the result |
 
@@ -1098,7 +1099,7 @@ of enforcing a policy.
 |---|---|
 | `duned/src/harness/acp.rs` | ACP v1 client: framing, id correlation, notifications, typed `initialize`, updates, permission events, timeouts, SIGTERM→SIGKILL |
 | `duned/src/harness/drivers.rs` | the driver table and its validation |
-| `duned/src/harness/mcp_host.rs` | loopback MCP server, token store, the seven tools (`host_time`, `fs_list`, `fs_read`, `shell_exec`, `bot_state`, `ask_owner`, `use_secret`), path confinement |
+| `duned/src/harness/mcp_host.rs` | loopback MCP server, token store, the eight tools (`host_time`, `fs_list`, `fs_read`, `shell_exec`, `bot_state`, `memory`, `ask_owner`, `use_secret`), path confinement |
 | `duned/src/harness/owner.rs` | the owner channel: `ask_owner`'s blocking, queueing, timeout, grants and the secret rule |
 | `duned/src/harness/images.rs` | attachments on a turn: reference parsing, caps, refusals, image blocks or the text notice |
 | `duned/src/harness/binding.rs` | per-bot binding, per-bot home, model merge |
@@ -1325,17 +1326,19 @@ withdrawn, rather than writing a blank bubble.
 
 **The turn boundary is `stopReason`, not a message.** Text the agent emits while it works
 (`agent_message_chunk`) streams into the *same* assistant message, and every delta is the reply in
-progress. A bot therefore can — and must — narrate as it works: "read the config, now editing the
-route" is part of the answer it is already writing, and it does not end anything.
+progress. The agent can keep working without ending its turn, but should not narrate routine steps.
+Progress updates are reserved for genuinely long work and meaningful findings, changes of plan,
+blockers, or completion; quick requests should skip the preamble.
 
-The habit this replaces is the bug the owner reported: a bot that says "I'll now start the build" as
-a whole reply has ended its turn, and the build never runs. Three places state the rule:
+The host still guards against a bot ending a turn on a promise to do work, but the guidance now keeps
+updates concise so the transcript is not cluttered with a play-by-play. The continuation guard is
+separate from the progress style:
 
-* the fleet rules' "Report as you work" bullet (`prompt::fleet::REPORTING_RULE`), the one block
+* the fleet rules' "Keep progress useful" bullet (`prompt::fleet::REPORTING_RULE`), the one block
   every bot is given, whatever its soul says;
 * the `progress-notes` bundled skill, installed for every bot like `file-share`;
-* `prompt::TURN_RULE`, the host's own line prepended to **every** turn ahead of the owner's
-  documents — so a bot whose soul the owner replaced wholesale still reads it.
+* `prompt::TURN_RULE`, the host's own line prepended to the owner's text for drivers that cannot
+  accept a system prompt.
 
 **The fleet rules are stated once, not seventeen times.** `duned/src/prompt/` is the whole shared
 policy as named constants (`fleet::CARDS_RULE`, `SECRETS_RULE`, `INITIATIVE_RULE`, `HONESTY_RULE`,
@@ -1355,13 +1358,15 @@ prompt carries one line, `Owner's local time: Europe/Berlin.` An absent or unkno
 guessed: the line says it was not supplied and the bot states times as "local time" and asks once. A
 queued send carries its own zone — and its platform — to the turn that finally answers it.
 
-**A reply is read in a chat bubble.** The fleet block asks for the shape both renderers already
-draw: the outcome first, a short answer, a blank line between paragraphs, and short bullet lists for
-steps or findings. The host also keeps the agent's own paragraphs apart. A turn accumulates every
+**A reply is read in a chat bubble.** The fleet block asks for a direct, compact default: one or two
+sentences for a simple question, or a result sentence and up to three short bullets for completed or
+complex work. It tells bots to omit repeated context, routine narration, and generic closing offers
+while retaining details and caveats needed to act safely. The host also keeps the agent's own
+paragraphs apart. A turn accumulates every
 `agent_message_chunk` into one assistant row, and an agent that narrates while it works sends one
 assistant message per paragraph; a change of `messageId` is therefore a real boundary and becomes a
-blank line. Without it the paragraphs were glued together (`…the brief.Scrape finished…`) — the wall
-of text the owner reported on the phone.
+blank line. Without it, separate paragraphs were glued together (`…the brief.Scrape finished…`),
+making longer replies harder to scan on a phone.
 
 **The continuation guard.** The host does not rely on wording alone. When a turn ends cleanly
 (`stopReason: end_turn`, no error, no Stop, no permission request) and its final lines still promise
