@@ -28,7 +28,9 @@ class TypeScaleGuards(unittest.TestCase):
         self.assertIn("weight: weight", self.font_body)
 
     def test_the_system_face_is_the_only_face(self) -> None:
-        self.assertIn(".system(size: pointSize(size), weight: weight)", self.font_body)
+        self.assertIn("#if os(iOS)", self.font_body)
+        self.assertIn(".system(size: pointSize(size), weight: weight, design: design, relativeTo: .body)", self.font_body)
+        self.assertIn(".system(size: pointSize(size), weight: weight, design: design)", self.font_body)
         self.assertNotIn("interIsInstalled", COMPONENTS)
         self.assertNotIn(".custom(", active_lines(COMPONENTS))
 
