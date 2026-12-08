@@ -24,9 +24,9 @@ What each guard is worth:
   shell;
 * **a landing, not a guess** — two frames after the script runs (measure, then move) and once more
   at `load`, because a face, an image or a `blocks.js` card lands after the first pass;
-* **one follow in flight** — the Mac's `TranscriptTailFollow` in the browser: a chunk that arrives
-  during a scroll is swallowed, and the scroll that lands takes one catch-up. Without it a streaming
-  answer asks the browser for a smooth scroll per token;
+* **one correction per frame** — streamed chunks and late layout changes coalesce into an immediate
+  move to the bottom. Smoothly chasing a moving endpoint made the transcript feel jumpy and made a
+  reader's gesture compete with an animation;
 * **the reader keeps the position** — growth follows only while `pinned`, and a wheel, a finger or
   an arrow key releases the follow, so scrolling up to read is never yanked away;
 * **a re-measure on every change of shape** — a resize, the phone's visual viewport (its keyboard),
@@ -139,7 +139,7 @@ class ASendLandsOnItsOwnMessage(unittest.TestCase):
 
     def test_the_bot_page_lands_and_takes_a_second_look_after_load(self) -> None:
         self.assertIn("landOnNewest();", JS)
-        self.assertIn('window.addEventListener("load", function () { if (pinned) followToEnd(false); });',
+        self.assertIn('window.addEventListener("load", function () { if (pinned) followToEnd(); });',
                       JS, "a face or a card that lands late must not push the newest row down again")
 
     def test_the_rooms_open_on_their_newest_line_too(self) -> None:
@@ -169,16 +169,14 @@ class ASendLandsOnItsOwnMessage(unittest.TestCase):
         self.assertNotIn("scrollToEnd(", JS)
 
 
-class TheFollowIsOneAtATimeAndOnlyAtTheBottom(unittest.TestCase):
-    def test_a_chunk_during_a_scroll_is_swallowed_and_one_catch_up_is_owed(self) -> None:
-        follow = function_body(JS, "followToEnd")
-        self.assertIn("if (following) {\n      owedFollow = true;\n      return;\n    }", follow)
-        self.assertIn('scroller.scrollTo({ top: target, behavior: "smooth" });', follow)
-        self.assertIn("if (owedFollow) {\n        owedFollow = false;\n        followToEnd(true);", follow)
-        self.assertIn('scroller.addEventListener("scrollend", settle);', follow,
-                      "the catch-up lands when the scroll does")
-        self.assertIn("window.setTimeout(settle, 700);", follow,
-                      "a browser without scrollend still settles, so a follow cannot wedge")
+class TheFollowIsCoalescedAndOnlyAtTheBottom(unittest.TestCase):
+    def test_growth_is_followed_at_most_once_per_frame_without_animation(self) -> None:
+        follow = function_body(JS, "scheduleFollowToEnd")
+        self.assertIn("if (!pinned || followFrame) return;", follow)
+        self.assertIn("window.requestAnimationFrame", follow)
+        self.assertIn("if (pinned) followToEnd();", follow)
+        self.assertNotIn('behavior: "smooth"', JS,
+                         "streaming must not animate toward a target that keeps moving")
 
     def test_growth_does_not_yank_a_reader_who_scrolled_up(self) -> None:
         grown = function_body(JS, "contentGrew")
@@ -190,8 +188,7 @@ class TheFollowIsOneAtATimeAndOnlyAtTheBottom(unittest.TestCase):
 
     def test_the_reader_takes_the_position_back(self) -> None:
         release = function_body(JS, "releaseScroll")
-        self.assertIn("following = false;", release)
-        self.assertIn("owedFollow = false;", release)
+        self.assertIn("window.cancelAnimationFrame(followFrame)", release)
         for gesture in ('"wheel"', '"touchstart"', '"pointerdown"'):
             self.assertIn(f"scroller.addEventListener({gesture}, releaseScroll", JS,
                           f"a {gesture} is the reader scrolling, and ends the follow")
@@ -199,7 +196,7 @@ class TheFollowIsOneAtATimeAndOnlyAtTheBottom(unittest.TestCase):
 
     def test_the_streamed_answer_asks_for_a_follow_and_the_stream_decides_with_keep(self) -> None:
         self.assertIn("var keep = atBottom();", JS)
-        self.assertEqual(JS.count("if (keep) followToEnd(true);"), 2,
+        self.assertEqual(JS.count("if (keep) scheduleFollowToEnd();"), 2,
                          "the bot's turn and a room's line both gate on the reader being at the end")
 
 

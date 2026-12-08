@@ -169,20 +169,29 @@ struct ScrollViewportProbe: NSViewRepresentable {
             performPendingScroll()
         }
 
-        /// Follow the growth that arrived: at most one jump in flight, and a chunk that arrives
-        /// during one is swallowed by `TranscriptTailFollow` rather than queued.
+        /// Follow the growth that arrived: at most one jump in flight. New growth during a jump is
+        /// collapsed into one follow after it lands, then checked again until the tail is settled.
         ///
-        /// This is the one place a *growing* transcript is moved. It jumps once — not the four-pass
-        /// loop an explicit jump uses — because the follow is re-derived from the settled height by
-        /// a single catch-up, so a streaming reply can no longer re-scroll the page per token.
+        /// This is the one place a *growing* transcript is moved. Each pass is one jump, not the
+        /// four-pass loop an explicit jump uses. Growth during a pass is folded into another pass
+        /// only after the current jump lands, so a stream cannot request a scroll per token.
         private func followGrowth() {
             let height = enclosingScrollView?.documentView?.frame.height ?? 0
             guard tailFollow.grew(to: height) else { return }
+            followGrowthToSettledBottom()
+        }
+
+        /// Keep following if the stream grew while the previous correction was running. The old
+        /// one-catch-up path ignored the state returned by the catch-up itself, so a final chunk
+        /// arriving during that second jump could remain below the floating composer until another
+        /// layout change happened to trigger a follow.
+        private func followGrowthToSettledBottom() {
             scrollToBottom(attempts: 1) { [weak self] in
                 guard let self else { return }
-                let landed = self.enclosingScrollView?.documentView?.frame.height ?? height
+                let landed = self.enclosingScrollView?.documentView?.frame.height
+                    ?? self.lastDocumentHeight ?? 0
                 if self.tailFollow.followed(at: landed) {
-                    self.scrollToBottom(attempts: 1) { [weak self] in self?.tailFollow.followed(at: landed) }
+                    self.followGrowthToSettledBottom()
                 }
             }
         }
