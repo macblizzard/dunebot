@@ -275,10 +275,25 @@ verify_checksum() {
 # what a mirror passing DUNE_BASE_URL never reaches.
 newest_host_tag() {
     command -v curl >/dev/null 2>&1 || return 0
-    curl -fsSL --proto '=https' "https://api.github.com/repos/$REPO/releases?per_page=40" 2>/dev/null \
-        | grep -o '"tag_name": *"duned-v[0-9][^"]*"' \
-        | head -n 1 \
-        | sed -e 's/.*"\(duned-v[^"]*\)".*/\1/'
+    # **Not one page.** The listing is ordered by `created_at`, and a day of app builds fills page
+    # one: on 2026-12-08 the newest host release (`duned-v0.11.38`) sat at position 51, so a
+    # single-page scan found nothing, fell back to `releases/latest` (an app release that carries no
+    # `duned-<platform>` and no `SHA256SUMS`) and a fresh install died at the download. Walk the
+    # pages exactly as the daemon's updater does: deeper pages are older still, so the first host
+    # release found is the newest one, and an empty page is the end of the listing.
+    page=1
+    while [ "$page" -le 5 ]; do
+        body=$(curl -fsSL --proto '=https' \
+            "https://api.github.com/repos/$REPO/releases?per_page=40&page=$page" 2>/dev/null) || return 0
+        tag=$(printf '%s\n' "$body" | grep -o '"tag_name": *"duned-v[0-9][^"]*"' \
+            | head -n 1 | sed -e 's/.*"\(duned-v[^"]*\)".*/\1/')
+        if [ -n "$tag" ]; then
+            printf '%s\n' "$tag"
+            return 0
+        fi
+        printf '%s\n' "$body" | grep -q '"tag_name"' || return 0
+        page=$((page + 1))
+    done
 }
 
 download_binary() {

@@ -250,6 +250,72 @@ class TheInstallerShips2Paths(unittest.TestCase):
         self.assertLess(platform, download)
 
 
+class ItFindsTheHostReleaseThroughAppBuilds(unittest.TestCase):
+    """The feed is ordered by `created_at` and app builds fill its first page.
+
+    On 2026-12-08 the newest host release (`duned-v0.11.38`) sat at position 51 of the public feed.
+    A one-page scan answered nothing, the installer fell back to `releases/latest` — an app release
+    that carries no `duned-<platform>` and no `SHA256SUMS` — and a fresh install died at the
+    download. The scan walks pages the way the daemon's updater does.
+    """
+
+    def run_scan(self, pages: dict[int, list[str]]) -> tuple[str, list[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for page, tags in pages.items():
+                body = "".join(f'{{"tag_name": "{tag}"}}\n' for tag in tags)
+                (root / f"page-{page}.json").write_text(body, encoding="utf-8")
+            log = root / "curl.log"
+            stub = root / "curl"
+            stub.write_text(
+                "#!/bin/sh\n"
+                'url=""\n'
+                'for arg in "$@"; do url=$arg; done\n'
+                f'printf \'%s\\n\' "$url" >> \'{log}\'\n'
+                'case "$url" in\n'
+                '  *page=*) page=${url##*page=} ;;\n'
+                '  *) page=1 ;;\n'
+                "esac\n"
+                f'cat "{root}/page-$page.json" 2>/dev/null || exit 1\n',
+                encoding="utf-8",
+            )
+            stub.chmod(0o755)
+
+            start = INSTALL.index("newest_host_tag() {")
+            end = INSTALL.index("\n}\n", start) + 3
+            script = root / "scan.sh"
+            script.write_text(
+                f"REPO=o/r\n{INSTALL[start:end]}\nnewest_host_tag\n", encoding="utf-8"
+            )
+            env = dict(os.environ)
+            env["PATH"] = f"{root}{os.pathsep}{env.get('PATH', '')}"
+            done = subprocess.run(
+                ["sh", str(script)], capture_output=True, text=True, env=env, timeout=60
+            )
+            self.assertEqual(done.returncode, 0, done.stderr)
+            asked = [line.split("page=")[-1] for line in log.read_text().splitlines()]
+            return done.stdout.strip(), asked
+
+    def test_it_walks_past_a_page_of_app_releases(self) -> None:
+        tag, asked = self.run_scan({
+            1: ["v0.1.774", "v0.1.773"],
+            2: ["v0.1.772", "duned-v0.12.3"],
+            3: ["duned-v0.12.2"],
+        })
+        self.assertEqual(tag, "duned-v0.12.3")
+        self.assertEqual(asked, ["1", "2"], "it must stop at the first page with a host release")
+
+    def test_the_first_page_is_enough_when_it_carries_one(self) -> None:
+        tag, asked = self.run_scan({1: ["duned-v0.12.3", "v0.1.774"]})
+        self.assertEqual(tag, "duned-v0.12.3")
+        self.assertEqual(asked, ["1"])
+
+    def test_an_empty_page_ends_the_listing(self) -> None:
+        tag, asked = self.run_scan({1: ["v0.1.774"], 2: []})
+        self.assertEqual(tag, "")
+        self.assertEqual(asked, ["1", "2"])
+
+
 class ItVerifiesWhatItDownloads(InstallerCase):
     def setUp(self) -> None:
         super().setUp()
