@@ -191,12 +191,17 @@ next surface can follow them rather than invent a fourth reading.
   than dropping it to zero — a zero the tool never reported is an invented number.
 - **A card is a content column, not a panel that fills the window.** The transcript around it is
   960 pt wide because that is right for prose; a chart, a table or three numbers at 960 pt reads as
-  stretched. So the card is capped at **720 pt** on the Mac and the iPhone and **46 rem** on the page,
+  stretched. So a card is capped at **720 pt** on the Mac and the iPhone and **46 rem** on the page,
   and it is *left*-aligned on the message's own edge — centred would detach it from the bot's text.
   A narrower window still gets the whole width, so a phone card stays edge to edge. Height is never
   fixed: a card is as tall as its blocks. Inside that column a table scrolls sideways rather than
   widening the card, a picture keeps its own aspect and is never blown up past its natural size, and
   the small atoms (kpi cells, badges, buttons) wrap rather than stretch one item across the column.
+  **Every card kind shares the column, not just this one**: a tool call, an approval, a task, a draft
+  email, an infographic, a gen-UI board and an A2UI surface all draw in it, because the number lives
+  in `CardMeasure.column` (DuneKit) and each transcript applies `View.cardColumn()` where it draws a
+  card. A renderer that sets a width of its own is the bug this rule replaced: the first fix capped
+  this card alone, and every other kind stayed at the window's width.
 
 ## What each surface must do
 

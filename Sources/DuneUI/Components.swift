@@ -19,6 +19,7 @@
 // differences (13 pt vs 15 pt titles, 26 pt vs 44 pt avatars) are the spec's two
 // typography tables, not a drift.
 
+import DuneKit
 import Foundation
 import SwiftUI
 #if os(iOS)
@@ -258,6 +259,17 @@ public extension View {
     func cardSurface(_ radius: CGFloat = Tokens.radiusCard, fill: Color = Tokens.surface) -> some View {
         background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill))
             .hairlineBorder(radius)
+    }
+
+    /// A transcript card's column: it stops at `CardMeasure.column` (720 pt) and keeps the message's
+    /// own left edge rather than floating in the middle of the prose measure.
+    ///
+    /// `maxWidth`, never a fixed `width`: a narrow window proposes less than the column and the card
+    /// simply takes it, so the phone keeps its full-bleed card instead of acquiring a margin. Every
+    /// card a transcript draws — block, approval, task, draft, infographic, tool call, gen-UI board,
+    /// A2UI surface — goes through this one modifier, so no renderer can stretch back to the window.
+    func cardColumn() -> some View {
+        frame(maxWidth: CardMeasure.column, alignment: .leading)
     }
 
     /// A grouped (settings-style) surface on the sheet palette: 16 pt corners.
