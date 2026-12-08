@@ -3,6 +3,21 @@ Total output lines: 3450
 
 # Changelog
 
+## 0.1.774
+
+- **A streamed reply stays in view.** The transcript followed new text with one catch-up jump and
+  ignored that jump's own result, so a final chunk could land under the composer while the reply was
+  still arriving. It keeps following until the tail settles now, without a scroll per token.
+- **Working notes fold into one line.** A turn's running commentary sits behind a **Working notes ·
+  N updates** disclosure instead of pushing the answer down the transcript.
+- **Long turns read better.** Bullet markers, code labels and running-state lines use the stronger
+  tertiary ink rather than the dim one, and the phone's transcript scales with Dynamic Type.
+- **The phone says what the reply is doing.** VoiceOver hears "working", "complete" or "waiting for
+  your input" as it changes rather than one label that never updated.
+- **The code block's copy button is thumb-sized on the phone** — a 44 × 44 point target.
+- **Every card stops at a 720 point column.** Tool calls, approvals, drafts and gen-UI surfaces no
+  longer stretch across a wide Mac window.
+
 ## 0.1.771
 
 - **A bot's actions are one tap away on the phone.** The row's long press hid Bot settings, All
