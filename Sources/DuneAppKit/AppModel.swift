@@ -6688,11 +6688,13 @@ public final class AppModel: ObservableObject {
                 setStreamed("")
                 return
             }
-            // Its own row, appended *now*: the cards that follow this commentary belong under it,
-            // and waiting for `message.complete` would put the line after the answer it preceded.
-            // The row that a tool call already sealed is this same commentary; the gate inside keeps
-            // it from being written a second time a minute later (which is what was on screen).
-            appendAssistantRow(id: "interim-\(key)", text: text, at: Date())
+            // Into this turn's commentary row, appended *now*: the cards that follow this
+            // commentary belong under it, and waiting for `message.complete` would put the line
+            // after the answer it preceded. The row a tool call already sealed is this same
+            // commentary, so the paragraph joins it instead of opening a second bubble; the gate in
+            // `appendToCommentaryRow` keeps it from being written a second time a minute later
+            // (which is what was on screen).
+            appendToCommentaryRow(text)
             // When the host says the words already went out as deltas, they are sitting in the
             // live bubble; the row above replaces it, so the bubble must let go of them.
             if alreadyStreamed { setStreamed("") }
@@ -7026,7 +7028,15 @@ public final class AppModel: ObservableObject {
     /// words does not say them twice.
     private var sealedCommentary: [String] = []
 
-    /// Turn whatever the live bubble is holding into its own assistant row.
+    /// The single commentary row this turn is writing into.
+    ///
+    /// One long turn reaches for a tool dozens of times, and the model puts a paragraph of intent in
+    /// front of each call. A row per paragraph turned that into a stack of similar-looking bubbles —
+    /// the same shape the owner asked about on 2026-12-08 — so the turn gets **one** commentary row
+    /// and every later paragraph is appended to it, in the order it was said.
+    private var commentaryRowID: String?
+
+    /// Turn whatever the live bubble is holding into the turn's commentary row.
     ///
     /// Called when the model reaches for a tool: the text so far is commentary *about* the work,
     /// and the bubble it sits in is the answer's, which the next delta starts filling in. Without
@@ -7034,15 +7044,47 @@ public final class AppModel: ObservableObject {
     private func sealCommentary() {
         let text = streamedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        sealedCommentary.append(text)
-        appendAssistantRow(id: "commentary-\(UUID().uuidString)", text: text, at: Date())
+        appendToCommentaryRow(text)
         setStreamed("")
+    }
+
+    /// Append one commentary paragraph to this turn's row, creating that row the first time.
+    ///
+    /// The row is identified by `commentaryRowID` rather than by position, so a tool card drawn in
+    /// between (or an interim that arrives by another door) can never make the next paragraph start
+    /// a second bubble. The words are also kept in `sealedCommentary`, which is what stops the same
+    /// paragraph arriving twice — as a recoverable `message.interim` after the deltas said it.
+    private func appendToCommentaryRow(_ text: String) {
+        let paragraph = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !paragraph.isEmpty else { return }
+        if !sealedCommentary.contains(paragraph) { sealedCommentary.append(paragraph) }
+        if let id = commentaryRowID,
+           let index = transcript.firstIndex(where: { $0.id == id }) {
+            let row = transcript[index]
+            // The live bubble can hold a paragraph the row already carries (a re-stream, a repeated
+            // delta); appending it again is the duplication this whole path exists to avoid.
+            guard !row.text.contains(paragraph) else { return }
+            transcript[index] = TranscriptEntry(id: row.id,
+                                                rowID: row.rowID,
+                                                role: row.role,
+                                                text: row.text + "\n\n" + paragraph,
+                                                at: row.at,
+                                                tool: row.tool,
+                                                attachments: row.attachments,
+                                                botMessage: row.botMessage)
+            return
+        }
+        let id = "commentary-\(UUID().uuidString)"
+        commentaryRowID = id
+        appendAssistantRow(id: id, text: paragraph, at: Date())
     }
 
     private func beginLiveTurn() {
         guard !isStreaming else { return }
         flushLiveTools()
         turnRowStart = transcript.count
+        // A new turn gets a new commentary row: the previous one belongs to a turn that is over.
+        commentaryRowID = nil
         // The previous turn's `+N` describes a turn that is over; it goes when a new one starts so
         // the row never shows two turns' numbers at once.
         turnTokens = nil

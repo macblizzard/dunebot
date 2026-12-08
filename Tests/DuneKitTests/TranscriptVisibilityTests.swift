@@ -47,6 +47,23 @@ final class TranscriptVisibilityTests: XCTestCase {
         XCTAssertFalse(TranscriptVisibility.showsLiveCards(showToolCalls: true, hasLiveTools: false))
     }
 
+    func testAMergedCommentaryRowDoesNotReprintItsLaterParagraphs() {
+        // One commentary bubble per turn (2026-12-08): the row holds every paragraph the model said
+        // before a tool call, so the words that come back in `message.complete` are judged against
+        // the whole row — not just its head, which reprinted everything after the first paragraph.
+        let first = "Reading the harness code before changing it, so the fix lands in one place."
+        let second = "Two compile errors from the same edit, and both are mine."
+        let row = first + "\n\n" + second
+        XCTAssertEqual(TranscriptVisibility.unsaid(row + "\n\nthe answer", by: [row]), "the answer")
+        XCTAssertEqual(TranscriptVisibility.unsaid(second, by: [row]), "",
+                       "a paragraph in the middle of the row is already said")
+        // A paragraph that merely begins like one of them is still the bubble's to print.
+        XCTAssertEqual(TranscriptVisibility.unsaid(second + " And more.", by: [row]),
+                       second + " And more.")
+        // The bubble's own tail, when the answer starts before the row is sealed.
+        XCTAssertEqual(TranscriptVisibility.unsaid(row + "\n\nmore", by: [row]), "more")
+    }
+
     func testTheSameWordsAreOneRowWithinATurn() {
         // The duplicate on screen: a tool call sealed the commentary, then `message.interim`
         // delivered the very same paragraph a minute later as its own row.

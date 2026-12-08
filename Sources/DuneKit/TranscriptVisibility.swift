@@ -85,7 +85,11 @@ public enum TranscriptVisibility {
             var remainder = paragraph
             for row in said {
                 if remainder == row { return nil }
-                if row.hasPrefix(remainder) { return nil }
+                // A row can hold several paragraphs: a turn's commentary is one bubble now, so a
+                // later paragraph of it is *inside* the row rather than at its head (2026-12-08).
+                // Asking "does the row begin with these words" reprinted every paragraph after the
+                // first, so the test is containment.
+                if row.contains(remainder) { return nil }
                 if remainder.hasPrefix(row) {
                     remainder = String(remainder.dropFirst(row.count))
                         .trimmingCharacters(in: .whitespacesAndNewlines)

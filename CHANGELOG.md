@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.770
+
+- **One commentary bubble per turn.** The bot's running commentary became a new message every time
+  it reached for a tool, so a working turn read as a stack of similar-looking bubbles. A turn keeps
+  one commentary row now and appends to it; the answer that repeats those paragraphs does not print
+  them a second time either.
+
 ## 0.1.769
 
 - **The voice key rows line up.** Label and state are fixed columns and the buttons sit in a reserved
