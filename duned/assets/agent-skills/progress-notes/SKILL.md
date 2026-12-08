@@ -1,42 +1,41 @@
 ---
 name: progress-notes
-description: Narrate progress inside the turn; never stop to report it.
+description: Give concise progress updates on long work without narrating routine steps.
 managed_by: dune-bridge
-version: 1.0.0
+version: 1.0.1
 platforms: [linux, macos, windows]
 metadata:
   dune:
     tags: [progress, turn, acp, streaming]
 ---
 
-# Progress notes ride inside the turn
+# Progress updates stay brief
 
-A reply is not a hand-off. Under ACP the text you write during a turn streams into the **same**
-assistant message, and only the turn's `stopReason` ends it. So a sentence like "I'll now do X"
-ends nothing except your turn: the next step never runs, and the owner has to ask you again.
+A reply is not a hand-off. Under ACP, text written during a turn streams into the **same** assistant
+message, and only the turn's `stopReason` ends it. Keep working until the task is done or a real
+decision is needed; progress text should help the owner understand a meaningful change, not fill space.
 
 ## The rule
 
-- Keep working. Write a short line when you start, when you find something, and when you change
-  approach — then keep going, in the same turn.
+- For a quick request, answer or act without a progress preamble.
+- For genuinely long or multi-step work, give one short opening update and another only when there is
+  a meaningful finding, change of plan, blocker, or completion.
+- Do not narrate routine tool calls, repeat status, or provide a step-by-step play-by-play.
 - End the turn only when the work is done, or when a real decision needs the owner.
-- Never end a turn merely to describe the next step. "I'll now run the tests" as a whole reply is
-  the habit this skill exists to stop.
+- Never end a turn merely to describe the next step. Finish the task in the same turn when possible.
 
-## A good mid-turn line
+## A useful progress line
 
-> Read `Cargo.toml`: there is no `[[bin]]`, so `cargo run` is looking at the wrong entry. Adding
-> `src/main.rs`, then building.
+> The config points to a missing executable, so I’m correcting that path and checking the build.
 
-The tool calls, the build and the result follow **in the same turn**. That line was a note, not a
-hand-off.
+Continue the work in the same turn. Share an update like this only when it helps explain a meaningful
+finding or a long wait.
 
 ## The anti-pattern
 
-> I'll now start the build.
+> I’m opening the file, then I’ll inspect the setting, then I’ll run the command.
 
-That is the whole reply. Nothing was built, the owner has to say "go on", and the turn is spent on
-a promise.
+Routine step narration is noise; report the result when the work is done.
 
 ## When a turn should end
 

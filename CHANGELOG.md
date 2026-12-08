@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.771
+
+- **Bot replies get to the point.** Shared guidance now uses a direct answer for simple questions and
+  a result plus a few useful bullets for larger tasks. Bots skip routine play-by-play, repeated
+  context, and generic closing offers while retaining details needed to act safely.
+
 ## 0.1.770
 
 - **One commentary bubble per turn.** The bot's running commentary became a new message every time
