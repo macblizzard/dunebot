@@ -539,6 +539,14 @@ negotiation is the only thing that outranks the table.)
 `base64` mode — the agent can decode, convert or read the picture, it just does not receive the
 pixels in-band. Which route ran, and why, is on the `attachments` event.
 
+**A correction sent mid-turn runs the same pipeline.** A steer is a second `session/prompt` on the
+session the turn already opened, and it may name attachments of its own — a screenshot the owner
+sends while the bot is working. It is parsed and planned exactly like the turn's first prompt: the
+references come out of the text, the same negotiated route decides image blocks or the fallback
+notice, the files are granted to the turn's token, and the `attachments` event carries
+`steer: true`. Before 0.11.31 the words were forwarded verbatim, so such a picture arrived as one
+`@image:` line of text the model could not open (2026-12-08).
+
 **What is deliberately not done.** No EXIF re-encode: stripping metadata means re-encoding, which
 needs an image codec crate — a larger dependency than this whole slice, for a transformation that
 risks corrupting a picture we cannot verify afterwards. The original bytes are forwarded, and the

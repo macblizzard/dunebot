@@ -1776,18 +1776,64 @@ async fn drive(
                                 &session_id,
                                 &ctx.instructions,
                             );
+                            // A picture or a file the owner sends *while* the turn runs is an
+                            // `@image:`/`@file:` reference in the steer's own text, and the turn's
+                            // planner ran on its first prompt, not on this one: forwarding the words
+                            // verbatim sent the model a path it could not read and the picture never
+                            // arrived (2026-12-08). So a steer goes through the same pipeline — the
+                            // references come out of the text, the negotiated route decides image
+                            // blocks or a named notice, and the files are granted to this turn's token
+                            // so `fs_read` can reach them.
+                            let (cleaned_steer, references) = images::parse_references(&text);
+                            let steer_plan = images::plan(
+                                &references,
+                                &route,
+                                &data_home.join("profiles"),
+                                &bot.bot_id,
+                            );
+                            if !references.is_empty() {
+                                emit(json!({
+                                    "type": "attachments",
+                                    "steer": true,
+                                    "route": steer_plan.route_name,
+                                    "reason": steer_plan.route_reason,
+                                    "negotiatedImage": route.negotiated,
+                                    "tableImages": route.claimed,
+                                    "items": steer_plan.items,
+                                }));
+                                if !steer_plan.granted_paths.is_empty() {
+                                    let mut widened = grant.clone();
+                                    for path in &steer_plan.granted_paths {
+                                        if !widened.attachments.contains(path) {
+                                            widened.attachments.push(path.clone());
+                                        }
+                                    }
+                                    host.store().renew(&token_value, widened);
+                                }
+                            }
                             let text = if stale_block {
                                 let mut combined = String::with_capacity(
-                                    ctx.instructions.len() + text.len() + 8,
+                                    ctx.instructions.len() + cleaned_steer.len() + 8,
                                 );
                                 combined.push_str(ctx.instructions.trim());
                                 combined.push_str("\n\n---\n\n");
-                                combined.push_str(&text);
+                                combined.push_str(&cleaned_steer);
                                 combined
                             } else {
-                                text
+                                cleaned_steer
                             };
-                            let blocks = [json!({"type": "text", "text": text})];
+                            let mut blocks: Vec<Value> = Vec::new();
+                            if let Some(notice) = &steer_plan.notice {
+                                blocks.push(json!({"type": "text", "text": notice}));
+                            }
+                            blocks.push(json!({"type": "text", "text": text}));
+                            blocks.extend(steer_plan.image_blocks.iter().cloned());
+                            if !steer_plan.refusals.is_empty() {
+                                blocks.push(json!({
+                                    "type": "text",
+                                    "text": steer_plan.refusals.join("\n"),
+                                }));
+                            }
                             match client.session_prompt_start(&session_id, &blocks) {
                                 Ok(wait) => {
                                     if stale_block {

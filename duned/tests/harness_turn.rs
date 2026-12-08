@@ -2523,6 +2523,81 @@ fn a_correction_that_replaces_the_prompt_does_not_report_the_turn_as_cancelled()
     assert!(messages[3]["text"].as_str().unwrap_or_default().contains("after steer"), "{page}");
 }
 
+/// A picture the owner sends **while** a turn runs reaches the model as an image block.
+///
+/// The turn's attachment planner runs on the prompt that opened the turn. A correction is a second
+/// prompt on the same session and used to be forwarded verbatim, so a screenshot sent mid-turn
+/// arrived as one `@image:` line of text: no image block, no `fs_read` grant, and nothing said about
+/// it (2026-12-08 — the picture the owner could see in the app never reached the model). The fixture
+/// echoes the kinds of the blocks the correction carried, which is what this reads.
+#[test]
+fn a_picture_sent_mid_turn_reaches_the_model_as_an_image_block() {
+    let (server, home) = serve_with("steer-image", "steer", &[("FAKE_ACP_IMAGE", "1")]);
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"omp","model":null}"#);
+    sign_in_harness(&home, "omp");
+    // The upload the reference names, where the app stores it: `<data_home>/profiles/<bot>/images`
+    // — and `data_home` is `<DUNE_HOME>/data`, which is why the host's uploads sit in
+    // `/data/data/profiles` and not `/data/profiles`.
+    let images = home.join("data/profiles/aria/images");
+    std::fs::create_dir_all(&images).expect("images dir");
+    std::fs::write(images.join("upload_steer.jpg"), b"\xff\xd8\xff\xe0\x00\x10JFIFdune")
+        .expect("jpeg");
+
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "start the work"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_string();
+
+    loop {
+        let Sse(name, value) = rx.recv_timeout(Duration::from_secs(45)).expect("an event");
+        match name.as_str() {
+            "message.delta" => {
+                if value["text"].as_str().unwrap_or_default().contains("before steer") {
+                    break;
+                }
+            }
+            "error" => panic!("the turn failed before the correction: {value}"),
+            _ => {}
+        }
+    }
+
+    let (status, steered) = request(
+        server.addr,
+        "POST",
+        &format!("/v1/bots/aria/messages/{turn_id}/steer"),
+        &server.token,
+        Some(&serde_json::json!({
+            "text": "@image:profiles/aria/images/upload_steer.jpg\n\nand this one?"
+        })),
+    );
+    assert_eq!(status, 202, "the correction landed: {steered}");
+    assert_eq!(steered["steered"], true, "{steered}");
+
+    let seen = drain_until(&rx, "turn.idle");
+    let echo = seen
+        .iter()
+        .filter(|(name, _)| name == "message.delta")
+        .filter_map(|(_, value)| value["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("");
+    // Two blocks: the words, and the picture as an image — not `text` alone.
+    assert!(
+        echo.contains("steer blocks: text,image"),
+        "the picture reached the model as an image block: {echo}"
+    );
+    assert!(
+        !echo.contains("@image:profiles/aria"),
+        "the reference is host bookkeeping, not prose in the prompt: {echo}"
+    );
+}
+
 /// A tool call that outlives the silence window is work, not a wedge.
 ///
 /// `last_output` only moves when the child *says* something, and between `tool_call` and its result

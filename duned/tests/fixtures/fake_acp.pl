@@ -461,6 +461,9 @@ sub handle_prompt {
             next unless ref $message eq 'HASH' && %{$message};
             my $method = $message->{method} // '';
             if ($method eq 'session/prompt') {
+                # What the correction itself carried, so a test can prove an attachment sent
+                # mid-turn reached the model as a block instead of a line of text.
+                chunk($session_id, 'steer blocks: ' . prompt_kinds($message->{params}));
                 send_frame({
                     jsonrpc => '2.0',
                     id      => $message_id,
