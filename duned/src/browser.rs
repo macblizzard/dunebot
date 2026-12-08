@@ -27,6 +27,21 @@
 //! Empty is a normal state, not an error: a registry with no browser answers 409 on `act`, which is
 //! what the app shows ("no browser connected").
 
+/// The loopback port this channel is served on (`DUNED_BROWSER_PORT`), the value the sign-in
+/// extension dials and the one `bot_browser` stages into its copy of that extension.
+///
+/// Stated once so the daemon, the CLI's health check and the staged extension cannot disagree about
+/// which port a fill travels on.
+pub const DEFAULT_PORT: u16 = 8790;
+
+/// [`DEFAULT_PORT`], or this host's override.
+pub fn port() -> u16 {
+    std::env::var("DUNED_BROWSER_PORT")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(DEFAULT_PORT)
+}
+
 use crate::routes::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;

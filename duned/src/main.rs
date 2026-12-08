@@ -30,6 +30,7 @@ mod bot_skills;
 mod bots_index;
 mod categories;
 mod browser;
+mod browser_extension;
 mod bridge_routes;
 mod cards;
 mod blocks_check;
@@ -237,10 +238,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let port: u16 = std::env::var("DUNED_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8788);
     // The browser channel's own listener. Separate because the routes below carry no credential and
     // the main port is what `tailscale serve` publishes.
-    let browser_port: u16 = std::env::var("DUNED_BROWSER_PORT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(8790);
+    let browser_port = browser::port();
     if browser_port == port {
         eprintln!(
             "duned refuses DUNED_BROWSER_PORT={browser_port}: the browser channel must not share \

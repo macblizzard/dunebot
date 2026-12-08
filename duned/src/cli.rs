@@ -1561,10 +1561,7 @@ pub fn target(home: PathBuf, data_home: PathBuf) -> Target {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(8788),
-        browser_port: std::env::var("DUNED_BROWSER_PORT")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(8790),
+        browser_port: crate::browser::port(),
         public_host: std::env::var("DUNED_PUBLIC_HOST").unwrap_or_else(|_| "localhost".to_string()),
     }
 }

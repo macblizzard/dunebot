@@ -7,7 +7,12 @@
 // Connection: loopback WebSocket to the bridge. No native-messaging host, so there is nothing to install
 // per browser and no second credential to leak. If the bridge is down the worker retries with backoff.
 
-const BRIDGE_URL = "ws://127.0.0.1:8787/v1/browser/ws";
+// The host's browser channel: loopback, `DUNED_BROWSER_PORT`, 8790 unless the host was configured
+// otherwise. 8787 was the retired bridge, and a copy that dials it is loaded and mute — which looked
+// exactly like "no browser connected". duned rewrites this line when it stages the extension for the
+// bot's Chromium (`duned/src/browser_extension.rs`), so the port here is the default, not the truth
+// for every host.
+const BRIDGE_URL = "ws://127.0.0.1:8790/v1/browser/ws";
 const RETRY_MIN_MS = 1000;
 const RETRY_MAX_MS = 30000;
 
