@@ -1,5 +1,5 @@
-Warning: truncated output (original token count: 60439)
-Total output lines: 3448
+Warning: truncated output (original token count: 60482)
+Total output lines: 3450
 
 # Changelog
 
@@ -21,6 +21,8 @@ Total output lines: 3448
 - **Small text and controls stay usable.** iOS prose now follows the system text-size setting, code
   copy and web pin actions have full-size touch targets, and dim text has stronger contrast across
   the dark palettes. Web screen readers also hear when a streamed answer starts and finishes.
+- **Long work reports stop repeating themselves.** Progress updates must add new information, and
+  build results and artifact links appear once in the concise final reply.
 
 ## 0.1.770
 
@@ -1298,9 +1300,7 @@ without it.
   beside its name in the Mac bot-settings sheet and on the iPhone settings screen was resolving the
   *stored* face only, so with the Avatar tab open you picked Hourglass, the 200 pt preview became an
   hourglass, and the head beside the title stayed on the Cat you had saved last week — which reads
-  exactly like "the presets do nothing". It also depended on the avatar library arriving through
-  `environment.botAvatars`, which a presented sheet is not guaranteed to inherit, so for a bot whose
-  only face is a drawn document it drew nothing at…10439 tokens truncated…e}/{name}` now serves those documents beside the pictures
+  exactly like "the presets do nothing". It also depended on the avatar lib…10482 tokens truncated…e}/{name}` now serves those documents beside the pictures
   for a cross-device open. Two more ways in — `POST /v1/office/extract` for an
   app or a script (`{"block", "text", "notes", …}`), and an `attachments` array on
   `POST /v1/bots/{profile}/message` for a bot handing a document to another bot — and one way back: a
