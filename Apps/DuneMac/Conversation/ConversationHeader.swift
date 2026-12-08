@@ -117,12 +117,13 @@ struct ConversationHeader: View {
                 // carries the header's own facts.
                 Spacer(minLength: 12)
 
-                // No state chips: the bot's own face says it — an exclamation that flashes for a
-                // request, an antenna that sparks for a turn, a zip that closes for a compaction.
-                // A chip is a word you have to read; this is a thing you notice.
-                //
-                // The one exception is the compaction *notice*: "compacted 12 messages" is a result,
-                // not a state, and it has no shape to take. It fades on its own.
+                if model.hasPendingRequests {
+                    StatusChip("Needs approval", tone: .warning, showsDot: true, size: .small)
+                } else if model.isStreaming {
+                    StatusChip("Working", tone: .success, showsDot: true, size: .small)
+                }
+
+                // A result is not a state, so compaction remains a short-lived neutral notice.
                 if let notice = model.compactionNotice {
                     StatusChip(notice, tone: .neutral, size: .small)
                 }

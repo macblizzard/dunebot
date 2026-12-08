@@ -1038,7 +1038,7 @@ async fn bot_list_page(web: &Web, session: &Session, notice: Option<(StatusCode,
                         "A name is a directory on this host: lowercase letters, digits, "
                         code { "-" } " and " code { "_" } ", at most 64 characters. Each bot gets its "
                         "own home for its sessions and workspace; the harness login is the host's, "
-                        "shared by every bot that runs that driver (see Providers)."
+                        "shared by every bot that runs that driver (see Agent runtimes)."
                     }
                     form method="post" action="/app/bots" {
                         input type="hidden" name="_csrf" value=(session.csrf);
@@ -3091,12 +3091,12 @@ async fn providers_page_body(web: &Web, session: &Session, notice: Option<(Statu
         web,
         session,
         &roster,
-        "Providers",
+        "Agent runtimes",
         None,
         Section::Providers,
         html! {
             div class="topbar" {
-                h1 { "Providers" }
+                h1 { "Agent runtimes" }
                 span class="spacer" {}
             }
             div class="page" {
@@ -3109,7 +3109,7 @@ async fn providers_page_body(web: &Web, session: &Session, notice: Option<(Statu
                 }
                 (integration_cards(web, session))
                 section class="card" {
-                    h2 { "The harness login" }
+                    h2 { "Sign-in per agent runtime" }
                     p class="meta" {
                         "One login per harness for this whole host. A harness with a credential file "
                         "this host knows how to write gets one copy, owner-only, where that CLI "
@@ -3125,7 +3125,7 @@ async fn providers_page_body(web: &Web, session: &Session, notice: Option<(Statu
                         form method="post" action="/app/providers" autocomplete="off" {
                             input type="hidden" name="_csrf" value=(session.csrf);
                             label class="field" {
-                                span { "Harness" }
+                                span { "Agent runtime" }
                                 select name="driver" {
                                     @for driver in &writable {
                                         option value=(driver.driver) {
@@ -3784,7 +3784,7 @@ fn nav(
                                   href="/app/providers"
                                   aria-current=(if section == Section::Providers { "page" } else { "false" }) {
                                     span class="row-main" {
-                                        span class="row-top" { span class="row-name" { "Providers" } }
+                                        span class="row-top" { span class="row-name" { "Agent runtimes" } }
                                         span class="row-preview" { "The host's harness logins" }
                                     }
                                 }

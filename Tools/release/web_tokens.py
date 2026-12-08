@@ -324,6 +324,7 @@ def tokens() -> list[Token]:
         swift("sidebarCompact", "--sidebar-compact", "the rail folded to a strip of faces"),
         swift("sidebarMax", "--sidebar-max", "its widest, and a pill's ceiling"),
         swift("sidebarInset", "--sidebar-inset", "the panel's own inset"),
+        swift("touchTarget", "--touch-target", "minimum hit frame for touch controls"),
         swift("rosterRow", "--roster-row", "a chat row's height"),
         swift("rosterAvatar", "--roster-avatar", "the face"),
         swift("rosterAvatarCompact", "--roster-avatar-compact", "a finding's face"),

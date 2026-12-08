@@ -126,10 +126,13 @@ skew > 60 s, and rate-limit per device. Until then, keep the refresh token in th
 `kSecAttrAccessibleWhenUnlockedThisDeviceOnly` and rely on revocation. The unsigned Mac build cannot
 use the Keychain, so there it lives in the `0600` file described above.
 
-**G2 — no per-request rate limit (low).** Sign-in has a per-user and per-source gate, but an
-authenticated caller has no request or bandwidth quota once it holds a valid bearer, so a paired
-device can generate load up to whatever the bot's harness will do. *Fix:* a per-principal token
-bucket on the `/v1` router.
+**G2 — authenticated request budget (low).** Every authenticated `/v1` route now shares a
+per-principal fixed-window limit, configurable with `DUNED_AUTH_REQUESTS_PER_MINUTE` (default 300 per
+minute, accepted range 30–3600). A `429` response includes a retry delay. The host's own loopback token
+is exempt, because it is a `0600` file that stands behind the scripts the daemon runs itself rather
+than a credential that travels; the browser app's `/app` pages keep their own session gate and are not
+counted here. This is a general request budget, not a per-route bandwidth limit; upload sizes and
+expensive routes still need their own bounds.
 
 ## 5. Operating it
 
@@ -215,13 +218,11 @@ device just sent.
 
 Written down because each is a real gap that is *not* hidden by the route list:
 
-- **The Bark relay endpoint is device-supplied.** `POST /v1/push/register` takes a URL a paired device
-  types, and the watcher POSTs banner JSON to it. A paired device can therefore make this process
-  issue an HTTP POST to any host it can reach (loopback included) — a stored SSRF. Redirects are now
-  refused (`push._NoRedirect`), so the destination is exactly what was registered, but the
-  registration itself is not restricted to public addresses because a self-hosted Bark server on the
-  LAN is the normal deployment. A paired device is already root-equivalent (above), so this adds no
-  reach; it is listed so nobody mistakes the relay for a hardened egress path.
+- **The Bark relay endpoint is device-supplied.** Registration and every delivery resolve the host,
+  reject private/reserved addresses by default, pin the resolved addresses for the request, and refuse
+  redirects. Owners who deliberately run Bark on a private network can opt in with
+  `DUNED_ALLOW_PRIVATE_BARK=1`; that restores the SSRF reach for those relay requests, so set it only
+  when paired devices are trusted. Other authenticated routes are not subject to this opt-in.
 - **`access_token` is reusable until it expires.** `POST /v1/token` returns an access token (300 s by
   default) as well as the single-use `ws_ticket`, and `require_device` accepts it without spending
   it. The apps use the ticket; a long-lived caller may use the access token. A leaked one works

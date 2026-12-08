@@ -289,6 +289,25 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
+fn check_authenticated_budget(principal: &str) -> Result<(), (StatusCode, Json<Value>)> {
+    // The host's own token is a 0600 file on this machine, standing behind every script and loop the
+    // daemon itself runs (`duned bot …`, the routines host). Budgeting it would throttle the host
+    // against itself, and it is not a credential that can travel: a leak of any *device* or account
+    // session is what this limit exists to bound.
+    if principal == crate::local_token::LOCAL_PRINCIPAL {
+        return Ok(());
+    }
+    crate::auth::authenticated_limiter().check(principal).map_err(|retry_after_seconds| {
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "detail": "authenticated request limit exceeded",
+                "retry_after_seconds": retry_after_seconds,
+            })),
+        )
+    })
+}
+
 /// The retired pairing surface. `GET /v1/pair/host`, `POST /v1/pair/start` and `POST /v1/pair/claim`
 /// all mount here: **410 Gone**, with the one sentence that says where to go instead.
 ///
@@ -314,6 +333,7 @@ pub async fn token(
     // token is still *not* a bearer: `record_paired_session` hashes `pair:<refresh>`, so presenting
     // the refresh token itself finds no session and falls through to the pair below.
     if let Some(session) = bearer(&headers).and_then(|t| crate::accounts::authenticate(&st.store, &t)) {
+        check_authenticated_budget(&session.id)?;
         let ticket = st.tickets.mint_ticket(&session.id);
         let access = st.tickets.mint_access(&session.id);
         return Ok(Json(json!({
@@ -344,6 +364,7 @@ pub async fn token(
             Json(json!({"detail": "unknown device or bad refresh token"})),
         )
     })?;
+    check_authenticated_budget(&device.device_id)?;
     let ticket = st.tickets.mint_ticket(&device.device_id);
     let access = st.tickets.mint_access(&device.device_id);
     st.store.touch(&device.device_id);
@@ -472,30 +493,29 @@ pub(crate) fn require_device(st: &AppState, headers: &HeaderMap) -> Result<Strin
     // The local CLI token first: one constant-time comparison against memory, no map touched, and a
     // service-owned principal that no device can impersonate. It exists so a bundled script on this
     // host can call the same routes the apps do without the routes being open to every local process.
-    if st.local_token.matches(&token) {
-        return Ok(crate::local_token::LOCAL_PRINCIPAL.to_string());
-    }
+    let principal = if st.local_token.matches(&token) {
+        Some(crate::local_token::LOCAL_PRINCIPAL.to_string())
+    } else {
     // Production semantics: the apps mint a FRESH 30s single-use ticket per request and send it as the
     // bearer. So a ticket is the primary credential here — consumed on use, worthless afterwards.
     // A reusable access token stays supported for long-lived callers (scripts, integrations).
-    if let Some(device) = st.tickets.consume_ticket(&token) {
-        return Ok(device);
-    }
-    if let Some(device) = st.tickets.verify_access(&token) {
-        return Ok(device);
-    }
+        st.tickets.consume_ticket(&token)
+            .or_else(|| st.tickets.verify_access(&token))
     // The account path, in the same gate: a session minted by a username + password sign-in (or by a
     // pairing code, which writes the same row) is checked here and nowhere else. `authenticate`
     // applies both expiries and moves the idle clock, so "checked on every authenticated request" is
     // this one call rather than a second middleware that could drift. The principal is the session
     // id, which for a paired device is the device id it already had.
-    if let Some(session) = crate::accounts::authenticate(&st.store, &token) {
-        return Ok(session.id);
-    }
-    Err((
-        StatusCode::UNAUTHORIZED,
-        Json(json!({"detail": "unknown, expired or already-used token"})),
-    ))
+            .or_else(|| crate::accounts::authenticate(&st.store, &token).map(|session| session.id))
+    };
+    let Some(principal) = principal else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"detail": "unknown, expired or already-used token"})),
+        ));
+    };
+    check_authenticated_budget(&principal)?;
+    Ok(principal)
 }
 
 /// Whose `X-Forwarded-For` this process believes: nobody's, unless an operator names a proxy.

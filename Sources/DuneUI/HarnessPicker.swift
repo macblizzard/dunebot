@@ -20,7 +20,7 @@ public struct HarnessOption: Identifiable, Equatable, Sendable {
     public let signedIn: Bool
     /// The account the login belongs to, when the host named one. Never a key.
     public let account: String?
-    /// The harness's own version, when it printed one — a second line on the Providers row, not here.
+    /// The harness's own version, when it printed one — a second line on the Agent runtimes row, not here.
     public let version: String?
 
     public init(id: String, label: String? = nil, installed: Bool, signedIn: Bool,

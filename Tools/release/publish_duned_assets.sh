@@ -61,8 +61,14 @@ for asset in "${assets[@]}"; do
     [ "$code" = "200" ] || { echo "error: $url answered $code" >&2; exit 1; }
 done
 
-anon=$(curl -s -m 30 "https://api.github.com/repos/$TARGET_REPO/releases?per_page=40" | grep -c "\"tag_name\": *\"$TAG\"")
-[ "$anon" -ge 1 ] || { echo "error: the anonymous feed does not list $TAG" >&2; exit 1; }
+# Anonymous, because that is the reader a host is. **By tag, not by page**: the listing is ordered by
+# `created_at`, and a mirrored release inherits an old one (duned-v0.11.32 carries 2026-12-01), so a
+# `per_page=40` scan never reaches it and reported `error: the anonymous feed does not list …` for a
+# release that answered 200. The tag endpoint is exact and is the same read `setup/install.sh` makes.
+code_tag=$(curl -s -o /dev/null -w '%{http_code}' -m 30 \
+    "https://api.github.com/repos/$TARGET_REPO/releases/tags/$TAG")
+[ "$code_tag" = "200" ] || {
+    echo "error: the anonymous feed does not list $TAG (HTTP $code_tag)" >&2; exit 1; }
 
 # `releases/latest/download/mac.json` is how every installed app asks "is there a newer build", and
 # GitHub's "latest" is the newest release of any kind — so uploading a host release here makes it the

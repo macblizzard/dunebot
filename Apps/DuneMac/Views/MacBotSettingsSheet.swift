@@ -299,7 +299,7 @@ struct MacBotSettingsSheet: View {
     /// The list is the host's (`GET /v1/providers`) and the write is the host's (`PATCH
     /// /v1/bots/{bot}` with `harness`), so this section holds no list of its own and no guess. An
     /// installed harness is selectable whether or not it is signed in — the row says "not signed in
-    /// — Sign in in Providers" — and an uninstalled one is disabled with its reason, because a bot
+    /// — Sign in in Agent runtimes" — and an uninstalled one is disabled with its reason, because a bot
     /// bound to a CLI the host cannot run is a bot whose every turn fails.
     private var harnessSection: some View {
         VStack(alignment: .leading, spacing: 8) {

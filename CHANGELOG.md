@@ -5,6 +5,19 @@
 - **Bot replies get to the point.** Shared guidance now uses a direct answer for simple questions and
   a result plus a few useful bullets for larger tasks. Bots skip routine play-by-play, repeated
   context, and generic closing offers while retaining details needed to act safely.
+- **A bot's actions are one tap away on the phone.** The row's long press hid Bot settings, All
+  sessions, Category, Previous conversations, pin and hide behind a gesture nobody discovers. A **⋯**
+  on every row opens the same list.
+- **The phone's header buttons are full target size.** The search, host, usage, settings and ＋
+  buttons were 36 points wide; they are the 44-point touch target now.
+- **The Mac header says "Working" and "Needs approval".** The bot's face still moves, but a state you
+  have to decode now also has a word beside it.
+- **"Providers" reads "Agent runtimes".** One sign-in per runtime, shared by every bot on this host —
+  the settings tab, the phone's sign-in screen and the empty conversation all say that now.
+- **First run offers the connect step to an owner who already has a host.** The setup flow ended with
+  **Setup done**, which told a returning owner nothing; it ends with **Continue to connect**.
+- **Revoking a device says what it does.** It drops that device's access to the host's bots and
+  approvals, cannot be undone, and signing in again restores it.
 
 ## 0.1.770
 

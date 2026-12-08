@@ -258,6 +258,7 @@ def push_to_downloads_repo(slug: str, dmg: Path, version: str, build: str, repo:
         run(["git", "add", "-A"], cwd=work)
         run(["git", "-c", f"user.name={SOURCE_NAME} release",
              "-c", "user.email=release@dunebot.local",
+             "-c", "commit.gpgsign=false",
              "commit", "-q", "-m", f"downloads: {versioned} for {version} ({build})"], cwd=work)
         url = f"https://x-access-token:{token}@github.com/{slug}.git"
         run(["git", "push", "-q", "-f", url, "gh-pages:gh-pages"], cwd=work)
@@ -512,6 +513,7 @@ def main() -> int:
             run(["git", "-C", str(work), "add", *staged])
             run(["git", "-C", str(work), "-c", "user.name=assistant",
                  "-c", "user.email=dunebot@users.noreply.github.com",
+                 "-c", "commit.gpgsign=false",
                  "commit", "-m", f"publish {version} ({build})"])
             run(["git", "-C", str(work), "push", "origin", "HEAD:main"])
     except SystemExit as failure:

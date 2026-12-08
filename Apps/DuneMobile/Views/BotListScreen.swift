@@ -508,12 +508,53 @@ struct BotListScreen: View {
                     UnreadBeacon(diameter: 8)
                 }
             }
+            .padding(.trailing, 48)
             .padding(.vertical, metrics.rowPadding)
             .frame(minHeight: metrics.rowHeight)
             .contentShape(Rectangle())
             .opacity(opening ? 0.6 : 1)
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            Menu {
+                Button { settingsBot = bot } label: {
+                    Label("Bot Settings", systemImage: "gearshape")
+                }
+                Button { showSessions(for: bot) } label: {
+                    Label("All sessions…", systemImage: "clock.arrow.circlepath")
+                }
+                Menu {
+                    Button { assign(bot.id, to: nil) } label: {
+                        Label("Uncategorized", systemImage: "tray")
+                    }
+                    ForEach(model.botCategories) { category in
+                        Button { assign(bot.id, to: category.id) } label: {
+                            Label(category.name, systemImage: "folder")
+                        }
+                    }
+                } label: {
+                    Label("Category", systemImage: "folder")
+                }
+                Menu { previousItems(for: bot) } label: {
+                    Label("Previous conversations", systemImage: "archivebox")
+                }
+                Button { model.togglePin(botID: bot.id) } label: {
+                    Label(model.isPinned(botID: bot.id) ? "Unpin" : "Pin to top",
+                          systemImage: model.isPinned(botID: bot.id) ? "pin.slash" : "pin")
+                }
+                Button(role: .destructive) { model.toggleHidden(botID: bot.id) } label: {
+                    Label("Hide bot", systemImage: "eye.slash")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
+                    .contentShape(Rectangle())
+            }
+            .tint(Tokens.accent)
+            .accessibilityLabel("More actions for \(bot.displayName)")
+            .duneFocusQuiet()
+            .padding(.trailing, 4)
+        }
         .contextMenu {
             // The icon and the soul are not here any more: a long press is a gesture nobody
             // discovers, and both are things a person changes rarely and deliberately. They live in
@@ -584,6 +625,7 @@ struct BotListScreen: View {
             .tint(model.isPinned(botID: bot.id) ? Tokens.textMuted : Tokens.accent)
             .accessibilityLabel(model.isPinned(botID: bot.id) ? "Unpin" : "Pin")
             .duneFocusQuiet()
+
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
@@ -1142,7 +1184,7 @@ struct BotListScreen: View {
             // The host answered and has nothing to open. That is a state to act on in this app — a
             // provider signed in under Settings, then the toolbar's ＋ — not a "profile" the engine
             // was supposed to list, and not a page to go and visit instead.
-            Text("Sign in to your preferred provider under Settings → Providers, then create your first bot from the + menu.")
+            Text("Sign in to an agent runtime in Settings → Agent runtimes, then create your first bot from the + menu.")
                 .font(TypeScale.font(TypeScale.lg))
                 .foregroundStyle(Tokens.textMuted)
                 .multilineTextAlignment(.center)
@@ -1200,7 +1242,7 @@ struct BotListScreen: View {
                     Image(systemName: searchOpen ? "xmark" : "magnifyingglass")
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(Tokens.textPrimary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1221,7 +1263,7 @@ struct BotListScreen: View {
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(Tokens.textPrimary)
                         .waitingDot(!waitingBots.isEmpty || model.hostUpdate?.wantsAttention == true, size: 6)
-                        .frame(width: 36, height: 36)
+                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1240,7 +1282,7 @@ struct BotListScreen: View {
                     Image(systemName: "gauge.with.dots.needle.50percent")
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(Tokens.textPrimary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1258,7 +1300,7 @@ struct BotListScreen: View {
                     Image(systemName: "gearshape")
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(Tokens.textPrimary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -1317,7 +1359,7 @@ struct BotListScreen: View {
                     Image(systemName: "plus")
                         .font(.system(size: 17, weight: .medium))
                         .foregroundStyle(showHidden ? Tokens.accentText : Tokens.textPrimary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

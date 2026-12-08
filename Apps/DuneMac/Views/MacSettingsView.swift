@@ -92,7 +92,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .chat: return "Chat"
         case .bots: return "Bots"
         case .approvals: return "Approvals"
-        case .providers: return "Providers"
+        case .providers: return "Agent runtimes"
         case .integrations: return "Integrations"
         case .computer: return "Computer"
         case .connection: return "Connection"
@@ -241,7 +241,7 @@ extension MacSettingsView {
             // One switch for every bot's approval policy: about what the bots may *do*.
             ApprovalSettingsTab(store: store)
         case .providers:
-            // The harness logins: one per driver for the whole host.
+            // Agent runtime sign-ins: one per driver for the whole host.
             ProvidersSettingsTab(store: store)
         case .integrations:
             // The owner's own accounts and the two host-level keys that enable them.

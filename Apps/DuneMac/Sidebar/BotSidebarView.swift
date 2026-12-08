@@ -758,7 +758,7 @@ struct BotSidebarView: View {
                 .foregroundStyle(Tokens.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
-            Text("Sign in to your preferred provider under Settings → Providers, then create your first bot from the + menu.")
+            Text("Sign in to an agent runtime in Settings → Agent runtimes, then create your first bot from the + menu.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

@@ -5,6 +5,23 @@ importantly — **its own conversation log**. Two screenshots of the same bot at
 two different chats, and the layout, colours, composer and message rendering all differ from the Mac
 app. This is the plan to close both, in the order that matters.
 
+## Browser acceptance pass
+
+Run this checklist before calling a web UI change done. Record the browser/version, viewport, and
+result in the pull request; source-string tests do not count as a browser pass.
+
+| Browser | Desktop | Narrow/mobile | Keyboard | Screen reader spot check |
+|---|---|---|---|---|
+| Safari (macOS and iOS) | sign-in, roster, composer, transcript, settings | roster navigation, theme picker, composer | tab order, visible focus, submit and menus | VoiceOver labels and announcements |
+| Chrome | same flows | same flows | same checks | one roster and approval flow |
+| Edge | same flows | same flows | same checks | one roster and approval flow |
+| Firefox | same flows | same flows | same checks | one roster and approval flow |
+
+Include at least 1280×800 desktop and 390×844 mobile viewports. Check all eight palettes for code,
+quote, and status contrast; test an unavailable host and a slow/failed request; verify focus returns
+after menus and dialogs close. For voice features, separately record whether microphone permission,
+speech recognition, and speech voices are supported by that browser.
+
 ## Why the conversations differed (a correctness bug, not a design choice)
 
 * The native apps read the host's harness transcript: `GET /v1/bots/{bot}/messages`, the same rows

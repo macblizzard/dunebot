@@ -39,6 +39,10 @@ out. It appears in the account's device list and can be revoked there; nothing c
 
 - `duned` speaks plaintext on its port. Publishing it beyond loopback needs a TLS proxy; the documented
   shape is `tailscale serve`.
+- The container installer binds the published port to `127.0.0.1` by default. To expose it on your
+  LAN, set `DUNE_BIND=0.0.0.0` deliberately; the installer prints a warning because this carries
+  passwords and conversation traffic over plaintext HTTP. Prefer Tailscale Serve or another HTTPS
+  reverse proxy for access from other devices.
 - On a LAN-only host the **password is the perimeter**: there is no tailnet identity in front of the
   port and no second factor behind it (`docs/ACCOUNTS.md` §4–§5).
 

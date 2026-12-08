@@ -32,6 +32,12 @@ struct ProviderLoginsScreen: View {
 
     var body: some View {
         List {
+            Section {
+                Text("One sign-in per runtime, shared by every bot that uses it on this host.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             ForEach(drivers) { driver in
                 rows(for: driver)
             }
@@ -56,7 +62,7 @@ struct ProviderLoginsScreen: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Tokens.canvas)
-        .navigationTitle("Providers")
+        .navigationTitle("Agent runtimes")
         .overlay {
             if drivers.isEmpty {
                 Text(loaded ? "This host reported no harnesses." : "Reading the host's harnesses…")

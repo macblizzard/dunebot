@@ -17,7 +17,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.full
       args:
-        DUNED_VERSION: "0.11.31"
+        DUNED_VERSION: "0.11.32"
 
     container_name: duned
     restart: unless-stopped
@@ -35,6 +35,12 @@ services:
       # The name the apps dial. Set it to this host's tailnet name; `localhost` only pairs devices
       # on the same machine.
       DUNED_PUBLIC_HOST: ${DUNED_PUBLIC_HOST:-localhost}
+      # A self-hosted Bark relay on a LAN or tailnet address is refused unless this is 1; the relay
+      # is a request this host makes to an address a device typed, so the default is public-only.
+      DUNED_ALLOW_PRIVATE_BARK: ${DUNED_ALLOW_PRIVATE_BARK:-0}
+      # The per-principal /v1 request budget, in requests per minute (30-3600). The host's own
+      # loopback token is exempt; devices and account sessions are not.
+      DUNED_AUTH_REQUESTS_PER_MINUTE: ${DUNED_AUTH_REQUESTS_PER_MINUTE:-300}
       # Set by the image already, repeated here so `docker compose config` shows the whole contract:
       #   DUNE_HOME=/data  DUNED_HOME=/data  DUNED_BIND=0.0.0.0  DUNED_ALLOW_NON_LOOPBACK=1
 
