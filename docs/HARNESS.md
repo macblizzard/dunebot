@@ -1033,6 +1033,7 @@ an unknown method is `-32601`.
 | `fs_read` | `path`, `mode` (`text` default, `bytes`, `base64`), `max_bytes` 1 MiB cap (default 64 KiB; binary modes default 1 MiB, cap 8 MiB) | `path`, `size`, `bytes_read`, `truncated`, `is_binary`, plus `text` (text mode), `bytes` (bytes mode) or `base64` (base64 mode) |
 | `shell_exec` | `argv` (1–64 strings, each ≤ 4 KiB), `timeout_ms` ≤ 120 s (default 10 s) | `exit_code`, `stdout`, `stderr`, `truncated{stdout,stderr}`, `timed_out`, `duration_ms` |
 | `bot_state` | — | `bot`, `driver`, `model`, `workspace`, `harness_home`, `turn_active` |
+| `memory` | `action` (`list`/`add`/`replace`/`remove`), `text`, `match` | reads or edits the bot's own `memory.md`: the same document the Memory pane saves and the turn replays. Entries are the `§`-separated blocks; a `replace`/`remove` must name exactly one entry, and a write over the 64 KiB document ceiling is refused with the previous memory left in place |
 | `ask_owner` | `kind`, `prompt`, `options?`, `detail?` | blocks until the owner answers — see *Asking the owner* |
 | `use_secret` | `handle`, `argv`? | spends one handle; the value rides one child's environment, never the result |
 
@@ -1098,7 +1099,7 @@ of enforcing a policy.
 |---|---|
 | `duned/src/harness/acp.rs` | ACP v1 client: framing, id correlation, notifications, typed `initialize`, updates, permission events, timeouts, SIGTERM→SIGKILL |
 | `duned/src/harness/drivers.rs` | the driver table and its validation |
-| `duned/src/harness/mcp_host.rs` | loopback MCP server, token store, the seven tools (`host_time`, `fs_list`, `fs_read`, `shell_exec`, `bot_state`, `ask_owner`, `use_secret`), path confinement |
+| `duned/src/harness/mcp_host.rs` | loopback MCP server, token store, the eight tools (`host_time`, `fs_list`, `fs_read`, `shell_exec`, `bot_state`, `memory`, `ask_owner`, `use_secret`), path confinement |
 | `duned/src/harness/owner.rs` | the owner channel: `ask_owner`'s blocking, queueing, timeout, grants and the secret rule |
 | `duned/src/harness/images.rs` | attachments on a turn: reference parsing, caps, refusals, image blocks or the text notice |
 | `duned/src/harness/binding.rs` | per-bot binding, per-bot home, model merge |
