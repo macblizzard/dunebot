@@ -26,7 +26,7 @@ use std::sync::Arc;
 /// What the one form on the page is, said once. The ceiling is `instructions::MAX_DOCUMENT_BYTES`'s
 /// when a bot is seeded from it; the page states the rule in words rather than a number nobody can
 /// act on.
-const SOUL_NOTE: &str = "Every new bot starts with this as its own `soul.md`: one instruction document it is reminded of on every turn. Existing bots keep the soul they already have — this changes what the *next* bot is born with, nothing else. Blank means the built-in baseline applies.";
+const SOUL_NOTE: &str = "Every new bot starts with this as its own `soul.md`: one instruction document it is reminded of on every turn. Existing bots keep the soul they already have — this changes what the *next* bot is born with, nothing else. Blank means a new bot starts with no soul: the fleet's shared rules arrive with every turn from the host, not from here.";
 
 #[derive(Deserialize)]
 pub(super) struct DefaultsQuery {
@@ -154,7 +154,7 @@ fn body(
                                         }
                                         "."
                                     } @else {
-                                        "Nothing saved yet — a new bot starts from the built-in baseline."
+                                        "Nothing saved yet — a new bot starts with no soul document; the host's rules still apply."
                                     }
                                 }
                             }

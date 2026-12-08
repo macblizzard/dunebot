@@ -23,7 +23,6 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DUNED = ROOT / "duned"
 ASSETS = DUNED / "assets"
-SOUL = (ASSETS / "default-soul.md").read_text(encoding="utf-8")
 SKILL = (ASSETS / "agent-skills" / "progress-notes" / "SKILL.md").read_text(encoding="utf-8")
 SKILLS_RS = (DUNED / "src" / "skills.rs").read_text(encoding="utf-8")
 INSTRUCTIONS = (DUNED / "src" / "instructions.rs").read_text(encoding="utf-8")
@@ -65,11 +64,10 @@ class TheFleetRulesTeachIt(unittest.TestCase):
         # This block rides every turn; a long bullet is a section, not an instruction.
         self.assertLess(len(bullet_about_progress()), 340)
 
-    def test_the_default_soul_no_longer_repeats_the_fleet_block(self) -> None:
-        # One source: the fleet rules are host text, and a new bot's seeded soul keeps only
-        # identity. A copy here would be the drift the owner asked to remove.
-        self.assertNotIn("Never work silently", SOUL)
-        self.assertNotIn("Cards first", SOUL)
+    def test_no_compiled_default_soul_can_repeat_the_fleet_block(self) -> None:
+        # One source: the fleet rules are host text, and a new bot seeds no soul at all. A compiled
+        # starter here would be the drift the owner asked to remove.
+        self.assertFalse((ASSETS / "default-soul.md").exists())
 
 
 class TheSkillShipsLikeEveryOtherOne(unittest.TestCase):

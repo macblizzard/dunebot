@@ -3467,9 +3467,9 @@ async fn the_defaults_page_saves_the_soul_a_new_bot_starts_from() {
         .expect("clear");
     assert_eq!(cleared.status(), reqwest::StatusCode::SEE_OTHER);
     assert_eq!(
-        crate::bridge_routes::default_soul(&dir).as_deref(),
-        Some(crate::bridge_routes::BUILTIN_SOUL.trim_end()),
-        "a blank save clears the owner's default, so the built-in baseline answers"
+        crate::bridge_routes::default_soul(&dir),
+        None,
+        "a blank save clears the owner's default, so a new bot seeds no soul"
     );
 
     // The ceiling `seed_soul` applies is refused here, where the owner can still see the text.
@@ -3484,9 +3484,9 @@ async fn the_defaults_page_saves_the_soul_a_new_bot_starts_from() {
     let location = refused.headers()["location"].to_str().unwrap().to_string();
     assert!(location.contains("error="), "an oversized soul is a sentence: {location}");
     assert_eq!(
-        crate::bridge_routes::default_soul(&dir).as_deref(),
-        Some(crate::bridge_routes::BUILTIN_SOUL.trim_end()),
-        "an oversized soul was not stored, so the built-in baseline still answers"
+        crate::bridge_routes::default_soul(&dir),
+        None,
+        "an oversized soul was not stored, so no default answers"
     );
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -3835,12 +3835,8 @@ async fn the_bots_settings_pages_refuse_a_form_without_the_token() {
         let response = browser.post(path).form(&wrong).send().await.expect(path);
         assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN, "{path} with a wrong _csrf");
     }
-    // Nothing was written by any of them. `default_soul` still answers the built-in baseline, but
-    // no form saved an owner default (the text would instead be the one typed above).
-    assert_eq!(
-        crate::bridge_routes::default_soul(&dir).as_deref(),
-        Some(crate::bridge_routes::BUILTIN_SOUL.trim_end())
-    );
+    // Nothing was written by any of them, so no owner default exists to seed a new bot from.
+    assert_eq!(crate::bridge_routes::default_soul(&dir), None);
     assert!(!crate::categories::path(&dir).exists());
     assert!(app.routines_host.snapshot().is_empty());
     assert!(!crate::skills::harness_skills_root(&dir, "aria").join(crate::skills::SKILL_NAME).exists());

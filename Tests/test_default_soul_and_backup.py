@@ -130,18 +130,14 @@ class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
                       self.INSTRUCTIONS)
         self.assertIn("fn a_seeded_soul_is_not_written_through_a_symlink()", self.INSTRUCTIONS)
 
-    def test_a_fresh_host_falls_back_to_the_builtin_soul(self) -> None:
-        # Nothing saved (or only whitespace) is the built-in baseline, compiled into the binary,
-        # never an empty soul. The empty soul a fresh host used to create is the report this closes.
-        self.assertIn('include_str!("../assets/default-soul.md")', DEFAULTS)
-        self.assertIn("Some(saved.unwrap_or_else(|| BUILTIN_SOUL.trim_end().to_string()))", DEFAULTS)
+    def test_a_fresh_host_seeds_no_soul_at_all(self) -> None:
+        # Nothing saved (or only whitespace) seeds nothing: the fleet's rules are compiled into the
+        # prompt, so a host-authored starter here would be a second copy in the owner's own text.
+        self.assertNotIn("BUILTIN_SOUL", DEFAULTS)
+        self.assertNotIn("default-soul.md", DEFAULTS)
         self.assertIn(".filter(|text| !text.trim().is_empty())", DEFAULTS)
-        # The shipped soul is identity only: the fleet rules are host text now (one copy for every
-        # bot), so the seeded soul must not carry a second copy that can drift.
-        soul = (DAEMON / "assets" / "default-soul.md").read_text(encoding="utf-8")
-        self.assertTrue(soul.startswith("# A Dunebot"), soul[:60])
-        self.assertNotIn("Never work silently", soul)
-        self.assertNotIn("Cards first", soul)
+        self.assertFalse((DAEMON / "assets" / "default-soul.md").exists(),
+                         "the compiled starter is gone, not left behind unused")
         fleet = (DAEMON / "src" / "prompt" / "fleet.rs").read_text(encoding="utf-8")
         self.assertIn("pub const FLEET_RULES: &[&str]", fleet)
         self.assertIn("**Report as you work.**", fleet)

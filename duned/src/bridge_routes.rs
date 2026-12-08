@@ -41,23 +41,16 @@ fn defaults_doc(st: &AppState) -> Value {
     defaults_doc_in(&st.store)
 }
 
-/// The baseline every new bot is born with when the owner has saved nothing of their own.
-///
-/// Compiled in rather than read from the install: a fresh host has no file to read, and the owner
-/// who reported an empty soul was on exactly such a host. `include_str!` means the text ships in
-/// the binary, so "the default is missing" cannot be a state this host is in.
-pub(crate) const BUILTIN_SOUL: &str = include_str!("../assets/default-soul.md");
-
-/// The soul a new bot starts from: the one the settings screen saved, else [`BUILTIN_SOUL`].
+/// The soul a new bot starts from: exactly what the owner saved for new bots, and nothing else.
 ///
 /// Read from the same document `GET /v1/bot-defaults` serves, opening the state directory's own
 /// store rather than taking an [`AppState`]: `bot_admin::create` runs without one — the web form's
-/// create does too — and both must seed exactly the bytes the pane shows. A saved default wins, so
-/// an owner who writes their own baseline keeps it. Nothing saved (or only whitespace) means the
-/// built-in baseline, never an empty soul: a new bot with no instructions was the bug that prompted
-/// this. A store that cannot be read falls back to the built-in for the same reason.
+/// create does too — and both must seed exactly the bytes the pane shows. Nothing saved (or only
+/// whitespace) means no soul document at all: the host's shared rules are compiled into the prompt
+/// (`crate::prompt`), so a host-authored starter would only be a second copy of them in the one
+/// place the owner is meant to write in. A store that cannot be read is treated the same way.
 pub(crate) fn default_soul(home: &FsPath) -> Option<String> {
-    let saved = Store::open(&home.join("bridge.db"))
+    Store::open(&home.join("bridge.db"))
         .ok()
         .and_then(|store| {
             let doc = defaults_doc_in(&store);
@@ -66,8 +59,7 @@ pub(crate) fn default_soul(home: &FsPath) -> Option<String> {
                 .and_then(|text| text.as_str())
                 .map(str::to_string)
         })
-        .filter(|text| !text.trim().is_empty());
-    Some(saved.unwrap_or_else(|| BUILTIN_SOUL.trim_end().to_string()))
+        .filter(|text| !text.trim().is_empty())
 }
 
 pub async fn get_defaults(

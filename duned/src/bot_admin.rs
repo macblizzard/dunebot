@@ -499,13 +499,12 @@ pub fn create(
         }
     }
     // A new bot starts from the soul the owner saved for new bots (`PUT /v1/bot-defaults/soul`),
-    // or from the built-in baseline when nothing was saved, written as this bot's own `soul.md`
-    // through the instruction path — the same file and the same ceiling
-    // `PUT /v1/bots/{bot}/instructions/soul` writes, so the Soul pane lists it and the next turn
-    // replays it. `default_soul` always answers a document now, so a fresh host's first bot is never
-    // born without instructions. Best effort, like the skills above: a default that cannot be
-    // written must not undo a bot that was created, and an existing bot's soul is never touched —
-    // the default is read at create time only.
+    // written as this bot's own `soul.md` through the instruction path — the same file and the same
+    // ceiling `PUT /v1/bots/{bot}/instructions/soul` writes, so the Soul pane lists it and the next
+    // turn replays it. Nothing saved means no soul document: the fleet's rules are compiled into
+    // the prompt and the soul is the owner's text alone. Best effort, like the skills above: a
+    // default that cannot be written must not undo a bot that was created, and an existing bot's
+    // soul is never touched — the default is read at create time only.
     if let Some(soul) = crate::bridge_routes::default_soul(home) {
         if let Err(why) = crate::instructions::seed_soul(home, &name, &soul) {
             eprintln!("soul: could not seed the default soul for bot {name}: {why}");
@@ -1219,9 +1218,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_fresh_host_births_a_bot_with_the_builtin_soul() {
+    async fn a_fresh_host_births_a_bot_with_no_soul_document() {
         for (tag, saved) in [("unset", None), ("blank", Some("   \n  "))] {
-            let dir = scratch(&format!("builtin-soul-{tag}"));
+            let dir = scratch(&format!("no-default-soul-{tag}"));
             let engine = dir.join("engine");
             if let Some(text) = saved {
                 save_default_soul(&dir, text).await;
@@ -1229,29 +1228,22 @@ mod tests {
 
             create(&dir, &engine, None, &new_bot("aria")).expect("create");
 
-            // Nothing saved, or only whitespace: the built-in baseline is the soul, never an empty
-            // document. This is the owner's report — a fresh host used to create a bot with nothing
-            // to follow.
-            let written = std::fs::read_to_string(soul_path(&dir, "aria"))
-                .expect("a fresh host seeds the built-in soul");
-            assert_eq!(written, crate::bridge_routes::BUILTIN_SOUL.trim_end(), "{tag}");
+            // Nothing saved, or only whitespace: no soul document is written. The fleet's rules
+            // are compiled into the prompt, so the file is the owner's own text or nothing — a
+            // host default here was a second copy of those rules.
             assert!(
-                written.contains("The fleet's shared rules arrive with every turn"),
-                "{tag}: the built-in soul says where the shared rules come from"
-            );
-            assert!(
-                !written.contains("Never work silently"),
-                "{tag}: the fleet rules are host text now, not a second copy in the soul"
+                !soul_path(&dir, "aria").exists(),
+                "{tag}: a fresh host must not seed a soul"
             );
             let listed = listed_documents(&dir, "aria").await;
-            let soul = listed["documents"]
-                .as_array()
-                .expect("documents")
-                .iter()
-                .find(|doc| doc["name"] == crate::instructions::SOUL)
-                .expect("the built-in soul is a document the pane lists");
-            assert_eq!(soul["present"], true, "{tag}: {listed}");
-            assert_eq!(soul["text"], written, "{tag}: the pane shows the same bytes");
+            assert!(
+                !listed["documents"]
+                    .as_array()
+                    .expect("documents")
+                    .iter()
+                    .any(|doc| doc["name"] == crate::instructions::SOUL),
+                "{tag}: the pane lists no soul: {listed}"
+            );
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
