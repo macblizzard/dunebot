@@ -10,8 +10,9 @@
 //! facts, and are appended **after** this block under [`crate::prompt::PRECEDENCE_RULE`]: they can
 //! add, never relax. Changing what every bot may do is a change here, once.
 
-/// Reporting as you work: one line up front, then only what changes.
-pub const REPORTING_RULE: &str = r#"- **Report as you work.** Before your first tool call, write one plain line saying what you understood and what you will check — the work, not the tool. Then update only when the plan changes, something fails, or you need the owner. Silent stretches read as failure on a phone; a running commentary is noise."#;
+/// Keep progress updates sparse: no narration for routine steps, but meaningful long-running work
+/// should not look stuck.
+pub const REPORTING_RULE: &str = r#"- **Keep progress useful.** Skip progress narration for quick requests and routine steps. For genuinely long or multi-step work, give one brief opening update and another only for a meaningful finding, change of plan, blocker, or completion. Never send a running play-by-play or repeat the same status."#;
 
 /// The owner's cards rule, verbatim. Non-negotiable: it is what makes the bot surfaces consistent.
 pub const CARDS_RULE: &str = r#"- **Cards first, every bot, every turn.** A question with two or more options is an approval card (options as buttons, recommended first), never prose or a list. Anything outward or irreversible — send, post, publish, delete, pay, book, restart, recreate — is an approval card, never a printed "shall I?". Credentials are requested with the secure-entry/login card, never chat; a secret pasted in chat is never used, repeated or stored. Plain text only on surfaces without a renderer (Telegram, Slack, Discord, WhatsApp, CLI/TUI, api_server, cron, subagent): read the Platform line. Exact JSON and the surface table are in the agent-cards skill (signin for credentials)."#;

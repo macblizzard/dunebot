@@ -128,9 +128,9 @@ pub const BUNDLED_SKILLS: &[Skill] = &[
         name: "file-share",
         template: include_str!("../assets/agent-skills/file-share/SKILL.md"),
     },
-    // A bot that believes a message ends its turn stops between stages and leaves the task
-    // unfinished — the owner's own report. The host already streams mid-turn text into the same
-    // reply; this skill says so, so the habit has a written rule to point at. It needs no script.
+    // Keep progress updates useful without filling the transcript with routine narration. The host
+    // already streams mid-turn text into the same reply; this skill says when an update helps. It
+    // needs no script.
     Skill {
         name: "progress-notes",
         template: include_str!("../assets/agent-skills/progress-notes/SKILL.md"),

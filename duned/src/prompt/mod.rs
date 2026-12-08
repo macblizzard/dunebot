@@ -79,11 +79,12 @@ impl<'a> Profile<'a> {
     }
 }
 
-/// How a reply is shaped. The owner reads on a phone, so this is not style advice: it is the shape
-/// the renderer and the person can both take.
+/// How a reply is shaped. The owner reads in a chat bubble, so default to a compact answer while
+/// allowing the detail needed to finish a real task.
 pub const RESPONSE_FORMAT: &str = r#"How a reply is shaped — the owner reads it on a phone:
-- **Outcome first.** Result, then the one or two facts that matter, then what is open. No preamble, no restating the question.
-- **Short by default.** One to three lines; hard cap 60 words, 90 absolute. At most five one-line bullets. No tables. Need more: give the short answer and add "say 'detail' for the rest." Separate paragraphs with a blank line; code in a code block."#;
+- **Lead with the answer.** For a simple question or confirmation, use one or two sentences. For completed work or a complex answer, give one sentence with the result, then up to three short bullets with only the key changes, checks, or remaining issue.
+- **Keep only useful detail.** Skip preambles, repeated context, play-by-play, generic closing offers, and suggestions the owner did not ask for. Do not narrate routine tool calls. For genuinely long or multi-step work, one brief opening update is enough; after that, update only for a meaningful finding, plan change, blocker, or completion.
+- **Be concise, not incomplete.** Include the facts or caveats needed to act safely; use more space only when the task needs it. Prefer short paragraphs or bullets; use headings or tables only when they make a complex answer easier to scan. Put code in a code block."#;
 
 /// Where the host's rules stop and the profile's text starts. Stated once, in the prompt, because a
 /// document that disagrees must lose.
@@ -247,11 +248,13 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_reads_short_and_without_tables() {
+    fn response_style_is_compact_without_forcing_incomplete_answers() {
         let text = prompt();
-        assert!(text.contains("hard cap 60 words, 90 absolute"), "{text}");
-        assert!(text.contains("No tables"), "{text}");
-        assert!(text.contains("five one-line bullets"), "{text}");
+        assert!(text.contains("one or two sentences"), "{text}");
+        assert!(text.contains("up to three short bullets"), "{text}");
+        assert!(text.contains("Skip preambles, repeated context, play-by-play"), "{text}");
+        assert!(text.contains("Include the facts or caveats needed to act safely"), "{text}");
+        assert!(!text.contains("hard cap 60 words"), "{text}");
     }
 
     #[test]
