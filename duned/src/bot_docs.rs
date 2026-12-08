@@ -55,7 +55,7 @@ pub const MAX_DOCUMENT_BYTES: usize = 256 * 1024;
 
 /// The separator the runtime joins entries with. A document is stored as its entries joined by this,
 /// so the count a save is measured against splits on it too — see `counted`.
-const ENTRY_DELIMITER: &str = "\n§\n";
+pub(crate) const ENTRY_DELIMITER: &str = "\n§\n";
 
 /// The two limits the runtime falls back to when a profile's `config.yaml` says nothing.
 const DEFAULT_MEMORY_LIMIT: u64 = 2200;
