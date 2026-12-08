@@ -1622,8 +1622,9 @@ async fn run_turn(
     let mut ctx = harness::TurnContext {
         conversation: session.clone(),
         context,
-        // The owner's documents are standing instructions, not history: they ride every turn,
-        // including one whose live session already holds the conversation (see `harness::drive`).
+        // The owner's documents are standing instructions, not history: they reach a session with
+        // its first prompt and again only when they changed (see `prompt_delivery`), so a live
+        // session that already holds them is not sent a second copy.
         instructions: documents.clone(),
         resume: loadable
             .then_some(resume_candidate)

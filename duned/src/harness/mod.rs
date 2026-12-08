@@ -55,6 +55,7 @@ pub mod warm;
 
 use crate::cli::HarnessCommand;
 use serde_json::{json, Value};
+use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -237,9 +238,10 @@ pub struct TurnContext {
     /// The owner's **standing** instructions (the named documents under the bot's harness home).
     ///
     /// Unlike [`Self::context`] these are not history: they say who the bot is and how it should
-    /// behave *now*, so they travel on every turn — including one whose session is already open. A
-    /// reused session is never given a `session/new`, so without this an instruction document edited
-    /// mid-conversation would not reach the model until the session was dropped.
+    /// behave *now*. They are delivered to a session **once** — with its first prompt, and again only
+    /// when the text changed or the re-anchor fell due (`prompt_delivery`) — because a copy per turn
+    /// is history the provider re-reads: an edited document still reaches a live session, and the
+    /// block is not repeated into one that already holds it.
     pub instructions: String,
     /// The ACP session id to reuse, when the previous turn's driver supports `loadSession`.
     pub resume: Option<String>,
@@ -1497,9 +1499,20 @@ async fn drive(
     // notice, so the model must not be handed them a second time in the text.
     let context = if resumed.is_none() { ctx.context.as_str() } else { "" };
     // The owner's standing instructions apply whatever the session is: a live session holds the
-    // conversation, not the bot's current documents. (History is never re-sent — that is what a
-    // reused session is for.)
-    let standing = if resumed.is_some() { ctx.instructions.as_str() } else { "" };
+    // conversation, not the bot's current documents. But they are delivered **once per session**
+    // unless the documents changed since the copy it holds — re-sending the block every turn put a
+    // fresh 10–15k-character copy into the history the provider re-reads, which is what made one
+    // conversation reach 300k input tokens a turn, and it changed the prompt prefix so the cache
+    // never hit (`prompt_delivery`). A reused session already holds the block, so nothing travels;
+    // an edited memory or soul is a different hash and rides the next turn, as the PUT promises.
+    let standing = match resumed.as_deref() {
+        Some(id) if crate::prompt_delivery::stale(&bot.harness_home, id, &ctx.instructions) => {
+            ctx.instructions.as_str()
+        }
+        _ => "",
+    };
+    let block_delivered = !ctx.instructions.trim().is_empty()
+        && (!standing.is_empty() || context.contains(ctx.instructions.trim()));
     let mut prompt_text = String::new();
     if let (Some(persona), false) = (persona, send_system_prompt) {
         prompt_text.push_str(persona);
@@ -1578,6 +1591,9 @@ async fn drive(
 
     // One `session` event per turn: `resumed` says which path produced the id, and `contextChars`
     // is present only when transcript rows were injected into a fresh session.
+    // `instructionsChars` is present only when the standing block travelled this turn — a session
+    // that already holds it (see `prompt_delivery`) reports nothing, which is what makes the
+    // once-per-session delivery visible in a turn log instead of an assumption.
     let mut session_event = json!({
         "type": "session",
         "sessionId": session_id,
@@ -1586,6 +1602,9 @@ async fn drive(
     });
     if !context.is_empty() {
         session_event["contextChars"] = json!(context.len());
+    }
+    if !standing.is_empty() {
+        session_event["instructionsChars"] = json!(standing.len());
     }
     emit(session_event);
 
@@ -1615,10 +1634,21 @@ async fn drive(
     // The prompt in flight. It is started (not merely constructed) so a correction written from the
     // control arm below reaches the agent while this one is still there to interrupt.
     type PromptFuture = std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<acp::PromptReply, acp::AcpError>> + Send>,
+        Box<dyn Future<Output = Result<acp::PromptReply, acp::AcpError>> + Send>,
     >;
-    let mut prompt_future: PromptFuture =
-        Box::pin(client.session_prompt_start(&prompt_session, &blocks)?);
+    let mut prompt_future: PromptFuture = {
+        let started_prompt = client.session_prompt_start(&prompt_session, &blocks)?;
+        // The session holds the block now (as `context` on its first prompt, or as `standing` on a
+        // later one) — recorded so the next turn does not send it again, and so the re-anchor counts
+        // the turns that go by without one.
+        crate::prompt_delivery::record(
+            &bot.harness_home,
+            &prompt_session,
+            &ctx.instructions,
+            block_delivered,
+        );
+        Box::pin(started_prompt)
+    };
     // Corrections already written, whose own replies continue this turn. A driver that replaces the
     // in-flight prompt (omp answers it `cancelled`) has already put the correction's words on the
     // stream; ending the turn on that cancellation would lose the rest of the work and show the owner
@@ -1736,9 +1766,38 @@ async fn drive(
                             if ack.is_closed() {
                                 continue;
                             }
+                            // A correction rides the session the turn already opened, which holds
+                            // the standing block — unless it never got the current one (the agent
+                            // compacted its own history, or the documents changed since the turn
+                            // started). Then the correction may be the only prompt the model reads
+                            // before it answers, so the block travels with it.
+                            let stale_block = crate::prompt_delivery::stale(
+                                &bot.harness_home,
+                                &session_id,
+                                &ctx.instructions,
+                            );
+                            let text = if stale_block {
+                                let mut combined = String::with_capacity(
+                                    ctx.instructions.len() + text.len() + 8,
+                                );
+                                combined.push_str(ctx.instructions.trim());
+                                combined.push_str("\n\n---\n\n");
+                                combined.push_str(&text);
+                                combined
+                            } else {
+                                text
+                            };
                             let blocks = [json!({"type": "text", "text": text})];
                             match client.session_prompt_start(&session_id, &blocks) {
                                 Ok(wait) => {
+                                    if stale_block {
+                                        crate::prompt_delivery::record(
+                                            &bot.harness_home,
+                                            &session_id,
+                                            &ctx.instructions,
+                                            true,
+                                        );
+                                    }
                                     // Written now, awaited after the interrupted prompt answers;
                                     // the words are on the stream either way, so the ack is honest.
                                     pending_steers.push_back(Box::pin(wait));

@@ -1401,13 +1401,17 @@ anything but this store's. A bot with no binding is not a bot this host has: its
   table) and so does the context. Neither is ever written as a transcript row: a row holds either
   the user's actual words or the assistant's actual words, so the conversation the apps draw never
   shows a fake user message carrying instructions.
-* **History and standing instructions are not the same thing, and only one of them is re-sent.** A
+* **History and standing instructions are not the same thing, and each is delivered once.** A
   reused session already holds the conversation, so the transcript rows and the compacted summary are
-  not injected into it — but the owner's named documents (`instructions::context_block`) are
-  *instructions*, and they ride every turn: a session opened before a document was edited would
-  otherwise never see the edit. `TurnContext` carries the two separately (`instructions` always
-  applies, `context` only into a new session), which is what makes a warm turn behave like a cold one
-  with respect to what the bot was told to do.
+  not injected into it — and the owner's named documents (`instructions::context_block`) are
+  *instructions*, which a session reads once: a new session gets the block with its first prompt, and
+  a later turn sends it again only when a document changed (a different hash) or after twelve turns
+  without one (`prompt_delivery`, the re-anchor for an agent that compacted its own history). Before
+  0.11.30 the block rode every turn, which meant a live session accumulated one 10–15k-character copy
+  per turn, the provider re-read all of them, and the changing prefix kept the prompt cache cold —
+  one conversation reached 303,853 input tokens for a single turn. `TurnContext` still carries the two
+  separately (`instructions` and `context`), and the `session` event names `instructionsChars` on the
+  turn that delivered it, so "the documents reached this session" is visible rather than assumed.
 
 ### The warm pool, and pre-warming the first message
 

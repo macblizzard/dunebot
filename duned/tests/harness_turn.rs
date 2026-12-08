@@ -1704,8 +1704,9 @@ fn a_second_turn_reuses_the_warm_child_and_the_live_session() {
     assert_eq!(field(&lines[1], "initialize_ms"), "0", "no initialize round trip: {}", lines[1]);
     assert_eq!(field(&lines[1], "session_new_ms"), "0", "no session/new: {}", lines[1]);
     // The fixture answers with the prompt it was handed, so the answer *is* what the turn sent. The
-    // host's standing instructions ride every turn by design; the transcript must not, which is what
-    // this reads: this turn's words present, the first turn's absent.
+    // transcript must not be re-sent, which is what this reads: this turn's words present, the
+    // first turn's absent. (The standing block is in neither: it went with the session's first
+    // prompt — `prompt_delivery`.)
     let sent = second["text"].as_str().unwrap_or_default();
     assert!(sent.contains("fake: starting:"), "the answer is the fixture's: {second}");
     assert!(sent.contains("betaword"), "this turn's words reached the agent: {second}");
@@ -1718,6 +1719,51 @@ fn a_second_turn_reuses_the_warm_child_and_the_live_session() {
         "the turn reports when the model first spoke: {}",
         lines[1]
     );
+}
+
+/// The standing block — identity, fleet rules, documents, memory — is delivered to a session **once**,
+/// and again only when a document changed. Before 0.11.30 it travelled with every turn, so a live
+/// session accumulated one 10–15k-character copy per turn, the provider re-read all of them, and one
+/// conversation reached 303,853 input tokens for a single turn (measured 2026-12-08).
+///
+/// The fixture answers with the prompt it was handed, so "was the block in this turn's prompt" is
+/// read off the answer rather than inferred from a log.
+#[test]
+fn the_standing_block_is_delivered_once_and_again_when_a_document_changes() {
+    let (server, home) = serve("block", "turn");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let instructions = home.join("bots/aria/harness/instructions");
+    std::fs::create_dir_all(&instructions).expect("instructions dir");
+    std::fs::write(instructions.join("memory.md"), "MEMORY-ONE").expect("memory");
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (_, first) = send_and_wait(server.addr, &server.token, "firstword", &rx);
+    let sent = first["text"].as_str().unwrap_or_default();
+    assert!(sent.contains("## Fleet rules"), "the session's first prompt carries the block: {first}");
+    assert!(sent.contains("MEMORY-ONE"), "and the bot's documents with it: {first}");
+
+    let (_, second) = send_and_wait(server.addr, &server.token, "secondword", &rx);
+    let sent = second["text"].as_str().unwrap_or_default();
+    assert!(sent.contains("secondword"), "the turn's own words still travel: {second}");
+    assert!(
+        !sent.contains("## Fleet rules") && !sent.contains("MEMORY-ONE"),
+        "the block was sent into a session that already holds it: {second}"
+    );
+
+    // An edited document is a different block, and the PUT's promise is that the *next* message sees
+    // it — not that it waits for a fresh session.
+    std::fs::write(instructions.join("memory.md"), "MEMORY-TWO").expect("memory edit");
+    let (_, third) = send_and_wait(server.addr, &server.token, "thirdword", &rx);
+    let sent = third["text"].as_str().unwrap_or_default();
+    assert!(sent.contains("MEMORY-TWO"), "the edit reached the live session: {third}");
+    assert!(sent.contains("## Fleet rules"), "the block travels with it, whole: {third}");
+
+    // The record is the bot's own, beside the binding, and holds no prompt text.
+    let record = home.join("bots/aria/harness/prompt-delivery.json");
+    let text = std::fs::read_to_string(&record).expect("delivery record");
+    assert!(text.contains("session"), "one entry per session: {text}");
+    assert!(!text.contains("MEMORY-TWO"), "the record names sessions, never documents: {text}");
 }
 
 /// With pooling off, every turn is cold and every turn opens its own session — the old behaviour,
