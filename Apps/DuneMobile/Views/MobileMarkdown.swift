@@ -187,9 +187,7 @@ private struct MobileMarkdownBlock: View {
                 Spacer(minLength: 4)
 
                 CodeCopyButton(code: body)
-                    // A glyph in a card corner is a small target on a phone; the button's own 24 × 22
-                    // sits inside this, and the padding is what makes it reachable with a thumb.
-                    .padding(.vertical, 4)
+                    // The button provides its 44 × 44 point touch frame on iOS.
             }
             .padding(.horizontal, 8)
             .padding(.top, 4)

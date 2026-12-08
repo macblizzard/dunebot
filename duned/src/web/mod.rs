@@ -1453,6 +1453,7 @@ async fn conversation(
                             // caret the stylesheet puts after it while the stream is open.
                             div class="msg assistant stream" id="stream" {
                                 div class="msg-head" { span class="who" { "Answering…" } }
+                                div id="stream-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true" {}
                                 div class="body" id="stream-bubble" {}
                             }
                         }

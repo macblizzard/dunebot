@@ -841,7 +841,7 @@ struct BotListScreen: View {
         var text = AttributedString(snippet)
         guard !match.isEmpty,
               let range = text.range(of: match, options: .caseInsensitive) else { return text }
-        text[range].font = .system(size: metrics.previewSize, weight: .semibold)
+        text[range].font = TypeScale.font(metrics.previewSize, weight: .semibold)
         text[range].foregroundColor = Tokens.textPrimary
         return text
     }

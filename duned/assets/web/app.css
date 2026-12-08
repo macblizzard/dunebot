@@ -75,7 +75,7 @@ html, [data-theme="midnight"] {
   --db-text-primary:       #F5F5F5;   /* Theme.swift midnight · text-primary */
   --db-text-secondary:     #C1C1C1;   /* Theme.swift midnight · text-secondary */
   --db-text-muted:         #A5A5A5;   /* Theme.swift midnight · text-muted */
-  --db-text-dim:           #898989;   /* Theme.swift midnight · text-dim */
+  --db-text-dim:           #969696;   /* Theme.swift midnight · text-dim */
   --db-text-placeholder:   #C1C1C1;   /* Theme.swift midnight · text-placeholder */
   --db-accent:             #4D9BFF;   /* Theme.swift midnight · accent */
   --db-accent-hover:       #4D9BFF;   /* Theme.swift midnight · accent-hover */
@@ -104,7 +104,7 @@ html, [data-theme="midnight"] {
   --db-text-primary:       #FFFFFF;   /* Theme.swift graphite · text-primary */
   --db-text-secondary:     #CDCDCD;   /* Theme.swift graphite · text-secondary */
   --db-text-muted:         #979797;   /* Theme.swift graphite · text-muted */
-  --db-text-dim:           #6A6A6A;   /* Theme.swift graphite · text-dim */
+  --db-text-dim:           #A1A1A1;   /* Theme.swift graphite · text-dim */
   --db-text-placeholder:   #BBBBBB;   /* Theme.swift graphite · text-placeholder */
   --db-accent:             #007CF7;   /* Theme.swift graphite · accent */
   --db-accent-hover:       #42A0FF;   /* Theme.swift graphite · accent-hover */
@@ -162,7 +162,7 @@ html, [data-theme="midnight"] {
   --db-text-primary:       #EBDBB2;   /* Theme.swift gruvbox · text-primary */
   --db-text-secondary:     #C0B494;   /* Theme.swift gruvbox · text-secondary */
   --db-text-muted:         #A89984;   /* Theme.swift gruvbox · text-muted */
-  --db-text-dim:           #928374;   /* Theme.swift gruvbox · text-dim */
+  --db-text-dim:           #B6A78F;   /* Theme.swift gruvbox · text-dim */
   --db-text-placeholder:   #BFB094;   /* Theme.swift gruvbox · text-placeholder */
   --db-accent:             #D65D0E;   /* Theme.swift gruvbox · accent */
   --db-accent-hover:       #FE8019;   /* Theme.swift gruvbox · accent-hover */
@@ -191,7 +191,7 @@ html, [data-theme="midnight"] {
   --db-text-primary:       #C0CAF5;   /* Theme.swift tokyo-night · text-primary */
   --db-text-secondary:     #9BA4C7;   /* Theme.swift tokyo-night · text-secondary */
   --db-text-muted:         #7A88C0;   /* Theme.swift tokyo-night · text-muted */
-  --db-text-dim:           #565F89;   /* Theme.swift tokyo-night · text-dim */
+  --db-text-dim:           #A3AFD9;   /* Theme.swift tokyo-night · text-dim */
   --db-text-placeholder:   #939FD3;   /* Theme.swift tokyo-night · text-placeholder */
   --db-accent:             #7AA2F7;   /* Theme.swift tokyo-night · accent */
   --db-accent-hover:       #7DCFFF;   /* Theme.swift tokyo-night · accent-hover */
@@ -220,7 +220,7 @@ html, [data-theme="midnight"] {
   --db-text-primary:       #CDD6F4;   /* Theme.swift catppuccin · text-primary */
   --db-text-secondary:     #A7AEC8;   /* Theme.swift catppuccin · text-secondary */
   --db-text-muted:         #A6ADC8;   /* Theme.swift catppuccin · text-muted */
-  --db-text-dim:           #7F849C;   /* Theme.swift catppuccin · text-dim */
+  --db-text-dim:           #B8BED5;   /* Theme.swift catppuccin · text-dim */
   --db-text-placeholder:   #B4BBD7;   /* Theme.swift catppuccin · text-placeholder */
   --db-accent:             #89B4FA;   /* Theme.swift catppuccin · accent */
   --db-accent-hover:       #B4BEFE;   /* Theme.swift catppuccin · accent-hover */
@@ -249,7 +249,7 @@ html, [data-theme="midnight"] {
   --db-text-primary:       #F8F8F2;   /* Theme.swift dracula · text-primary */
   --db-text-secondary:     #CACBC9;   /* Theme.swift dracula · text-secondary */
   --db-text-muted:         #B0B4CC;   /* Theme.swift dracula · text-muted */
-  --db-text-dim:           #6272A4;   /* Theme.swift dracula · text-dim */
+  --db-text-dim:           #B9BDD1;   /* Theme.swift dracula · text-dim */
   --db-text-placeholder:   #C9CCD9;   /* Theme.swift dracula · text-placeholder */
   --db-accent:             #BD93F9;   /* Theme.swift dracula · accent */
   --db-accent-hover:       #FF79C6;   /* Theme.swift dracula · accent-hover */
@@ -278,7 +278,7 @@ html, [data-theme="midnight"] {
   --db-text-primary:       #ECEFF4;   /* Theme.swift nord · text-primary */
   --db-text-secondary:     #C2C6CC;   /* Theme.swift nord · text-secondary */
   --db-text-muted:         #AAB3C4;   /* Theme.swift nord · text-muted */
-  --db-text-dim:           #7B8598;   /* Theme.swift nord · text-dim */
+  --db-text-dim:           #B7C0D0;   /* Theme.swift nord · text-dim */
   --db-text-placeholder:   #C1C8D5;   /* Theme.swift nord · text-placeholder */
   --db-accent:             #88C0D0;   /* Theme.swift nord · accent */
   --db-accent-hover:       #8FBCBB;   /* Theme.swift nord · accent-hover */
@@ -532,7 +532,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .row-pin { margin: 0; flex: none; }
 .pin-btn {
   display: inline-flex; align-items: center; justify-content: center;
-  width: var(--roster-avatar-compact); height: var(--roster-avatar-compact);
+  width: 44px; height: 44px;
   padding: 0; border: 0; border-radius: var(--radius-small);
   background: none; color: var(--db-text-dim); cursor: pointer;
   opacity: 0.55;
@@ -541,6 +541,12 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .pin-btn svg { width: 14px; height: 14px; display: block; }
 .row-item:hover .pin-btn, .pin-btn:focus-visible { opacity: 1; color: var(--db-text-primary); }
 .pin-btn[aria-pressed="true"] { opacity: 1; color: var(--db-accent); }
+
+/* Kept available to assistive technology while visually hidden. */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
 
 
 /* ---- pages ---------------------------------------------------------------- */
@@ -888,6 +894,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 
 .stream .body::after { content: "▍"; color: var(--db-accent); animation: blink 1.1s steps(2, start) infinite; }
 .stream .body:not(:empty)::after { margin-left: 2px; }
+.stream.complete .body::after { display: none; }
 @keyframes blink { to { visibility: hidden; } }
 
 /* A turn that failed is not something the bot said. It is a rule down the page, a label, and the

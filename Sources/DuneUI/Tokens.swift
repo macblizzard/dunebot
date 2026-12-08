@@ -119,7 +119,7 @@ public enum Tokens {
     /// The floating chat header's one title line: 15/22 medium.
     public static let chatHeaderTitle: CGFloat = 15
 
-    public static let mono = Font.system(size: 11.5, weight: .regular, design: .monospaced)
+    public static var mono: Font { TypeScale.mono(11.5) }
 }
 
 // MARK: - Geometry (src/renderer/src/layout-constants.ts)

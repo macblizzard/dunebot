@@ -252,12 +252,12 @@ enum MobileProse {
         ) {
             base = UIFont(descriptor: descriptor, size: points)
         }
-        return base
+        return UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
     }
 
     static func monospacedFont(size: CGFloat, weight: UIFont.Weight = .regular) -> UIFont {
-        UIFont.monospacedSystemFont(ofSize: TypeScale.pointSize(size), weight: weight)
+        let base = UIFont.monospacedSystemFont(ofSize: TypeScale.pointSize(size), weight: weight)
+        return UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
     }
 }
-
 
