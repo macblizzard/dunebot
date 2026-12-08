@@ -123,12 +123,15 @@ class TheRuleSurvivesACustomSoul(unittest.TestCase):
         self.assertNotIn("soul.md", AUTO)
         self.assertIn("TURN_RULE", PROMPT)
 
-    def test_every_turn_carries_the_instructions_block(self) -> None:
-        # New session: documents ride in `context`; reused session: in `instructions`. Either way
-        # `ctx.instructions` is the host block, so the rule is never the soul's to remove.
+    def test_the_instructions_block_reaches_every_session_once(self) -> None:
+        # The host block travels to a new session as `context` and to a later turn as `instructions`,
+        # but only when that session does not already hold it (`prompt_delivery`): a copy per turn is
+        # history the provider re-reads, and it kept the prompt cache cold.
         self.assertIn("let documents = crate::instructions::context_block(", TURN)
         self.assertIn("instructions: documents.clone()", TURN)
-        self.assertIn("let standing = if resumed.is_some()", HARNESS)
+        self.assertIn("crate::prompt_delivery::stale(&bot.harness_home, id, &ctx.instructions)",
+                      HARNESS)
+        self.assertIn("crate::prompt_delivery::record(", HARNESS)
         self.assertIn("prompt_text.push_str(standing.trim());", HARNESS)
 
 
