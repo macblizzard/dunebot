@@ -289,13 +289,10 @@ document.addEventListener("change", function (event) {
   // Whether the reader is at the newest row. Follows growth only while this is true: someone who
   // scrolled up to read is never yanked back down by an answer arriving behind them.
   var pinned = true;
-  // One follow in flight, and a chunk that arrives during one is swallowed rather than queued —
-  // the Mac's `TranscriptTailFollow`, in the browser. Without it a streaming reply asks for a
-  // smooth scroll per token and the transcript never settles.
-  var following = false;
-  var owedFollow = false;
-  // A scroll this script asked for; its own scroll events are not the reader's.
-  var oursUntil = 0;
+  // Content changes can arrive faster than a paint. Coalesce them into one immediate correction
+  // per frame: smooth-scrolling to a new endpoint for every streamed chunk keeps chasing the tail
+  // and makes the transcript feel both jumpy and reluctant to follow a finger.
+  var followFrame = 0;
 
   function distanceFromEnd() {
     return Math.max(0, scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop);
@@ -305,54 +302,31 @@ document.addEventListener("change", function (event) {
     return distanceFromEnd() < 48;
   }
 
-  // One smooth scroll to the newest row, and one catch-up if content grew while it was running.
-  // `false` is a landing or a resize: those move at once, because an animation there reads as a
-  // scroll the reader did not ask for.
-  function followToEnd(smooth) {
+  // Move directly to the newest row. Growth-following is coalesced by scheduleFollowToEnd below;
+  // landings and viewport changes use this immediate path too, so no old animation can keep
+  // fighting a gesture after the reader takes the position back.
+  function followToEnd() {
     pinned = true;
-    if (following) {
-      owedFollow = true;
-      return;
-    }
     var target = scroller.scrollHeight - scroller.clientHeight;
-    if (Math.abs(target - scroller.scrollTop) < 1) return;
-    following = true;
-    owedFollow = false;
-    oursUntil = Date.now() + 120;
-    if (!smooth) {
-      scroller.scrollTop = target;
-      following = false;
-      pinned = true;
-      return;
-    }
-    var settled = false;
-    var settle = function () {
-      if (settled) return;
-      settled = true;
-      scroller.removeEventListener("scrollend", settle);
-      following = false;
-      if (owedFollow) {
-        owedFollow = false;
-        followToEnd(true);
-      }
-    };
-    // `scrollend` where the browser has it; a timer is the fallback so a follow can never be left
-    // in flight forever and swallow every later chunk.
-    scroller.addEventListener("scrollend", settle);
-    scroller.scrollTo({ top: target, behavior: "smooth" });
-    window.setTimeout(settle, 700);
+    if (Math.abs(target - scroller.scrollTop) >= 1) scroller.scrollTop = target;
   }
 
-  // The reader took the position back: a wheel, a finger, an arrow key. The follow in flight (if
-  // any) is abandoned and nothing queues from it.
+  function scheduleFollowToEnd() {
+    if (!pinned || followFrame) return;
+    followFrame = window.requestAnimationFrame(function () {
+      followFrame = 0;
+      if (pinned) followToEnd();
+    });
+  }
+
+  // The reader took the position back: a wheel, a finger, an arrow key. Cancel a queued correction
+  // before the browser applies that input; no animated scroll remains to tug against it.
   function releaseScroll() {
-    following = false;
-    owedFollow = false;
-    oursUntil = 0;
+    if (followFrame) window.cancelAnimationFrame(followFrame);
+    followFrame = 0;
   }
 
   scroller.addEventListener("scroll", function () {
-    if (following || Date.now() < oursUntil) return;
     pinned = atBottom();
   }, { passive: true });
   scroller.addEventListener("wheel", releaseScroll, { passive: true });
@@ -387,7 +361,7 @@ document.addEventListener("change", function (event) {
   // Content grew: a streaming chunk, a card drawn after the load, a face that decoded late.
   function contentGrew() {
     if (!pinned) return;
-    followToEnd(true);
+    scheduleFollowToEnd();
   }
 
   // Every way the room the bar takes can change. A phone turning, the window dragged, the rail
@@ -399,17 +373,17 @@ document.addEventListener("change", function (event) {
   }
   watch(composerBox, function () {
     reserveComposer();
-    if (pinned) followToEnd(false);
+    if (pinned) followToEnd();
   });
   watch(document.querySelector(".chat-inner"), function () { contentGrew(); });
   window.addEventListener("resize", function () {
     reserveComposer();
-    if (pinned) followToEnd(false);
+    if (pinned) followToEnd();
   });
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", function () {
       reserveComposer();
-      if (pinned) followToEnd(false);
+      if (pinned) followToEnd();
     });
   }
 
@@ -483,7 +457,7 @@ document.addEventListener("change", function (event) {
     // block card that arrives after the first pass would otherwise push the newest row down
     // again, which is the scroll the owner was doing by hand after every message.
     landOnNewest();
-    window.addEventListener("load", function () { if (pinned) followToEnd(false); });
+    window.addEventListener("load", function () { if (pinned) followToEnd(); });
 
     var bubble = document.getElementById("stream-bubble");
     if (turn) {
@@ -505,7 +479,7 @@ document.addEventListener("change", function (event) {
 
         if (event.type === "update" && event.kind === "agent_message_chunk" && event.text && bubble) {
           bubble.appendChild(document.createTextNode(event.text));
-          if (keep) followToEnd(true);
+          if (keep) scheduleFollowToEnd();
         } else if (event.type === "approval") {
           approvalCard(bot, event.key);
         } else if (event.type === "approval_expired") {
@@ -885,7 +859,7 @@ document.addEventListener("change", function (event) {
     // A room opens on its newest line, the same landing a bot's conversation gets: without it the
     // log opens at its oldest line and the reply that is streaming is at the far end of a scroll.
     landOnNewest();
-    window.addEventListener("load", function () { if (pinned) followToEnd(false); });
+    window.addEventListener("load", function () { if (pinned) followToEnd(); });
 
     // One line, built from elements and **text nodes**. The words are never handed to the HTML
     // parser here: the host's markdown renderer draws the transcript, and a line that arrives while
@@ -926,7 +900,7 @@ document.addEventListener("change", function (event) {
       if (empty && empty.parentNode) empty.parentNode.removeChild(empty);
       appendLine(line);
       if (line.seq) markSeen(room, line.seq);
-      if (keep) followToEnd(true);
+      if (keep) scheduleFollowToEnd();
     });
 
     // The fan-out finished: the composer takes another line. The stream stays open, because a member
