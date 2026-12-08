@@ -41,6 +41,11 @@ class TheFeedIsPublic(unittest.TestCase):
                       "an upload is not a published asset; the public feed must be read back")
         self.assertIn("--clobber", text, "a re-run must be safe")
 
+    def test_creating_a_host_release_preserves_the_latest_app_release(self) -> None:
+        create = next(line for line in PUBLISH.read_text().splitlines()
+                      if line.lstrip().startswith("gh release create "))
+        self.assertIn("--latest=false", create)
+
     def test_the_mirror_uploads_every_asset_the_installer_asks_for(self) -> None:
         text = PUBLISH.read_text()
         for asset in ("duned-linux-x86_64", "duned-linux-aarch64", "duned-darwin-arm64",
