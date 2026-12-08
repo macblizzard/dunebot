@@ -18,8 +18,8 @@ Run AI agents on your own host and work with them from the browser, macOS, or iO
 | --- | --- |
 | **Run a fleet of bots** | Give bots their own instructions, skills, conversations, and workspaces. Pick a harness and configure its provider and model. |
 | **Work across devices** | Open the built-in web app or connect the native macOS and iOS apps. Follow streaming responses and tool activity. Native clients also offer bot rooms and message reactions. |
-| **Work with files** | Send images, PDFs, Word documents, and Excel spreadsheets. Open files the bot returns from the conversation. Attachment handling depends on the client and the harness's supported input types. |
-| **Review actions and answer questions** | Respond to permission requests and owner questions while a turn is running. Supported clients render interactive cards for approvals, task progress, and email drafts. |
+| **Work with files** | Send images, PDFs, Word documents, and Excel spreadsheets, including while a turn is running. A harness that negotiates image input receives an `image_blocks` content block; otherwise the host sends a `text_fallback` notice naming the host path, and the bot can still read the file through its tools. Open files the bot returns from the conversation. |
+| **Review actions and answer questions** | Respond to permission requests and owner questions, or send a correction, while a turn is running. A correction can carry the same pictures and files as a first message. Supported clients render interactive cards for approvals, task progress, and email drafts. |
 | **Give a bot a computer** | Run a desktop and Chromium on a host with the required packages, or grant access to a paired Mac for computer use. |
 | **Schedule recurring work** | Configure routines for repeat tasks and manage bot notes and instructions. Availability and controls vary by backend and client. |
 | **Connect external services** | Connect Gmail, Google Calendar, Drive, Docs, Sheets, Maps, Cloudflare, and Vercel through your own Composio configuration. |

@@ -66,9 +66,10 @@ table names the resource once.
 
 **A bot's soul is that persona, and its memory is one of those documents.** `botSoul` is the persona
 — `binding.json`'s own field, read by `harness::run_turn_with` on every turn, so a save is what the
-next turn reads — and `botMemory` is the `memory` document (`user` beside it), which the route
-replays into the turn's context. Both controls the apps draw (the soul sheet, the memory pane, the
-`/memory` verb) ask `path(for:)` first.
+next turn reads — and `botMemory` is the `memory` document (`user` beside it), which rides the
+session's standing block: delivered once with the session's first prompt, again only when the text
+changed, or after twelve turns without one (`prompt_delivery`). Both controls the apps draw (the soul
+sheet, the memory pane, the `/memory` verb) ask `path(for:)` first.
 
 **Steering is the one refusal the app does not pre-judge.** `sessionSteer` is `host` because the
 app must *call* the route: the daemon answers `202` when the running turn queued the correction and

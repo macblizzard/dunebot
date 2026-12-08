@@ -46,8 +46,8 @@ negotiated capabilities, exit non-zero if that fails. Run it before trusting `ru
 | `model_config` | the binding named a model the driver reads from a file | `path` |
 | `initialized` | after ACP `initialize` | `driver`, `protocolVersion`, `agent{name,version}`, `capabilities{mcp.http,systemPrompt,loadSession}` |
 | `binding` | after `initialize`, before the session | `bot`, `harness`, `model`, `config` (the binding file path), `fromDefault`, `workspace` |
-| `session` | after the session exists (loaded or new) | `sessionId`, `bot`, `resumed` (`true` when `session/load` produced it), `contextChars` (only when transcript rows were injected into a fresh session) |
-| `attachments` | when the turn carries attachments, before the prompt is sent | `route` (`image_blocks` or `text_fallback`), `reason` (the sentence the route decision made), `negotiatedImage`, `tableImages`, `items[{name,path,mime,bytes,outcome,reason}]` |
+| `session` | after the session exists (loaded or new) | `sessionId`, `bot`, `resumed` (`true` when `session/load` produced it), `contextChars` (only when transcript rows were injected into a fresh session), `instructionsChars` (only when the standing block travelled: a new session, a changed document, or the twelve-turn re-anchor — see `prompt_delivery`) |
+| `attachments` | when the turn carries attachments, before the prompt is sent — or when a steer carries them, mid-turn | `route` (`image_blocks` or `text_fallback`), `reason` (the sentence the route decision made), `negotiatedImage`, `tableImages`, `items[{name,path,mime,bytes,outcome,reason}]`, `steer` (`true` only on a correction's own attachments; absent on the turn's first prompt) |
 | `update` | every `session/update` | `sessionId`, `kind` (e.g. `agent_message_chunk`), `text` when it is the assistant's text, `thought` when it is `agent_thought_chunk`, `update` (the raw object) |
 | `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled), `decidedBy` (`default` when nobody is watching, `owner` when an `Approver` answered, `settings` when the host's saved Allow-always answered with an option the request itself advertised) |
 | `server_request` | every owner question (`ask_owner`, and permissions when an owner is attached) | `jsonrpc`, `id` (`srq-…`), `method` (the card kind), `params` — the exact JSON-RPC request frame the apps answer |
@@ -1404,7 +1404,7 @@ anything but this store's. A bot with no binding is not a bot this host has: its
 * It does not (opencode today) → every turn is a new child and a new session, so the transcript is
   grouped under one stable id per bot (`harness-<bot>`), and the newest 20 rows are injected ahead
   of the user's text as labelled context. The choice is visible in the stream: the internal
-  `session` event carries `resumed: true|false` and `contextChars`.
+  `session` event carries `resumed: true|false`, `contextChars`, and `instructionsChars` on the turn that delivered the standing block.
 * The persona travels in the prompt (prepended — `systemPrompt` is not advertised, see the driver
   table) and so does the context. Neither is ever written as a transcript row: a row holds either
   the user's actual words or the assistant's actual words, so the conversation the apps draw never
