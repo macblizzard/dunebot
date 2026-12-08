@@ -263,6 +263,8 @@ fn served(profile: &str) -> (PathBuf, Calls) {
             window: (1160, 693),
             started: 0,
             prepared: true,
+            extension_version: None,
+            extension_dir: None,
         },
     );
     (home, fake.calls)
