@@ -2019,24 +2019,24 @@ mod tests {
         let hub = owner::OwnerHub::new();
 
         let added = call_tool(&hub, &grant, "memory",
-                              &json!({"action": "add", "text": "the build box is hermes"})).await;
+                              &json!({"action": "add", "text": "the build box is anvil"})).await;
         assert!(!added["isError"].as_bool().unwrap_or(false), "{added}");
         // The write lands in the instruction document, not a second memory store.
         assert_eq!(fs::read_to_string(memory_file(&root, "aria")).unwrap(),
-                   "the build box is hermes\n");
+                   "the build box is anvil\n");
 
         // One fact, one entry: the same text twice is not a second line.
         let again = call_tool(&hub, &grant, "memory",
-                              &json!({"action": "add", "text": "the build box is hermes"})).await;
+                              &json!({"action": "add", "text": "the build box is anvil"})).await;
         assert_eq!(result_json(&again)["changed"], false, "{again}");
         assert_eq!(result_json(&again)["count"], 1, "{again}");
 
         call_tool(&hub, &grant, "memory",
                   &json!({"action": "add", "text": "the owner's zone is Europe/Berlin"})).await;
         let replaced = call_tool(&hub, &grant, "memory",
-                                 &json!({"action": "replace", "match": "hermes",
+                                 &json!({"action": "replace", "match": "anvil",
                                          "text": "the build box is cloudhome"})).await;
-        assert_eq!(result_json(&replaced)["replaced"], "the build box is hermes", "{replaced}");
+        assert_eq!(result_json(&replaced)["replaced"], "the build box is anvil", "{replaced}");
         call_tool(&hub, &grant, "memory",
                   &json!({"action": "remove", "match": "europe/berlin"})).await;
 
