@@ -365,7 +365,7 @@ class ARoutineTurnIsHeadless(unittest.TestCase):
     """Nobody is watching a scheduled turn, so nothing may wait for an owner."""
 
     def test_the_routine_fire_is_marked_headless_and_attaches_no_owner(self) -> None:
-        fire = block(HOST_TURN, "pub(crate) async fn fire_routine_turn(", "pub(crate) struct RoutineFire")
+        fire = block(HOST_TURN, "pub(crate) fn fire_routine_turn(", "pub(crate) struct RoutineFire")
         self.assertTrue(fire, "the routine fire is gone")
         self.assertIn("headless: true", fire)
         # An attached owner stream is what made the harness bridge an approval request to an app
