@@ -1,6 +1,6 @@
 ---
 name: progress-notes
-description: Give concise progress updates on long work without narrating routine steps.
+description: Give short progress updates on long work, not routine steps.
 managed_by: dune-bridge
 version: 1.0.1
 platforms: [linux, macos, windows]

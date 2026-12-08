@@ -111,7 +111,7 @@ class TheRuleSurvivesACustomSoul(unittest.TestCase):
         self.assertIn("for rule in fleet::FLEET_RULES", PROMPT)
         self.assertIn("pub const TURN_RULE: &str", PROMPT)
         self.assertIn("out.push_str(TURN_RULE);", PROMPT)
-        self.assertIn("Separate paragraphs with a blank line", PROMPT)
+        self.assertIn("Prefer short paragraphs or bullets", PROMPT)
         self.assertIn("For a simple question or confirmation, use one or two sentences", PROMPT)
         self.assertIn("up to three short bullets", PROMPT)
         self.assertIn("generic closing offers", PROMPT)
