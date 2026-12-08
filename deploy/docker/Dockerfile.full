@@ -314,6 +314,23 @@ COPY --from=codex /usr/local/bin/node /usr/local/bin/node
 COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=dsh /usr/local/lib/node_modules/@deepseek-ai /usr/local/lib/node_modules/@deepseek-ai
 
+# The sign-in extension, installed one directory per version.
+#
+# Chrome binds an **unpacked** extension to its path: new files in an old directory are never loaded,
+# so each version gets its own directory and an update is a new path plus a browser restart. The
+# version is read from the extension's own manifest rather than typed here — a second spelling of it
+# is a second thing to forget. `duned/src/browser_extension.rs` stages a copy of the newest one per
+# launch (with this host's `DUNED_BROWSER_PORT` in its dial line) and adds `--load-extension` /
+# `--disable-extensions-except` to the bot's Chromium; without those two flags an installed extension
+# still does nothing.
+COPY browser-extension /tmp/dune-signin
+RUN version="$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' /tmp/dune-signin/manifest.json)" \
+ && test -n "$version" \
+ && mkdir -p "/opt/dune-extension/dune-signin-$version" \
+ && cp -R /tmp/dune-signin/. "/opt/dune-extension/dune-signin-$version/" \
+ && rm -rf /tmp/dune-signin \
+ && test -f "/opt/dune-extension/dune-signin-$version/manifest.json"
+
 # The bin entries are **re-linked, not copied**. `COPY` dereferences a symlink, so copying npm's
 # `/usr/local/bin/codex` shim put a *copy* of `…/codex/bin/codex.js` in `/usr/local/bin`, and that
 # copy resolves `require("@openai/codex-linux-x64/package.json")` from `/usr/local/bin` — where there
