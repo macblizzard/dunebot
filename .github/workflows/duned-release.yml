@@ -54,18 +54,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 1
+          # A dispatch carries a branch, so without this the release would be built from the branch
+          # tip instead of the tagged tree — the same tag, a different binary.
+          ref: ${{ inputs.tag || github.ref }}
       - name: The tag and the crate agree
         # The ref reaches the script as an environment variable, never interpolated into it: a
         # branch name is attacker-controlled text and `${{ }}` inside `run:` is shell code.
         env:
           REF: ${{ inputs.tag || github.ref_name }}
-          EVENT: ${{ github.event_name }}
         run: |
           crate=$(grep -m1 '^version' duned/Cargo.toml | cut -d'"' -f2)
-          # A dispatch carries a branch, not a tag: there is nothing to compare, and the build still
-          # stamps the crate's own version. A tag push carries the promise this job exists to check.
-          case "$EVENT" in
-            push)
+          # The check follows the ref, not the event: a dispatch that names a tag builds that tag's
+          # tree (the checkout below pins it), so it carries the same promise. A dispatch on a branch
+          # builds whatever that branch says and stamps the crate's own version.
+          case "$REF" in
+            duned-v*)
               tag="${REF#duned-v}"
               echo "tag says $tag, duned/Cargo.toml says $crate"
               if [ "$tag" != "$crate" ]; then
@@ -80,7 +83,10 @@ jobs:
   # One matrix over the four published targets. The Linux targets build **natively** on GitHub's
   # hosted runners — amd64 on `ubuntu-latest`, arm64 on `ubuntu-24.04-arm` — because this repo is
   # public and the minutes are free, and because a build on the home host starved the machine that
-  # actually runs `duned`. The darwin targets need Apple's SDK, so they use GitHub's macOS image.
+  # actually runs `duned`. The darwin targets need Apple's SDK, so they use GitHub's macOS image:
+  # the **Intel** one, which cross-compiles aarch64. `macos-latest` is the arm64 image and its jobs
+  # were never acquired ("The job was not acquired by Runner of type hosted"), which left 0.11.33,
+  # 0.11.35, 0.11.36 and 0.11.38 without a release while every other target had already built.
   build:
     name: duned (${{ matrix.asset }})
     needs: version
@@ -98,12 +104,16 @@ jobs:
             runs_on: ubuntu-24.04-arm
           - asset: darwin-arm64
             target: aarch64-apple-darwin
-            runs_on: [macos-latest]
+            runs_on: macos-26-intel
           - asset: darwin-x86_64
             target: x86_64-apple-darwin
-            runs_on: [macos-latest]
+            runs_on: macos-26-intel
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          # A dispatch builds the tag it names, never the branch it was started from: a re-run must
+          # ship the same binary the tag points at.
+          ref: ${{ inputs.tag || github.ref }}
       # rustup ships on both runner images. No marketplace toolchain action: a compiler fetched by a
       # third party is one more supply chain in the job that builds a credential-handling daemon.
       - name: Rust toolchain
