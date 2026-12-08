@@ -432,28 +432,39 @@ private struct ChatSettingsTab: View {
 
     @ViewBuilder
     private func voiceKeyRow(_ provider: VoiceProviderStatus) -> some View {
+        // Fixed label and state columns, one flexible field, and a reserved slot for the buttons:
+        // the field is the same width on every row. Letting the buttons take their width out of the
+        // HStack made a row with "Remove" draw a shorter field than one without, and the four rows
+        // read as a staircase.
         HStack(spacing: 8) {
             Text(provider.label)
                 .frame(width: 90, alignment: .leading)
             Text(provider.configured ? "key set" : "no key")
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(provider.configured ? Tokens.success : Tokens.textMuted)
+                .frame(width: 56, alignment: .leading)
             SecureField(provider.configured ? "Replace the key" : "Paste the key",
                         text: Binding(get: { voiceDrafts[provider.id] ?? "" },
                                       set: { voiceDrafts[provider.id] = $0 }))
                 .textFieldStyle(.roundedBorder)
                 .font(.system(size: TypeScale.sm, design: .monospaced))
+                .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("voiceKey-\(provider.id)")
-            if !(voiceDrafts[provider.id] ?? "").isEmpty {
-                Button("Save") { Task { await saveVoice(provider: provider.id) } }
-                    .disabled(voiceBusy)
-                    .duneFocusQuiet()
+            // The slot keeps the buttons off the field's width, and `minWidth` lets it grow if a
+            // large text size needs more than the reserved room rather than overlapping the field.
+            HStack(spacing: 8) {
+                if !(voiceDrafts[provider.id] ?? "").isEmpty {
+                    Button("Save") { Task { await saveVoice(provider: provider.id) } }
+                        .disabled(voiceBusy)
+                        .duneFocusQuiet()
+                }
+                if provider.configured {
+                    Button("Remove") { Task { await saveVoice(clear: provider.id) } }
+                        .disabled(voiceBusy)
+                        .duneFocusQuiet()
+                }
             }
-            if provider.configured {
-                Button("Remove") { Task { await saveVoice(clear: provider.id) } }
-                    .disabled(voiceBusy)
-                    .duneFocusQuiet()
-            }
+            .frame(minWidth: 152, alignment: .trailing)
         }
         Text(provider.stt && provider.tts ? "Speech to text and text to speech."
              : provider.stt ? "Speech to text." : "Text to speech.")

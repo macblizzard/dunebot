@@ -994,7 +994,13 @@ public actor BotEventsClient {
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text])
+        // Where the person is, not where the host is: the bot is told the device's IANA zone with
+        // every send, so a travelling owner reads times in their own clock. The host treats it as
+        // optional, so an older build that omits it still sends fine.
+        var body: [String: Any] = ["text": text]
+        let zone = TimeZone.current.identifier
+        if !zone.isEmpty { body["timezone"] = zone }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         // This turn's stage marks start here, so the one line the next report reads is this turn's
         // and not the previous one's. `first_delta_ms` is measured from the moment the host said

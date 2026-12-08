@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.769
+
+- **The voice key rows line up.** Label and state are fixed columns and the buttons sit in a reserved
+  slot, so every provider's field starts and ends at the same place. A row that offered **Remove**
+  used to draw a shorter field than one that did not, which made the pane read as a staircase.
+- **Every send names the device's timezone.** The app sends its IANA zone with each message, so a bot
+  is told the owner's clock rather than the host's — an owner who travels reads times where they are.
+  A host that predates the field treats it as optional.
+
 ## 0.1.768
 
 - **An update no longer asks for the Mac's permissions again.** The app is signed with a local
