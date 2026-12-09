@@ -279,16 +279,17 @@ newest_host_tag() {
     # one: on 2026-12-08 the newest host release (`duned-v0.11.38`) sat at position 51, so a
     # single-page scan found nothing, fell back to `releases/latest` (an app release that carries no
     # `duned-<platform>` and no `SHA256SUMS`) and a fresh install died at the download. Walk the
-    # pages exactly as the daemon's updater does: deeper pages are older still, so the first host
-    # release found is the newest one, and an empty page is the end of the listing.
+    # pages as the daemon's updater does. On the first page with host releases, compare their
+    # version numbers because creation order can put an older host release ahead of a newer one.
     page=1
     while [ "$page" -le 5 ]; do
         body=$(curl -fsSL --proto '=https' \
             "https://api.github.com/repos/$REPO/releases?per_page=40&page=$page" 2>/dev/null) || return 0
         tag=$(printf '%s\n' "$body" | grep -o '"tag_name": *"duned-v[0-9][^"]*"' \
-            | head -n 1 | sed -e 's/.*"\(duned-v[^"]*\)".*/\1/')
+            | sed -e 's/.*"duned-v\([^"]*\)".*/\1/' \
+            | LC_ALL=C sort -t . -k1,1nr -k2,2nr -k3,3nr | head -n 1)
         if [ -n "$tag" ]; then
-            printf '%s\n' "$tag"
+            printf 'duned-v%s\n' "$tag"
             return 0
         fi
         printf '%s\n' "$body" | grep -q '"tag_name"' || return 0

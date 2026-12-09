@@ -310,6 +310,13 @@ class ItFindsTheHostReleaseThroughAppBuilds(unittest.TestCase):
         self.assertEqual(tag, "duned-v0.12.3")
         self.assertEqual(asked, ["1"])
 
+    def test_it_chooses_the_highest_host_version_on_the_page(self) -> None:
+        tag, asked = self.run_scan({
+            1: ["duned-v0.11.9", "v0.1.774", "duned-v0.11.10", "duned-v0.11.2"],
+        })
+        self.assertEqual(tag, "duned-v0.11.10")
+        self.assertEqual(asked, ["1"])
+
     def test_an_empty_page_ends_the_listing(self) -> None:
         tag, asked = self.run_scan({1: ["v0.1.774"], 2: []})
         self.assertEqual(tag, "")
