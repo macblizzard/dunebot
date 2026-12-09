@@ -559,14 +559,8 @@ enum Start {
 
 /// Try to start one routine's turn. A taken slot is `Queued`, not an error: that distinction is the
 /// whole of bug 2 — the old code recorded `error` and advanced `last_run_at` to the next day.
-async fn begin_fire(state: &Arc<AppState>, routine: &Routine) -> Start {
-    match crate::harness_turn::fire_routine_turn(
-        Arc::clone(state),
-        &routine.bot,
-        &routine.prompt,
-    )
-    .await
-    {
+fn begin_fire(state: &Arc<AppState>, routine: &Routine) -> Start {
+    match crate::harness_turn::fire_routine_turn(Arc::clone(state), &routine.bot, &routine.prompt) {
         Ok(fire) => Start::Running(fire),
         Err(refusal) if refusal.is_busy() => Start::Queued(QueuedRun::new(now_epoch())),
         Err(refusal) => Start::Refused(refusal.sentence().to_string()),
@@ -617,7 +611,7 @@ pub async fn run_due(state: &Arc<AppState>, now: i64) -> Option<i64> {
         let routine = routine.clone();
         let state = Arc::clone(state);
         tokio::spawn(async move {
-            match begin_fire(&state, &routine).await {
+            match begin_fire(&state, &routine) {
                 Start::Running(fire) => finish_with(state, routine, fire, late, 0).await,
                 Start::Queued(queued) => enqueue_fire(state, routine, queued, "bot_busy"),
                 Start::Refused(reason) => {
@@ -663,20 +657,34 @@ async fn wait_and_fire(state: Arc<AppState>, routine: Routine, queued: QueuedRun
                 let wait = (queued.deadline - now).clamp(1, 2) as u64;
                 tokio::time::sleep(Duration::from_secs(wait)).await;
             }
-            QueueStep::Fire => match begin_fire(&state, &routine).await {
-                Start::Running(fire) => {
-                    let delay = queued.delay(now_epoch());
-                    finish_with(state, routine, fire, true, delay).await;
-                    return;
+            QueueStep::Fire => {
+                let start = {
+                    // Hold the roster lock until the turn is claimed. A successful delete
+                    // must not slip between the presence check and starting the turn.
+                    let routines = state.routines_host.locked();
+                    if !routines.iter().any(|row| row.id == routine.id) {
+                        drop(routines);
+                        clear_queued(&routine.id);
+                        release_inflight(&routine.id);
+                        return;
+                    }
+                    begin_fire(&state, &routine)
+                };
+                match start {
+                    Start::Running(fire) => {
+                        let delay = queued.delay(now_epoch());
+                        finish_with(state, routine, fire, true, delay).await;
+                        return;
+                    }
+                    // The bot was claimed between the probe and the fire: keep waiting in this window.
+                    Start::Queued(_) => continue,
+                    Start::Refused(reason) => {
+                        let delay = queued.delay(now_epoch());
+                        record_run(&state, &routine.id, "error".into(), reason, true, delay);
+                        return;
+                    }
                 }
-                // The bot was claimed between the probe and the fire: keep waiting in this window.
-                Start::Queued(_) => continue,
-                Start::Refused(reason) => {
-                    let delay = queued.delay(now_epoch());
-                    record_run(&state, &routine.id, "error".into(), reason, true, delay);
-                    return;
-                }
-            },
+            }
             QueueStep::Expire => {
                 let delay = queued.delay(now_epoch());
                 let sentence = expired_sentence(&routine.bot);
@@ -1182,7 +1190,7 @@ pub async fn run_routine(
             "this routine is already firing — one run at a time, wait for it",
         ));
     }
-    match begin_fire(&st, &routine).await {
+    match begin_fire(&st, &routine) {
         Start::Running(fire) => {
             let turn_id_reply = fire.turn_id.clone();
             let routine_bot = routine.bot.clone();

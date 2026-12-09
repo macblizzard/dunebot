@@ -616,6 +616,118 @@ async fn run_now_works_a_second_is_refused_and_a_delete_stops_it() {
     assert!(body["detail"].as_str().is_some(), "{body}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deleting_a_queued_routine_prevents_its_turn() {
+    let home = scratch("queued-delete");
+    let shim = home.join("shim");
+    if !fake_opencode(&shim) {
+        eprintln!("skipping: perl (or the ACP fixture) is not available for the fake child");
+        fs::remove_dir_all(&home).ok();
+        return;
+    }
+    let opencode = shim.join("opencode");
+    let script = fs::read_to_string(&opencode).expect("read shim");
+    fs::write(
+        &opencode,
+        script.replace(
+            "exec perl",
+            "FAKE_ACP_MODE=busy FAKE_ACP_BUSY_SECS=5 exec perl",
+        ),
+    )
+    .expect("keep the first turn busy");
+    write_binding(&home, "aria", r#"{"harness":"opencode","model":null}"#);
+    set_up_user(&home, "mo", "a-good-password");
+    let server = boot(&home, &fake_path(&shim));
+    let (client, token) = bearer(&server).await;
+    let routines = format!("{}/v1/routines", server.base);
+    let mut ids = Vec::new();
+    for prompt in ["first turn", "deleted queued turn", "surviving queued turn"] {
+        let created: Value = client
+            .post(&routines)
+            .bearer_auth(&token)
+            .json(&serde_json::json!({
+                "bot": "aria",
+                "name": prompt,
+                "prompt": prompt,
+                "schedule": "daily at 03:00",
+                "timezone": "UTC",
+            }))
+            .send()
+            .await
+            .expect("create")
+            .error_for_status()
+            .expect("created")
+            .json()
+            .await
+            .expect("create body");
+        ids.push(created["routine"]["id"].as_str().expect("id").to_owned());
+    }
+    for (id, status) in ids
+        .iter()
+        .zip(["accepted", "accepted_queued", "accepted_queued"])
+    {
+        let run = client
+            .post(format!("{routines}/{id}/run"))
+            .bearer_auth(&token)
+            .json(&serde_json::json!({}))
+            .send()
+            .await
+            .expect("run");
+        assert_eq!(run.status(), 202);
+        let body: Value = run.json().await.expect("run body");
+        assert_eq!(body["status"], status, "{body}");
+    }
+    let deleted = client
+        .delete(format!("{routines}/{}", ids[1]))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .expect("delete");
+    assert_eq!(deleted.status(), 200);
+
+    // Wait for the surviving queued run to finish, giving both waiters a chance to start.
+    for _ in 0..30 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let rows: Value = client
+            .get(&routines)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .expect("list")
+            .json()
+            .await
+            .expect("list body");
+        if rows["routines"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .any(|row| row["id"] == ids[2] && row["last_status"] == "ok")
+        {
+            // A waiter behind the surviving run polls at most two seconds later.
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let transcript: Value = client
+                .get(format!("{}/v1/bots/aria/messages", server.base))
+                .bearer_auth(&token)
+                .send()
+                .await
+                .expect("transcript")
+                .json()
+                .await
+                .expect("transcript body");
+            let messages = transcript["messages"].as_array().expect("messages");
+            let has_prompt = |prompt: &str| {
+                messages
+                    .iter()
+                    .any(|row| row["text"].as_str() == Some(prompt))
+            };
+            assert!(has_prompt("surviving queued turn"));
+            assert!(!has_prompt("deleted queued turn"), "deleted routine fired");
+            return;
+        }
+    }
+    panic!("the surviving routine never completed");
+}
+
 fn fake_path(shim: &Path) -> String {
     let inherited = std::env::var("PATH").unwrap_or_default();
     format!("{}:{}", shim.display(), inherited)

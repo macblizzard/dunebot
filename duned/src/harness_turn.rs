@@ -3286,7 +3286,7 @@ impl FireRefusal {
 /// `Ok` is the turn id to watch (`turn_outcome`); `Err` is the sentence the caller records in the
 /// routine's history — a bot that is disabled, not harness-backed, or already answering (the last
 /// one is [`FireRefusal::Busy`], which the scheduler queues instead of losing the window).
-pub(crate) async fn fire_routine_turn(
+pub(crate) fn fire_routine_turn(
     st: Arc<AppState>,
     bot: &str,
     prompt: &str,
