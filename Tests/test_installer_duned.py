@@ -640,6 +640,20 @@ class TheReleaseWorkflowPublishesThoseAssets(unittest.TestCase):
         self.assertIn('tags: ["duned-v*"]', WORKFLOW)
         self.assertIn("duned-v*)", WORKFLOW)
 
+    def test_publish_packages_the_same_ref_as_the_binaries(self) -> None:
+        import yaml
+
+        jobs = yaml.safe_load(WORKFLOW)["jobs"]
+        checkout_refs = {}
+        for name in ("build", "publish"):
+            checkout = next(
+                step for step in jobs[name]["steps"]
+                if step.get("uses", "").startswith("actions/checkout@")
+            )
+            checkout_refs[name] = checkout.get("with", {}).get("ref")
+        self.assertIsNotNone(checkout_refs["build"])
+        self.assertEqual(checkout_refs["publish"], checkout_refs["build"])
+
     def test_it_builds_all_four_targets(self) -> None:
         for asset in ASSETS:
             self.assertIn(f"asset: {asset}", WORKFLOW, f"{asset} is not built")
