@@ -3,6 +3,13 @@ Total output lines: 3450
 
 # Changelog
 
+## 0.1.775
+
+- **Long turns track silence, not total duration.** The host keeps active sessions alive as updates arrive and retains a two-hour ceiling for a child that never stops talking.
+- **Usage reflects the newest request.** The context gauge no longer adds a whole session's counters, and the web UI reads the same host value as the native apps.
+- **Device removal clears the device's session and data consistently.**
+- **Structured answer cards work across web, macOS and iOS.** The host validates blocks such as charts, tables and calculators before rendering them.
+
 ## 0.1.774
 
 - **A streamed reply stays in view.** The transcript followed new text with one catch-up jump and

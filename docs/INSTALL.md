@@ -104,11 +104,13 @@ served — after it, `/setup` is a `404`. A headless host uses `duned user add <
 status` says which of the two is still pending. `docs/ACCOUNTS.md` §0 has the details, including why
 there is no second run.
 
-**Versions.** `duned` numbers itself (`0.2.x`) and moves only when `duned/src/` or its bundled
-skills change — a client release does not bump it, and CI refuses a source change that leaves the
-version alone (`Tools/check_duned_version_bump.py`). The apps keep their own `0.1.<run>`. So
-`duned --version` on the host and the build number in the Mac's About panel are two different
-numbers, and neither is stale when they differ.
+**Versions.** As of 9 Dec 2026, the latest published `duned` release is **0.11.39**. It moves only
+when `duned/src/` or its bundled skills change — a client release does not bump it, and CI refuses a
+source change that leaves the version alone (`Tools/check_duned_version_bump.py`). The macOS and iOS
+apps track separately at **0.1.775 (build 775)**; the web app ships with `duned` and has no separate
+version. So `duned --version` on the host and the app build number are different numbers by design.
+[Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.39) ·
+[Apple app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.775).
 
 ## Prebuilt or from source
 

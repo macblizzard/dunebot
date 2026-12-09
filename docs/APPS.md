@@ -4,6 +4,13 @@ Both apps are unsigned. That is a deliberate, stated trade-off until there is an
 account behind the project: the cost is a few extra taps on first install, and no recurring fee for
 a client that talks only to your own machine.
 
+## Current published versions
+
+As of 9 Dec 2026, the latest macOS and iOS app is **0.1.775 (build 775)**. The browser app is served
+by the host; its latest published host and web release is **duned 0.11.39**. There is no separate
+web-app version. [Apple app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.775) ·
+[Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.39).
+
 ## iOS
 
 The release page carries an unsigned `.ipa`; you sign it with your own certificate.
@@ -644,21 +651,21 @@ feed: `https://github.com/macblizzard/dunebot-releases/releases/latest/download/
 `.../mac.json` as the fallback (the dedicated app release feed). It checks **at every launch, on every return to the foreground, and every six hours
 while the app is open**.
 
-- **The phone tells you without being asked.** A newer build puts a row above the bot list — *"0.1.716
-  is available"* — that stays until you act on it. Press it and the IPA's own published URL opens in
+- **The phone tells you without being asked.** When the feed offers a newer version, a row appears
+  above the bot list and stays until you act on it. Press it and the IPA's published URL opens in
   Safari, which hands it to AltStore/SideStore; nothing installs itself.
 - **The Mac tells you the same way.** A **↓** glyph appears on the bot panel's floor bar, immediately
   left of search; pressing it opens the disk image's published URL. *Check for Updates…* (menu bar,
   ⌘K, Settings → About) runs the same check, so the row and the glyph cannot disagree.
 - **Nothing about the notification is stored.** Both are drawn from the feed answer and re-derived by
   every check, so a relaunch shows them again. A "Not now" hides the *sheet*, never the row.
-- **Sparkle cannot report on the Mac.** Its feed (`SUFeedURL` — the Pages `appcast.xml` on
-  `dunebot-downloads`) answers 404, because that Pages site does not exist; a check that cannot reach
-  its feed is silent, which reads exactly like "up to date". The app's own checker is what reports;
-  Sparkle stays in the bundle for the in-place install only.
-- **A check that fails still says why.** Settings → About prints the outcome — *Up to date · build 716*,
-  *Could not check · build 716*, *Build 717 is not installable here* — and every attempt writes one
-  line to the `update` log naming the URL, the transport state and the offer.
+- **Sparkle's Mac feed is published with the app release.** `SUFeedURL` points to the `appcast.xml`
+  asset on `dunebot-releases`; the current `0.1.775` appcast is published and signed. Sparkle handles
+  in-place updates, while the app's own checker reports available builds and opens the published
+  download URL.
+- **A check that fails still says why.** Settings → About prints the outcome — *Up to date · build 775*,
+  *Could not check · build 775*, or that a newer build cannot be installed here — and every attempt
+  writes one line to the `update` log naming the URL, the transport state and the offer.
 
 ## Search
 
