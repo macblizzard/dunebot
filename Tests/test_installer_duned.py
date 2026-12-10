@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import platform
+import plistlib
 import re
 import shutil
 import subprocess
@@ -382,6 +383,33 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         self.assertIn("checksum mismatch", done.stderr)
         self.assertFalse((self.root / "bad" / "opt" / "bin" / "duned").exists(),
                          "a binary that failed verification was installed")
+
+class ItConfiguresLaunchd(InstallerCase):
+    def test_launchd_uses_the_configured_browser_port(self) -> None:
+        write_stubs(self.stubs)
+        uname = self.stubs / "uname"
+        uname.write_text(
+            '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n',
+            encoding="utf-8",
+        )
+        uname.chmod(0o755)
+        release = self.make_release()
+        binary = release / "duned-darwin-arm64"
+        (release / f"duned-{HOST}").rename(binary)
+        (release / "SHA256SUMS").write_text(
+            f"{sha256(binary)}  {binary.name}\n", encoding="utf-8"
+        )
+
+        done = self.run_installer(
+            *self.install_args(), "--no-serve", DUNE_BASE_URL=release.as_uri(),
+            DUNED_PORT="8790", DUNED_BROWSER_PORT="8890",
+        )
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        with (self.root / "conf" / "com.duned.plist").open("rb") as handle:
+            env = plistlib.load(handle)["EnvironmentVariables"]
+        self.assertEqual(env["DUNED_PORT"], "8790")
+        self.assertEqual(env["DUNED_BROWSER_PORT"], "8890")
+
 
 class ItBuildsFromSource(InstallerCase):
     def test_linux_without_a_release_asset_can_build_from_source(self) -> None:
