@@ -383,6 +383,43 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         self.assertFalse((self.root / "bad" / "opt" / "bin" / "duned").exists(),
                          "a binary that failed verification was installed")
 
+class ItBuildsFromSource(InstallerCase):
+    def test_linux_without_a_release_asset_can_build_from_source(self) -> None:
+        write_stubs(self.stubs)
+        uname = self.stubs / "uname"
+        uname.write_text(
+            '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo riscv64 ;; esac\n',
+            encoding="utf-8",
+        )
+        uname.chmod(0o755)
+        source = self.root / "source"
+        crate = source / "duned"
+        crate.mkdir(parents=True)
+        (crate / "Cargo.toml").touch()
+        cargo = self.stubs / "cargo"
+        cargo.write_text(
+            "#!/bin/sh\nset -eu\n"
+            'test "$*" = "build --release --locked"\n'
+            "mkdir -p target/release\n"
+            "cat > target/release/duned <<'BINARY'\n"
+            + fake_binary()
+            + "BINARY\nchmod +x target/release/duned\n",
+            encoding="utf-8",
+        )
+        cargo.chmod(0o755)
+
+        download = self.run_installer(*self.install_args("download"))
+        self.assertEqual(download.returncode, 1)
+        self.assertIn("unsupported platform: Linux riscv64", download.stderr)
+
+        done = self.run_installer(
+            *self.install_args(), "--from-source", DUNE_SRC=str(source)
+        )
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        binary = self.root / "run" / "opt" / "bin" / "duned"
+        self.assertTrue(os.access(binary, os.X_OK))
+
+
 class ItRefusesWhatItCannotRun(InstallerCase):
     def test_an_unsupported_platform_says_what_is_supported(self) -> None:
         write_stubs(self.stubs, uname="FreeBSD")
