@@ -355,12 +355,13 @@ impl RoutineStore {
         self.locked().len()
     }
 
-    /// Edit the roster and write it back. The write is the whole point of the lock: a mutation
-    /// that returns before the file holds it can be lost by a restart.
+    /// Persist the edited roster before exposing it to routes and the scheduler.
     pub fn mutate<R>(&self, edit: impl FnOnce(&mut Vec<Routine>) -> R) -> Result<R, String> {
         let mut routines = self.locked();
-        let result = edit(&mut routines);
-        self.persist(&routines)?;
+        let mut updated = routines.clone();
+        let result = edit(&mut updated);
+        self.persist(&updated)?;
+        *routines = updated;
         drop(routines);
         self.wake.notify_waiters();
         Ok(result)
@@ -748,16 +749,23 @@ fn record_run(
     if delay_secs > 0 {
         last_result["delay_secs"] = json!(delay_secs);
     }
-    let _ = state.routines_host.mutate(|routines| {
-        if let Some(row) = routines.iter_mut().find(|row| row.id == id) {
-            row.last_run_at = Some(at);
-            row.last_result = Some(last_result);
-            row.runs.push(run);
-            let keep = row.runs.len().saturating_sub(RUNS_KEPT);
-            row.runs.drain(..keep);
-        }
-        // A routine deleted while its turn ran is simply gone: the result has nowhere to land.
-    });
+    let store = &state.routines_host;
+    let mut routines = store.locked();
+    // A routine deleted while its turn ran is simply gone.
+    if let Some(row) = routines.iter_mut().find(|row| row.id == id) {
+        row.last_run_at = Some(at);
+        row.last_result = Some(last_result);
+        row.runs.push(run);
+        let keep = row.runs.len().saturating_sub(RUNS_KEPT);
+        row.runs.drain(..keep);
+    }
+    // The turn already happened. Keep its timestamp in memory even if saving fails so the
+    // scheduler does not repeat the same window.
+    let saved = store.persist(&routines).is_ok();
+    drop(routines);
+    if saved {
+        store.wake.notify_waiters();
+    }
 }
 
 /// Start the scheduler. It wakes at the next due routine — or when the store changes, or at the
@@ -1295,6 +1303,26 @@ mod tests {
         assert_eq!(offset, plain);
         assert_eq!(epoch_of("2026-12-01T09:00:00.5").expect("fraction, no zone"), plain);
         assert_eq!(epoch_of("not a stamp"), None);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_roster_unchanged() {
+        let dir = scratch("failed-write");
+        let store = store_in(&dir);
+        store
+            .mutate(|routines| routines.push(sample()))
+            .expect("write");
+
+        // A directory at the temporary path makes the next save fail.
+        std::fs::create_dir(store.path().with_extension("json.tmp")).expect("block routine write");
+        let result = store.mutate(Vec::clear);
+        let remaining = store.count();
+        let persisted = store_in(&dir).count();
+
+        std::fs::remove_dir_all(&dir).expect("cleanup");
+        assert!(result.is_err());
+        assert_eq!(persisted, 1);
+        assert_eq!(remaining, persisted, "failed deletion changed the live roster");
     }
 
     #[test]
