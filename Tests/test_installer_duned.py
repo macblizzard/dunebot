@@ -175,11 +175,11 @@ class InstallerCase(unittest.TestCase):
             return []
         return [line for line in self.serve_log.read_text(encoding="utf-8").splitlines() if line]
 
-    def run_installer(self, *args: str, **env: str) -> subprocess.CompletedProcess:
+    def run_installer(self, *args: str, installer: Path = INSTALLER, **env: str) -> subprocess.CompletedProcess:
         merged = dict(self.env)
         merged.update(env)
         return subprocess.run(
-            ["sh", str(INSTALLER), *args],
+            ["sh", str(installer), *args],
             capture_output=True, text=True, env=merged, timeout=120,
         )
 
@@ -237,7 +237,7 @@ class TheInstallerShips2Paths(unittest.TestCase):
     def test_the_source_path_builds_the_same_binary(self) -> None:
         self.assertIn("--from-source", INSTALL)
         self.assertIn("cargo build --release --locked", INSTALL)
-        self.assertIn('SOURCE_BIN="$SRC/duned/target/release/$BIN_NAME"', INSTALL)
+        self.assertIn('SOURCE_BIN="$target_dir/release/$BIN_NAME"', INSTALL)
 
     def test_every_option_the_docs_promise_exists(self) -> None:
         for flag in ("--from-source", "--prefix", "--state-dir", "--uninstall"):
@@ -396,14 +396,18 @@ class ItBuildsFromSource(InstallerCase):
         crate = source / "duned"
         crate.mkdir(parents=True)
         (crate / "Cargo.toml").touch()
+        installer = source / "setup" / "install.sh"
+        installer.parent.mkdir()
+        shutil.copyfile(INSTALLER, installer)
         cargo = self.stubs / "cargo"
         cargo.write_text(
             "#!/bin/sh\nset -eu\n"
             'test "$*" = "build --release --locked"\n'
-            "mkdir -p target/release\n"
-            "cat > target/release/duned <<'BINARY'\n"
+            'target_dir=${CARGO_TARGET_DIR:-target}\n'
+            'mkdir -p "$target_dir/release"\n'
+            "cat > \"$target_dir/release/duned\" <<'BINARY'\n"
             + fake_binary()
-            + "BINARY\nchmod +x target/release/duned\n",
+            + 'BINARY\nchmod +x "$target_dir/release/duned"\n',
             encoding="utf-8",
         )
         cargo.chmod(0o755)
@@ -412,8 +416,18 @@ class ItBuildsFromSource(InstallerCase):
         self.assertEqual(download.returncode, 1)
         self.assertIn("unsupported platform: Linux riscv64", download.stderr)
 
+        for index, target_dir in enumerate(("custom build", str(self.root / "absolute build"))):
+            with self.subTest(target_dir=target_dir):
+                prefix = f"custom-{index}"
+                custom = self.run_installer(
+                    *self.install_args(prefix), "--from-source",
+                    installer=installer, CARGO_TARGET_DIR=target_dir,
+                )
+                self.assertEqual(custom.returncode, 0, custom.stderr + custom.stdout)
+                self.assertTrue(os.access(self.root / prefix / "opt/bin/duned", os.X_OK))
+
         done = self.run_installer(
-            *self.install_args(), "--from-source", DUNE_SRC=str(source)
+            *self.install_args(), "--from-source", installer=installer
         )
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         binary = self.root / "run" / "opt" / "bin" / "duned"

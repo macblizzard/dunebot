@@ -364,7 +364,13 @@ build_binary() {
         "the compiler output above names the cause. A missing C toolchain (cc, pkg-config) is the" \
         "usual one; installing build-essential/pkg-config and re-running fixes it." \
         "Or install a published binary: setup/install.sh (without --from-source)."
-    SOURCE_BIN="$SRC/duned/target/release/$BIN_NAME"
+    # Cargo resolves a relative CARGO_TARGET_DIR from the build's working directory.
+    target_dir=${CARGO_TARGET_DIR:-target}
+    case "$target_dir" in
+        /*) ;;
+        *) target_dir="$SRC/duned/$target_dir" ;;
+    esac
+    SOURCE_BIN="$target_dir/release/$BIN_NAME"
     [ -x "$SOURCE_BIN" ] || fail "cargo finished but $SOURCE_BIN is missing" \
         "check that duned/Cargo.toml still declares the $BIN_NAME binary."
     install -m 0755 "$SOURCE_BIN" "$BIN.new" || fail "cannot write $BIN" \
