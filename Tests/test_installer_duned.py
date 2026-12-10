@@ -259,14 +259,17 @@ class ItFindsTheHostReleaseThroughAppBuilds(unittest.TestCase):
     download. The scan walks pages the way the daemon's updater does.
     """
 
-    def run_scan(self, pages: dict[int, list[str]]) -> tuple[str, list[str]]:
+    def run_scan(
+        self, pages: dict[int, list[str]], *, downloader: str = "curl"
+    ) -> tuple[str, list[str]]:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for page, tags in pages.items():
                 body = "".join(f'{{"tag_name": "{tag}"}}\n' for tag in tags)
                 (root / f"page-{page}.json").write_text(body, encoding="utf-8")
-            log = root / "curl.log"
-            stub = root / "curl"
+            log = root / "requests.log"
+            log.touch()
+            stub = root / downloader
             stub.write_text(
                 "#!/bin/sh\n"
                 'url=""\n'
@@ -287,10 +290,11 @@ class ItFindsTheHostReleaseThroughAppBuilds(unittest.TestCase):
             script.write_text(
                 f"REPO=o/r\n{INSTALL[start:end]}\nnewest_host_tag\n", encoding="utf-8"
             )
-            env = dict(os.environ)
-            env["PATH"] = f"{root}{os.pathsep}{env.get('PATH', '')}"
+            for program in ("cat", "grep", "sed", "sort", "head"):
+                (root / program).symlink_to(shutil.which(program))
+            env = dict(os.environ, PATH=str(root))
             done = subprocess.run(
-                ["sh", str(script)], capture_output=True, text=True, env=env, timeout=60
+                ["/bin/sh", str(script)], capture_output=True, text=True, env=env, timeout=60
             )
             self.assertEqual(done.returncode, 0, done.stderr)
             asked = [line.split("page=")[-1] for line in log.read_text().splitlines()]
@@ -304,6 +308,15 @@ class ItFindsTheHostReleaseThroughAppBuilds(unittest.TestCase):
         })
         self.assertEqual(tag, "duned-v0.12.3")
         self.assertEqual(asked, ["1", "2", "3", "4"])
+
+    def test_it_finds_the_host_release_with_wget_only(self) -> None:
+        tag, asked = self.run_scan({
+            1: ["v0.1.774"],
+            2: ["duned-v0.12.3"],
+            3: [],
+        }, downloader="wget")
+        self.assertEqual(tag, "duned-v0.12.3")
+        self.assertEqual(asked, ["1", "2", "3"])
 
     def test_it_keeps_a_host_release_when_the_next_request_fails(self) -> None:
         tag, asked = self.run_scan({1: ["duned-v0.12.3", "v0.1.774"]})
