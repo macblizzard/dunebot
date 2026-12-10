@@ -274,7 +274,13 @@ verify_checksum() {
 # (`duned-vX.Y.Z`), so ask for the newest of those; an empty answer falls back to `latest`, which is
 # what a mirror passing DUNE_BASE_URL never reaches.
 newest_host_tag() {
-    command -v curl >/dev/null 2>&1 || return 0
+    if command -v curl >/dev/null 2>&1; then
+        downloader=curl
+    elif command -v wget >/dev/null 2>&1; then
+        downloader=wget
+    else
+        return 0
+    fi
     # **Not one page.** The listing is ordered by `created_at`, and a day of app builds fills page
     # one: on 2026-12-08 the newest host release (`duned-v0.11.38`) sat at position 51, so a
     # single-page scan found nothing, fell back to `releases/latest` (an app release that carries no
@@ -284,8 +290,12 @@ newest_host_tag() {
     page=1
     versions=
     while [ "$page" -le 5 ]; do
-        body=$(curl -fsSL --proto '=https' \
-            "https://api.github.com/repos/$REPO/releases?per_page=40&page=$page" 2>/dev/null) || break
+        url="https://api.github.com/repos/$REPO/releases?per_page=40&page=$page"
+        if [ "$downloader" = curl ]; then
+            body=$(curl -fsSL --proto '=https' "$url" 2>/dev/null) || break
+        else
+            body=$(wget -q -O - "$url" 2>/dev/null) || break
+        fi
         printf '%s\n' "$body" | grep -q '"tag_name"' || break
         page_versions=$(printf '%s\n' "$body" | grep -o '"tag_name": *"duned-v[0-9][^"]*"' \
             | sed -e 's/.*"duned-v\([^"]*\)".*/\1/')
