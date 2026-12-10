@@ -774,7 +774,7 @@ main() {
         "pick a free loopback port, e.g. DUNED_PORT=8788."
     valid_port "$BROWSER_PORT" || fail "DUNED_BROWSER_PORT must be 1-65535 (got '$BROWSER_PORT')" \
         "the browser channel needs its own port, e.g. 8790."
-    if [ "$MAIN_PORT" = "$BROWSER_PORT" ]; then
+    if [ "$MAIN_PORT" -eq "$BROWSER_PORT" ]; then
         fail "DUNED_PORT and DUNED_BROWSER_PORT must differ" \
             "duned refuses to serve the browser channel on the published port."
     fi

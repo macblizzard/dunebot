@@ -434,9 +434,15 @@ class ItRefusesWhatItCannotRun(InstallerCase):
 
     def test_both_ports_must_differ(self) -> None:
         write_stubs(self.stubs)
-        done = self.run_installer(*self.install_args(), DUNED_BROWSER_PORT="8788")
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("must differ", done.stderr)
+        for port in ("8788", "08788"):
+            with self.subTest(port=port):
+                done = self.run_installer(
+                    *self.install_args(), DUNE_BASE_URL=self.root.as_uri(),
+                    DUNED_BROWSER_PORT=port,
+                )
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("must differ", done.stderr)
+
 
 class UninstallRemovesWhatWasInstalled(InstallerCase):
     def setUp(self) -> None:
