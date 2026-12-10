@@ -396,9 +396,11 @@ class ItBuildsFromSource(InstallerCase):
         crate = source / "duned"
         crate.mkdir(parents=True)
         (crate / "Cargo.toml").touch()
+        (crate / "expected-source-checkout").touch()
         cargo = self.stubs / "cargo"
         cargo.write_text(
             "#!/bin/sh\nset -eu\n"
+            "test -f expected-source-checkout\n"
             'test "$*" = "build --release --locked"\n'
             "mkdir -p target/release\n"
             "cat > target/release/duned <<'BINARY'\n"
