@@ -53,7 +53,7 @@ PURGE=0
 SERVE_LINE=""
 BASE=""
 OS=""
-SRC=""
+SRC=${DUNE_SRC:-}
 
 BIN_NAME=duned
 BIN="$PREFIX/bin/$BIN_NAME"
