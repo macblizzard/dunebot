@@ -158,10 +158,14 @@ detect_target() {
         Darwin:arm64)              TARGET=darwin-arm64 ;;
         Darwin:x86_64)             TARGET=darwin-x86_64 ;;
         *)
-            fail "unsupported platform: $uname_s $uname_m" \
-                "duned publishes builds for: linux x86_64, linux aarch64, macOS arm64, macOS x86_64." \
-                "On another platform, build it from a checkout: setup/install.sh --from-source" \
-                "(that needs a Rust toolchain — https://rustup.rs)."
+            if [ "$uname_s" = Linux ] && [ "$FROM_SOURCE" = 1 ]; then
+                TARGET=linux-$uname_m
+            else
+                fail "unsupported platform: $uname_s $uname_m" \
+                    "duned publishes builds for: linux x86_64, linux aarch64, macOS arm64, macOS x86_64." \
+                    "On another Linux architecture, build from a checkout: setup/install.sh --from-source" \
+                    "(that needs a Rust toolchain — https://rustup.rs)."
+            fi
             ;;
     esac
     OS=$(printf '%s' "$uname_s" | tr '[:upper:]' '[:lower:]')
