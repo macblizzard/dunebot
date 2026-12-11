@@ -504,9 +504,18 @@ verify() {
     note "$version"
 
     if [ "$OS" = linux ] && command -v systemctl >/dev/null 2>&1 && have_systemd; then
+        if command -v curl >/dev/null 2>&1; then
+            set -- curl -fsS
+        elif command -v wget >/dev/null 2>&1; then
+            set -- wget -q -O -
+        else
+            warn "skipping /v1/health verification because neither curl nor wget is available"
+            return 0
+        fi
+
         tries=0
         while [ "$tries" -lt 10 ]; do
-            if curl -fsS "http://127.0.0.1:$MAIN_PORT/v1/health" >/dev/null 2>&1; then
+            if "$@" "http://127.0.0.1:$MAIN_PORT/v1/health" >/dev/null 2>&1; then
                 note "health: http://127.0.0.1:$MAIN_PORT/v1/health answers"
                 return 0
             fi

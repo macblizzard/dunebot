@@ -373,6 +373,40 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         self.assertIn(f"ExecStart={binary}", unit)
         self.assertIn("EnvironmentFile=-" + str(self.root / "conf" / "duned.env"), unit)
 
+    def test_a_wget_only_install_checks_service_health(self) -> None:
+        (self.stubs / "curl").unlink()
+        for program in (
+            "awk", "chmod", "chown", "cp", "cut", "grep", "install", "mkdir",
+            "mktemp", "mv", "rm", "sh", "tr",
+        ):
+            (self.stubs / program).symlink_to(shutil.which(program))
+        checksum = "sha256sum" if shutil.which("sha256sum") else "shasum"
+        (self.stubs / checksum).symlink_to(shutil.which(checksum))
+        scripts = {
+            "cat": "#!/bin/sh\nif [ \"$1\" = /proc/1/comm ]; then echo systemd; "
+                   "else exec /bin/cat \"$@\"; fi\n",
+            "sleep": "#!/bin/sh\nexit 0\n",
+            "uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n",
+            "wget": '#!/bin/sh\n[ "$*" = "-q -O - http://127.0.0.1:8788/v1/health" ]\n',
+        }
+        for name, body in scripts.items():
+            stub = self.stubs / name
+            stub.write_text(body, encoding="utf-8")
+            stub.chmod(0o755)
+        asset = self.release / "duned-linux-x86_64"
+        asset.write_text(fake_binary(), encoding="utf-8")
+        (self.release / "SHA256SUMS").write_text(
+            f"{sha256(asset)}  {asset.name}\n", encoding="utf-8"
+        )
+
+        done = self.run_installer(
+            *self.install_args(), "--no-serve", PATH=str(self.stubs),
+            DUNE_BASE_URL=f"file://{self.release}",
+        )
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("health: http://127.0.0.1:8788/v1/health answers", done.stdout)
+        self.assertNotIn("/v1/health did not answer", done.stderr)
+
     def test_a_tampered_asset_is_not_installed(self) -> None:
         sums = self.release / "SHA256SUMS"
         sums.write_text("0" * 64 + f"  duned-{HOST}\n", encoding="utf-8")
