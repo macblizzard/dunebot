@@ -419,7 +419,7 @@ class ItVerifiesWhatItDownloads(InstallerCase):
                          "a binary that failed verification was installed")
 
 class ItConfiguresLaunchd(InstallerCase):
-    def test_launchd_uses_the_configured_browser_port(self) -> None:
+    def make_darwin_release(self) -> Path:
         write_stubs(self.stubs)
         uname = self.stubs / "uname"
         uname.write_text(
@@ -433,7 +433,10 @@ class ItConfiguresLaunchd(InstallerCase):
         (release / "SHA256SUMS").write_text(
             f"{sha256(binary)}  {binary.name}\n", encoding="utf-8"
         )
+        return release
 
+    def test_launchd_uses_the_configured_browser_port(self) -> None:
+        release = self.make_darwin_release()
         done = self.run_installer(
             *self.install_args(), "--no-serve", DUNE_BASE_URL=release.as_uri(),
             DUNED_PORT="8790", DUNED_BROWSER_PORT="8890",
@@ -443,6 +446,21 @@ class ItConfiguresLaunchd(InstallerCase):
             env = plistlib.load(handle)["EnvironmentVariables"]
         self.assertEqual(env["DUNED_PORT"], "8790")
         self.assertEqual(env["DUNED_BROWSER_PORT"], "8890")
+
+    def test_launchd_preserves_paths_with_xml_metacharacters(self) -> None:
+        release = self.make_darwin_release()
+        name = "Dune&Co"
+        done = self.run_installer(
+            *self.install_args(name), "--no-serve", DUNE_BASE_URL=release.as_uri()
+        )
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        with (self.root / "conf" / "com.duned.plist").open("rb") as handle:
+            plist = plistlib.load(handle)
+        base = self.root / name
+        self.assertEqual(plist["ProgramArguments"], [str(base / "opt/bin/duned")])
+        self.assertEqual(plist["EnvironmentVariables"]["DUNE_HOME"], str(base / "state"))
+        self.assertEqual(plist["StandardOutPath"], str(base / "state/duned.log"))
+        self.assertEqual(plist["StandardErrorPath"], str(base / "state/duned.log"))
 
 
 class ItBuildsFromSource(InstallerCase):

@@ -398,6 +398,10 @@ EOF
 }
 
 # ---------------------------------------------------------------- service
+xml_text() {
+    printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+}
+
 install_unit() {
     if [ "$OS" = linux ]; then
         mkdir -p "$UNIT_DIR" || fail "cannot create $UNIT_DIR for the systemd unit" \
@@ -444,20 +448,20 @@ EOF
 <dict>
   <key>Label</key><string>com.duned</string>
   <key>ProgramArguments</key>
-  <array><string>$BIN</string></array>
+  <array><string>$(xml_text "$BIN")</string></array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>DUNE_HOME</key><string>$STATE</string>
+    <key>DUNE_HOME</key><string>$(xml_text "$STATE")</string>
     <key>DUNED_PORT</key><string>$MAIN_PORT</string>
     <key>DUNED_BROWSER_PORT</key><string>$BROWSER_PORT</string>
-    <key>DUNED_PUBLIC_HOST</key><string>$PUBLIC_HOST</string>
+    <key>DUNED_PUBLIC_HOST</key><string>$(xml_text "$PUBLIC_HOST")</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>5</integer>
   <key>ProcessType</key><string>Background</string>
-  <key>StandardOutPath</key><string>$STATE/duned.log</string>
-  <key>StandardErrorPath</key><string>$STATE/duned.log</string>
+  <key>StandardOutPath</key><string>$(xml_text "$STATE/duned.log")</string>
+  <key>StandardErrorPath</key><string>$(xml_text "$STATE/duned.log")</string>
 </dict>
 </plist>
 EOF
