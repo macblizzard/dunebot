@@ -449,6 +449,7 @@ EOF
   <dict>
     <key>DUNE_HOME</key><string>$STATE</string>
     <key>DUNED_PORT</key><string>$MAIN_PORT</string>
+    <key>DUNED_BROWSER_PORT</key><string>$BROWSER_PORT</string>
     <key>DUNED_PUBLIC_HOST</key><string>$PUBLIC_HOST</string>
   </dict>
   <key>RunAtLoad</key><true/>
