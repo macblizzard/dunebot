@@ -23,8 +23,10 @@ let package = Package(
     targets: [
         // Wire protocol, transport, stores. No UI, no SwiftUI.
         .target(name: "DuneKit", path: "Sources/DuneKit"),
-        // The house design system: tokens + components.
-        .target(name: "DuneUI", dependencies: ["DuneKit"], path: "Sources/DuneUI",
+        // The house design system: tokens + components. It imports DuneRender for the shared
+        // Markdown preview a library file needs, so a Markdown file is formatted the same way on
+        // both app shells instead of each shell growing a second renderer.
+        .target(name: "DuneUI", dependencies: ["DuneKit", "DuneRender"], path: "Sources/DuneUI",
                 resources: [.process("Resources")]),
         // Incremental markdown / code / tool-output rendering.
         .target(name: "DuneRender", dependencies: ["DuneKit"], path: "Sources/DuneRender"),

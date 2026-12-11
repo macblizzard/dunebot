@@ -3277,7 +3277,13 @@ async fn the_library_lists_the_home_and_refuses_a_path_that_climbs() {
     let (mut browser, _web, app, dir) = boot("bot-library").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
     let home = dir.join("bots").join("aria").join("harness");
-    std::fs::write(home.join("workspace").join("notes.md"), b"# notes\n").expect("notes");
+    std::fs::write(
+        home.join("workspace").join("notes.md"),
+        b"# notes\n\n**bold** and [site](https://example.com)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n<script>alert(1)</script>\n",
+    )
+    .expect("notes");
+    std::fs::write(home.join("workspace").join("plain.txt"), b"# not a heading\n")
+        .expect("plain");
     std::fs::write(home.join("workspace").join("blob.bin"), [0u8, 1, 2]).expect("blob");
     browser.sign_in(&app).await;
 
@@ -3320,7 +3326,7 @@ async fn the_library_lists_the_home_and_refuses_a_path_that_climbs() {
     assert!(inner.contains("notes.md") && inner.contains("blob.bin"), "{inner}");
     assert!(inner.contains("path=workspace"), "the breadcrumb stays inside the home: {inner}");
 
-    let text = browser
+    let markdown = browser
         .get("/app/bots/aria/library?path=workspace/notes.md")
         .send()
         .await
@@ -3328,9 +3334,28 @@ async fn the_library_lists_the_home_and_refuses_a_path_that_climbs() {
         .text()
         .await
         .expect("body");
-    assert!(text.contains("class=\"file-preview\""), "a small text file is shown: {text}");
-    assert!(text.contains("# notes"), "{text}");
-    assert!(text.contains("8 B"), "the size is named beside it: {text}");
+    assert!(markdown.contains("class=\"file-markdown\""), "Markdown is formatted: {markdown}");
+    assert!(markdown.contains("<h1 class=\"md-heading\">notes</h1>"), "{markdown}");
+    assert!(markdown.contains("<strong>bold</strong>"), "{markdown}");
+    assert!(markdown.contains("href=\"https://example.com\""), "{markdown}");
+    assert!(markdown.contains("<table>"), "a pipe table is drawn: {markdown}");
+    assert!(
+        markdown.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "a README cannot inject markup: {markdown}"
+    );
+    assert!(!markdown.contains("<script>alert(1)</script>"), "{markdown}");
+
+    let text = browser
+        .get("/app/bots/aria/library?path=workspace/plain.txt")
+        .send()
+        .await
+        .expect("plain text")
+        .text()
+        .await
+        .expect("body");
+    assert!(text.contains("class=\"file-preview\""), "ordinary text stays source: {text}");
+    assert!(text.contains("# not a heading"), "{text}");
+    assert!(!text.contains("class=\"file-markdown\""), "{text}");
 
     let binary = browser
         .get("/app/bots/aria/library?path=workspace/blob.bin")
@@ -3360,6 +3385,137 @@ async fn the_library_lists_the_home_and_refuses_a_path_that_climbs() {
         assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST, "{path}");
         let body = refused.text().await.expect("body");
         assert!(body.contains(expected), "{path} must say why: {body}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A PDF is previewed inline only when the Library can prove all four things: the request has the
+/// Library's session, the path is a validated bot-relative name, the name ends in `.pdf`, and the
+/// bytes begin like a PDF. Anything else is a refusal, not an active document on this origin; an
+/// oversize PDF is not read at all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_library_serves_a_pdf_inline_only_after_the_same_guards_as_the_listing() {
+    let (mut browser, _web, app, dir) = boot("bot-library-pdf").await;
+    seed_user(&app);
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let home = dir.join("bots").join("aria").join("harness");
+    std::fs::write(
+        home.join("workspace").join("report.pdf"),
+        b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n",
+    )
+    .expect("pdf");
+    std::fs::write(
+        home.join("workspace").join("fake.pdf"),
+        b"<!doctype html><!-- %PDF-1.4 --><script>alert(1)</script>",
+    )
+    .expect("fake pdf");
+    std::fs::write(home.join("workspace").join("notes.md"), b"# notes\n").expect("notes");
+    {
+        use std::io::Write as _;
+        let mut huge = std::fs::File::create(home.join("workspace").join("huge.pdf")).expect("huge");
+        huge.write_all(b"%PDF-1.4\n").expect("head");
+        huge.set_len(24 * 1024 * 1024 + 1).expect("sparse");
+    }
+
+    // The route is not a second door: signed out, it goes to the login like the Library page.
+    let anonymous = browser
+        .get("/app/bots/aria/library/pdf?path=workspace/report.pdf")
+        .send()
+        .await
+        .expect("anonymous pdf");
+    assert_eq!(anonymous.status(), reqwest::StatusCode::SEE_OTHER);
+    assert!(anonymous.headers()["location"].to_str().unwrap().starts_with("/app/login"));
+
+    browser.sign_in(&app).await;
+
+    let page = browser
+        .get("/app/bots/aria/library?path=workspace/report.pdf")
+        .send()
+        .await
+        .expect("pdf page")
+        .text()
+        .await
+        .expect("body");
+    assert!(page.contains("class=\"file-pdf\""), "a PDF gets the viewer: {page}");
+    assert!(
+        page.contains("/app/bots/aria/library/pdf?path=workspace%2Freport.pdf"),
+        "the frame is a bot-relative route, not a filesystem path: {page}"
+    );
+    assert!(!page.contains(&home.display().to_string()), "{page}");
+
+    let served = browser
+        .get("/app/bots/aria/library/pdf?path=workspace/report.pdf")
+        .send()
+        .await
+        .expect("pdf bytes");
+    assert_eq!(served.status(), reqwest::StatusCode::OK);
+    assert_eq!(served.headers()["content-type"], "application/pdf");
+    assert_eq!(served.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(served.headers()["x-frame-options"], "SAMEORIGIN");
+    assert!(
+        served.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'self'"),
+        "the PDF admits the Library's own frame, not anyone else's: {:?}",
+        served.headers()["content-security-policy"]
+    );
+    assert!(
+        served.headers()["content-disposition"]
+            .to_str()
+            .unwrap()
+            .starts_with("inline;"),
+        "the browser reads it in place: {:?}",
+        served.headers()["content-disposition"]
+    );
+    assert!(served.bytes().await.expect("bytes").starts_with(b"%PDF-"));
+
+    // An HTML page renamed `.pdf` is refused: a fixed type alone is not proof.
+    let fake = browser
+        .get("/app/bots/aria/library/pdf?path=workspace/fake.pdf")
+        .send()
+        .await
+        .expect("fake pdf");
+    assert_eq!(fake.status(), reqwest::StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    let fake_body = fake.text().await.expect("body");
+    assert!(fake_body.contains("does not look like a PDF"), "{fake_body}");
+    assert!(!fake_body.contains("<script>alert(1)</script>"), "{fake_body}");
+
+    // Only the explicit `.pdf` name is served; a text file cannot become a document here.
+    let not_pdf = browser
+        .get("/app/bots/aria/library/pdf?path=workspace/notes.md")
+        .send()
+        .await
+        .expect("not pdf");
+    assert_eq!(not_pdf.status(), reqwest::StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+    // An oversize PDF is refused before its bytes are read, and the page says why instead of
+    // drawing a viewer for it.
+    let huge_page = browser
+        .get("/app/bots/aria/library?path=workspace/huge.pdf")
+        .send()
+        .await
+        .expect("huge page")
+        .text()
+        .await
+        .expect("body");
+    assert!(huge_page.contains("Too large to preview"), "{huge_page}");
+    assert!(!huge_page.contains("class=\"file-pdf\""), "{huge_page}");
+    let huge = browser
+        .get("/app/bots/aria/library/pdf?path=workspace/huge.pdf")
+        .send()
+        .await
+        .expect("huge pdf");
+    assert_eq!(huge.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+
+    // The PDF route uses the listing's walk: traversal is a sentence, never a path.
+    for path in ["..", "../report.pdf", "workspace/../../report.pdf", "/etc/passwd"] {
+        let refused = browser
+            .get(&format!("/app/bots/aria/library/pdf?path={path}"))
+            .send()
+            .await
+            .expect("refusal");
+        assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST, "{path}");
     }
     std::fs::remove_dir_all(&dir).ok();
 }

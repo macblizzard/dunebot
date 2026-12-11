@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.778
+
+- **Markdown reads as a document in every Library.** A `.md`/`.markdown` file opened from the Mac,
+  iPhone or browser now draws headings, emphasis, lists, links, code and tables instead of a
+  monospaced dump; ordinary text, JSON, CSV and source files stay monospaced.
+- **The browser Library previews PDFs.** A PDF under 24 MB is embedded from a session-gated,
+  bot-relative route. The route serves only a recognised `.pdf` with `application/pdf` and
+  `nosniff`, and a non-PDF, malformed or oversize file is named rather than opened.
+
 ## 0.1.777
 
 - **The Live Activity wears Dunebot on black.** The lock-screen card and VoiceOver label say Dunebot, with a black background and white text in both appearances.

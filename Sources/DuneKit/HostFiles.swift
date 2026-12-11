@@ -57,6 +57,8 @@ public struct HostFile: Identifiable, Sendable, Equatable, Decodable {
 public enum HostFilePreview: String, Sendable, Equatable {
     case image
     case pdf
+    /// A Markdown document, drawn as formatted prose rather than a monospaced dump.
+    case markdown
     case text
     case other
 }
@@ -71,7 +73,9 @@ public extension HostFile {
             return .image
         case "pdf":
             return .pdf
-        case "txt", "md", "markdown", "json", "csv", "tsv", "log", "yml", "yaml", "xml",
+        case "md", "markdown":
+            return .markdown
+        case "txt", "json", "csv", "tsv", "log", "yml", "yaml", "xml",
              "html", "htm", "swift", "py", "js", "ts", "sh", "css", "toml", "ini", "rs", "sql":
             return .text
         default:
@@ -81,6 +85,7 @@ public extension HostFile {
         let type = (contentType ?? "").lowercased()
         if type.hasPrefix("image/") { return .image }
         if type.contains("pdf") { return .pdf }
+        if type.contains("markdown") { return .markdown }
         if type.hasPrefix("text/") || type.contains("json") || type.contains("csv")
             || type.contains("xml") || type.contains("yaml") {
             return .text
@@ -93,6 +98,7 @@ public extension HostFile {
         switch preview {
         case .image: return "photo"
         case .pdf: return "doc.richtext"
+        case .markdown: return "text.alignleft"
         case .text: return kind == "csv" || kind == "tsv" ? "tablecells" : "doc.text"
         case .other: return "doc"
         }

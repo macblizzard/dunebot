@@ -759,30 +759,40 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
    The host parses the reply (`duned/src/web/markdown.rs`) and hands the page real block elements;
    these rules give them the Mac's shapes at the page's own type. Every colour is a palette role, so
    the code card, the quote rule and the table hairlines stay legible in all eight themes. */
-.msg .body > * + *, .msg .bubble > * + * { margin-top: 8px; }
-.msg .md-p, .msg .md-heading, .msg .md-list, .msg .md-quote, .msg .md-code, .msg .md-table { margin: 0; }
-.msg .md-heading { font-weight: 600; color: var(--db-text-primary); line-height: 1.3; }
-.msg h1.md-heading { font-size: calc(var(--text-chat-body) * 1.6); }
-.msg h2.md-heading { font-size: calc(var(--text-chat-body) * 1.35); }
-.msg h3.md-heading { font-size: calc(var(--text-chat-body) * 1.18); }
-.msg h4.md-heading, .msg h5.md-heading, .msg h6.md-heading {
+.msg .body > * + *, .msg .bubble > * + *, .file-markdown > * + * { margin-top: 8px; }
+:is(.msg, .file-markdown) .md-p,
+:is(.msg, .file-markdown) .md-heading,
+:is(.msg, .file-markdown) .md-list,
+:is(.msg, .file-markdown) .md-quote,
+:is(.msg, .file-markdown) .md-code,
+:is(.msg, .file-markdown) .md-table { margin: 0; }
+:is(.msg, .file-markdown) .md-heading { font-weight: 600; color: var(--db-text-primary); line-height: 1.3; }
+:is(.msg, .file-markdown) h1.md-heading { font-size: calc(var(--text-chat-body) * 1.6); }
+:is(.msg, .file-markdown) h2.md-heading { font-size: calc(var(--text-chat-body) * 1.35); }
+:is(.msg, .file-markdown) h3.md-heading { font-size: calc(var(--text-chat-body) * 1.18); }
+:is(.msg, .file-markdown) h4.md-heading,
+:is(.msg, .file-markdown) h5.md-heading,
+:is(.msg, .file-markdown) h6.md-heading {
   font-size: var(--text-chat-body); color: var(--db-text-secondary);
 }
-.msg .md-list { padding-left: 22px; }
-.msg .md-list li { margin: 2px 0; }
-.msg .md-quote {
+:is(.msg, .file-markdown) .md-list { padding-left: 22px; }
+:is(.msg, .file-markdown) .md-list li { margin: 2px 0; }
+:is(.msg, .file-markdown) .md-quote {
   border-left: 2px solid var(--db-border-strong); padding-left: 10px;
   color: var(--db-text-muted);
 }
-.msg .md-rule { border: 0; border-top: 1px solid var(--db-border-strong); margin: 4px 0; }
-/* Inline code: a small chip in the message's own ink, never a syntax colour. */
-.msg .md-p code, .msg .md-list code, .msg .md-quote code,
-.msg .md-table code, .msg .md-heading code {
+:is(.msg, .file-markdown) .md-rule { border: 0; border-top: 1px solid var(--db-border-strong); margin: 4px 0; }
+/* Inline code: a small chip in the document's own ink, never a syntax colour. */
+:is(.msg, .file-markdown) .md-p code,
+:is(.msg, .file-markdown) .md-list code,
+:is(.msg, .file-markdown) .md-quote code,
+:is(.msg, .file-markdown) .md-table code,
+:is(.msg, .file-markdown) .md-heading code {
   background: var(--db-surface-raised); border: 1px solid var(--db-border);
   border-radius: var(--radius-small); padding: 0 4px; font-size: 0.92em;
 }
 /* The fenced block: the Mac's inset card, with its language and a copy control on the head line. */
-.msg .md-code {
+:is(.msg, .file-markdown) .md-code {
   background: var(--db-surface); border: 1px solid var(--db-border-strong);
   border-radius: var(--radius-control); overflow: hidden;
 }
@@ -811,16 +821,17 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   font-size: var(--text-md); line-height: 1.55; color: var(--db-text-secondary);
 }
 /* The pipe table: the Mac's grid — header on the surface, one hairline per row, alignment kept. */
-.msg .md-table { overflow-x: auto; }
-.msg .md-table table { border-collapse: collapse; width: 100%; font-size: var(--text-md); }
-.msg .md-table th, .msg .md-table td {
+:is(.msg, .file-markdown) .md-table { overflow-x: auto; }
+:is(.msg, .file-markdown) .md-table table { border-collapse: collapse; width: 100%; font-size: var(--text-md); }
+:is(.msg, .file-markdown) .md-table th,
+:is(.msg, .file-markdown) .md-table td {
   text-align: left; vertical-align: top;
   padding: 5px 8px; border-bottom: 1px solid var(--db-border-grouped);
 }
-.msg .md-table th { background: var(--db-surface); color: var(--db-text-primary); font-weight: 600; }
-.msg .md-table td { color: var(--db-text-secondary); }
-.msg .md-table .md-center { text-align: center; }
-.msg .md-table .md-right { text-align: right; }
+:is(.msg, .file-markdown) .md-table th { background: var(--db-surface); color: var(--db-text-primary); font-weight: 600; }
+:is(.msg, .file-markdown) .md-table td { color: var(--db-text-secondary); }
+:is(.msg, .file-markdown) .md-table .md-center { text-align: center; }
+:is(.msg, .file-markdown) .md-table .md-right { text-align: right; }
 
 /* The reaction already on a message: the Mac's chip under the words, and a press takes it off. Its
    own form, so removal is a post like every other write on the page. */
@@ -1783,6 +1794,21 @@ mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-
   font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
   font-size: var(--text-roster-meta); line-height: 1.5; white-space: pre-wrap; word-break: break-word;
 }
+/* A Markdown document, formatted the way the transcript draws a reply. It scrolls inside the card
+   so a long README cannot push the listing far down the page. */
+.file-markdown {
+  margin: 10px 0 0; padding: 12px 14px; max-height: 60vh; overflow: auto;
+  border-radius: var(--radius-card); border: 1px solid var(--db-border);
+  background: var(--db-control); color: var(--db-text-primary);
+  font-size: var(--text-md); line-height: 1.55;
+}
+/* The browser's own PDF viewer, framed in the card. Same-origin and behind the Library session. */
+.file-pdf {
+  display: block; width: 100%; height: min(70vh, 640px); margin: 10px 0 0;
+  border-radius: var(--radius-card); border: 1px solid var(--db-border);
+  background: var(--db-control);
+}
+.file-pdf-link { margin: 8px 0 0; }
 
 /* ---- a phone: the rail is a drawer, and the composer is a column -------
    The narrow-screen block above turned the rail into a horizontal strip along the top, which is not a

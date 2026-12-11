@@ -135,15 +135,22 @@ nowhere else. Settings has no second list of the same rows.
   same section, the same verbs and the same loader on appear. Its empty screen is only shown when
   both halves — the workspace listing and the shared store — answered empty.
 * **Both apps, viewing a file** — tapping a row with a link opens `Sources/DuneUI/HostFileViewer.swift`
-  over the list: an image is drawn, text/Markdown/JSON/CSV is drawn as monospaced text, a PDF is laid
-  out by PDFKit, and any other kind (or one over 24 MB) shows its name, its size, a sentence saying
-  there is no preview, and a **Download** button. Download stays on the row as well; the bytes are
-  fetched from the same signed link the row opens, so the viewer adds no route and no credential.
+  over the list, and the Mac draws the same file in its right-hand Library pane: an image is drawn,
+  a `.md`/`.markdown` file is formatted Markdown (headings, emphasis, lists, links, code and pipe
+  tables, with text selection where the file has no link and links limited to http/https/mailto),
+  ordinary text/JSON/CSV/source stays monospaced, a PDF is laid out by PDFKit, and any other kind
+  (or one over 24 MB) shows its name, its size, a sentence saying there is no preview, and a
+  **Download** button. Download stays on the row as well; the bytes are fetched from the same signed
+  link the row opens, so the viewer adds no route and no credential.
 * **Web** — `/app/bots/{bot}/library` (`duned/src/web/library.rs`) draws the same rows from
   `GET /v1/files?bot=`, the link minted for that page's own origin, Download/Copy link per row, and
-  Delete behind a confirmation page (`/app/files/delete`) that lands back on that Library. The old
-  `/app/files` list is gone: the address now redirects to the bot list rather than showing a second
-  copy of the same files.
+  Delete behind a confirmation page (`/app/files/delete`) that lands back on that Library. A
+  harness-home Markdown file is formatted by the host's own safe renderer; a PDF under 24 MB is
+  embedded from `/app/bots/{bot}/library/pdf?path=…`, a session-gated route that serves only a
+  validated bot-relative `.pdf` whose bytes begin like a PDF, with `application/pdf` and `nosniff`.
+  An oversize, malformed or non-PDF file is named instead, and an HTML page renamed `.pdf` is never
+  served as one. The old `/app/files` list is gone: the address now redirects to the bot list rather
+  than showing a second copy of the same files.
 
 ## Guards
 
@@ -161,6 +168,9 @@ nowhere else. Settings has no second list of the same rows.
   `/app/files` only redirects.
 * `Tests/test_library_viewer.py` — the phone reads the store in its own `load()` on appear and only
   says "nothing" when both halves are empty; a row's tap opens `HostFileViewer`; the viewer draws
-  images, text and PDFs and has the no-preview branch with Download; a failed fetch is one line.
+  images, formatted Markdown, monospaced text and PDFs and has the no-preview branch with Download; a
+  failed fetch is one line. `Tests/DuneKitTests/HostFilePreviewTests.swift` pins which names choose
+  the Markdown branch, and `duned/src/web/library.rs`'s tests pin the formatted document, the
+  injected-`<script>` refusal, and the PDF route's auth, type, size and malformed-bytes refusals.
 * `Tests/test_blocks_catalog.py`, `Tests/test_blocks_web.py` — the usual block-catalogue guards,
   now with `file` in the set.

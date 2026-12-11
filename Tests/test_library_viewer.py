@@ -28,6 +28,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 FILES_PANE = (ROOT / "Sources" / "DuneUI" / "FilesPane.swift").read_text(encoding="utf-8")
 VIEWER = (ROOT / "Sources" / "DuneUI" / "HostFileViewer.swift").read_text(encoding="utf-8")
+HOST_MARKDOWN = (ROOT / "Sources" / "DuneUI" / "HostMarkdownView.swift").read_text(
+    encoding="utf-8"
+)
 HOST_FILES = (ROOT / "Sources" / "DuneKit" / "HostFiles.swift").read_text(encoding="utf-8")
 MAC_LIBRARY = (ROOT / "Apps" / "DuneMac" / "Workspace" / "MacWorkspaceSheet.swift").read_text(
     encoding="utf-8"
@@ -95,20 +98,34 @@ class ARowOpensTheViewer(unittest.TestCase):
 
 
 class TheViewerDrawsWhatItCan(unittest.TestCase):
-    def test_images_text_and_pdfs_have_a_branch_each(self) -> None:
+    def test_images_markdown_text_and_pdfs_have_a_branch_each(self) -> None:
         self.assertIn("case .pdf:", VIEWER)
         self.assertIn("PDFDocument(data: data)", VIEWER)
         self.assertIn("case .image:", VIEWER)
         self.assertIn("Self.image(from: data)", VIEWER)
+        # Markdown is formatted by the shared renderer; other text stays source.
+        self.assertIn("case .markdown:", VIEWER)
+        self.assertIn("HostMarkdownView(text: text)", VIEWER)
         self.assertIn("case .text:", VIEWER)
         self.assertIn(".font(.system(size: 13, design: .monospaced))", VIEWER)
-        # Text is text: no markdown or JSON renderer is invented for this viewer.
         self.assertIn("textSelection(.enabled)", VIEWER)
+
+    def test_the_markdown_preview_is_the_transcript_subset_and_has_safe_links(self) -> None:
+        for block in ("case .paragraph", "case .heading", "case .bullet, .numbered",
+                      "case .quote", "case .code(", "case .table(", "case .rule"):
+            self.assertIn(block, HOST_MARKDOWN, f"the Markdown preview lost {block}")
+        # Selection is kept, except on the Mac where a live link would swallow the click.
+        self.assertIn("textSelection(.enabled)", HOST_MARKDOWN)
+        self.assertIn("carriesLink", HOST_MARKDOWN)
+        # A file cannot hand the system a `javascript:` or `file:` handler.
+        self.assertIn('scheme == "http" || scheme == "https" || scheme == "mailto"', HOST_MARKDOWN)
+        self.assertIn("return .discarded", HOST_MARKDOWN)
 
     def test_the_kind_comes_from_the_name_then_the_hosts_type(self) -> None:
         self.assertIn("public enum HostFilePreview", HOST_FILES)
         self.assertIn('case "pdf":', HOST_FILES)
-        self.assertIn('"md", "markdown", "json", "csv"', HOST_FILES)
+        self.assertIn('case "md", "markdown":', HOST_FILES)
+        self.assertIn('"json", "csv", "tsv"', HOST_FILES)
         self.assertIn("contentType", HOST_FILES)
 
     def test_a_kind_with_no_preview_says_so_and_keeps_download(self) -> None:
@@ -168,6 +185,7 @@ class TheMacReadsASharedFileInItsPane(unittest.TestCase):
         # The same renderers the app already uses for a host file, inside the pane.
         for branch in ("case .pdf:", "PDFDocument(data: data)",
                        "case .image:", "NSImage(data: data)",
+                       "case .markdown:", "HostMarkdownView(text: text)",
                        "case .text:", "String(data: data, encoding: .utf8)"):
             self.assertIn(branch, pane)
         # The file's name is the pane's title, and its verbs are reachable there.
