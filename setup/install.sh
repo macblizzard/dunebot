@@ -825,7 +825,7 @@ main() {
     if [ "$OS" = darwin ]; then
         printf '\n'
         say "This host uses launchd. Load the service yourself:"
-        note "sudo cp $PLIST /Library/LaunchDaemons/com.duned.plist"
+        note "sudo cp '$PLIST' /Library/LaunchDaemons/com.duned.plist"
         note "sudo launchctl bootstrap system /Library/LaunchDaemons/com.duned.plist"
         note "sudo launchctl kickstart -k system/com.duned"
     fi

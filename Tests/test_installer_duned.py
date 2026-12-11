@@ -22,6 +22,7 @@ import plistlib
 import re
 import shutil
 import subprocess
+import shlex
 import sys
 import tarfile
 import tempfile
@@ -467,6 +468,26 @@ class ItConfiguresLaunchd(InstallerCase):
         self.assertEqual(plist["EnvironmentVariables"]["DUNE_HOME"], str(base / "state"))
         self.assertEqual(plist["StandardOutPath"], str(base / "state/duned.log"))
         self.assertEqual(plist["StandardErrorPath"], str(base / "state/duned.log"))
+
+
+    def test_launchd_copy_command_preserves_the_config_path(self) -> None:
+        release = self.make_darwin_release()
+        conf = self.root / "Dune&Co"
+        done = self.run_installer(
+            *self.install_args(), "--no-serve", DUNE_BASE_URL=release.as_uri(),
+            DUNE_CONF=str(conf),
+        )
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        command = next(
+            line.strip() for line in done.stdout.splitlines()
+            if line.strip().startswith("sudo cp ")
+        )
+        words = shlex.shlex(command, posix=True, punctuation_chars=True)
+        words.whitespace_split = True
+        self.assertEqual(list(words), [
+            "sudo", "cp", str(conf / "com.duned.plist"),
+            "/Library/LaunchDaemons/com.duned.plist",
+        ])
 
 
 class ItBuildsFromSource(InstallerCase):
