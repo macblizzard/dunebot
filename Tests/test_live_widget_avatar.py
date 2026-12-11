@@ -285,7 +285,7 @@ class TheCardsContentAndTheActivitySurvive(unittest.TestCase):
         card = piece(WIDGET, "private struct DuneTurnLockScreen: View")
         self.assertIn("DuneTurnAvatar(state: state, face: face, isStale: isStale)", card)
         self.assertIn("Text(botName)", card)
-        self.assertIn("DuneTurnStatusLine(state: state,", card)
+        self.assertIn("DuneTurnCardStatus(state: state,", card)
         self.assertIn("DuneTurnSnippet(state: state, tone: .card)", card)
         self.assertIn("DuneTurnElapsedLabel(state: state, tone: .card)", card)
 

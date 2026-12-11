@@ -553,8 +553,9 @@ class TheIslandStaysSmall(unittest.TestCase):
         # Attributes are immutable after `request`, and the app keeps one card across turns — so a
         # face stamped only there could never reach an adopted card. The state carries it too.
         self.assertIn("public var face: Face?", ATTRIBUTES)
-        self.assertIn("case phase, startedAt, finishedAt, replySnippet, step, botState, face",
-                      ATTRIBUTES)
+        self.assertRegex(ATTRIBUTES,
+                         r"case phase, startedAt, finishedAt, replySnippet, requestSnippet, "
+                         r"taskStep, taskTotal,\s+step, botState, face")
         self.assertIn("context.state.face ?? context.attributes.face", WIDGET)
 
     def test_the_coordinator_restates_the_face_on_updates(self) -> None:
@@ -656,8 +657,7 @@ class TheCardIsGlassWithWordsOnIt(unittest.TestCase):
         card = piece("private struct DuneTurnLockScreen: View")
         self.assertRegex(
             card,
-            r"DuneTurnStatusLine\(state: state,\s+botName: botName,\s+isStale: isStale,"
-            r"\s+tone: \.card")
+            r"DuneTurnCardStatus\(state: state,\s+botName: botName,\s+isStale: isStale\)")
         # Unconditionally: nothing in the card's body branches on the phase, so the sentence saying
         # what the bot is doing is drawn from the first second of the turn, not only at `Done`.
         self.assertNotIn("phase == .done", card)
@@ -792,7 +792,8 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
         decoder = decoder[:decoder.index("/// What the card calls a bot")]
         self.assertIn("decodeIfPresent(String.self, forKey: .step)", decoder)
         self.assertIn("phase: phase", decoder)
-        self.assertIn("case phase, startedAt, finishedAt, replySnippet, step", ATTRIBUTES)
+        self.assertIn("case phase, startedAt, finishedAt, replySnippet, requestSnippet, taskStep, taskTotal,",
+                      ATTRIBUTES)
 
     def test_the_name_line_can_never_be_blank(self) -> None:
         # The name is the other half of "which bot": `Bot.displayName` always resolves, but the card
@@ -804,16 +805,19 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
 
     def test_the_lock_screen_prints_the_step(self) -> None:
         # The complaint was the lock screen, so the layout that failed is the one pinned: the card
-        # draws the named status line, and the line is the state's step when there is one.
+        # draws the card-status badge, and the badge is the state's step when there is one.
         card = piece("private struct DuneTurnLockScreen: View")
         self.assertRegex(card,
-                         r"DuneTurnStatusLine\(state: state,\s+botName: botName,\s+isStale: isStale,"
-                         r"\s+tone: \.card")
+                         r"DuneTurnCardStatus\(state: state,\s+botName: botName,\s+isStale: isStale\)")
+        card_status = piece("private struct DuneTurnCardStatus: View")
+        self.assertIn("if !isStale, state.step != word {", card_status)
+        self.assertIn(r'Text("· \(state.step)")', card_status)
+        # The island's shared status line still draws the step in full, word first.
         self.assertIn("Text(line)", piece("private struct DuneTurnStatusLine: View"))
         status = piece("private struct DuneTurnStatusLine: View")
         self.assertIn("let step = state.step", status)
-        # The word leads the line on the card, the step follows it: "Needs you · Running read_file".
-        self.assertIn('"\(word) · \(doing)"', status)
+        # The word leads the line, the step follows it: "Needs you · Running read_file".
+        self.assertIn(r'"\(word) · \(doing)"', status)
         self.assertIn('let doing = (step.isEmpty || step == word) ? "" : step', status)
 
     def test_the_end_state_has_words_with_or_without_a_reply(self) -> None:
@@ -842,8 +846,10 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
         # Normalised before it is compared, so a token that does not change the line is not an
         # update — otherwise a streaming reply costs one activity write per token.
         self.assertIn("let step = normalisedStep(for: phase)", progress)
-        self.assertIn("guard step != lastStep || phase != lastPhase || state != lastState else { return }",
-                      progress)
+        self.assertIn("guard step != lastStep || phase != lastPhase || state != lastState", progress)
+        self.assertIn("|| request != lastRequest", progress)
+        self.assertIn("|| progress?.step != lastTaskStep", progress)
+        self.assertIn("|| progress?.total != lastTaskTotal else { return }", progress)
 
     def test_the_step_is_the_apps_own_vocabulary(self) -> None:
         # Same words every surface reads: the tracker's activity word, and the tool that is out.
@@ -996,8 +1002,11 @@ class TheIslandSaysOneWord(unittest.TestCase):
         card = piece("private struct DuneTurnLockScreen: View")
         self.assertNotIn("phase ==", card)
         self.assertRegex(card,
-                         r"DuneTurnStatusLine\(state: state,\s+botName: botName,\s+isStale: isStale,"
-                         r"\s+tone: \.card")
+                         r"DuneTurnCardStatus\(state: state,\s+botName: botName,\s+isStale: isStale\)")
+        # The card-status badge leads with the word and appends the step after it.
+        card_status = piece("private struct DuneTurnCardStatus: View")
+        self.assertLess(card_status.index("Text(word)"),
+                        card_status.index(r'Text("· \(state.step)")'))
 
     def test_the_new_phase_travels_in_both_directions(self) -> None:
         # Encoding is the synthesised one, so the raw value *is* the wire form: `needsYou` has to be
