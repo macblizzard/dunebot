@@ -493,6 +493,26 @@ start_service() {
 }
 
 # ---------------------------------------------------------------- verification
+wait_for_health() {
+    if command -v curl >/dev/null 2>&1; then
+        set -- curl -fsS
+    elif command -v wget >/dev/null 2>&1; then
+        set -- wget -q -O -
+    else
+        return 2
+    fi
+
+    tries=0
+    while [ "$tries" -lt 10 ]; do
+        if "$@" "http://127.0.0.1:$MAIN_PORT/v1/health" >/dev/null 2>&1; then
+            return 0
+        fi
+        tries=$((tries + 1))
+        sleep 1
+    done
+    return 1
+}
+
 verify() {
     [ -x "$BIN" ] || fail "the binary is not executable at $BIN" \
         "check the filesystem's mount options (a noexec mount cannot run it)." \
@@ -504,26 +524,16 @@ verify() {
     note "$version"
 
     if [ "$OS" = linux ] && command -v systemctl >/dev/null 2>&1 && have_systemd; then
-        if command -v curl >/dev/null 2>&1; then
-            set -- curl -fsS
-        elif command -v wget >/dev/null 2>&1; then
-            set -- wget -q -O -
-        else
-            warn "skipping /v1/health verification because neither curl nor wget is available"
-            return 0
-        fi
-
-        tries=0
-        while [ "$tries" -lt 10 ]; do
-            if "$@" "http://127.0.0.1:$MAIN_PORT/v1/health" >/dev/null 2>&1; then
-                note "health: http://127.0.0.1:$MAIN_PORT/v1/health answers"
-                return 0
-            fi
-            tries=$((tries + 1))
-            sleep 1
-        done
-        warn "the service is running but /v1/health did not answer within 10s"
-        note "check: journalctl -u $UNIT -n 50 --no-pager"
+        health_status=0
+        wait_for_health || health_status=$?
+        case "$health_status" in
+            0) note "health: http://127.0.0.1:$MAIN_PORT/v1/health answers" ;;
+            2) warn "skipping /v1/health verification because neither curl nor wget is available" ;;
+            *)
+                warn "the service is running but /v1/health did not answer within 10s"
+                note "check: journalctl -u $UNIT -n 50 --no-pager"
+                ;;
+        esac
     fi
 }
 
@@ -612,12 +622,7 @@ adopt_public_host() {
     note "pairing host: $1 (DUNED_PUBLIC_HOST in $ENVFILE)"
     if [ "$OS" = linux ] && command -v systemctl >/dev/null 2>&1 && have_systemd; then
         systemctl restart "$UNIT" >/dev/null 2>&1 || warn "could not restart $UNIT after the pairing-host change"
-        tries=0
-        while [ "$tries" -lt 10 ]; do
-            if curl -fsS "http://127.0.0.1:$MAIN_PORT/v1/health" >/dev/null 2>&1; then break; fi
-            tries=$((tries + 1))
-            sleep 1
-        done
+        wait_for_health || true
     fi
 }
 
