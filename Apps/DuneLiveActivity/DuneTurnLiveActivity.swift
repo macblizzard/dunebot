@@ -10,12 +10,8 @@ import WidgetKit
 /// own target, and linking the design system (and the package stack behind it) into it to read one
 /// integer is how an extension becomes slow to launch.
 ///
-/// It is an **accent and nothing else**: the glyph that says working/done, the keyline, the system
-/// action tint. There is no fill of ours any more. The card and the island are the system's own
-/// surfaces — glass on the Lock Screen, black in the island — so every word on them is drawn in the
-/// system's own ink (`primary`/`secondary`, or white where the island is black in both appearances).
-/// The pale gold panel the owner screenshotted was `activityBackgroundTint(canvas)`: a pinned
-/// light-paper fill that fought the glass and left the text with nothing to contrast against.
+/// It is an **accent and nothing else**: the working/done glyph, keyline and system action tint. The
+/// Lock Screen card is intentionally black to match the reference, with white text for contrast.
 private enum DuneTurnAccent {
     static let amber = Color(.sRGB, red: 204 / 255, green: 101 / 255, blue: 67 / 255, opacity: 1)
 
@@ -25,43 +21,33 @@ private enum DuneTurnAccent {
     static let working = Color(.sRGB, red: 0.16, green: 0.49, blue: 1.0, opacity: 1)
 }
 
-/// How much room the words get, and how much lift the glass gets.
-///
-/// The owner's report was that the text sat almost on the card's border and that the card read as a
-/// solid slab rather than the Lock Screen's glass. Both are one number each: the card takes real
-/// margins instead of the couple of points the system's default leaves at the corners, and the tint
-/// is a whisper of white over the system's material — enough to see the wallpaper through it on a
-/// dark photo, not enough to become a panel of its own.
-private enum DuneTurnGlass {
+/// Room the words get inside the system's black Lock Screen card and Dynamic Island.
+private enum DuneTurnSpacing {
     /// Card content margins, horizontal and vertical.
     static let cardHorizontal: CGFloat = 8
     static let cardVertical: CGFloat = 8
     /// The island's leading/trailing regions, off the pill's rounded edge.
     static let islandInset: CGFloat = 8
-    /// The white lift over the Lock Screen material. Not a fill: the blur still shows.
-    static let lift: Double = 0.10
 }
 
 /// Where a piece is being drawn.
 ///
-/// The two surfaces do not share an ink: the Lock Screen card is the system's glass, which is light
-/// or dark with the device, so the card takes the system's own semantic colours; the Dynamic Island
-/// is near-black in *both* appearances, where `primary`/`secondary` resolve outside the island's
-/// contrast, so it is pinned to white. The accent is the one colour that works on either.
+/// Both the Lock Screen card and Dynamic Island use a fixed black background, so both use white ink.
+/// The accent is the one colour that works on either.
 private enum DuneTurnTone {
     case card
     case island
 
     var primary: Color {
         switch self {
-        case .card: return .primary
+        case .card: return Color.white
         case .island: return Color.white
         }
     }
 
     var secondary: Color {
         switch self {
-        case .card: return .secondary
+        case .card: return Color.white.opacity(0.72)
         case .island: return Color.white.opacity(0.72)
         }
     }
@@ -89,9 +75,7 @@ private enum DuneTurnTone {
 /// short strings with an intrinsic width, so the pill is as wide as the mark, the name and the word
 /// and cannot grow — the timer that widened it to 82% of the screen was the *live* one.
 ///
-/// **The card is the system's glass.** No `activityBackgroundTint`: the card's background is
-/// whatever the Lock Screen draws, and the ink is `.primary`/`.secondary` so it is legible on it in
-/// either appearance. The accent stays on the glyph and the status symbol.
+/// **The card is black.** The reference uses an opaque black card and white text in every appearance.
 @main
 struct DuneTurnLiveActivity: Widget {
     var body: some WidgetConfiguration {
@@ -100,10 +84,8 @@ struct DuneTurnLiveActivity: Widget {
                                  botName: context.attributes.botName,
                                  face: context.state.face ?? context.attributes.face,
                                  isStale: context.isStale)
-                // Glass, not a slab: the Lock Screen's own material stays, and a barely-there white
-                // lift keeps it from reading as solid black over a dark wallpaper. It is a tint,
-                // not a fill — the blur and the wallpaper still show through.
-                .activityBackgroundTint(Color.white.opacity(DuneTurnGlass.lift))
+                // Match the reference's black lock-screen card in both light and dark appearance.
+                .activityBackgroundTint(Color.black)
                 .activitySystemActionForegroundColor(DuneTurnAccent.amber)
         } dynamicIsland: { context in
             DynamicIsland {
@@ -115,7 +97,7 @@ struct DuneTurnLiveActivity: Widget {
                                      face: context.state.face ?? context.attributes.face,
                                      isStale: context.isStale,
                                      size: 28)
-                        .padding(.leading, DuneTurnGlass.islandInset)
+                        .padding(.leading, DuneTurnSpacing.islandInset)
                 }
                 // Centre: which bot has the message, the status word, and what it is doing — the
                 // step line belongs here rather than in `.bottom`. The expanded island's floor is
@@ -129,7 +111,7 @@ struct DuneTurnLiveActivity: Widget {
                 // Trailing: the elapsed number, balanced against the mark on the left.
                 DynamicIslandExpandedRegion(.trailing) {
                     DuneTurnElapsedLabel(state: context.state, tone: .island)
-                        .padding(.trailing, DuneTurnGlass.islandInset)
+                        .padding(.trailing, DuneTurnSpacing.islandInset)
                 }
                 // Bottom: the reply's first lines, and only once there is a reply to quote.
                 DynamicIslandExpandedRegion(.bottom) {
@@ -559,7 +541,7 @@ private struct DuneTurnSnippet: View {
 /// The Lock Screen row: the bot's face and name, the brand, the request it is answering, and how far
 /// through the agent's own task list it is.
 ///
-/// The working card is the owner's reference: a clear blue status with a sparkle, `OpenBot` at the
+/// The working card is the owner's reference: a clear blue status with a sparkle, `Dunebot` at the
 /// top right, then the bot, the message actually sent, and `Step 3 of 4` from the real `TodoBoard`.
 /// Those details are card-only — the island keeps its existing compact and expanded layout — and
 /// every one of them is conditional: no request row without a user row, no progress line without a
@@ -595,7 +577,7 @@ private struct DuneTurnLockScreen: View {
                 .layoutPriority(1)
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text("OpenBot")
+                    Text("Dunebot")
                         .font(.caption2)
                         .fontWeight(.semibold)
                         .lineLimit(1)
@@ -628,8 +610,8 @@ private struct DuneTurnLockScreen: View {
             DuneTurnSnippet(state: state, tone: .card)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, DuneTurnGlass.cardVertical)
-        .padding(.horizontal, DuneTurnGlass.cardHorizontal)
+        .padding(.vertical, DuneTurnSpacing.cardVertical)
+        .padding(.horizontal, DuneTurnSpacing.cardHorizontal)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLine)
     }
@@ -644,17 +626,17 @@ private struct DuneTurnLockScreen: View {
         let request = state.requestSnippet.isEmpty ? "" : " Request: \(state.requestSnippet)."
         let progress = state.taskProgressText.map { " \($0)." } ?? ""
         if isStale {
-            return "OpenBot. Still waiting on \(botName).\(request)\(progress)"
+            return "Dunebot. Still waiting on \(botName).\(request)\(progress)"
         }
         let word = DuneTurnAttributes.ContentState.word(state.phase)
         switch state.phase {
         case .done:
-            return "OpenBot. \(word). \(botName): \(state.step).\(request)\(progress)\(said)"
+            return "Dunebot. \(word). \(botName): \(state.step).\(request)\(progress)\(said)"
         // The word is its own sentence because it is the reason he is looking at the phone; the
         // step follows it. `needsYou` and `working` read the same, and stay explicit so a fourth
         // phase cannot be added without this line being considered.
         case .needsYou, .working:
-            return "OpenBot. \(word). \(botName): \(state.step).\(request)\(progress)"
+            return "Dunebot. \(word). \(botName): \(state.step).\(request)\(progress)"
         }
     }
 }

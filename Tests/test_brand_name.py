@@ -348,8 +348,8 @@ class TheProductNamesItselfDunebot(unittest.TestCase):
     def test_the_live_activity_is_the_new_name(self) -> None:
         card = read("Apps/DuneLiveActivity/DuneTurnLiveActivity.swift")
         attributes = read("Apps/DuneLiveActivity/DuneTurnAttributes.swift")
-        self.assertIn('Text("OpenBot")', card)
-        needle = "return " + chr(34) + "OpenBot. " + chr(92) + "(word). " + chr(92) + "(botName)"
+        self.assertIn('Text("Dunebot")', card)
+        needle = "return " + chr(34) + "Dunebot. " + chr(92) + "(word). " + chr(92) + "(botName)"
         self.assertIn(needle, card)
         self.assertIn('public static let fallbackName = "Dunebot"', attributes)
 
