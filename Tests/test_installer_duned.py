@@ -373,11 +373,13 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         self.assertIn(f"ExecStart={binary}", unit)
         self.assertIn("EnvironmentFile=-" + str(self.root / "conf" / "duned.env"), unit)
 
-    def test_a_wget_only_install_checks_service_health(self) -> None:
+    def test_a_wget_only_install_checks_health_after_both_starts(self) -> None:
+        self.set_tailscale(logged_in=True)
+        health_log = self.root / "health.log"
         (self.stubs / "curl").unlink()
         for program in (
-            "awk", "chmod", "chown", "cp", "cut", "grep", "install", "mkdir",
-            "mktemp", "mv", "rm", "sh", "tr",
+            "awk", "chmod", "chown", "cp", "cut", "grep", "head", "install", "mkdir",
+            "mktemp", "mv", "rm", "sed", "sh", "tr",
         ):
             (self.stubs / program).symlink_to(shutil.which(program))
         checksum = "sha256sum" if shutil.which("sha256sum") else "shasum"
@@ -387,7 +389,10 @@ class ItVerifiesWhatItDownloads(InstallerCase):
                    "else exec /bin/cat \"$@\"; fi\n",
             "sleep": "#!/bin/sh\nexit 0\n",
             "uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n",
-            "wget": '#!/bin/sh\n[ "$*" = "-q -O - http://127.0.0.1:8788/v1/health" ]\n',
+            "wget": (
+                '#!/bin/sh\n[ "$*" = "-q -O - http://127.0.0.1:8788/v1/health" ] || exit 1\n'
+                f"echo healthy >> '{health_log}'\n"
+            ),
         }
         for name, body in scripts.items():
             stub = self.stubs / name
@@ -400,12 +405,13 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         )
 
         done = self.run_installer(
-            *self.install_args(), "--no-serve", PATH=str(self.stubs),
+            *self.install_args(), PATH=str(self.stubs),
             DUNE_BASE_URL=f"file://{self.release}",
         )
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("health: http://127.0.0.1:8788/v1/health answers", done.stdout)
-        self.assertNotIn("/v1/health did not answer", done.stderr)
+        self.assertIn("pairing host: dune.example.ts.net", done.stdout)
+        self.assertEqual(health_log.read_text(encoding="utf-8").splitlines(), ["healthy", "healthy"])
 
     def test_a_tampered_asset_is_not_installed(self) -> None:
         sums = self.release / "SHA256SUMS"
