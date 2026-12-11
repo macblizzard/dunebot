@@ -452,7 +452,10 @@ They are three different resources, so they read as three different sheets:
   if nothing is warm, and on the next fresh session otherwise. The sheet says that rather than implying
   a switch reaches into a running turn.
 - **Library** — the bot's workspace: the files it can see and open. Read from the host, listed with
-  sizes and times, and a tap opens the file. Nothing here is a setting; the only write is the file you
+  sizes and times, and a tap opens the file. Images preview inline; `.md` and `.markdown` files render
+  headings, emphasis, lists, links and code; plain text, JSON, CSV and source stay monospaced. PDFs use
+  PDFKit in the native apps and a session-gated inline preview in the browser when the validated file is
+  under 24 MB. Other files remain downloadable. Nothing here is a setting; the only write is the file you
   open.
 
 All three dismiss with **Done**, and all three can be swiped down. Both are the sheet's own gesture on
