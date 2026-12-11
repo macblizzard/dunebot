@@ -15,9 +15,10 @@ import PDFKit
 /// A row's Download leaves the app for the browser, and that is the right verb for keeping a file.
 /// It is not the right verb for *looking* at one: the owner asked for both — "the files in library
 /// should be viewable inside the library as well as download possibility just like it is on
-/// A row in the Library opens its bytes here instead of hopping to a browser: an image is drawn
-/// drawn as text, a PDF is laid out page by page by PDFKit, and a kind this app cannot lay out says
-/// so in one line and keeps the Download verb — refusing a preview is not refusing the file.
+/// A row in the Library opens its bytes here instead of hopping to a browser: an image is drawn,
+/// a Markdown document is formatted, ordinary text is drawn as source, a PDF is laid out page by
+/// page by PDFKit, and a kind this app cannot lay out says so in one line and keeps the Download
+/// verb — refusing a preview is not refusing the file.
 ///
 /// The bytes come from the same signed link the row's Download opens, over `URLSession`. The viewer
 /// therefore adds no route and no credential of its own, and a row the host answered without a link
@@ -154,6 +155,12 @@ public struct HostFileViewer: View {
                 }
             } else {
                 noPreview("This image could not be read.")
+            }
+        case .markdown:
+            if let text = Self.text(from: data) {
+                HostMarkdownView(text: text)
+            } else {
+                noPreview("This file has no readable text.")
             }
         case .text:
             if let text = Self.text(from: data) {

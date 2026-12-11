@@ -426,6 +426,9 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         // `display_host::thumbnail` returns is decoded and answered from this origin.
         .route("/app/bots/{bot}/computer/frame", get(computer::frame))
         .route("/app/bots/{bot}/library", get(library::page))
+        // The bytes behind the Library's PDF viewer. Same session, same path walk as the listing;
+        // only an explicit `.pdf` whose head is one is served, with a fixed type (see `library.rs`).
+        .route("/app/bots/{bot}/library/pdf", get(library::pdf))
         // The bot pill's panel: the Mac's rows for one bot, each writing through the host's own
         // implementation. See `web/panel.rs`.
         .route("/app/bots/{bot}/panel", get(panel::page))
@@ -499,17 +502,28 @@ async fn headers_layer(
         )
         .await;
     let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        header::HeaderValue::from_static(
-            // `img-src 'self' https:` and nothing wider: a block may name a real photo, the host
-            // refuses any url that is not https (`cards::validate_blocks`), and no other scheme or
-            // host reaches this page — no http, no data:, no blob:, no other origin for a script.
-            "default-src 'none'; img-src 'self' https:; style-src 'self'; script-src 'self'; \
-             connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-        ),
-    );
-    headers.insert("X-Frame-Options", header::HeaderValue::from_static("DENY"));
+    // A route may narrow these two for a document it is deliberately meant to frame. The Library's
+    // PDF viewer is the only such response: it says `frame-ancestors 'self'` and `SAMEORIGIN`, so
+    // the Library can embed it while every ordinary page still refuses a frame outright.
+    if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            header::HeaderValue::from_static(
+                // `img-src 'self' https:` and nothing wider: a block may name a real photo, the
+                // host refuses any url that is not https (`cards::validate_blocks`), and no other
+                // scheme or host reaches this page — no http, no data:, no blob:, no other origin
+                // for a script. `frame-src 'self'` is the Library's PDF viewer: a same-origin
+                // document the host serves itself, behind the same session, and never a frame from
+                // anywhere else.
+                "default-src 'none'; img-src 'self' https:; style-src 'self'; script-src 'self'; \
+                 connect-src 'self'; form-action 'self'; frame-src 'self'; base-uri 'none'; \
+                 frame-ancestors 'none'",
+            ),
+        );
+    }
+    if !headers.contains_key("X-Frame-Options") {
+        headers.insert("X-Frame-Options", header::HeaderValue::from_static("DENY"));
+    }
     headers.insert("X-Content-Type-Options", header::HeaderValue::from_static("nosniff"));
     headers.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
     response

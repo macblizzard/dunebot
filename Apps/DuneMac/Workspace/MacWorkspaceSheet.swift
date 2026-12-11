@@ -564,6 +564,13 @@ struct MacSharedDocumentView: View {
             } else {
                 noPreview("This image could not be read.")
             }
+        case .markdown:
+            if let text = String(data: data, encoding: .utf8)
+                ?? String(data: data, encoding: .isoLatin1) {
+                HostMarkdownView(text: text)
+            } else {
+                noPreview("This file has no readable text.")
+            }
         case .text:
             if let text = String(data: data, encoding: .utf8)
                 ?? String(data: data, encoding: .isoLatin1) {

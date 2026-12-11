@@ -122,6 +122,23 @@ class TheWebLibraryIsTheOneHome(unittest.TestCase):
         self.assertIn("{library}?notice=", WEB_FILES)
         self.assertIn("{library}?error=", WEB_FILES)
 
+    def test_a_markdown_file_is_rendered_and_a_pdf_is_embedded_from_a_safe_route(self) -> None:
+        # Markdown goes through the host's escaping renderer, never into the page as HTML.
+        self.assertIn("Preview::Markdown(text)", WEB_LIBRARY)
+        self.assertIn("super::markdown::render(&text)", WEB_LIBRARY)
+        self.assertIn('class="file-markdown"', WEB_LIBRARY)
+        # The viewer's bytes are a session-gated, bot-relative route, not a filesystem path.
+        self.assertIn('Preview::Pdf =>', WEB_LIBRARY)
+        self.assertIn('class="file-pdf"', WEB_LIBRARY)
+        self.assertIn('"/app/bots/{}/library/pdf?path={}"', WEB_LIBRARY)
+        self.assertIn('"/app/bots/{bot}/library/pdf", get(library::pdf)', WEB_MOD)
+        # Only a recognised .pdf is served, with its own type and a bounded size.
+        self.assertIn("is_pdf(&path)", WEB_LIBRARY)
+        self.assertIn("looks_like_pdf(head)", WEB_LIBRARY)
+        self.assertIn("PDF_PREVIEW_CAP", WEB_LIBRARY)
+        self.assertIn('"application/pdf".parse()', WEB_LIBRARY)
+        self.assertIn('"X-Content-Type-Options", "nosniff"', WEB_LIBRARY)
+
 
 if __name__ == "__main__":
     unittest.main()

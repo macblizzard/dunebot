@@ -18,10 +18,11 @@
 use super::{find_bot, gate, Gate, Section, Web};
 use crate::harness::binding;
 use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use maud::{html, Markup};
 use serde::Deserialize;
+use std::io::Read;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
 
@@ -32,6 +33,15 @@ const MAX_ENTRIES: usize = 500;
 /// The largest file this page shows the text of. Bigger than any prompt, note or config a bot
 /// writes, small enough that one look cannot hold the request for a second.
 const PREVIEW_CAP: u64 = 256 * 1024;
+
+/// The largest PDF this page will hand to the browser's own viewer. The apps use the same 24 MB
+/// ceiling (`HostFileViewer.previewLimit`): looking is worth a few seconds, not a minute, and the
+/// page never reads a larger file just to discover it cannot draw it.
+const PDF_PREVIEW_CAP: u64 = 24 * 1024 * 1024;
+
+/// How much of a PDF's head is read to prove it is one. The signature is in the first line, but
+/// PDFs are allowed leading whitespace and a UTF-8 BOM; a kilobyte is generous and bounded.
+const PDF_HEAD: usize = 1024;
 
 #[derive(Deserialize)]
 pub(super) struct LibraryQuery {
@@ -252,14 +262,61 @@ fn list(dir: &FsPath) -> (Vec<Entry>, bool) {
     (entries, truncated)
 }
 
-/// A file's text, when it is text and small enough to show.
+/// A file's preview: formatted Markdown, monospaced text, an inline PDF, or the reason for none.
 enum Preview {
+    Markdown(String),
     Text(String),
+    Pdf,
     /// Why it is not shown, and the size, so the sentence can name what the owner is not seeing.
     Not { reason: String },
 }
 
+/// The name's extension, lowercased, without its dot. `None` when the name has no extension.
+fn extension(path: &FsPath) -> Option<String> {
+    path.extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+}
+
+fn is_markdown(path: &FsPath) -> bool {
+    matches!(extension(path).as_deref(), Some("md") | Some("markdown"))
+}
+
+fn is_pdf(path: &FsPath) -> bool {
+    extension(path).as_deref() == Some("pdf")
+}
+
+/// Does this look like a PDF? Only the signature is checked here, deliberately: a malformed file
+/// with a `%PDF-` head is the browser viewer's problem to report, while an HTML page renamed `.pdf`
+/// must never be served as a PDF. A full parser on every look would be a denial of service dressed
+/// as validation.
+fn looks_like_pdf(bytes: &[u8]) -> bool {
+    // Permit only leading PDF whitespace before the signature. Finding the marker anywhere in the
+    // head would accept an HTML document with a comment containing that marker.
+    let first = bytes.iter().position(|byte| !byte.is_ascii_whitespace()).unwrap_or(bytes.len());
+    bytes.get(first..).is_some_and(|rest| rest.starts_with(b"%PDF-"))
+}
+
 fn preview(path: &FsPath, size: u64) -> Preview {
+    if is_pdf(path) {
+        if size > PDF_PREVIEW_CAP {
+            return Preview::Not {
+                reason: format!(
+                    "Too large to preview here — {} bytes, and this page shows PDFs up to {} MiB.",
+                    size,
+                    PDF_PREVIEW_CAP / (1024 * 1024)
+                ),
+            };
+        }
+        return if pdf_head_looks_right(path) {
+            Preview::Pdf
+        } else {
+            Preview::Not {
+                reason: "This file is named .pdf but does not look like a PDF, so it is listed and \
+                         not opened (download it from the app)."
+                    .to_string(),
+            }
+        };
+    }
     if size > PREVIEW_CAP {
         return Preview::Not {
             reason: format!(
@@ -282,12 +339,44 @@ fn preview(path: &FsPath, size: u64) -> Preview {
         };
     }
     match String::from_utf8(bytes) {
+        Ok(text) if is_markdown(path) => Preview::Markdown(text),
         Ok(text) => Preview::Text(text),
         Err(_) => Preview::Not {
             reason: "This is not text — it is not valid UTF-8, so it is listed and not shown \
                      (download it from the app)."
                 .to_string(),
         },
+    }
+}
+
+/// The first kilobyte of a PDF, read without pulling a large file into the page.
+fn pdf_head_looks_right(path: &FsPath) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut head = vec![0u8; PDF_HEAD];
+    let read = match file.read(&mut head) {
+        Ok(read) => read,
+        Err(_) => return false,
+    };
+    looks_like_pdf(&head[..read])
+}
+
+/// The Library's two reads share one gate: a browser session, a known bot, and a sign-in route that
+/// comes back to the Library rather than to a file.
+fn session_or_redirect(
+    web: &Web,
+    headers: &HeaderMap,
+    next: &str,
+) -> Result<super::Session, Response> {
+    match gate(web, headers) {
+        Gate::Ok(_, session) => Ok(session),
+        Gate::Unset => Err(Redirect::to("/setup").into_response()),
+        Gate::Anonymous => Err(Redirect::to(&format!(
+            "/app/login?next={}",
+            urlencoding::encode(next)
+        ))
+        .into_response()),
     }
 }
 
@@ -301,16 +390,13 @@ pub(super) async fn page(
     Query(query): Query<LibraryQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let session = match gate(&web, &headers) {
-        Gate::Ok(_, session) => session,
-        Gate::Unset => return Redirect::to("/setup").into_response(),
-        Gate::Anonymous => {
-            return Redirect::to(&format!(
-                "/app/login?next={}",
-                urlencoding::encode(&format!("/app/bots/{bot}/library"))
-            ))
-            .into_response()
-        }
+    let session = match session_or_redirect(
+        &web,
+        &headers,
+        &format!("/app/bots/{bot}/library"),
+    ) {
+        Ok(session) => session,
+        Err(response) => return response,
     };
     if find_bot(&web, &bot).is_none() {
         return super::not_found(&format!("There is no bot called `{bot}` on this host."));
@@ -356,6 +442,127 @@ pub(super) async fn page(
         markup(&bot, &query, &parts, &rows, truncated, shown_file.as_deref(), &crumbs, &shared),
     ))
     .into_response()
+}
+
+#[derive(Deserialize)]
+pub(super) struct PdfQuery {
+    /// The bot-relative path the Library validated. The route never takes an absolute filesystem
+    /// path: the same walk that guards the listing builds the file it reads.
+    #[serde(default)]
+    path: Option<String>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// GET /app/bots/{bot}/library/pdf — the bytes the page's viewer embeds
+// ---------------------------------------------------------------------------------------------
+
+/// A PDF, inline, for the browser's own viewer.
+///
+/// The route is behind the same browser session as the Library, resolves through the same
+/// component walk (`components` then `resolve`), and answers only for a name that ends in `.pdf`
+/// and whose bytes start like one. Content-Type is fixed and `nosniff` is set, so a `.pdf` that is
+/// really an HTML page is a refusal rather than an active document on this origin. The page decides
+/// size before drawing the viewer; this handler checks it again because a URL can be opened alone.
+pub(super) async fn pdf(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    Query(query): Query<PdfQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(response) = session_or_redirect(
+        &web,
+        &headers,
+        &format!("/app/bots/{bot}/library"),
+    ) {
+        return response;
+    }
+    if find_bot(&web, &bot).is_none() {
+        return super::not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    let requested = query.path.as_deref().unwrap_or("");
+    if requested.is_empty() {
+        return super::problem("No file was named, so there is nothing to preview.");
+    }
+    let parts = match components(requested) {
+        Ok(parts) => parts,
+        Err(sentence) => return super::problem(&sentence),
+    };
+    let root = binding::harness_home(&web.home, &bot);
+    let target = match resolve(&root, &parts) {
+        Ok(target) => target,
+        Err((status, sentence)) => return super::fail(status, &sentence),
+    };
+    let Target::File { path, .. } = target else {
+        return super::problem("A directory has no bytes to preview.");
+    };
+    if !is_pdf(&path) {
+        return super::fail(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Only a file that ends in `.pdf` is served inline; every other kind is listed and \
+             downloaded from the app.",
+        );
+    }
+    let size = match std::fs::metadata(&path) {
+        Ok(meta) => meta.len(),
+        Err(_) => return super::not_found("That file could not be read."),
+    };
+    if size > PDF_PREVIEW_CAP {
+        return super::fail(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            &format!(
+                "That PDF is {} bytes; this page previews up to {} MiB. Download it from the app \
+                 to read it.",
+                size,
+                PDF_PREVIEW_CAP / (1024 * 1024)
+            ),
+        );
+    }
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(_) => return super::not_found("That file could not be read."),
+    };
+    let head = &bytes[..bytes.len().min(PDF_HEAD)];
+    if !looks_like_pdf(head) {
+        return super::fail(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "That file is named `.pdf` but does not look like a PDF, so it is not opened here.",
+        );
+    }
+
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file.pdf".to_string());
+    // A header value is ASCII and cannot carry a quote or a line break. The name is only a display
+    // hint here; the bytes are addressed by the validated path in the URL.
+    let ascii_name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_graphic() && c != '"' && c != '\\' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+
+    let mut response = Response::new(axum::body::Body::from(bytes));
+    let h = response.headers_mut();
+    h.insert(header::CONTENT_TYPE, "application/pdf".parse().unwrap());
+    h.insert(
+        header::CONTENT_DISPOSITION,
+        format!("inline; filename=\"{ascii_name}\"").parse().unwrap(),
+    );
+    h.insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
+    h.insert("X-Content-Type-Options", "nosniff".parse().unwrap());
+    // The Library draws this response in an iframe. Every other page refuses a frame; this one
+    // admits its own origin and nothing else, which is the narrowest permission that works.
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'none'; frame-ancestors 'self'".parse().unwrap(),
+    );
+    h.insert("X-Frame-Options", "SAMEORIGIN".parse().unwrap());
+    response
 }
 
 /// The breadcrumb trail: the bot's home, then one entry per path component.
@@ -471,7 +678,7 @@ fn markup(
             @if let Some(file) = file {
                 // The home-relative name, not the host path: where it sits in this bot's library is
                 // what the reader can act on.
-                (file_card(file, &parts.join("/")))
+                (file_card(bot, file, &parts.join("/")))
             }
             section class="card" {
                 @if rows.is_empty() {
@@ -528,21 +735,41 @@ fn join(parts: &[String], name: &str) -> String {
     }
 }
 
-/// The card above the listing: the file's own name, its size, and its text when it has one.
-fn file_card(path: &FsPath, relative: &str) -> Markup {
+/// The card above the listing: the file's own name, its size, and its body when it has one.
+fn file_card(bot: &str, path: &FsPath, relative: &str) -> Markup {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "file".to_string());
     let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
     let shown = preview(path, size);
+    let pdf_src = format!(
+        "/app/bots/{}/library/pdf?path={}",
+        bot,
+        urlencoding::encode(relative)
+    );
     html! {
         section class="card" {
             h2 { (name) }
             p class="meta" { (super::human_bytes(size)) " · " (relative) }
             @match shown {
+                Preview::Markdown(text) => {
+                    // `markdown::render` escapes before it structures: a `<script>` in a README is
+                    // drawn as those characters, never parsed.
+                    div class="file-markdown" { (super::markdown::render(&text)) }
+                }
                 Preview::Text(text) => {
                     pre class="file-preview" { (text) }
+                }
+                Preview::Pdf => {
+                    // The route is this origin's, behind the Library's session, and addressed by
+                    // the bot-relative path the walk just validated — never a filesystem path.
+                    iframe class="file-pdf" src=(pdf_src)
+                           title=(format!("PDF preview of {name}"))
+                           loading="lazy";
+                    p class="meta file-pdf-link" {
+                        a href=(pdf_src) target="_blank" rel="noopener noreferrer" { "Open the PDF in a new tab" }
+                    }
                 }
                 Preview::Not { reason } => {
                     div class="screen-note" { (reason) }
@@ -646,18 +873,46 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    fn pdf_bytes() -> Vec<u8> {
+        b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< >>\n%%EOF\n".to_vec()
+    }
+
     #[test]
-    fn text_is_shown_and_binary_or_large_files_are_named_instead() {
-        let dir = scratch("preview");
-        std::fs::write(dir.join("notes.md"), b"# notes\n").unwrap();
+    fn markdown_is_formatted_and_ordinary_text_stays_source() {
+        let dir = scratch("markdown");
+        let markdown = dir.join("README.md");
+        std::fs::write(
+            &markdown,
+            b"# Notes\n\n**bold** and [site](https://example.com)\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n<script>alert(1)</script>\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("notes.txt"), b"# notes\n").unwrap();
         std::fs::write(dir.join("blob.bin"), b"\x00\x01\x02").unwrap();
         let large = dir.join("big.log");
         std::fs::write(&large, vec![b'a'; (PREVIEW_CAP + 1) as usize]).unwrap();
 
-        match preview(&dir.join("notes.md"), 8) {
-            Preview::Text(text) => assert_eq!(text, "# notes\n"),
-            _ => panic!("text must be shown"),
+        match preview(&markdown, std::fs::metadata(&markdown).unwrap().len()) {
+            Preview::Markdown(text) => assert!(text.starts_with("# Notes")),
+            _ => panic!("a Markdown file must be formatted"),
         }
+        let card = file_card("aria", &markdown, "workspace/README.md").into_string();
+        assert!(card.contains("class=\"file-markdown\""), "{card}");
+        assert!(card.contains("<h1 class=\"md-heading\">Notes</h1>"), "{card}");
+        assert!(card.contains("<strong>bold</strong>"), "{card}");
+        assert!(card.contains("href=\"https://example.com\""), "{card}");
+        assert!(card.contains("<table>"), "a pipe table is a real table: {card}");
+        // The renderer escapes before it structures: a README cannot inject HTML.
+        assert!(card.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{card}");
+        assert!(!card.contains("<script>alert(1)</script>"), "{card}");
+
+        match preview(&dir.join("notes.txt"), 8) {
+            Preview::Text(text) => assert_eq!(text, "# notes\n"),
+            _ => panic!("ordinary text must stay monospaced source"),
+        }
+        let plain = file_card("aria", &dir.join("notes.txt"), "notes.txt").into_string();
+        assert!(plain.contains("class=\"file-preview\""), "{plain}");
+        assert!(!plain.contains("class=\"file-markdown\""), "{plain}");
+
         match preview(&dir.join("blob.bin"), 3) {
             Preview::Not { reason } => assert!(reason.contains("not text"), "{reason}"),
             _ => panic!("binary must not be shown"),
@@ -665,6 +920,48 @@ mod tests {
         match preview(&large, PREVIEW_CAP + 1) {
             Preview::Not { reason } => assert!(reason.contains("Too large"), "{reason}"),
             _ => panic!("an oversized file must not be read into the page"),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn only_a_pdf_with_pdf_bytes_gets_the_inline_viewer() {
+        let dir = scratch("pdf-preview");
+        let good = dir.join("report.pdf");
+        std::fs::write(&good, pdf_bytes()).unwrap();
+        let fake = dir.join("fake.pdf");
+        std::fs::write(&fake, b"<!doctype html><!-- %PDF-1.4 --><script>alert(1)</script>").unwrap();
+        assert!(!looks_like_pdf(b"<!doctype html><!-- %PDF-1.4 -->"));
+        assert!(looks_like_pdf(b"  \n%PDF-1.4"));
+        let huge = dir.join("huge.pdf");
+        {
+            use std::io::Write as _;
+            let mut file = std::fs::File::create(&huge).unwrap();
+            file.write_all(b"%PDF-1.4\n").unwrap();
+            file.set_len(PDF_PREVIEW_CAP + 1).unwrap();
+        }
+
+        match preview(&good, std::fs::metadata(&good).unwrap().len()) {
+            Preview::Pdf => {}
+            _ => panic!("a PDF is a PDF"),
+        }
+        let card = file_card("aria", &good, "workspace/report.pdf").into_string();
+        assert!(card.contains("class=\"file-pdf\""), "{card}");
+        assert!(
+            card.contains("/app/bots/aria/library/pdf?path=workspace%2Freport.pdf"),
+            "the viewer is addressed by the bot-relative path, not a filesystem path: {card}"
+        );
+        assert!(!card.contains(&dir.display().to_string()), "{card}");
+
+        // A file named `.pdf` whose head is not one is listed but never embedded.
+        match preview(&fake, std::fs::metadata(&fake).unwrap().len()) {
+            Preview::Not { reason } => assert!(reason.contains("does not look like a PDF"), "{reason}"),
+            _ => panic!("HTML renamed .pdf must not be served as a PDF"),
+        }
+        // Oversize is decided from metadata, so a 24 MB file is not pulled into the page.
+        match preview(&huge, PDF_PREVIEW_CAP + 1) {
+            Preview::Not { reason } => assert!(reason.contains("Too large to preview"), "{reason}"),
+            _ => panic!("an oversized PDF must not be read into the page"),
         }
         std::fs::remove_dir_all(&dir).ok();
     }
