@@ -125,6 +125,12 @@ struct MobileTranscriptRow: View {
     var onStopReadAloud: () -> Void = {
         MobileTranscriptRow.fallbackSpeaker.stopSpeaking(at: .immediate)
     }
+    /// Present the real sources behind this message, when the screen has any.
+    ///
+    /// Nil is the honest default: a transcript row carries no citation list today, and the menu
+    /// must not grow a "View sources" row that closes onto nothing. A caller that can actually
+    /// present sources passes the closure; every other call site leaves the row out.
+    var onViewSources: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: entry.role == .user ? .trailing : .leading, spacing: 4) {
@@ -360,23 +366,29 @@ struct MobileTranscriptRow: View {
 
     /// Open the card on whichever side has room for it.
     private func raiseActions() {
-        // The card is ~250 pt tall; it opens above the visible slice when there is less room than
-        // that below it, and below the slice otherwise.
+        // The card is ~360 pt tall with the reaction strip and the primary/contextual rows; it
+        // opens above the visible slice when there is less room than that below it.
         let screen = UIScreen.main.bounds
         let anchorY = rowFrame.minY + visibleAnchorY() * rowSize.height
         let spaceBelow = screen.height - anchorY
         let spaceAbove = anchorY
-        opensAbove = spaceBelow < 250 && spaceAbove > spaceBelow
+        opensAbove = spaceBelow < 360 && spaceAbove > spaceBelow
         Haptics.selection()
         showingActions = true
     }
 
-    /// The card a long press raises: six reactions, then four rows, then share.
+    /// The card a long press raises: the six reactions on top, then the verbs.
     ///
-    /// Small on purpose. The system menu it replaces drew a full-height icon list for six verbs and
-    /// put the reactions behind another menu, so a person who wanted to react pressed two things and
-    /// read a menu taller than the message. Here the emoji are the first thing under the thumb and
-    /// every verb is one 32 pt row.
+    /// The phone's reference is a rounded, dark, translucent menu: reactions stay on the top strip,
+    /// and the rows are ordered Reply, Copy, Select, Share, with a leading SF Symbol aligned down
+    /// one column. Everything the card already offered — Read/Stop, Copy code, Edit and resend,
+    /// Delete — is still here, under a divider after the four primary verbs, so the reference order
+    /// is never achieved by deleting a callback. `View sources` appears only when the screen has a
+    /// real source action to run (`onViewSources`); the default call sites leave it out.
+    ///
+    /// The system menu this replaced drew a full-height icon list for six verbs and put the
+    /// reactions behind another menu, so a person who wanted to react pressed two things. Here the
+    /// emoji are the first thing under the thumb.
     private var actionCard: some View {
         VStack(spacing: 0) {
             if canReact {
@@ -385,27 +397,36 @@ struct MobileTranscriptRow: View {
                     Haptics.selection()
                     showingActions = false
                 }
-                .padding(.horizontal, 5)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
 
-                Rectangle()
-                    .fill(Tokens.borderStrong)
-                    .frame(height: 1)
-                    .padding(.top, 2)
+                menuDivider
             }
 
+            actionRow("Reply", systemImage: "arrowshape.turn.up.left") {
+                showingActions = false
+                app.model.reply(to: entry)
+            }
             actionRow("Copy", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = entry.text
                 Haptics.success()
                 showingActions = false
             }
-            actionRow("Reply", systemImage: "arrowshape.turn.up.left") {
-                showingActions = false
-                app.model.reply(to: entry)
-            }
             actionRow("Select", systemImage: "text.cursor") {
                 showingActions = false
                 showingSelection = true
             }
+            shareRow
+            if let onViewSources {
+                actionRow("View sources", systemImage: "doc.text.magnifyingglass") {
+                    showingActions = false
+                    onViewSources()
+                }
+            }
+
+            menuDivider
+                .padding(.vertical, 4)
+
             actionRow(readAloudIsActive ? "Stop" : "Read",
                       systemImage: readAloudIsActive ? "stop.fill" : "speaker.wave.2") {
                 if readAloudIsActive {
@@ -432,59 +453,82 @@ struct MobileTranscriptRow: View {
                 }
             }
             if !turnRunning, entry.rowID != nil, let onDelete {
-                actionRow("Delete", systemImage: "trash") {
+                actionRow("Delete", systemImage: "trash", destructive: true) {
                     showingActions = false
                     onDelete(entry)
                 }
             }
-
-            Rectangle()
-                .fill(Tokens.borderStrong)
-                .frame(height: 1)
-
-            ShareLink(item: entry.text) {
-                HStack(spacing: 9) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Tokens.textMuted)
-                        .frame(width: 16)
-                    Text("Share")
-                        .font(TypeScale.font(TypeScale.md))
-                        .foregroundStyle(Tokens.textPrimary)
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 11)
-                .frame(height: 32)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .duneFocusQuiet()
         }
-        .padding(.vertical, 5)
-        .frame(width: 232)
+        .padding(.vertical, 6)
+        .frame(width: 248)
+        .background(menuBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+        )
+        // The dark rounded card is ours; the popover's own paper would draw a second frame around
+        // it on a light wallpaper.
+        .presentationBackground(.clear)
+    }
+
+    private var menuBackground: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(.ultraThinMaterial)
+                .environment(\.colorScheme, .dark)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(Color.black.opacity(0.74))
+        }
+        .compositingGroup()
+    }
+
+    private var menuDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.14))
+            .frame(height: 0.5)
+            .padding(.horizontal, 12)
+    }
+
+    private var shareRow: some View {
+        ShareLink(item: entry.text) {
+            menuRowLabel("Share", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(.plain)
+        .duneFocusQuiet()
     }
 
     private func actionRow(_ title: String,
                            systemImage: String,
+                           destructive: Bool = false,
                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Tokens.textMuted)
-                    .frame(width: 16)
-                Text(title)
-                    .font(TypeScale.font(TypeScale.md))
-                    .foregroundStyle(Tokens.textPrimary)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 11)
-            .frame(height: 32)
-            .contentShape(Rectangle())
+            menuRowLabel(title, systemImage: systemImage, destructive: destructive)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
         .duneFocusQuiet()
+    }
+
+    /// One leading glyph and one title, on one baseline, so the menu reads as a column of verbs
+    /// rather than a ragged list. The 44 pt row is the reference's thumb-sized rhythm.
+    private func menuRowLabel(_ title: String,
+                              systemImage: String,
+                              destructive: Bool = false) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: systemImage)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(destructive ? Color.red : Color.white.opacity(0.72))
+                .frame(width: 20, alignment: .center)
+            Text(title)
+                .font(TypeScale.font(TypeScale.md))
+                .foregroundStyle(destructive ? Color.red : Color.white)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .contentShape(Rectangle())
     }
 
     /// The first fenced block, so a long answer with code does not force a whole-message copy.

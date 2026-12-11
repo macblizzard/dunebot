@@ -92,6 +92,15 @@ final class LiveActivityCoordinator: ObservableObject {
     /// still an update. Without it the face kept the pose it had when the line last moved.
     private var lastState: String = ""
 
+    /// The owner's request the card is showing, already flattened and capped the way the state
+    /// stores it. Kept across `finish` so a completed card still names the message it answered.
+    private var lastRequest: String = ""
+
+    /// The board position the card is showing. Nil means no progress line, which is a real answer
+    /// for a turn with no `TodoBoard`.
+    private var lastTaskStep: Int?
+    private var lastTaskTotal: Int?
+
     /// Reasons already written to the log, so a per-turn path cannot flood a 400-line ring.
     private var logged: Set<String> = []
 
@@ -188,6 +197,27 @@ final class LiveActivityCoordinator: ObservableObject {
                 self.progress()
             }
             .store(in: &cancellables)
+
+        // Fifth: the request line and the task board. Both are read from the transcript, which the
+        // four sources above do not publish — a resumed turn's user row, a `todo_list` result and a
+        // board that moves while a tool runs all arrive here. `taskBoard` is derived, so the board
+        // is never copied into a second mutable state that a reload could leave stale.
+        model.$transcript
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.progress()
+            }
+            .store(in: &cancellables)
+
+        // A board's live rows are filtered by the tool-call preference, so toggling it can change
+        // what the card is allowed to show without any transcript write.
+        model.$showToolCalls
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                self.progress()
+            }
+            .store(in: &cancellables)
     }
 
     /// Stop observing. The card is **not** taken down: it is still the owner's to dismiss.
@@ -213,6 +243,9 @@ final class LiveActivityCoordinator: ObservableObject {
         startedAt = nil
         replyTail = ""
         lastStep = ""
+        lastRequest = ""
+        lastTaskStep = nil
+        lastTaskTotal = nil
         activity = nil
         let leftovers = Activity<DuneTurnAttributes>.activities
         let now = Date()
@@ -267,6 +300,8 @@ final class LiveActivityCoordinator: ObservableObject {
         // until the next publish, which for a slow first token is the whole turn.
         let startPhase = currentPhase()
         let startStep = normalisedStep(for: startPhase)
+        let request = requestPreview()
+        let progress = taskProgress()
 
         // 16.2 rather than 16.1 on purpose: this coordinator uses the content-carrying
         // `request`/`update`, which arrived in 16.2 and is the form 16.1's API was deprecated in
@@ -284,6 +319,9 @@ final class LiveActivityCoordinator: ObservableObject {
 
         let state = DuneTurnAttributes.ContentState(phase: startPhase,
                                                       startedAt: now,
+                                                      requestSnippet: request,
+                                                      taskStep: progress?.step,
+                                                      taskTotal: progress?.total,
                                                       step: startStep,
                                                       botState: botStateLine(),
                                                       face: faceForSelectedBot())
@@ -295,6 +333,9 @@ final class LiveActivityCoordinator: ObservableObject {
         lastStep = startStep
         lastPhase = startPhase
         lastState = state.botState
+        lastRequest = state.requestSnippet
+        lastTaskStep = progress?.step
+        lastTaskTotal = progress?.total
 
         if let current = activity,
            current.activityState == .active || current.activityState == .stale {
@@ -347,11 +388,15 @@ final class LiveActivityCoordinator: ObservableObject {
         // rewrite a finished card with a fresh zero elapsed.
         guard let activity, let startedAt else { return }
 
+        let progress = taskProgress()
         let state = DuneTurnAttributes.ContentState(
             phase: .done,
             startedAt: startedAt,
             finishedAt: Date(),
             replySnippet: replySnippet(),
+            requestSnippet: lastRequest,
+            taskStep: progress?.step,
+            taskTotal: progress?.total,
             step: Self.doneWords,
             botState: BotAvatarActivity.done.rawValue,
             face: faceForSelectedBot()
@@ -359,6 +404,9 @@ final class LiveActivityCoordinator: ObservableObject {
         self.startedAt = nil
         replyTail = ""
         lastStep = ""
+        lastRequest = ""
+        lastTaskStep = nil
+        lastTaskTotal = nil
         lastState = state.botState
         // `staleDate: nil` — a finished card is not going to produce anything else, so there is
         // nothing for the system to grey out.
@@ -409,6 +457,35 @@ final class LiveActivityCoordinator: ObservableObject {
     /// counted as progress and does not become an update.
     private func normalisedStep(for phase: DuneTurnAttributes.ContentState.Phase) -> String {
         DuneTurnAttributes.ContentState.stepLine(stepLine(), phase: phase)
+    }
+
+    /// The owner's message for this turn, as the card stores it.
+    ///
+    /// Read from `AppModel.currentTurnRequest`, which is the transcript's own user row for the turn
+    /// in flight. Capping with `ContentState.clipped` before it reaches `lastRequest` means a reply
+    /// past the card's limit cannot cause an update on every token that only changes the tail.
+    private func requestPreview() -> String {
+        DuneTurnAttributes.ContentState.clipped(model?.currentTurnRequest ?? "")
+    }
+
+    /// The real board's position, or nil when the turn has no board (or nothing to count yet).
+    ///
+    /// The current step is the ordinal of the task being worked on — or of the next pending one —
+    /// among the board's live items, not a made-up "done + 1": a board that starts with two items
+    /// already checked is already at step 3. A board whose work is all completed ends at the total;
+    /// a board of cancelled items alone has no position and draws no line.
+    private func taskProgress() -> (step: Int, total: Int)? {
+        guard let board = model?.taskBoard, board.counts.total > 0 else { return nil }
+        let total = board.counts.total
+        let live = board.items.filter { $0.status != .cancelled }
+        if let index = live.firstIndex(where: { $0.status == .inProgress }) {
+            return (min(index + 1, total), total)
+        }
+        if let index = live.firstIndex(where: { $0.status == .pending }) {
+            return (min(index + 1, total), total)
+        }
+        guard board.counts.done > 0 else { return nil }
+        return (min(board.counts.done, total), total)
     }
 
     /// Which phase this turn is in.
@@ -473,13 +550,24 @@ final class LiveActivityCoordinator: ObservableObject {
         let phase = currentPhase()
         let step = normalisedStep(for: phase)
         let state = botStateLine()
-        guard step != lastStep || phase != lastPhase || state != lastState else { return }
+        let request = requestPreview()
+        let progress = taskProgress()
+        guard step != lastStep || phase != lastPhase || state != lastState
+                || request != lastRequest
+                || progress?.step != lastTaskStep
+                || progress?.total != lastTaskTotal else { return }
         lastStep = step
         lastPhase = phase
         lastState = state
+        lastRequest = request
+        lastTaskStep = progress?.step
+        lastTaskTotal = progress?.total
         let now = Date()
         let content = ActivityContent(state: DuneTurnAttributes.ContentState(phase: phase,
                                                                               startedAt: startedAt,
+                                                                              requestSnippet: request,
+                                                                              taskStep: progress?.step,
+                                                                              taskTotal: progress?.total,
                                                                               step: step,
                                                                               botState: state,
                                                                               face: faceForSelectedBot()),

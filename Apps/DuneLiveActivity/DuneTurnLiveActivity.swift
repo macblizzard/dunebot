@@ -18,6 +18,11 @@ import WidgetKit
 /// light-paper fill that fought the glass and left the text with nothing to contrast against.
 private enum DuneTurnAccent {
     static let amber = Color(.sRGB, red: 204 / 255, green: 101 / 255, blue: 67 / 255, opacity: 1)
+
+    /// The working word on the Lock Screen card. A clear blue, so an active turn reads at a glance
+    /// as "running" rather than as the amber attention the waiting state uses. The island keeps the
+    /// amber keyline and word; this accent belongs to the card.
+    static let working = Color(.sRGB, red: 0.16, green: 0.49, blue: 1.0, opacity: 1)
 }
 
 /// How much room the words get, and how much lift the glass gets.
@@ -215,6 +220,67 @@ private struct DuneTurnMark: View {
         case .needsYou: return "questionmark.bubble"
         case .done: return "checkmark.circle"
         }
+    }
+}
+
+/// The Lock Screen's status: the phase word with a phase mark, in the card's own ink.
+///
+/// The card's working state is deliberately blue and carries a sparkle — the owner's reference for
+/// the working card — while waiting and finished keep the product's amber accent. The island does
+/// not draw this view; it keeps `DuneTurnWord` and `DuneTurnStatusLine` exactly as they were, so
+/// the Lock Screen can gain a clearer status without changing the island's width or layout.
+private struct DuneTurnCardStatus: View {
+    let state: DuneTurnAttributes.ContentState
+    let botName: String
+    let isStale: Bool
+
+    var body: some View {
+        let word = DuneTurnAttributes.ContentState.word(state.phase)
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.caption2)
+                .fontWeight(.semibold)
+                .foregroundStyle(tint)
+            Text(word)
+                .font(.caption)
+                .fontWeight(.semibold)
+                .foregroundStyle(tint)
+                .lineLimit(1)
+            if !isStale, state.step != word {
+                Text("· \(state.step)")
+                    .font(.caption2)
+                    .foregroundStyle(DuneTurnTone.card.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .truncationMode(.tail)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityLine)
+    }
+
+    private var symbol: String {
+        if isStale { return "clock" }
+        switch state.phase {
+        case .working: return "sparkles"
+        case .needsYou: return "questionmark.circle.fill"
+        case .done: return "checkmark.circle.fill"
+        }
+    }
+
+    private var tint: Color {
+        if isStale { return DuneTurnTone.card.secondary }
+        switch state.phase {
+        case .working: return DuneTurnAccent.working
+        case .needsYou, .done: return DuneTurnAccent.amber
+        }
+    }
+
+    private var accessibilityLine: String {
+        if isStale { return "Still waiting on \(botName)" }
+        let word = DuneTurnAttributes.ContentState.word(state.phase)
+        let step = state.step == word ? "" : ", \(state.step)"
+        return "\(word)\(step)"
     }
 }
 
@@ -490,30 +556,22 @@ private struct DuneTurnSnippet: View {
     }
 }
 
-/// The Lock Screen row: mark, brand, bot, state, and the reply's first line.
+/// The Lock Screen row: the bot's face and name, the brand, the request it is answering, and how far
+/// through the agent's own task list it is.
 ///
-/// It is the same content as the expanded island, laid out a line taller because the Lock Screen
-/// gives it a full card's width. `Dunebot` is spelled out here — the card's job is to be identifiable
-/// at a glance on a screen with several notifications on it.
-///
-/// **The step line is drawn for every phase, unconditionally, with the phase word in front of it.**
-/// It is the sentence that was missing while a turn ran: the only text the card used to add at the
-/// end was the reply snippet, so a working card was the name row and a line the layout could squeeze
-/// out. Nothing in this body branches on `phase`, and the text column carries `.layoutPriority(1)`
-/// so the trailing number can never take the width the words need.
+/// The working card is the owner's reference: a clear blue status with a sparkle, `OpenBot` at the
+/// top right, then the bot, the message actually sent, and `Step 3 of 4` from the real `TodoBoard`.
+/// Those details are card-only — the island keeps its existing compact and expanded layout — and
+/// every one of them is conditional: no request row without a user row, no progress line without a
+/// board. Nothing here invents a sentence to fill a gap.
 ///
 /// **One hard left edge.** The owner's screenshot (2026-11-24) showed two left edges inside one
 /// card: `DUNEBOT` started at the column's edge and `Working · …` started one glyph-width right of
-/// it, because the status line led with its phase symbol. The column is one column, so both rows now
-/// begin at the same point of the `VStack` and nothing is allowed to indent a line — no leading
-/// symbol on the card's status line (the mark at the left already carries the phase, in the same
-/// amber), and no kerning on the brand word, since tracking is the one thing that could nudge the
-/// first glyph off that edge.
+/// it, because the status line led with its phase symbol. The card is now one leading column, and
+/// the status mark sits beside the blue word rather than indenting a second line.
 ///
-/// **Equal air above and below.** The row is centred on the card (`.center`), the card's own
-/// vertical padding is one number used for both sides, and the text column reports its own height
-/// rather than stretching — so the block sits between the mark and the timer with the same space
-/// over it as under it, in all three phases and in the stale card alike.
+/// **The elapsed number stays.** It is the same `DuneTurnElapsedLabel` the card always drew, moved
+/// under the brand at the top right so the message and progress have the full width below.
 private struct DuneTurnLockScreen: View {
     let state: DuneTurnAttributes.ContentState
     let botName: String
@@ -521,43 +579,55 @@ private struct DuneTurnLockScreen: View {
     let isStale: Bool
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            DuneTurnAvatar(state: state, face: face, isStale: isStale)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    // Text-only modifiers first, then the View ones: `tracking`/`kerning` exist on
-                    // `Text` and not on the `some View` that `textCase` hands back. No kerning: it
-                    // is the brand word that has to start on the column's edge.
-                    Text("Dunebot")
-                        .font(.caption2)
-                        .fontWeight(.semibold)
-                        .textCase(.uppercase)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .foregroundStyle(DuneTurnTone.card.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 10) {
+                DuneTurnAvatar(state: state, face: face, isStale: isStale)
+                VStack(alignment: .leading, spacing: 2) {
                     Text(botName)
                         .font(.subheadline)
                         .fontWeight(.semibold)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .foregroundStyle(DuneTurnTone.card.primary)
+                    DuneTurnCardStatus(state: state, botName: botName, isStale: isStale)
                 }
-                // No leading symbol on the card: the phase is the mark's job here, and a glyph in
-                // front of the sentence is what indented the second line away from the first.
-                DuneTurnStatusLine(state: state,
-                                     botName: botName,
-                                     isStale: isStale,
-                                     tone: .card,
-                                     showsSymbol: false)
-                DuneTurnSnippet(state: state, tone: .card)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("OpenBot")
+                        .font(.caption2)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                        .foregroundStyle(DuneTurnTone.card.secondary)
+                    DuneTurnElapsedLabel(state: state, tone: .card)
+                }
             }
-            // The column is its content, never the leftover height: the card pads symmetrically and
-            // the row centres, so the block cannot ride low inside it.
-            .fixedSize(horizontal: false, vertical: true)
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            DuneTurnElapsedLabel(state: state, tone: .card)
+
+            if !state.requestSnippet.isEmpty {
+                Text(state.requestSnippet)
+                    .font(.caption)
+                    .foregroundStyle(DuneTurnTone.card.primary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Request: \(state.requestSnippet)")
+            }
+
+            if let progress = state.taskProgressText {
+                Text(progress)
+                    .font(.caption2)
+                    .fontWeight(.medium)
+                    .monospacedDigit()
+                    .foregroundStyle(DuneTurnTone.card.secondary)
+                    .lineLimit(1)
+                    .accessibilityLabel(progress)
+            }
+
+            DuneTurnSnippet(state: state, tone: .card)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, DuneTurnGlass.cardVertical)
         .padding(.horizontal, DuneTurnGlass.cardHorizontal)
         .accessibilityElement(children: .combine)
@@ -566,21 +636,25 @@ private struct DuneTurnLockScreen: View {
 
     /// The snippet is read after the sentence rather than as a separate element: VoiceOver announces
     /// the card as one thing, and the words of the reply are the reason the owner raised his phone.
-    /// The word is read first — it is what the card is *for* — then the step, because "which bot"
-    /// and "doing what" is the whole content of a running turn.
+    /// The request and the board position are read when the card has them, because they are the two
+    /// new pieces the Lock Screen shows.
     private var accessibilityLine: String {
         let snippet = state.replySnippet
         let said = snippet.isEmpty ? "" : " \(snippet)"
-        if isStale { return "Dunebot. Still waiting on \(botName)." }
+        let request = state.requestSnippet.isEmpty ? "" : " Request: \(state.requestSnippet)."
+        let progress = state.taskProgressText.map { " \($0)." } ?? ""
+        if isStale {
+            return "OpenBot. Still waiting on \(botName).\(request)\(progress)"
+        }
         let word = DuneTurnAttributes.ContentState.word(state.phase)
         switch state.phase {
         case .done:
-            return "Dunebot. \(word). \(botName): \(state.step).\(said)"
+            return "OpenBot. \(word). \(botName): \(state.step).\(request)\(progress)\(said)"
         // The word is its own sentence because it is the reason he is looking at the phone; the
         // step follows it. `needsYou` and `working` read the same, and stay explicit so a fourth
         // phase cannot be added without this line being considered.
         case .needsYou, .working:
-            return "Dunebot. \(word). \(botName): \(state.step)."
+            return "OpenBot. \(word). \(botName): \(state.step).\(request)\(progress)"
         }
     }
 }

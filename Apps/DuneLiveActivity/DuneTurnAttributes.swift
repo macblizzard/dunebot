@@ -93,6 +93,24 @@ public struct DuneTurnAttributes: ActivityAttributes {
         /// single line, so a long or multi-paragraph reply cannot reach the card unflattened.
         public var replySnippet: String
 
+        /// The owner's own words for the turn, flattened and capped.
+        ///
+        /// This is the request the card is answering, read from the transcript's user row for the
+        /// turn in flight by the coordinator. It is *not* a bot preview or a generated summary: an
+        /// empty string means the turn had no user row this process could see, and the card omits
+        /// the line rather than inventing one. The same `clipped` rule as the reply keeps a pasted
+        /// document from turning the Lock Screen into a wall of text.
+        public var requestSnippet: String
+
+        /// Where the turn is in the agent's real `TodoBoard`: the current task's ordinal and the
+        /// board's own total. Nil when the turn has no board, or when either number is unusable.
+        ///
+        /// These are two integers rather than a sentence so a later build can format them its own
+        /// way, and so an older card without the keys decodes to nil. `taskProgressText` is the one
+        /// place that turns them into "Step 3 of 4".
+        public var taskStep: Int?
+        public var taskTotal: Int?
+
         /// What the bot is doing, in one short line: the state's word, "Running read_file", or
         /// "Streaming the reply".
         ///
@@ -139,6 +157,9 @@ public struct DuneTurnAttributes: ActivityAttributes {
                     startedAt: Date,
                     finishedAt: Date? = nil,
                     replySnippet: String = "",
+                    requestSnippet: String = "",
+                    taskStep: Int? = nil,
+                    taskTotal: Int? = nil,
                     step: String = "",
                     botState: String = "",
                     face: Face? = nil) {
@@ -146,9 +167,23 @@ public struct DuneTurnAttributes: ActivityAttributes {
             self.startedAt = startedAt
             self.finishedAt = finishedAt
             self.replySnippet = Self.clipped(replySnippet)
+            self.requestSnippet = Self.clipped(requestSnippet)
+            self.taskStep = taskStep
+            self.taskTotal = taskTotal
             self.step = Self.stepLine(step, phase: phase)
             self.botState = Self.state(from: botState, phase: phase)
             self.face = face
+        }
+
+        /// The board's position as the card's own line, or nil when there is no usable progress.
+        ///
+        /// A step past the total is clamped rather than hidden: a board can change between the
+        /// snapshot and the redraw, and the last number the owner saw is still the board's. A zero,
+        /// a negative total or a missing half are all "no progress to show" — never "Step 0 of 0".
+        public var taskProgressText: String? {
+            guard let step = taskStep, let total = taskTotal, total > 0 else { return nil }
+            let current = min(max(step, 1), total)
+            return "Step \(current) of \(total)"
         }
 
         /// The step, flattened to one line and capped — or the neutral word for the phase.
@@ -237,7 +272,8 @@ public struct DuneTurnAttributes: ActivityAttributes {
         // by hand it is clearer to name the keys than to lean on which half the compiler still
         // synthesises.
         private enum CodingKeys: String, CodingKey {
-            case phase, startedAt, finishedAt, replySnippet, step, botState, face
+            case phase, startedAt, finishedAt, replySnippet, requestSnippet, taskStep, taskTotal,
+                 step, botState, face
         }
 
         // Decoded by hand for one reason: an activity requested by the previous build has no
@@ -255,6 +291,11 @@ public struct DuneTurnAttributes: ActivityAttributes {
             self.startedAt = try container.decode(Date.self, forKey: .startedAt)
             self.finishedAt = try container.decodeIfPresent(Date.self, forKey: .finishedAt)
             self.replySnippet = Self.clipped(try container.decodeIfPresent(String.self, forKey: .replySnippet) ?? "")
+            // A card written before the request line existed has no key: the honest value is an
+            // empty string, and the Lock Screen draws no request line for it.
+            self.requestSnippet = Self.clipped(try container.decodeIfPresent(String.self, forKey: .requestSnippet) ?? "")
+            self.taskStep = try container.decodeIfPresent(Int.self, forKey: .taskStep)
+            self.taskTotal = try container.decodeIfPresent(Int.self, forKey: .taskTotal)
             self.step = Self.stepLine(try container.decodeIfPresent(String.self, forKey: .step) ?? "",
                                       phase: phase)
             // …and an old card has no `botState` either: the phase's own state is the floor, so the
