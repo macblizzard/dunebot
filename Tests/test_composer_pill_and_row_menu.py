@@ -487,15 +487,15 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
     def test_the_vertical_padding_is_symmetric(self) -> None:
         card = self.card()
         # One number, used for both sides, and no per-edge padding anywhere in the card.
-        self.assertEqual(card.count(".padding(.vertical, DuneTurnGlass.cardVertical)"), 1)
+        self.assertEqual(card.count(".padding(.vertical, DuneTurnSpacing.cardVertical)"), 1)
         self.assertNotIn(".padding(.top", card)
         self.assertNotIn(".padding(.bottom", card)
         # `cardVertical` itself is one value, so the two sides cannot drift apart.
-        glass = between(self.SOURCE,
-                        "private enum DuneTurnGlass {",
-                        "    /// The island's leading/trailing regions")
-        self.assertIn("static let cardVertical: CGFloat = 8", glass)
-        self.assertNotIn("cardVerticalTop", glass)
+        spacing = between(self.SOURCE,
+                          "private enum DuneTurnSpacing {",
+                          "    /// The island's leading/trailing regions")
+        self.assertIn("static let cardVertical: CGFloat = 8", spacing)
+        self.assertNotIn("cardVerticalTop", spacing)
 
     def test_the_block_is_centred_against_the_mark_and_the_timer(self) -> None:
         card = self.card()

@@ -53,10 +53,10 @@ that vanished seconds after it appeared, and a blank gold panel while the turn r
   So the coordinator has no `end(` at all: a finished turn is an update to `.done`, `staleAfter` is
   the system's own eight-hour ceiling rather than thirty minutes, and a new turn re-points the card
   that is already up. A leftover from a dead process is told the truth (retired to `Done`), not yanked;
-* **the card is the system's glass, with words on it from the first frame.** No
-  `activityBackgroundTint` — that tint was the gold panel — and the ink is the system's
-  `.primary`/`.secondary` so it is legible on glass in either appearance, with amber only on the
-  glyph. The step line is drawn for *every* phase, not only once the reply lands.
+* **the card is a fixed black panel with white ink, with words on it from the first frame.**
+  `.activityBackgroundTint(Color.black)` is the owner-approved reference card in both light and dark
+  appearance, and the ink is white so it stays legible on it, with amber only on the accent. The step
+  line is drawn for *every* phase, not only once the reply lands.
 
 And the rule from the owner's next ask — "add some text on the dynamic island like Working when a bot
 is working, Needs you when a bot has a question for me, and Finished for when a bot has finished a
@@ -73,8 +73,8 @@ task":
 
 What a real device has to confirm (it cannot be asserted here): that the extension is embedded and
 signed, that the compact pill sits inside the notch's width instead of over the status bar, that the
-card reads as glass rather than a filled panel, and that the finished card is still there after the
-phone has been locked and unlocked an hour later.
+card reads as the fixed black panel with white ink rather than translucent glass, and that the
+finished card is still there after the phone has been locked and unlocked an hour later.
 """
 
 from __future__ import annotations
@@ -230,11 +230,10 @@ class EveryPresentationHasAView(unittest.TestCase):
     def test_the_lock_screen_card_is_the_content_builder(self) -> None:
         content = WIDGET[WIDGET.index("ActivityConfiguration(for:"):WIDGET.index("} dynamicIsland:")]
         self.assertIn("DuneTurnLockScreen(", content)
-        # No fill of ours: the gold panel was a pinned canvas. What is allowed now is a whisper of
-        # white over the system's material — the owner asked for glass he can see the wallpaper
-        # through, and the tint is the only lever a Live Activity has for that.
+        # The owner-approved card is a fixed black panel in both appearances. The tint is the
+        # background; the only other colour is the system action label's amber accent.
         self.assertNotIn("activityBackgroundTint(canvas)", code(WIDGET))
-        self.assertIn("activityBackgroundTint(Color.white.opacity(DuneTurnGlass.lift))", code(WIDGET))
+        self.assertIn("activityBackgroundTint(Color.black)", code(WIDGET))
         self.assertIn(".activitySystemActionForegroundColor(DuneTurnAccent.amber)", content)
 
     def test_the_state_picks_the_glyph_and_the_sentence(self) -> None:
@@ -257,34 +256,31 @@ class EveryPresentationHasAView(unittest.TestCase):
         self.assertIn('"Still waiting on \\(botName)"', WIDGET)
 
 
-class ThePaletteIsTheAccentAndTheSystemsInk(unittest.TestCase):
+class ThePaletteIsTheAccentOnABlackCard(unittest.TestCase):
     def test_the_only_literal_colour_is_the_theme_s_accent(self) -> None:
         # `Theme.carbon`: accent #CC6543. The extension cannot import `DuneUI` (see above), so the
         # value is restated — one value, and it is an *accent*: the glyph, the keyline, the system
-        # action tint. Nothing in this feature paints a background any more.
+        # action tint and the card's working word. The card's background is the fixed black panel.
         self.assertIn("0xCC6543", WIDGET)
         found = set(re.findall(
             r"Color\(\.sRGB, red: (\d+) / 255, green: (\d+) / 255, blue: (\d+) / 255", WIDGET))
         self.assertEqual(found, {("204", "101", "67")})
 
-    def test_the_card_has_no_fill_of_its_own(self) -> None:
-        # The pale gold panel was `activityBackgroundTint` — a pinned light canvas painted over the
-        # system's glass — and the near-black-on-paper ink that only made sense on top of it. Both
-        # are gone: the card is glass, and its words are the system's own ink.
+    def test_the_card_is_black_with_white_ink(self) -> None:
+        # The owner's reference: an opaque black card in both light and dark appearance, with white
+        # words on it. There is no paper canvas, no light-on-paper ink and no translucent glass lift.
         body = code(WIDGET)
-        for gone in ("DuneTurnInk", "0xFAF9F5", ".background(Color", ".fill(Color.black"):
-            self.assertNotIn(gone, body, f"the card still paints {gone}")
-        # A tint is allowed; a slab is not. The lift must stay a whisper of white over the material.
-        lift = float(WIDGET.split("static let lift: Double = ", 1)[1].split("\n", 1)[0])
-        self.assertGreater(lift, 0, "no tint at all reads as a solid dark slab on a dark wallpaper")
-        self.assertLessEqual(lift, 0.15, "more than a whisper stops being glass and becomes a panel")
+        self.assertIn("activityBackgroundTint(Color.black)", body)
+        for gone in ("DuneTurnInk", "0xFAF9F5", "DuneTurnGlass",
+                     "activityBackgroundTint(Color.white"):
+            self.assertNotIn(gone, body, f"the card still carries {gone}")
+        self.assertIn("case .card: return Color.white", piece("private enum DuneTurnTone"))
 
-    def test_every_word_on_the_glass_is_the_systems_own_ink(self) -> None:
+    def test_every_word_on_the_black_card_is_white(self) -> None:
         tone = piece("private enum DuneTurnTone")
-        self.assertIn("case .card: return .primary", tone)
-        self.assertIn("case .card: return .secondary", tone)
-        # …while the island, black in both appearances, is pinned white: `primary`/`secondary` on it
-        # resolve to the system's dark-on-dark pair.
+        self.assertIn("case .card: return Color.white", tone)
+        self.assertIn("case .card: return Color.white.opacity(0.72)", tone)
+        # The island is black in both appearances too, so it shares the same white pair.
         self.assertIn("case .island: return Color.white", tone)
         self.assertIn("Color.white.opacity(0.72)", tone)
         # Centre (name + step), trailing (elapsed) and the bottom snippet: every island piece that
@@ -642,15 +638,13 @@ class TheCoordinatorHandsTheReplyOver(unittest.TestCase):
         self.assertIn("DuneTurnAttributes(botName: name", COORDINATOR)
 
 
-class TheCardIsGlassWithWordsOnIt(unittest.TestCase):
-    """The blank gold panel: a fill of ours, and no legible line on it until the reply landed.
+class TheCardIsABlackPanelWithWordsOnIt(unittest.TestCase):
+    """The owner-approved card: a fixed black panel, white ink, and words from the first frame.
 
-    Two things made it blank, and both are pinned here. The card painted
-    `activityBackgroundTint(canvas)` — a pinned light paper — and its ink was pinned to match
-    (`DuneTurnInk`, near-black on cream), so the panel was the palette rather than the system's
-    glass. And the row's trailing number was a live `Text(_, style: .timer)`, the one view that takes
-    the width it is offered: it took the row, and the name and the step line were squeezed out of it
-    until the turn ended and a formatted string replaced it.
+    The card keeps the reference design — `.activityBackgroundTint(Color.black)` with white words —
+    while the two regressions that once made it unreadable stay pinned: no `DuneTurnInk` paper
+    palette, and no live `Text(_, style: .timer)` taking the row. The step line is drawn for every
+    phase so the panel is never blank while the turn runs.
     """
 
     def test_the_working_card_draws_the_step_line(self) -> None:
@@ -676,8 +670,8 @@ class TheCardIsGlassWithWordsOnIt(unittest.TestCase):
         body = code(WIDGET)
         for gone in ("DuneTurnInk", "0xFAF9F5"):
             self.assertNotIn(gone, body, f"the card still paints {gone}")
-        # A whisper of white over the material is allowed — the owner asked to see the wallpaper
-        # through the card — but nothing opaque may be painted under the words.
+        # The fixed black card is the approved background; nothing paints a light canvas under it.
+        self.assertIn("activityBackgroundTint(Color.black)", body)
         self.assertNotIn("activityBackgroundTint(canvas)", body)
         # Amber survives only where it is an accent: the mark and the status symbol.
         self.assertIn("foregroundStyle(DuneTurnAccent.amber)", WIDGET)

@@ -17,10 +17,10 @@
 #     against `main`, waits for every reported PR check, and merges through GitHub's own protections;
 #   * with `--dispatch`, verifies the PR is merged into `origin/main`, dispatches
 #     `.github/workflows/ci.yml` from `main` with the supplied version/build, waits for the `Apps`
-#     job, and prints the run id plus version/build/notes as a handoff for Hermes.
+#     job, and prints the run id plus version/build/notes as a handoff for the release signer.
 #
 # It does not sign or publish, and it never reads or prints a signing key. The handoff is where
-# this script stops: Hermes signs and publishes the unsigned CI artifacts.
+# this script stops: the release signer signs and publishes the unsigned CI artifacts.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -77,7 +77,8 @@ Options:
   --merge                Wait for PR checks and merge through GitHub's protections. Without this,
                           the helper stops with the PR open and says how to resume.
   --dispatch             Explicit release flag: after a merged PR, dispatch ci.yml from main with
-                          --version/--build, wait for the Apps job, and print the Hermes handoff.
+                          --version/--build, wait for the Apps job, and print the signing publisher
+                          handoff.
   --release              Alias for --dispatch.
   --publish              Explicit release flag with the handoff (alias of --dispatch; this helper
                           still does not sign or publish).
@@ -625,15 +626,15 @@ wait_for_apps() {
 print_handoff() {
     local run_id=$1
 
-    printf '\nHermes signing and publishing handoff\n'
-    printf '=====================================\n'
+    printf '\nSigning publisher handoff\n'
+    printf '=========================\n'
     printf 'CI run id: %s\n' "$run_id"
     printf 'Version:   %s\n' "$VERSION"
     printf 'Build:     %s\n' "$BUILD"
     printf 'Notes:\n'
     printf '%s\n' "$NOTES" | sed 's/^/  /'
     printf '\nThis helper stops at the unsigned CI artifacts. It does not read or handle any signing key,\n'
-    printf 'and it does not sign or publish. Hermes signs run %s and publishes the artifacts.\n' "$run_id"
+    printf 'and it does not sign or publish. The release signer signs run %s and publishes the artifacts.\n' "$run_id"
 }
 
 main() {
@@ -665,7 +666,7 @@ main() {
         fi
     else
         echo "PR #$PR is open with checks pending. Re-run with --merge to wait and merge."
-        [ "$HANDOFF" = 0 ] || echo "The Hermes handoff is printed only after --merge --dispatch."
+        [ "$HANDOFF" = 0 ] || echo "The signing publisher handoff is printed only after --merge --dispatch."
     fi
 }
 
