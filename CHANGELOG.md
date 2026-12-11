@@ -1,7 +1,10 @@
-Warning: truncated output (original token count: 60482)
-Total output lines: 3450
-
 # Changelog
+
+## 0.1.777
+
+- **The Live Activity wears Dunebot on black.** The lock-screen card and VoiceOver label say Dunebot, with a black background and white text in both appearances.
+
+
 
 ## 0.1.775
 
