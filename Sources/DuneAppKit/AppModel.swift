@@ -7265,6 +7265,41 @@ public final class AppModel: ObservableObject {
         TodoBoard.board(from: transcript, live: liveToolEntries)
     }
 
+    /// The owner's own words for the turn in flight, or nil when nothing is running.
+    ///
+    /// The Live Activity's request line is read from here rather than from a second copy of the
+    /// send path: the row is the same one the transcript draws, and it is the message the turn is
+    /// actually answering. Rows at/after the turn's start are searched first; a locally sent message
+    /// sits immediately before that mark (the host starts the turn after the send), so it is the
+    /// second answer. A scheduled turn with no user row returns nil rather than the previous turn's
+    /// text. Empty text is no request, never a placeholder.
+    public var currentTurnRequest: String? {
+        guard isStreaming else { return nil }
+        /// Only the owner's own words are a request: a bot-to-bot row is `user` on this side of the
+        /// exchange but it is not a message the owner typed. Attachment-only sends have no words.
+        let requestText: (TranscriptEntry) -> String? = { row in
+            guard row.role == .user, row.botMessage == nil else { return nil }
+            let text = row.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.isEmpty ? nil : row.displayText
+        }
+        let start = min(max(0, turnRowStart), transcript.count)
+        guard start > 0 else {
+            // A fresh window is the whole transcript; the newest user row is the turn's request.
+            guard let latest = transcript.last(where: { $0.role == .user }) else { return nil }
+            return requestText(latest)
+        }
+        // A row appended at/after the turn's start belongs to this turn.
+        if start < transcript.count,
+           let live = transcript[start...].last(where: { $0.role == .user }) {
+            return requestText(live)
+        }
+        // The local send appends the owner's row *before* the host starts the turn, so the row
+        // immediately before `turnRowStart` is this turn's input. If it is not a user row — a
+        // scheduled turn, or one that began from another device — there is no request to show.
+        let previous = transcript[start - 1]
+        return previous.role == .user ? requestText(previous) : nil
+    }
+
     /// One live card as the row the transcript keeps.
     ///
     /// The row keeps the call's arguments *and* its result, so opening it after the turn still

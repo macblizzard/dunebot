@@ -38,8 +38,9 @@ class QuickReactions(unittest.TestCase):
 
     def test_the_phone_card_is_compact(self) -> None:
         card = IOS.split("private var actionCard", 1)[1].split("private func actionRow", 1)[0]
-        self.assertIn(".frame(width: 232)", card)
-        self.assertIn(".frame(height: 32)", card, "one row per verb, 32 pt")
+        self.assertIn(".frame(width: 248)", card)
+        row = IOS.split("private func menuRowLabel", 1)[1].split("static func firstCodeBlock", 1)[0]
+        self.assertIn(".frame(height: 44)", row, "one row per verb, 44 pt")
         self.assertNotIn(".font(.system(size: 20)", card)
         # The system menu it replaced is gone from the two message kinds that have the card.
         for view in ("private var bubbleText", "private var assistant"):

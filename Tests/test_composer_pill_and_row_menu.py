@@ -468,10 +468,10 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
         self.assertNotIn(".kerning(", card)
         self.assertNotIn(".tracking(", card)
         self.assertNotIn(".padding(.leading", card)
-        # …and the status line no longer leads with its symbol, which is what pushed "Working" right.
-        self.assertIn("showsSymbol: false", card)
-        self.assertNotIn("DuneTurnStatusLine(state: state, botName: botName, isStale: isStale, tone: .card)",
-                         card)
+        # …and the card's status is the compact badge beside the bot's name, not a status line that
+        # led with a symbol and pushed "Working" to a second left edge.
+        self.assertIn("DuneTurnCardStatus(state: state, botName: botName, isStale: isStale)", card)
+        self.assertNotIn("DuneTurnStatusLine(", card)
 
     def test_the_symbol_is_gated_so_the_island_keeps_it(self) -> None:
         status = self.status_line()
@@ -499,9 +499,9 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
 
     def test_the_block_is_centred_against_the_mark_and_the_timer(self) -> None:
         card = self.card()
-        # The row centres vertically, and the text column reports its own height rather than being
-        # stretched to the card's — which is how a block ends up riding low inside it.
-        self.assertIn("HStack(alignment: .center, spacing: 10)", card)
+        # The row top-aligns the face, the text column and the trailing brand/timer; the text column
+        # reports its own height rather than being stretched to the card's.
+        self.assertIn("HStack(alignment: .top, spacing: 10)", card)
         self.assertIn(".fixedSize(horizontal: false, vertical: true)", card)
         self.assertIn("Spacer(minLength: 8)", card)
         # The left edge is the bot's face now (its own mark when it has no drawn avatar), and the
@@ -526,7 +526,8 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
 
     def test_one_line_per_row_with_tail_truncation(self) -> None:
         card = self.card()
-        self.assertEqual(card.count(".lineLimit(1)"), 2)   # the brand word and the bot's name
+        # The brand word, the bot's name and the progress line are one line each.
+        self.assertEqual(card.count(".lineLimit(1)"), 3)
         self.assertEqual(card.count(".truncationMode(.tail)"), 2)
         self.assertIn(".truncationMode(.tail)", self.status_line())
 
