@@ -370,6 +370,20 @@ build_binary() {
         /*) ;;
         *) target_dir="$SRC/duned/$target_dir" ;;
     esac
+    # An explicit Cargo build target adds a directory even when it matches the host.
+    case "${CARGO_BUILD_TARGET:-}" in
+        "") ;;
+        host-tuple)
+            host_tuple=$(cd "$SRC/duned" && "${RUSTC:-rustc}" -vV | sed -n 's/^host: //p')
+            [ -n "$host_tuple" ] || fail "cannot identify the Cargo host target" \
+                "set CARGO_BUILD_TARGET to the full target triple."
+            target_dir="$target_dir/$host_tuple"
+            ;;
+        *)
+            target_name=${CARGO_BUILD_TARGET##*/}
+            target_dir="$target_dir/${target_name%.json}"
+            ;;
+    esac
     SOURCE_BIN="$target_dir/release/$BIN_NAME"
     [ -x "$SOURCE_BIN" ] || fail "cargo finished but $SOURCE_BIN is missing" \
         "check that duned/Cargo.toml still declares the $BIN_NAME binary."

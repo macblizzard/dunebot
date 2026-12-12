@@ -513,10 +513,17 @@ class ItBuildsFromSource(InstallerCase):
             "test -f expected-source-checkout\n"
             'test "$*" = "build --release --locked"\n'
             'target_dir=${CARGO_TARGET_DIR:-target}\n'
-            'mkdir -p "$target_dir/release"\n'
-            "cat > \"$target_dir/release/duned\" <<'BINARY'\n"
+            'case "${CARGO_BUILD_TARGET:-}" in\n'
+            '  "") output_dir="$target_dir/release" ;;\n'
+            '  x86_64-unknown-linux-musl|host-tuple) '
+            'output_dir="$target_dir/x86_64-unknown-linux-musl/release" ;;\n'
+            '  targets/custom.json) output_dir="$target_dir/custom/release" ;;\n'
+            '  *) exit 2 ;;\n'
+            'esac\n'
+            'mkdir -p "$output_dir"\n'
+            "cat > \"$output_dir/duned\" <<'BINARY'\n"
             + fake_binary()
-            + 'BINARY\nchmod +x "$target_dir/release/duned"\n',
+            + 'BINARY\nchmod +x "$output_dir/duned"\n',
             encoding="utf-8",
         )
         cargo.chmod(0o755)
@@ -524,6 +531,25 @@ class ItBuildsFromSource(InstallerCase):
         download = self.run_installer(*self.install_args("download"))
         self.assertEqual(download.returncode, 1)
         self.assertIn("unsupported platform: Linux riscv64", download.stderr)
+
+        rustc = self.stubs / "rustc"
+        rustc.write_text(
+            "#!/bin/sh\ntest \"$1\" = -vV && echo 'host: x86_64-unknown-linux-musl'\n",
+            encoding="utf-8",
+        )
+        rustc.chmod(0o755)
+        for index, target in enumerate(
+            ("x86_64-unknown-linux-musl", "host-tuple", "targets/custom.json")
+        ):
+            with self.subTest(target=target):
+                prefix = f"targeted-{index}"
+                targeted = self.run_installer(
+                    *self.install_args(prefix), "--from-source",
+                    installer=installer, CARGO_TARGET_DIR=f"target build {index}",
+                    CARGO_BUILD_TARGET=target,
+                )
+                self.assertEqual(targeted.returncode, 0, targeted.stderr + targeted.stdout)
+                self.assertTrue(os.access(self.root / prefix / "opt/bin/duned", os.X_OK))
 
         for index, target_dir in enumerate(("custom build", str(self.root / "absolute build"))):
             with self.subTest(target_dir=target_dir):
