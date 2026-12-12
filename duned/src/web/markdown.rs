@@ -73,20 +73,15 @@ fn parse(text: &str) -> Vec<Block> {
         // to the closing fence (or to the end, while streaming) is the body.
         if line.starts_with("```") {
             let language = line[3..].trim();
-            let mut body = String::new();
-            let mut closed = false;
             i += 1;
-            while i < lines.len() {
-                let inner = lines[i];
+            let body_start = i;
+            while i < lines.len() && !lines[i].starts_with("```") {
                 i += 1;
-                if inner.starts_with("```") {
-                    closed = true;
-                    break;
-                }
-                if !body.is_empty() {
-                    body.push('\n');
-                }
-                body.push_str(inner);
+            }
+            let body = lines[body_start..i].join("\n");
+            let closed = i < lines.len();
+            if closed {
+                i += 1;
             }
             blocks.push(Block::Code {
                 language: if language.is_empty() { None } else { Some(language.to_string()) },
