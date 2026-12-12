@@ -125,7 +125,7 @@ sudo setup/install.sh --from-source
 
 `--from-source` needs `cargo` (<https://rustup.rs>) and a C compiler — `cargo build --release
 --locked` compiles the bundled SQLite. The card plugin is compiled in from
-`setup/plugins/dune-genui`, so a build is self-contained.
+`setup/plugins/dune-genui`, so a build is self-contained. The installer follows Cargo's output path when `CARGO_TARGET_DIR` or `CARGO_BUILD_TARGET` is set, including `host-tuple` and custom JSON targets.
 
 ## Options
 
