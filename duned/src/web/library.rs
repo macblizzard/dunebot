@@ -936,6 +936,23 @@ mod tests {
     }
 
     #[test]
+    fn markdown_preview_renders_crlf_like_lf() {
+        let dir = scratch("markdown-crlf");
+        let markdown = dir.join("README.md");
+        let lf = "Before\n---\nAfter\n\n```text\n\nfirst\nsecond\n```\n";
+        std::fs::write(&markdown, lf).unwrap();
+        let lf_card = file_card("aria", &markdown, "README.md").into_string();
+        std::fs::write(&markdown, lf.replace('\n', "\r\n")).unwrap();
+        let crlf_card = file_card("aria", &markdown, "README.md").into_string();
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert!(lf_card.contains("<hr class=\"md-rule\">"));
+        assert!(lf_card.contains("<code>\nfirst\nsecond</code>"));
+        assert!(crlf_card.contains("<hr class=\"md-rule\">"), "{crlf_card}");
+        assert!(crlf_card.contains("<code>\nfirst\nsecond</code>"), "{crlf_card}");
+    }
+
+    #[test]
     fn only_a_pdf_with_pdf_bytes_gets_the_inline_viewer() {
         let dir = scratch("pdf-preview");
         let good = dir.join("report.pdf");

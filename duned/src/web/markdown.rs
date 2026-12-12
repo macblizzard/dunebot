@@ -62,7 +62,8 @@ pub fn render(text: &str) -> Markup {
 }
 
 fn parse(text: &str) -> Vec<Block> {
-    let lines: Vec<&str> = text.split('\n').collect();
+    // Strip CRLF terminators while retaining the final empty line of a streaming fence.
+    let lines: Vec<&str> = text.lines().chain(text.ends_with('\n').then_some("")).collect();
     let mut blocks = Vec::new();
     let mut i = 0;
 
