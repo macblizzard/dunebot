@@ -489,7 +489,7 @@ class ItBuildsFromSource(InstallerCase):
         cargo = self.stubs / "cargo"
         cargo.write_text(
             "#!/bin/sh\nset -eu\n"
-            "test -f expected-source-checkout\\n"
+            "test -f expected-source-checkout\n"
             'test "$*" = "build --release --locked"\n'
             'target_dir=${CARGO_TARGET_DIR:-target}\n'
             'mkdir -p "$target_dir/release"\n'
