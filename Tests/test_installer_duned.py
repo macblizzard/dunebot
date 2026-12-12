@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import platform
+import plistlib
 import re
 import shutil
 import subprocess
@@ -372,6 +373,46 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         self.assertIn(f"ExecStart={binary}", unit)
         self.assertIn("EnvironmentFile=-" + str(self.root / "conf" / "duned.env"), unit)
 
+    def test_a_wget_only_install_checks_health_after_both_starts(self) -> None:
+        self.set_tailscale(logged_in=True)
+        health_log = self.root / "health.log"
+        (self.stubs / "curl").unlink()
+        for program in (
+            "awk", "chmod", "chown", "cp", "cut", "grep", "head", "install", "mkdir",
+            "mktemp", "mv", "rm", "sed", "sh", "tr",
+        ):
+            (self.stubs / program).symlink_to(shutil.which(program))
+        checksum = "sha256sum" if shutil.which("sha256sum") else "shasum"
+        (self.stubs / checksum).symlink_to(shutil.which(checksum))
+        scripts = {
+            "cat": "#!/bin/sh\nif [ \"$1\" = /proc/1/comm ]; then echo systemd; "
+                   "else exec /bin/cat \"$@\"; fi\n",
+            "sleep": "#!/bin/sh\nexit 0\n",
+            "uname": "#!/bin/sh\ncase \"$1\" in -s) echo Linux ;; -m) echo x86_64 ;; esac\n",
+            "wget": (
+                '#!/bin/sh\n[ "$*" = "-q -O - http://127.0.0.1:8788/v1/health" ] || exit 1\n'
+                f"echo healthy >> '{health_log}'\n"
+            ),
+        }
+        for name, body in scripts.items():
+            stub = self.stubs / name
+            stub.write_text(body, encoding="utf-8")
+            stub.chmod(0o755)
+        asset = self.release / "duned-linux-x86_64"
+        asset.write_text(fake_binary(), encoding="utf-8")
+        (self.release / "SHA256SUMS").write_text(
+            f"{sha256(asset)}  {asset.name}\n", encoding="utf-8"
+        )
+
+        done = self.run_installer(
+            *self.install_args(), PATH=str(self.stubs),
+            DUNE_BASE_URL=f"file://{self.release}",
+        )
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        self.assertIn("health: http://127.0.0.1:8788/v1/health answers", done.stdout)
+        self.assertIn("pairing host: dune.example.ts.net", done.stdout)
+        self.assertEqual(health_log.read_text(encoding="utf-8").splitlines(), ["healthy", "healthy"])
+
     def test_a_tampered_asset_is_not_installed(self) -> None:
         sums = self.release / "SHA256SUMS"
         sums.write_text("0" * 64 + f"  duned-{HOST}\n", encoding="utf-8")
@@ -382,6 +423,51 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         self.assertIn("checksum mismatch", done.stderr)
         self.assertFalse((self.root / "bad" / "opt" / "bin" / "duned").exists(),
                          "a binary that failed verification was installed")
+
+class ItConfiguresLaunchd(InstallerCase):
+    def make_darwin_release(self) -> Path:
+        write_stubs(self.stubs)
+        uname = self.stubs / "uname"
+        uname.write_text(
+            '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n',
+            encoding="utf-8",
+        )
+        uname.chmod(0o755)
+        release = self.make_release()
+        binary = release / "duned-darwin-arm64"
+        (release / f"duned-{HOST}").rename(binary)
+        (release / "SHA256SUMS").write_text(
+            f"{sha256(binary)}  {binary.name}\n", encoding="utf-8"
+        )
+        return release
+
+    def test_launchd_uses_the_configured_browser_port(self) -> None:
+        release = self.make_darwin_release()
+        done = self.run_installer(
+            *self.install_args(), "--no-serve", DUNE_BASE_URL=release.as_uri(),
+            DUNED_PORT="8790", DUNED_BROWSER_PORT="8890",
+        )
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        with (self.root / "conf" / "com.duned.plist").open("rb") as handle:
+            env = plistlib.load(handle)["EnvironmentVariables"]
+        self.assertEqual(env["DUNED_PORT"], "8790")
+        self.assertEqual(env["DUNED_BROWSER_PORT"], "8890")
+
+    def test_launchd_preserves_paths_with_xml_metacharacters(self) -> None:
+        release = self.make_darwin_release()
+        name = "Dune&Co"
+        done = self.run_installer(
+            *self.install_args(name), "--no-serve", DUNE_BASE_URL=release.as_uri()
+        )
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        with (self.root / "conf" / "com.duned.plist").open("rb") as handle:
+            plist = plistlib.load(handle)
+        base = self.root / name
+        self.assertEqual(plist["ProgramArguments"], [str(base / "opt/bin/duned")])
+        self.assertEqual(plist["EnvironmentVariables"]["DUNE_HOME"], str(base / "state"))
+        self.assertEqual(plist["StandardOutPath"], str(base / "state/duned.log"))
+        self.assertEqual(plist["StandardErrorPath"], str(base / "state/duned.log"))
+
 
 class ItBuildsFromSource(InstallerCase):
     def test_linux_without_a_release_asset_can_build_from_source(self) -> None:
@@ -396,12 +482,14 @@ class ItBuildsFromSource(InstallerCase):
         crate = source / "duned"
         crate.mkdir(parents=True)
         (crate / "Cargo.toml").touch()
+        (crate / "expected-source-checkout").touch()
         installer = source / "setup" / "install.sh"
         installer.parent.mkdir()
         shutil.copyfile(INSTALLER, installer)
         cargo = self.stubs / "cargo"
         cargo.write_text(
             "#!/bin/sh\nset -eu\n"
+            "test -f expected-source-checkout\\n"
             'test "$*" = "build --release --locked"\n'
             'target_dir=${CARGO_TARGET_DIR:-target}\n'
             'mkdir -p "$target_dir/release"\n'
@@ -446,9 +534,15 @@ class ItRefusesWhatItCannotRun(InstallerCase):
 
     def test_both_ports_must_differ(self) -> None:
         write_stubs(self.stubs)
-        done = self.run_installer(*self.install_args(), DUNED_BROWSER_PORT="8788")
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("must differ", done.stderr)
+        for port in ("8788", "08788"):
+            with self.subTest(port=port):
+                done = self.run_installer(
+                    *self.install_args(), DUNE_BASE_URL=self.root.as_uri(),
+                    DUNED_BROWSER_PORT=port,
+                )
+                self.assertEqual(done.returncode, 1)
+                self.assertIn("must differ", done.stderr)
+
 
 class UninstallRemovesWhatWasInstalled(InstallerCase):
     def setUp(self) -> None:
