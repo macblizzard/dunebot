@@ -980,6 +980,27 @@ mod tests {
     }
 
     #[test]
+    fn markdown_preview_opens_indented_fences_and_dedents_the_code() {
+        let dir = scratch("markdown-indented-opening-fence");
+        let markdown = dir.join("README.md");
+        for indent in [" ", "  ", "   "] {
+            let input = format!("Before\n{indent}```text\n{indent}first\n{indent}  second\nthird\n```\nAfter\n");
+            std::fs::write(&markdown, input).unwrap();
+            let card = file_card("aria", &markdown, "README.md").into_string();
+
+            assert!(card.contains("<p class=\"md-p\">Before</p>"), "{card}");
+            assert!(card.contains("<code>first\n  second\nthird</code>"), "{card}");
+            assert!(card.contains("<p class=\"md-p\">After</p>"), "{card}");
+        }
+        for input in ["Before\n    ```text\nAfter\n", "Before\n  ```inline```\nAfter\n"] {
+            std::fs::write(&markdown, input).unwrap();
+            let card = file_card("aria", &markdown, "README.md").into_string();
+            assert!(!card.contains("<pre"), "{card}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn only_a_pdf_with_pdf_bytes_gets_the_inline_viewer() {
         let dir = scratch("pdf-preview");
         let good = dir.join("report.pdf");
