@@ -73,10 +73,19 @@ fn parse(text: &str) -> Vec<Block> {
         // A fence opens a code block: the language is the rest of the fence's line, and everything
         // to the closing fence (or to the end, while streaming) is the body.
         if line.starts_with("```") {
-            let language = line[3..].trim();
+            let info = line.trim_start_matches('`');
+            let fence_len = line.len() - info.len();
+            let language = info.trim();
             i += 1;
             let body_start = i;
-            while i < lines.len() && !lines[i].starts_with("```") {
+            while i < lines.len() {
+                let candidate = lines[i];
+                let suffix = candidate.trim_start_matches('`');
+                if candidate.len() - suffix.len() >= fence_len
+                    && suffix.trim_matches([' ', '\t']).is_empty()
+                {
+                    break;
+                }
                 i += 1;
             }
             let body = lines[body_start..i].join("\n");
