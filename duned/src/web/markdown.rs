@@ -72,10 +72,7 @@ fn parse(text: &str) -> Vec<Block> {
 
         // A fence opens a code block: the language is the rest of the fence's line, and everything
         // to the closing fence (or to the end, while streaming) is the body.
-        if line.starts_with("```") {
-            let info = line.trim_start_matches('`');
-            let fence_len = line.len() - info.len();
-            let language = info.trim();
+        if let Some((fence_len, opening_indent, language)) = opening_fence(line) {
             i += 1;
             let body_start = i;
             while i < lines.len() {
@@ -90,7 +87,14 @@ fn parse(text: &str) -> Vec<Block> {
                 }
                 i += 1;
             }
-            let body = lines[body_start..i].join("\n");
+            let body = lines[body_start..i]
+                .iter()
+                .map(|line| {
+                    let spaces = line.len() - line.trim_start_matches(' ').len();
+                    &line[spaces.min(opening_indent)..]
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
             let closed = i < lines.len();
             if closed {
                 i += 1;
@@ -206,8 +210,22 @@ fn numbered_line(line: &str) -> Option<(usize, &str)> {
     Some((digits.parse().ok()?, rest))
 }
 
+fn opening_fence(line: &str) -> Option<(usize, usize, &str)> {
+    let fence = line.trim_start_matches(' ');
+    let indent = line.len() - fence.len();
+    if indent > 3 || !fence.starts_with("```") {
+        return None;
+    }
+    let info = fence.trim_start_matches('`');
+    // A backtick in the info string can be part of an inline code span.
+    if info.contains('`') {
+        return None;
+    }
+    Some((fence.len() - info.len(), indent, info.trim()))
+}
+
 fn is_block_start(line: &str) -> bool {
-    line.starts_with("```")
+    opening_fence(line).is_some()
         || line.starts_with('#')
         || line.starts_with("> ")
         || line == "---"
