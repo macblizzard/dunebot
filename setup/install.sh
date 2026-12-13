@@ -496,7 +496,7 @@ start_service() {
     fi
     if ! command -v systemctl >/dev/null 2>&1 || ! have_systemd; then
         warn "systemd is not running here, so the unit was written but not started."
-        note "start it by hand: DUNE_HOME=$STATE $BIN"
+        note "start it by hand: DUNE_HOME='$STATE' '$BIN'"
         return 0
     fi
     mkdir -p "$UNIT_DIR"
@@ -746,7 +746,7 @@ next_steps() {
     note "token:   $STATE/local.token (0600, minted on first boot — the CLIs read it, never paste it)"
     say "Account setup:"
     note "Open /setup at the host address below to create the first account."
-    note "On a headless host: sudo DUNED_HOME=$STATE $BIN user add <name>"
+    note "On a headless host: sudo DUNED_HOME='$STATE' '$BIN' user add <name>"
     note "Sign in with the host address and your account. Existing accounts can sign in directly."
     printf '\n'
     say "Verify:"

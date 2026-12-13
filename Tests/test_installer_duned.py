@@ -374,6 +374,27 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         self.assertIn(f"ExecStart={binary}", unit)
         self.assertIn("EnvironmentFile=-" + str(self.root / "conf" / "duned.env"), unit)
 
+    def test_manual_start_quotes_install_paths(self) -> None:
+        cat = self.stubs / "cat"
+        cat.write_text(
+            '#!/bin/sh\nif [ "$1" = /proc/1/comm ]; then echo init; '
+            'else exec /bin/cat "$@"; fi\n',
+            encoding="utf-8",
+        )
+        cat.chmod(0o755)
+        args = self.install_args("Dune&Co")
+        state = self.root / "Dune&Co" / "state"
+        binary = self.root / "Dune&Co" / "opt" / "bin" / "duned"
+        done = self.run_installer(*args, DUNE_BASE_URL=f"file://{self.release}")
+        self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
+        command = next(line.split("start it by hand: ", 1)[1]
+                       for line in done.stdout.splitlines() if "start it by hand: " in line)
+        binary.write_text('#!/bin/sh\nprintf "%s\\n" "$DUNE_HOME"\n', encoding="utf-8")
+        launched = subprocess.run(["sh", "-c", command], capture_output=True, text=True, timeout=5)
+        self.assertEqual(launched.returncode, 0, launched.stderr)
+        self.assertEqual(launched.stdout.strip(), str(state))
+        self.assertIn(f"sudo DUNED_HOME='{state}' '{binary}' user add", done.stdout)
+
     def test_a_wget_only_install_checks_health_after_both_starts(self) -> None:
         self.set_tailscale(logged_in=True)
         health_log = self.root / "health.log"
@@ -695,7 +716,7 @@ class ItPublishesTheService(InstallerCase):
         self.assertFalse(pair_log.exists())
         state = self.root / "run" / "state"
         binary = self.root / "run" / "opt" / "bin" / "duned"
-        self.assertIn(f"DUNED_HOME={state} {binary} user add <name>", done.stdout)
+        self.assertIn(f"DUNED_HOME='{state}' '{binary}' user add <name>", done.stdout)
 
     def test_a_public_host_the_owner_chose_earlier_survives_the_upgrade(self) -> None:
         self.set_tailscale(logged_in=True)
