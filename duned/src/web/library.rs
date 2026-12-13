@@ -953,6 +953,18 @@ mod tests {
     }
 
     #[test]
+    fn markdown_preview_preserves_nested_fence_text() {
+        let dir = scratch("markdown-nested-fence");
+        let markdown = dir.join("README.md");
+        std::fs::write(&markdown, "````markdown\n```rust\nfn main() {}\n```\n````\nAfter\n").unwrap();
+        let card = file_card("aria", &markdown, "README.md").into_string();
+        std::fs::remove_dir_all(&dir).ok();
+
+        assert!(card.contains("<code>```rust\nfn main() {}\n```</code>"), "{card}");
+        assert!(card.contains("<p class=\"md-p\">After</p>"), "{card}");
+    }
+
+    #[test]
     fn only_a_pdf_with_pdf_bytes_gets_the_inline_viewer() {
         let dir = scratch("pdf-preview");
         let good = dir.join("report.pdf");
