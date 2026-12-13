@@ -599,19 +599,50 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 /* ---- conversation --------------------------------------------------------- */
 
 /* The chat header is not a bar: it is the Mac's floating row — a 40 pt pill of face and name over
-   the transcript, on the same gutter the messages use. */
+   the transcript, on the same gutter the messages use.
+
+   The row floats *over* the transcript, and the transcript scrolls under it: the header is pulled
+   back over the scroll port by its own height (the port pays that height back as top padding, so
+   the first row still starts below the pill), and a glass layer behind the pill — a translucent
+   canvas tint over a backdrop blur — fades out below the header instead of ending in a hard edge,
+   so a message sliding up dissolves into the top of the window rather than being cut by it. The
+   layer itself takes no pointer events, and neither does the header around the pill: only the
+   controls are clickable, the glass is not a lid on the transcript. */
 .chat-head {
   flex: none;
+  position: relative;
+  z-index: 10;
   display: flex; align-items: center;
   height: var(--header-h);
+  margin-bottom: calc(-1 * var(--header-h));
   padding: 0 var(--reading-inset);
+  pointer-events: none;
 }
+.chat-head::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -36px;
+  pointer-events: none;
+  background: linear-gradient(to bottom,
+    color-mix(in srgb, var(--db-canvas) 78%, transparent),
+    color-mix(in srgb, var(--db-canvas) 45%, transparent) 62%,
+    transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 36px), transparent);
+}
+.chat-head > * { position: relative; pointer-events: auto; }
 .bot-pill {
   display: inline-flex; align-items: center; gap: 7px;
   height: var(--header-pill);
   padding: 4px 12px 4px 4px;
   border-radius: 999px;
-  background: var(--db-surface);
+  /* The pill is glass too: the surface role at a veil's strength, blurred over whatever message
+     is passing beneath it, so it floats on the transcript rather than sitting in a bar. */
+  background: color-mix(in srgb, var(--db-surface) 72%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  backdrop-filter: blur(16px) saturate(1.5);
   border: 1px solid var(--db-border);
   max-width: min(100%, var(--sidebar-max));
   color: inherit; text-decoration: none;
@@ -627,6 +658,19 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .bot-pill .name {
   font-size: var(--text-header); font-weight: 600; color: var(--db-text-primary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* Without a backdrop filter there is no glass to fade, so the tint carries the whole effect and
+   stays near-opaque where the pill sits: a message under the header is veiled, never competing
+   with the bot's name for the same pixels. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .chat-head::before {
+    background: linear-gradient(to bottom,
+      color-mix(in srgb, var(--db-canvas) 96%, transparent),
+      color-mix(in srgb, var(--db-canvas) 72%, transparent) 62%,
+      transparent);
+  }
+  .bot-pill { background: var(--db-surface); }
 }
 
 /* A room's header: the members' faces, the name, who is in it, and one Edit control that opens
@@ -699,6 +743,11 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .chat-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
+  /* The header floats over this port, so the port pays its height back at the top: the first row
+     starts below the pill and only passes under the glass once the reader scrolls it there, and a
+     jump to a row lands below the header rather than beneath it. */
+  padding-top: var(--header-h);
+  scroll-padding-top: calc(var(--header-h) + 10px);
   padding-bottom: var(--composer-space);
   scroll-padding-bottom: calc(var(--composer-space) + var(--chat-pad));
 }
@@ -1440,7 +1489,8 @@ mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-
   .railfoot .foot-btn { width: var(--touch-target); height: var(--touch-target); }
   .group-add { width: var(--touch-target); height: var(--touch-target); }
   .railfoot .foot-btn.spacer { margin-left: auto; }
-  .chat-head { padding: 6px 14px 0; height: auto; }
+  .chat-head { padding: 6px 14px 0; height: auto; margin-bottom: calc(-1 * (var(--header-pill) + 6px)); }
+  .chat-body { padding-top: calc(var(--header-pill) + 6px); scroll-padding-top: calc(var(--header-pill) + 16px); }
   .chat-inner, .page { padding-left: 14px; padding-right: 14px; }
   .chat-inner { padding-top: 8px; }
   .composer { padding-left: 14px; padding-right: 14px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
