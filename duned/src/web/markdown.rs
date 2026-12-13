@@ -79,9 +79,11 @@ fn parse(text: &str) -> Vec<Block> {
             i += 1;
             let body_start = i;
             while i < lines.len() {
-                let candidate = lines[i];
+                let candidate = lines[i].trim_start_matches(' ');
+                let indent = lines[i].len() - candidate.len();
                 let suffix = candidate.trim_start_matches('`');
-                if candidate.len() - suffix.len() >= fence_len
+                if indent <= 3
+                    && candidate.len() - suffix.len() >= fence_len
                     && suffix.trim_matches([' ', '\t']).is_empty()
                 {
                     break;
