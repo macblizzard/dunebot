@@ -97,10 +97,11 @@ class BothNativeConversationsMountIt(unittest.TestCase):
 
     def test_the_room_view_uses_the_same_dissolve(self) -> None:
         source = read(ROOM)
-        roster_start = source.index("    private var roster: some View")
-        fade = source.index("ConversationHeaderFade(")
+        core = source.index("private var core: some View")
+        roster = source.index("                roster\n", core)
+        fade = source.index("ConversationHeaderFade(", roster)
         self.assertIn("height: proxy.size.height + Geometry.roomHeaderFade", source[fade:])
-        self.assertLess(roster_start, fade)
+        self.assertLess(roster, fade)
         self.assertIn(".background(alignment: .top)", source[roster_start:fade])
         self.assertIn(".foregroundStyle(Tokens.textSecondary)", source[roster_start:fade],
                       "member labels need strong contrast over the glass")
