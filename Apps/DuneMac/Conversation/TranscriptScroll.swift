@@ -165,7 +165,12 @@ struct TranscriptScroll: View {
             ZStack(alignment: .top) {
                 transcript
                 if !search.isOpen {
-                    ConversationHeaderFade()
+                    // Match ConversationHeader's complete row and its 6 pt top inset;
+                    // begin the dissolve below the controls, never halfway through the pill.
+                    ConversationHeaderFade(
+                        height: Geometry.chatHeader + 6 + Geometry.roomHeaderFade,
+                        solidHeight: Geometry.chatHeader + 6
+                    )
                 }
             }
         }
