@@ -337,6 +337,7 @@ fn is_row_line(line: &str) -> bool {
         || trimmed.starts_with("- ")
         || trimmed.starts_with("* ")
         || trimmed.starts_with("+ ")
+        || numbered_line(line).is_some()
     {
         return false;
     }
