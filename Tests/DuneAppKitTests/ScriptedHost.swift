@@ -11,6 +11,9 @@ import DuneKit
 final class ScriptedHost: HostClientProtocol, @unchecked Sendable {
 
     let session: SessionID
+    /// Unique hostname for the in-process HTTP transport below. Tests run in parallel, so each
+    /// scripted host routes only its own requests.
+    let transportID = UUID().uuidString.lowercased()
 
     init(session: SessionID) {
         self.session = session
@@ -129,7 +132,8 @@ final class ScriptedHost: HostClientProtocol, @unchecked Sendable {
         categoryWrites.append("create:\(name)")
         let category = BotCategory(id: "cat-\(categoryState.categories.count + 1)", name: name)
         categoryState = BotCategoryState(categories: categoryState.categories + [category],
-                                         assignments: categoryState.assignments)
+                                         assignments: categoryState.assignments,
+                                         order: categoryState.order)
         return categoryState
     }
 
@@ -138,7 +142,8 @@ final class ScriptedHost: HostClientProtocol, @unchecked Sendable {
         categoryWrites.append("rename:\(id):\(name)")
         categoryState = BotCategoryState(
             categories: categoryState.categories.map { $0.id == id ? BotCategory(id: id, name: name) : $0 },
-            assignments: categoryState.assignments)
+            assignments: categoryState.assignments,
+            order: categoryState.order)
         return categoryState
     }
 
@@ -147,7 +152,8 @@ final class ScriptedHost: HostClientProtocol, @unchecked Sendable {
         categoryWrites.append("delete:\(id)")
         categoryState = BotCategoryState(
             categories: categoryState.categories.filter { $0.id != id },
-            assignments: categoryState.assignments.filter { $0.value != id })
+            assignments: categoryState.assignments.filter { $0.value != id },
+            order: categoryState.order.filter { $0 != id })
         return categoryState
     }
 
@@ -169,7 +175,12 @@ final class ScriptedHost: HostClientProtocol, @unchecked Sendable {
         var assignments = categoryState.assignments
         assignments[profile] = categoryID
         categoryState = BotCategoryState(categories: categoryState.categories,
-                                         assignments: assignments)
+                                         assignments: assignments,
+                                         order: categoryState.order)
+        // On the host a bot's category is a field of the bot, read back through GET /v1/bots.
+        if let index = bots.firstIndex(where: { $0.id == profile }) {
+            bots[index] = bots[index].withCategory(categoryID)
+        }
         return categoryState
     }
 
@@ -184,5 +195,199 @@ final class ScriptedHost: HostClientProtocol, @unchecked Sendable {
     }
 
     func botUsage(bot: String) async throws -> BotUsage { throw BotAdminUnavailable() }
+}
+
+// MARK: - Host HTTP transport for AppModel.start()
+
+extension ScriptedHost {
+    private var transportHost: String { "scripted-\(transportID).invalid" }
+    private var transportOrigin: URL { URL(string: "https://\(transportHost)")! }
+
+    /// The daemon's `/v1/health` and `/v1/bots` routes, answered in process from this host's
+    /// scripted state for the model's `BotEventsClient`.
+    func makeBotEvents() -> BotEventsClient {
+        ScriptedHostTransportRegistry.shared.register(self, id: transportID)
+        let session = makeTransportSession()
+        let origin = transportOrigin
+        let credential = HostCredential.seeded(origin: origin,
+                                               accessToken: "scripted-only",
+                                               expiresIn: 3_600,
+                                               session: session)
+        return BotEventsClient(endpoint: {
+            HostEndpoint(baseURL: origin, credential: credential)
+        }, origin: { origin }, session: session)
+    }
+
+    /// The host's `/v1/categories` and `PATCH /v1/bots/{bot}` routes, answered in process from
+    /// the same scripted document and write log.
+    func makeHostCategories() -> HostCategoriesClient {
+        ScriptedHostTransportRegistry.shared.register(self, id: transportID)
+        let session = makeTransportSession()
+        let origin = transportOrigin
+        return HostCategoriesClient(endpoint: {
+            (baseURL: origin, bearer: "scripted-only")
+        }, session: session)
+    }
+
+    private func makeTransportSession() -> URLSession {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ScriptedHostURLProtocol.self]
+        return URLSession(configuration: configuration)
+    }
+
+    /// One request from the in-process transport, in the host's own JSON shapes.
+    func handleTransport(method: String, path: [String],
+                         body: [String: Any]) async throws -> (Int, [String: Any]) {
+        switch (method, path) {
+        case ("GET", ["v1", "health"]):
+            return (200, ["status": "ok"])
+        case ("GET", ["v1", "bots"]):
+            let rows: [[String: Any]] = bots.map { bot in
+                var row: [String: Any] = [
+                    "bot": bot.id,
+                    "name": bot.displayName,
+                    "harness": "scripted",
+                    "bound": true,
+                    "live": true,
+                    "answering": false,
+                    "unread": 0,
+                ]
+                if let category = bot.category { row["category"] = category }
+                return row
+            }
+            return (200, ["harness": true, "bots": rows])
+        case ("GET", ["v1", "categories"]):
+            return (200, Self.categoryJSON(try await botCategories()))
+        case ("POST", ["v1", "categories"]):
+            guard let name = body["name"] as? String else { throw ScriptedTransportError.badRequest }
+            return (200, Self.categoryJSON(try await createBotCategory(name: name)))
+        case ("PATCH", ["v1", "categories"]):
+            if let ids = body["order"] as? [String] {
+                return (200, Self.categoryJSON(try await reorderBotCategories(ids: ids)))
+            }
+            guard let name = body["name"] as? String,
+                  let rename = body["rename"] as? String else { throw ScriptedTransportError.badRequest }
+            return (200, Self.categoryJSON(try await renameBotCategory(id: name, to: rename)))
+        case ("DELETE", let p) where p.count == 3 && p[0] == "v1" && p[1] == "categories":
+            return (200, Self.categoryJSON(try await deleteBotCategory(id: p[2])))
+        case ("PATCH", let p) where p.count == 3 && p[0] == "v1" && p[1] == "bots":
+            // `null` decodes to nil: the host takes the bot out of its group.
+            let category = body["category"] as? String
+            return (200, Self.categoryJSON(try await setBotCategory(profile: p[2],
+                                                                    categoryID: category)))
+        default:
+            return (404, ["detail": "the scripted host has no route for \(method) /\(path.joined(separator: "/"))"])
+        }
+    }
+
+    private static func categoryJSON(_ state: BotCategoryState) -> [String: Any] {
+        [
+            "categories": state.categories.map { ["id": $0.id, "name": $0.name] },
+            "assignments": state.assignments,
+            "order": state.order,
+        ]
+    }
+}
+
+private enum ScriptedTransportError: Error {
+    case badRequest
+}
+
+private final class ScriptedHostTarget {
+    weak var host: ScriptedHost?
+    init(_ host: ScriptedHost) { self.host = host }
+}
+
+private final class ScriptedHostTransportRegistry {
+    static let shared = ScriptedHostTransportRegistry()
+    private let lock = NSLock()
+    private var targets: [String: ScriptedHostTarget] = [:]
+
+    func register(_ host: ScriptedHost, id: String) {
+        lock.lock()
+        targets[id] = ScriptedHostTarget(host)
+        lock.unlock()
+    }
+
+    func host(id: String) -> ScriptedHost? {
+        lock.lock()
+        defer { lock.unlock() }
+        return targets[id]?.host
+    }
+}
+
+/// Answers the scripted host's own URLSession requests from `ScriptedHost`, with no socket.
+private final class ScriptedHostURLProtocol: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let host = request.url?.host else { return false }
+        return host.hasPrefix("scripted-") && host.hasSuffix(".invalid")
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url,
+              let hostName = url.host,
+              hostName.hasPrefix("scripted-"),
+              hostName.hasSuffix(".invalid") else {
+            fail(URLError(.badURL))
+            return
+        }
+        let id = String(hostName.dropFirst("scripted-".count).dropLast(".invalid".count))
+        guard let host = ScriptedHostTransportRegistry.shared.host(id: id) else {
+            fail(URLError(.cannotFindHost))
+            return
+        }
+        let bodyData = Self.bodyData(of: request)
+        let body = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any] ?? [:]
+        let method = request.httpMethod ?? "GET"
+        let path = url.pathComponents.filter { $0 != "/" }
+        Task {
+            do {
+                let (status, json) = try await host.handleTransport(method: method, path: path, body: body)
+                self.respond(status: status, json: json)
+            } catch {
+                self.respond(status: 500, json: ["detail": error.localizedDescription])
+            }
+        }
+    }
+
+    override func stopLoading() {}
+
+    private static func bodyData(of request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        let size = 4096
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: size)
+        defer { buffer.deallocate() }
+        while stream.hasBytesAvailable {
+            let read = stream.read(buffer, maxLength: size)
+            if read <= 0 { break }
+            data.append(buffer, count: read)
+        }
+        return data
+    }
+
+    private func respond(status: Int, json: [String: Any]) {
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url,
+                                             statusCode: status,
+                                             httpVersion: "HTTP/1.1",
+                                             headerFields: ["Content-Type": "application/json"]),
+              let body = try? JSONSerialization.data(withJSONObject: json) else {
+            fail(URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: body)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func fail(_ error: Error) {
+        client?.urlProtocol(self, didFailWithError: error)
+    }
 }
 #endif

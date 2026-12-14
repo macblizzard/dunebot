@@ -4,6 +4,17 @@ import XCTest
 @testable import DuneAppKit
 import DuneKit
 
+/// An `AppModel` wired to the scripted host's own HTTP routes: `start()` probes `/v1/health`,
+/// reads `/v1/bots` (including each bot's `category`) and reads/writes `/v1/categories` through
+/// the same `BotEventsClient` and `HostCategoriesClient` the real apps inject.
+@MainActor
+private func scriptedModel(_ scripted: ScriptedHost, host: String) -> AppModel {
+    let model = AppModel(client: scripted, hostName: host)
+    model.botEvents = scripted.makeBotEvents()
+    model.hostCategories = scripted.makeHostCategories()
+    return model
+}
+
 /// Categories are host state: both apps read the same document, write through to it, and keep only
 /// a read cache so a launch with no wire still draws the groups.
 ///
@@ -31,8 +42,9 @@ final class AppModelCategoriesTests: XCTestCase {
         let host = hostName("connect")
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
+        scripted.bots = [Bot(id: "cody", category: "cat-1")]
         scripted.categoryState = document(["Work"], assignments: ["cody": "cat-1"])
-        let model = AppModel(client: scripted, hostName: host)
+        let model = scriptedModel(scripted, host: host)
 
         await model.start()
         XCTAssertEqual(model.botCategories.map(\.name), ["Work"])
@@ -45,7 +57,7 @@ final class AppModelCategoriesTests: XCTestCase {
         let host = hostName("write")
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
-        let model = AppModel(client: scripted, hostName: host)
+        let model = scriptedModel(scripted, host: host)
         await model.start()
         let readsBefore = scripted.categoryReads
 
@@ -63,8 +75,9 @@ final class AppModelCategoriesTests: XCTestCase {
         let host = hostName("assign")
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
+        scripted.bots = [Bot(id: "cody")]
         scripted.categoryState = document(["Work"])
-        let model = AppModel(client: scripted, hostName: host)
+        let model = scriptedModel(scripted, host: host)
         await model.start()
 
         try await model.setBotCategory("cody", to: "cat-1")
@@ -83,7 +96,8 @@ final class AppModelCategoriesTests: XCTestCase {
         let host = hostName("refresh")
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
-        let model = AppModel(client: scripted, hostName: host)
+        scripted.bots = [Bot(id: "aria", category: "cat-1")]
+        let model = scriptedModel(scripted, host: host)
         await model.start()
         XCTAssertTrue(model.botCategories.isEmpty)
 
@@ -102,22 +116,25 @@ final class AppModelCategoriesTests: XCTestCase {
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
 
         let online = ScriptedHost(session: "s1")
+        online.bots = [Bot(id: "cody", category: "cat-2")]
         online.categoryState = document(["Work", "Home"], assignments: ["cody": "cat-2"])
-        let first = AppModel(client: online, hostName: host)
+        let first = scriptedModel(online, host: host)
         await first.start()
         await first.stop()
 
         let offline = ScriptedHost(session: "s1")
+        offline.bots = [Bot(id: "cody", category: "cat-2")]
         offline.categoryError = URLError(.notConnectedToInternet)
-        let reopened = AppModel(client: offline, hostName: host)
+        let reopened = scriptedModel(offline, host: host)
 
         XCTAssertEqual(reopened.botCategories.map(\.name), ["Work", "Home"],
                        "the last document the host answered with is drawn before any wire")
-        XCTAssertEqual(reopened.categoryID(for: "cody"), "cat-2")
 
         await reopened.start()   // the host refuses; the cache is what stands
         XCTAssertEqual(reopened.botCategories.map(\.name), ["Work", "Home"],
                        "a failed read is not an empty document")
+        XCTAssertEqual(reopened.categoryID(for: "cody"), "cat-2",
+                       "the bot roster still carries the bot's own group")
         await reopened.stop()
     }
 
@@ -126,7 +143,7 @@ final class AppModelCategoriesTests: XCTestCase {
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
         scripted.categoryState = document(["Work"])
-        let model = AppModel(client: scripted, hostName: host)
+        let model = scriptedModel(scripted, host: host)
         await model.start()
 
         scripted.categoryError = URLError(.cannotConnectToHost)
@@ -146,7 +163,7 @@ final class AppModelCategoriesTests: XCTestCase {
         let host = hostName("overtake")
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
-        let model = AppModel(client: scripted, hostName: host)
+        let model = scriptedModel(scripted, host: host)
         await model.start()
 
         scripted.categoryReadDelay = .milliseconds(300)
@@ -172,11 +189,11 @@ final class AppModelCategoriesTests: XCTestCase {
 
         let firstScripted = ScriptedHost(session: "s1")
         firstScripted.categoryState = document(["Work"])
-        let first = AppModel(client: firstScripted, hostName: firstHost)
+        let first = scriptedModel(firstScripted, host: firstHost)
         await first.start()
         await first.stop()
 
-        let second = AppModel(client: ScriptedHost(session: "s1"), hostName: secondHost)
+        let second = scriptedModel(ScriptedHost(session: "s1"), host: secondHost)
         XCTAssertTrue(second.botCategories.isEmpty, "the cache is per host, like the file it mirrors")
         await second.stop()
     }
@@ -232,7 +249,7 @@ final class BotCategoryOrderTests: XCTestCase {
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
         scripted.categoryState = state(["Alpha", "Beta", "Gamma"])
-        let model = AppModel(client: scripted, hostName: host)
+        let model = scriptedModel(scripted, host: host)
         await model.start()
         XCTAssertEqual(categoryNames(model), ["Alpha", "Beta", "Gamma"])
 
@@ -249,7 +266,7 @@ final class BotCategoryOrderTests: XCTestCase {
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
         scripted.categoryState = state(["Alpha", "Beta"])
-        let model = AppModel(client: scripted, hostName: host)
+        let model = scriptedModel(scripted, host: host)
         await model.start()
 
         XCTAssertFalse(model.canMoveBotCategory(id: "cat-1", by: -1))
@@ -272,7 +289,7 @@ final class BotCategoryOrderTests: XCTestCase {
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
         scripted.categoryState = state(["Alpha", "Beta"])
-        let model = AppModel(client: scripted, hostName: host)
+        let model = scriptedModel(scripted, host: host)
         await model.start()
 
         XCTAssertFalse(model.canMoveBotCategory(id: BotGrouping.uncategorizedID, by: -1))
@@ -293,7 +310,7 @@ final class BotCategoryOrderTests: XCTestCase {
         defer { UserDefaults.standard.removeObject(forKey: cacheKey(host)) }
         let scripted = ScriptedHost(session: "s1")
         scripted.categoryState = state(["Alpha", "Beta"])
-        let model = AppModel(client: scripted, hostName: host)
+        let model = scriptedModel(scripted, host: host)
         await model.start()
 
         scripted.categoryError = URLError(.cannotConnectToHost)

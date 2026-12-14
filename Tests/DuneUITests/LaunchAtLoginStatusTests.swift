@@ -33,7 +33,10 @@ final class LaunchAtLoginStatusTests: XCTestCase {
         for status in LaunchAtLoginStatus.allCases {
             XCTAssertFalse(status.detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                            "\(status.rawValue) has no explanation")
-            XCTAssertGreaterThan(status.detail.count, 40, "\(status.rawValue) says too little to act on")
+            // The settings-pane copy sweep reduced these to one-line states; the shortest is
+            // "Dunebot does not start by itself." Keep a non-trivial sentence rather than the old
+            // multi-clause paragraphs.
+            XCTAssertGreaterThan(status.detail.count, 20, "\(status.rawValue) says too little to act on")
         }
     }
 
@@ -59,6 +62,7 @@ final class LaunchAtLoginStatusTests: XCTestCase {
 
     func testOffStateSaysWhatStaysUnavailable() {
         let text = LaunchAtLoginStatus.off.detail.lowercased()
-        XCTAssertTrue(text.contains("restart") || text.contains("open"), "off should say when it bites")
+        XCTAssertTrue(text.contains("does not start") || text.contains("by itself"),
+                      "off should say that the app does not start on its own")
     }
 }

@@ -31,10 +31,11 @@ import SwiftUI
 /// `WorkspaceStore`). Rather than betting on defaults-domain ordering, the fixture reaches the
 /// same three facts through the app's public API after `start()`:
 /// `setSidebarWidth` (wide list, so the bot block is drawn), `showsContext` (panel shown) and
-/// `togglePin` (Assistant first). The only keys it ever names are `dunebot.pinnedBots.dunebot-fixture` /
-/// `dunebot.botActivity.dunebot-fixture` / `dunebot.hiddenBots.dunebot-fixture` — `dunebot-fixture`
-/// is not a host any real pairing can produce (`displayHost` is a DNS label), so the developer's
-/// own pins, activity and window geometry are neither read nor overwritten.
+/// `togglePin` (Assistant first). The only keys it ever names are the `dunebot-fixture`-suffixed
+/// AppModel caches (`pinnedBots`, `botActivity`, `hiddenBots`, `lastRead`, `botCategories`,
+/// `contextUsage`, `roomRead`, notification mute) — `dunebot-fixture` is not a host any real
+/// pairing can produce (`displayHost` is a DNS label), so the developer's own state and window
+/// geometry are neither read nor overwritten.
 enum UITestFixture {
 
     /// Both are required; either one alone does nothing.
@@ -62,6 +63,9 @@ enum UITestFixture {
     /// Set by `storeForLaunch`; read by `attachFixtureHostIfNeeded`.
     fileprivate(set) static var isActive = false
     fileprivate(set) static var didAttach = false
+    /// Mirrors the late reply into the fixture host's roster, so a roster sweep that lands after
+    /// `.messageComplete` confirms the unread count instead of erasing it.
+    fileprivate(set) static var hasLateReply = false
     fileprivate static var client: FixtureHostClient?
 
     /// `@StateObject`'s autoclosure is not contractually once-only, and a second fixture store
@@ -99,6 +103,7 @@ enum UITestFixture {
         let client = FixtureHostClient()
         self.client = client
         isActive = true
+        hasLateReply = false
         let model = AppModel(client: client, hostName: hostName)
         model.botEvents = FixtureHostTransport.makeBotEventsClient()
         let store = WorkspaceStore(model: model,
@@ -153,9 +158,16 @@ extension UITestFixture {
     fileprivate static func deliverLateReply(on model: AppModel) {
         guard let client = UITestFixture.client else { return }
         Task { @MainActor in
-            // A beat, so the pane's `.onAppear` has already claimed the bot as visible.
-            try? await Task.sleep(nanoseconds: 600_000_000)
+            // Wait for the conversation pane's `.onAppear` to claim the bot instead of guessing
+            // with a fixed sleep. That is the state a real reply lands in, and it follows a slow
+            // or fast launch rather than racing it. The 10 s ceiling keeps a missing pane from
+            // leaving the reply queued forever.
+            let deadline = Date().addingTimeInterval(10)
+            while model.visibleBotID != pinnedBotID, Date() < deadline, !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 20_000_000)
+            }
             model.setVisibleBot(nil)
+            hasLateReply = true
             client.emit(.messageComplete(session: sessionID, text: lateReply))
         }
     }
@@ -206,12 +218,17 @@ struct FixtureWindowOpener: View {
 enum FixtureDefaults {
 
     /// Every key is suffixed with the fixture host name. Nothing outside `dunebot-fixture` is
-    /// named, so a real host's pins, activity and hidden list are untouched.
+    /// named, so a real host's state is untouched, and each launch starts from the same document.
     static func keys(hostName: String) -> [String] {
         [
-            "dunebot.pinnedBots.\(hostName)",     // AppModel.pinnedBotsKey
-            "dunebot.botActivity.\(hostName)",    // AppModel.botActivityKey
-            "dunebot.hiddenBots.\(hostName)",     // AppModel.hiddenKey
+            "dunebot.pinnedBots.\(hostName)",           // AppModel.pinnedBotsKey
+            "dunebot.botActivity.\(hostName)",          // AppModel.botActivityKey
+            "dunebot.hiddenBots.\(hostName)",           // AppModel.hiddenKey
+            "dunebot.lastRead.\(hostName)",             // AppModel.lastReadKey
+            "dunebot.botCategories.\(hostName)",        // AppModel.botCategoriesKey
+            "dunebot.contextUsage.\(hostName)",         // AppModel.contextUsageKey
+            "dunebot.roomRead.\(hostName)",             // AppModel.roomReadKey
+            "dunebot.notifications.muted.\(hostName)",  // AppModel.mutedNotificationsKey
         ]
     }
 
@@ -293,10 +310,10 @@ enum FixtureContent {
                 "bound": true,
                 "live": true,
                 "answering": false,
-                "unread": 0,
+                "unread": bot.id == UITestFixture.pinnedBotID && UITestFixture.hasLateReply ? 1 : 0,
                 "session_id": BotEventsClient.transcriptSession(for: bot.id),
                 "last": [
-                    "text": "Ready when you are.",
+                    "text": (bot.id == UITestFixture.pinnedBotID && UITestFixture.hasLateReply) ? UITestFixture.lateReply : "Ready when you are.",
                     "role": "assistant",
                     "at": 1_767_225_600.0,
                 ],

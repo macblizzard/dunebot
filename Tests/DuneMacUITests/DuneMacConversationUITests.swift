@@ -49,10 +49,14 @@ final class DuneMacConversationUITests: XCTestCase {
 
         // The assistant's answer rendered as blocks: a heading, the table's cells, the fenced
         // code, and a sentence from the long paragraph.
-        XCTAssertTrue(element(containing: "Vault backup audit").exists, "markdown heading missing")
-        XCTAssertTrue(element(containing: "vault/attachments").exists, "markdown table missing")
-        XCTAssertTrue(element(containing: "diff -rq ~/vault/docs").exists, "fenced code block missing")
-        XCTAssertTrue(element(containing: "paying that cost once").exists, "long paragraph missing")
+        XCTAssertTrue(element(containing: "Vault backup audit").waitForExistence(timeout: 10),
+                      "markdown heading missing")
+        XCTAssertTrue(element(containing: "vault/attachments").waitForExistence(timeout: 10),
+                      "markdown table missing")
+        XCTAssertTrue(element(containing: "diff -rq ~/vault/docs").waitForExistence(timeout: 10),
+                      "fenced code block missing")
+        XCTAssertTrue(element(containing: "paying that cost once").waitForExistence(timeout: 10),
+                      "long paragraph missing")
         XCTAssertTrue(identifier("botPanelButton").waitForExistence(timeout: 10),
                       "the conversation header is not on screen")
 
@@ -66,7 +70,8 @@ final class DuneMacConversationUITests: XCTestCase {
 
         XCTAssertTrue(element(containing: Self.userMessage).waitForExistence(timeout: 20),
                       "the user's message is not on screen")
-        XCTAssertTrue(element(containing: "Vault backup audit").exists, "markdown heading missing")
+        XCTAssertTrue(element(containing: "Vault backup audit").waitForExistence(timeout: 10),
+                      "markdown heading missing")
         XCTAssertTrue(identifier("botPanelButton").waitForExistence(timeout: 10),
                       "the conversation header is not on screen")
 
@@ -101,7 +106,7 @@ final class DuneMacConversationUITests: XCTestCase {
                       "expected 1 match, got \(count.label)")
         screenshot("Search · attachments · 1 match")
 
-        app.buttons["Done"].click()
+        window.buttons["Done"].click()
         let closed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: field)
         wait(for: [closed], timeout: 10)
     }
@@ -218,7 +223,7 @@ final class DuneMacConversationUITests: XCTestCase {
     func testNormalLaunchDoesNotShowFixtureContent() {
         app.launch()
         app.activate()
-        if !app.windows.firstMatch.waitForExistence(timeout: 60) {
+        if !window.waitForExistence(timeout: 60) {
             // Say what the process did, not just that no window appeared: a terminated app means a
             // crash at launch, a running app with no window means the scene never rendered.
             XCTFail("Dunebot did not open a window (state=\(app.state.rawValue))\n\(app.debugDescription.prefix(4000))")
@@ -228,9 +233,9 @@ final class DuneMacConversationUITests: XCTestCase {
         // Ask the cheap collection (static texts) rather than a whole-tree descendants query:
         // without the fixture this launch may be showing a pairing sheet, and the generic query
         // took minutes to evaluate here.
-        let heading = app.staticTexts.matching(
+        let heading = window.staticTexts.matching(
             NSPredicate(format: "label CONTAINS[c] %@", "Vault backup audit")).firstMatch
-        let message = app.staticTexts.matching(
+        let message = window.staticTexts.matching(
             NSPredicate(format: "label CONTAINS[c] %@", Self.userMessage)).firstMatch
         XCTAssertFalse(heading.waitForExistence(timeout: 3), "fixture content rendered in a normal launch")
         XCTAssertFalse(message.exists, "fixture transcript rendered in a normal launch")
@@ -239,15 +244,28 @@ final class DuneMacConversationUITests: XCTestCase {
 
     // MARK: - Helpers
 
+    /// The workspace window, not the whole application tree. Queries must stay inside it: the
+    /// app's descendants also include the macOS menu bar and status-item windows, and evaluating
+    /// a broad predicate across that tree is what timed out in CI.
+    private var window: XCUIElement { app.windows.firstMatch }
+
     private func launchFixture(extraArguments: [String] = []) {
-        app.launchArguments = ["-uiTestFixture",
-                               "-uiTestFixtureToken",
-                               Self.fixtureToken] + extraArguments
+        // Force the fixture's visible defaults instead of inheriting a developer's stored window
+        // state or appearance. The light test overrides the theme through `extraArguments`.
+        var arguments = ["-uiTestFixture",
+                         "-uiTestFixtureToken",
+                         Self.fixtureToken,
+                         "-dunebot.workspace.sidebarHidden", "NO",
+                         "-appearance.windowOpacity", "1"]
+        if !extraArguments.contains("-dunebot.theme") {
+            arguments += ["-dunebot.theme", "midnight"]
+        }
+        app.launchArguments = arguments + extraArguments
         app.launch()
         // A hosted runner can start the app behind other windows; activation is what makes the
         // window query reliable, not `isHittable` (which depends on focus, not on existence).
         app.activate()
-        if !app.windows.firstMatch.waitForExistence(timeout: 30) {
+        if !window.waitForExistence(timeout: 30) {
             // A missing window is either a launch-time crash (state != running) or a scene that
             // never rendered; print both facts so the CI log answers the question.
             XCTFail("Dunebot did not open a window (state=\(app.state.rawValue))\n\(app.debugDescription.prefix(3000))")
@@ -260,23 +278,21 @@ final class DuneMacConversationUITests: XCTestCase {
                       "the fixture host never attached")
     }
 
-    /// Label- or value-matched element, regardless of the role SwiftUI picked for a block of
-    /// markdown (a selectable text is not always a `staticText`). Plain texts are preferred,
-    /// because those are the ones with a frame that can actually be clicked.
+    /// Label- or value-matched element inside the workspace window, regardless of the role SwiftUI
+    /// picked for a block of markdown. Returned as a lazy query (no synchronous `.exists` preflight
+    /// and no all-application fallback), so every caller waits with its own bounded timeout.
     private func element(containing text: String) -> XCUIElement {
         let predicate = NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", text, text)
-        let plainText = app.staticTexts.matching(predicate).firstMatch
-        if plainText.exists { return plainText }
-        return app.descendants(matching: .any).matching(predicate).firstMatch
+        return window.descendants(matching: .any).matching(predicate).firstMatch
     }
 
     private func identifier(_ id: String) -> XCUIElement {
-        app.descendants(matching: .any).matching(identifier: id).firstMatch
+        window.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
     /// The sidebar's bot rows: the app labels each one "<name>, bot[, pinned][, unread]".
     private func botRows() -> XCUIElementQuery {
-        app.buttons.matching(NSPredicate(format: "label CONTAINS[c] ', bot'"))
+        window.buttons.matching(NSPredicate(format: "label CONTAINS[c] ', bot'"))
     }
 
     @discardableResult

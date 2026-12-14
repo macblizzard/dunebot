@@ -120,7 +120,7 @@ final class VoiceServiceTests: XCTestCase {
 
     func testSynthesizeRefusesANonAudioReply() async {
         let service = stubbedService(reply: json([
-            "mime_type": "audio/wav",
+            "mime_type": "text/html",
             "content_base64": Data([1, 2, 3]).base64EncodedString(),
         ]))
         do {
