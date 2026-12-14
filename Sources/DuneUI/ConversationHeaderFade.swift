@@ -1,0 +1,67 @@
+import SwiftUI
+
+/// The glass the transcript scrolls under, between it and the floating chat header.
+///
+/// The header is a pill, not a bar, so nothing in this chrome should end on a hard edge. This layer
+/// samples what is beneath it with the platform's own material, mixes in the active theme's canvas,
+/// and is masked so the blur and the tint dissolve into the rows below instead of stopping at a
+/// line. It is the native reading of the web chat's `.chat-head::before` (PR #54): the same
+/// canvas-role tint over a real backdrop blur, the same dissolve, and the same pointer rule.
+///
+/// **Decoration only.** The layer never receives a click, a drag or a selection: a press that
+/// starts on a message is a press on the message. Only the header's own controls — the pill, the
+/// chips, the search field — are hit-testable, and they are siblings above this view.
+///
+/// **Reduce Transparency** replaces the material with the theme's canvas: a legible scrim rather
+/// than the blur the person asked not to have. `Material` is part of every SwiftUI deployment target
+/// these apps support, so that accessibility setting is the one path that chooses the painted
+/// surface — and it still dissolves, rather than drawing a flat colour band.
+public struct ConversationHeaderFade: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    /// How far below the top of the conversation the dissolve reaches.
+    public var height: CGFloat
+    /// The theme's page colour, mixed over the blur. `Tokens.canvas` unless a surface passes its own.
+    public var tint: Color
+    /// The opaque part of the dissolve, usually the measured height of the floating controls.
+    public var solidHeight: CGFloat
+
+    public init(height: CGFloat = Geometry.chatHeaderFade,
+                tint: Color = Tokens.canvas,
+                solidHeight: CGFloat? = nil) {
+        self.height = height
+        self.tint = tint
+        self.solidHeight = solidHeight ?? height * 0.55
+    }
+
+    public var body: some View {
+        ZStack {
+            if reduceTransparency {
+                tint
+            } else {
+                Rectangle().fill(.ultraThinMaterial)
+                // The material is the refraction; the canvas tint is what keeps a line of text
+                // under the header from competing with the title. It is the web recipe's 78%,
+                // raised for a person who has asked the system for more contrast.
+                tint.opacity(contrast == .increased ? 0.90 : 0.78)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .mask(dissolve)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// Solid behind the controls, then falling to nothing. The hold is just past the pill's own
+    /// height, so the title always has a surface while the first row already has a way out.
+    private var dissolve: some View {
+        let solidLocation = min(max(solidHeight / max(height, 1), 0), 0.99)
+        return LinearGradient(stops: [
+            .init(color: .black, location: 0),
+            .init(color: .black, location: solidLocation),
+            .init(color: .clear, location: 1),
+        ], startPoint: .top, endPoint: .bottom)
+    }
+}

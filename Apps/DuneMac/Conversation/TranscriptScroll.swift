@@ -159,7 +159,15 @@ struct TranscriptScroll: View {
                 searchShortcut
             }
 
-            transcript
+            // Search results stay at full strength while the field is open. In a normal chat the
+            // glass sits at the top of the transcript, behind the floating pill, and dissolves rows
+            // as they scroll beneath it. The decoration never takes a click or selection.
+            ZStack(alignment: .top) {
+                transcript
+                if !search.isOpen {
+                    ConversationHeaderFade()
+                }
+            }
         }
         // Escape closes the bar and clears it. Both doors are wired: the hidden button owns the key
         // while the field has the keyboard (a focused `TextField` cancels its own editing and the

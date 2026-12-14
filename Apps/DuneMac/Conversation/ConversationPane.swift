@@ -75,15 +75,12 @@ struct ConversationPane: View {
                                          faces: store.botFaces)
                     }
                 }
-                // Both ends dissolve instead of being cut: the capsule floats over the foot, and
-                // the header pill floats over the top — so text passes *under* them and fades out
-                // rather than stopping dead at the window edge. The top band is the pill's own
-                // height, which is what makes a scrolled transcript read as one surface going
-                // edge to edge (the house look; the strip alone was visible before).
+                // The foot dissolves instead of being cut: the capsule floats over it, so text
+                // passes *under* the composer and fades out rather than stopping dead at the
+                // window edge. The top does the same in `TranscriptScroll`, where the header's
+                // glass can blur the rows it covers — a mask alone could only make them transparent.
                 .mask(
                     VStack(spacing: 0) {
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                            .frame(height: Geometry.chatHeaderPill + 18)
                         Color.black
                         LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                             .frame(height: max(28, composerHeight))

@@ -6,10 +6,11 @@ a client that talks only to your own machine.
 
 ## Current published versions
 
-As of 11 Dec 2026, the latest macOS and iOS app is **0.1.778 (build 778)**. The browser app is served
-by the host; its latest published host and web release is **duned 0.11.41**. There is no separate
-web-app version. [Apple app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.778) ·
-[Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.41).
+As of 14 Dec 2026, the latest published host and web release is **duned 0.11.48**. There is no
+separate web-app version. The next macOS and iOS build is **0.1.779 (build 779)**, prepared for the
+release that adds the faded chat header; it is not published yet, so the previous signed app release
+remains current. [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.48) ·
+[All releases](https://github.com/macblizzard/dunebot-releases/releases).
 
 ## iOS
 
@@ -663,11 +664,11 @@ while the app is open**.
 - **Nothing about the notification is stored.** Both are drawn from the feed answer and re-derived by
   every check, so a relaunch shows them again. A "Not now" hides the *sheet*, never the row.
 - **Sparkle's Mac feed is published with the app release.** `SUFeedURL` points to the `appcast.xml`
-  asset on `dunebot-releases`; the current `0.1.778` appcast is published and signed. Sparkle handles
+  asset on `dunebot-releases`; the appcast is signed when the release is published. Sparkle handles
   in-place updates, while the app's own checker reports available builds and opens the published
   download URL.
-- **A check that fails still says why.** Settings → About prints the outcome — *Up to date · build 778*,
-  *Could not check · build 778*, or that a newer build cannot be installed here — and every attempt
+- **A check that fails still says why.** Settings → About prints the outcome — *Up to date · build 779*,
+  *Could not check · build 779*, or that a newer build cannot be installed here — and every attempt
   writes one line to the `update` log naming the URL, the transport state and the offer.
 
 ## Search

@@ -273,6 +273,37 @@ jobs:
           path: dist/Dunebot-unsigned.ipa
           if-no-files-found: error
           retention-days: 2
+      # Keep the existing deterministic macOS fixture screenshots as reviewable evidence.
+      # This exercises transcript rendering and the in-chat search bar without network access.
+      - name: Test macOS transcript and search UI
+        run: |
+          set -o pipefail
+          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMac -configuration Debug \
+            -destination 'platform=macOS' -derivedDataPath build/ui-test-derived \
+            -resultBundlePath build/DuneMac-UI.xcresult \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testPopulatedTranscriptRendersMarkdownTableCodeAndProse \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testInChatSearchReportsAndNarrowsTheMatchCount \
+            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" test
+      - name: Export XCTest screenshot attachments
+        if: always()
+        run: |
+          if [ -d build/DuneMac-UI.xcresult ]; then
+            mkdir -p build/DuneMacScreenshots
+            xcrun xcresulttool export attachments \
+              --path build/DuneMac-UI.xcresult \
+              --output-path build/DuneMacScreenshots
+          else
+            echo "No xcresult bundle was produced."
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: DuneMac-visual-evidence
+          path: |
+            build/DuneMac-UI.xcresult
+            build/DuneMacScreenshots
+          if-no-files-found: warn
+          retention-days: 7
 
   # The host service used to be the Python bridge, tested with pytest in two jobs (the package and
   # a QA harness that drove it against a replay gateway). Both were deleted with `Bridge/` and
