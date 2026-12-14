@@ -105,7 +105,7 @@ jobs:
     # `macos-26` is required, not preferred: `Sources/DuneUI/LiquidGlass.swift` uses
     # `glassEffect`, which exists only in the macOS 26 SDK — on `macos-15` the module will not
     # compile at all. The cost is a thin queue; the answer to that is retrying, not downgrading.
-    runs-on: macos-26
+    runs-on: macos-26-intel
     needs: changes
     # macOS runners are billed at a 10x multiplier and the account has 175 of its 2,000
     # monthly minutes left, so the two macOS jobs are manual until the allowance resets:
@@ -135,7 +135,7 @@ jobs:
   apps:
     name: Apps (macOS + iOS, unsigned artifacts)
     # Same SDK requirement as the Swift-packages job.
-    runs-on: macos-26
+    runs-on: macos-26-intel
     needs: changes
     # macOS runners are billed at a 10x multiplier and the account has 175 of its 2,000
     # monthly minutes left, so the two macOS jobs are manual until the allowance resets:
