@@ -1017,6 +1017,22 @@ mod tests {
     }
 
     #[test]
+    fn markdown_preview_keeps_indented_ordered_list_after_table() {
+        let dir = scratch("markdown-indented-list-after-table");
+        let markdown = dir.join("README.md");
+        std::fs::write(
+            &markdown,
+            "| Name | Value |\n| --- | --- |\n| Example | 1 |\n  1. Choose left | right\n  2. Continue\n",
+        )
+        .unwrap();
+        let card = file_card("aria", &markdown, "README.md").into_string();
+
+        assert!(card.contains("<td class=\"\">Example</td>"), "{card}");
+        assert!(card.contains("<li>Choose left | right</li><li>Continue</li>"), "{card}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn markdown_preview_renders_plus_bullets() {
         let dir = scratch("markdown-plus-bullets");
         let markdown = dir.join("README.md");

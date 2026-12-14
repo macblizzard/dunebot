@@ -202,8 +202,12 @@ fn bullet_line(line: &str) -> Option<&str> {
         .or_else(|| line.strip_prefix("+ "))
 }
 
-/// `1. text` — the digits, then a dot and a space.
+/// `1. text` — up to three leading spaces, then the digits, a dot, and a space.
 fn numbered_line(line: &str) -> Option<(usize, &str)> {
+    if indentation_width(line) >= 4 {
+        return None;
+    }
+    let line = line.trim_start_matches(' ');
     let digits: String = line.chars().take_while(|c| c.is_ascii_digit()).collect();
     if digits.is_empty() {
         return None;
