@@ -592,9 +592,16 @@ public struct RoomChatView: View {
             ZStack(alignment: .top) {
                 transcript
 
-                ConversationHeaderFade(height: Geometry.roomHeaderFade)
-
                 roster
+                    .background(alignment: .top) {
+                        GeometryReader { proxy in
+                            ConversationHeaderFade(
+                                height: proxy.size.height + Geometry.roomHeaderFade,
+                                solidHeight: proxy.size.height
+                            )
+                        }
+                        .allowsHitTesting(false)
+                    }
             }
 
             Hairline(color: Tokens.border)
@@ -647,7 +654,7 @@ public struct RoomChatView: View {
                                       activity: .idle, size: 20, animates: false)
                         Text("@\(member.mention)")
                             .font(TypeScale.font(TypeScale.caption))
-                            .foregroundStyle(Tokens.textMuted)
+                            .foregroundStyle(Tokens.textSecondary)
                     }
                 }
             }

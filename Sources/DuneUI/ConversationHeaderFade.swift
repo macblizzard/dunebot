@@ -24,10 +24,15 @@ public struct ConversationHeaderFade: View {
     public var height: CGFloat
     /// The theme's page colour, mixed over the blur. `Tokens.canvas` unless a surface passes its own.
     public var tint: Color
+    /// The opaque part of the dissolve, usually the measured height of the floating controls.
+    public var solidHeight: CGFloat
 
-    public init(height: CGFloat = Geometry.chatHeaderFade, tint: Color = Tokens.canvas) {
+    public init(height: CGFloat = Geometry.chatHeaderFade,
+                tint: Color = Tokens.canvas,
+                solidHeight: CGFloat? = nil) {
         self.height = height
         self.tint = tint
+        self.solidHeight = solidHeight ?? height * 0.55
     }
 
     public var body: some View {
@@ -52,9 +57,10 @@ public struct ConversationHeaderFade: View {
     /// Solid behind the controls, then falling to nothing. The hold is just past the pill's own
     /// height, so the title always has a surface while the first row already has a way out.
     private var dissolve: some View {
-        LinearGradient(stops: [
+        let solidLocation = min(max(solidHeight / max(height, 1), 0), 0.99)
+        return LinearGradient(stops: [
             .init(color: .black, location: 0),
-            .init(color: .black, location: 0.55),
+            .init(color: .black, location: solidLocation),
             .init(color: .clear, location: 1),
         ], startPoint: .top, endPoint: .bottom)
     }

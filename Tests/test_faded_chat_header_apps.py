@@ -47,6 +47,8 @@ class TheGlassRecipeIsShared(unittest.TestCase):
     def test_it_dissolves_instead_of_ending_at_an_edge(self) -> None:
         self.assertIn(".mask(dissolve)", self.source)
         self.assertIn("LinearGradient(stops:", self.source)
+        self.assertIn("public var solidHeight: CGFloat", self.source)
+        self.assertIn("solidHeight / max(height, 1)", self.source)
         self.assertIn(".init(color: .clear, location: 1)", self.source)
 
     def test_it_passes_touches_and_selection_through(self) -> None:
@@ -78,22 +80,29 @@ class BothNativeConversationsMountIt(unittest.TestCase):
         # The search field is a control, not something for the decorative layer to wash over.
         search = transcript.index("                searchRow\n")
         self.assertLess(search, fade, "an open search field would sit under the glass")
+        self.assertIn("if !search.isOpen {\n                    ConversationHeaderFade()", transcript,
+                      "search results would be washed out by the header glass")
         pane = read(MAC_PANE)
         self.assertIn("ConversationHeader(model: model, store: store)", pane)
 
     def test_the_phone_screen_layers_it_under_the_floating_controls(self) -> None:
         source = read(IOS_SCREEN)
-        fade = source.index(".overlay(alignment: .top) { ConversationHeaderFade() }")
-        controls = source.index(".overlay(alignment: .top) { floatingTop }")
-        self.assertLess(fade, controls,
-                        "the glass would sit over the search field and the pill")
+        floating = source[source.index("private var floatingTop: some View"):
+                          source.index("private var pill: some View")]
+        self.assertIn(".background(alignment: .top)", floating)
+        self.assertIn("height: proxy.size.height + Geometry.roomHeaderFade", floating)
+        self.assertIn("solidHeight: proxy.size.height", floating)
+        self.assertNotIn(".overlay(alignment: .top) { ConversationHeaderFade() }", source,
+                         "a fixed veil would stop short when search or status rows appear")
 
     def test_the_room_view_uses_the_same_dissolve(self) -> None:
         source = read(ROOM)
-        fade = source.index("ConversationHeaderFade(height: Geometry.roomHeaderFade)")
-        roster = source.index("                roster\n", fade)
-        self.assertGreater(roster, fade,
-                           "the roster must stay above the decorative glass so it is readable")
+        roster_start = source.index("    private var roster: some View")
+        fade = source.index("ConversationHeaderFade(height: proxy.size.height + Geometry.roomHeaderFade)")
+        self.assertLess(roster_start, fade)
+        self.assertIn(".background(alignment: .top)", source[roster_start:fade])
+        self.assertIn(".foregroundStyle(Tokens.textSecondary)", source[roster_start:fade],
+                      "member labels need strong contrast over the glass")
         self.assertIn(".padding(.top, Geometry.roomHeaderFade + 12)", source,
                       "the first row must clear the floating roster inside the scroll view")
 
@@ -112,7 +121,7 @@ class TheHeaderControlsSurvive(unittest.TestCase):
     def test_the_room_find_field_still_belongs_to_the_header(self) -> None:
         room = read(ROOM)
         find = room.index('TextField("Find in this group chat"')
-        fade = room.index("ConversationHeaderFade(height: Geometry.roomHeaderFade)")
+        fade = room.index("ConversationHeaderFade(height: proxy.size.height + Geometry.roomHeaderFade)")
         self.assertLess(find, fade, "the find field fell under the decorative layer")
 
 
@@ -139,7 +148,7 @@ class TheNextNativeReleaseIsPrepared(unittest.TestCase):
     def test_the_host_version_is_not_part_of_the_app_patch(self) -> None:
         for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):
             text = read(ROOT / relative)
-            self.assertIn("0.11.47", text, f"{relative} lost the published host version")
+            self.assertIn("0.11.48", text, f"{relative} lost the published host version")
             self.assertNotIn("0.11.779", text, f"{relative} folded the app patch into the host")
 
     def test_the_next_app_build_is_not_advertised_as_published(self) -> None:

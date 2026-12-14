@@ -209,7 +209,6 @@ struct ConversationScreen: View {
         transcriptScroll
         // The header's glass, under its controls: the rows scroll into it and dissolve, and it
         // takes no touch — a drag that starts on a message still selects and scrolls that message.
-        .overlay(alignment: .top) { ConversationHeaderFade() }
         .overlay(alignment: .top) { floatingTop }
         .overlay(alignment: .bottom) { floatingComposer }
         // The speaker finished (or was stopped): no row claims to be reading any more.
@@ -642,6 +641,17 @@ struct ConversationScreen: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 4)
+        // Measure the full stack so search and status rows remain on the solid part of the glass.
+        // The extra dissolve follows the header instead of stopping at a fixed 76 pt.
+        .background(alignment: .top) {
+            GeometryReader { proxy in
+                ConversationHeaderFade(
+                    height: proxy.size.height + Geometry.roomHeaderFade,
+                    solidHeight: proxy.size.height
+                )
+            }
+            .allowsHitTesting(false)
+        }
     }
 
     /// The pill itself: the whole capsule opens the verbs, which is what the ⋯ used to do.

@@ -6,10 +6,10 @@ a client that talks only to your own machine.
 
 ## Current published versions
 
-As of 14 Dec 2026, the latest published host and web release is **duned 0.11.47**. There is no
+As of 14 Dec 2026, the latest published host and web release is **duned 0.11.48**. There is no
 separate web-app version. The next macOS and iOS build is **0.1.779 (build 779)**, prepared for the
 release that adds the faded chat header; it is not published yet, so the previous signed app release
-remains current. [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.47) ·
+remains current. [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.48) ·
 [All releases](https://github.com/macblizzard/dunebot-releases/releases).
 
 ## iOS
