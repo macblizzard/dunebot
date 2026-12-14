@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Browser Markdown renders code blocks fenced with tildes.
 - Browser Markdown renders list items marked with `+` as bullets.
 - Browser Markdown keeps numbered lists separate from the preceding table when the first item contains a pipe.
 

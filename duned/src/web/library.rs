@@ -953,6 +953,22 @@ mod tests {
     }
 
     #[test]
+    fn markdown_preview_renders_tilde_fences() {
+        let dir = scratch("markdown-tilde-fence");
+        let markdown = dir.join("README.md");
+        std::fs::write(
+            &markdown,
+            "Before\n  ~~~~text\n  first\n  ~~~\n  ````\n  last\n ~~~~\nAfter\n",
+        )
+        .unwrap();
+        let card = file_card("aria", &markdown, "README.md").into_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(card.contains("<p class=\"md-p\">Before</p>"), "{card}");
+        assert!(card.contains("<code>first\n~~~\n````\nlast</code>"), "{card}");
+        assert!(card.contains("<p class=\"md-p\">After</p>"), "{card}");
+    }
+
+    #[test]
     fn markdown_preview_preserves_nested_fence_text() {
         let dir = scratch("markdown-nested-fence");
         let markdown = dir.join("README.md");

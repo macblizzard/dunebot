@@ -72,13 +72,13 @@ fn parse(text: &str) -> Vec<Block> {
 
         // A fence opens a code block: the language is the rest of the fence's line, and everything
         // to the closing fence (or to the end, while streaming) is the body.
-        if let Some((fence_len, opening_indent, language)) = opening_fence(line) {
+        if let Some((marker, fence_len, opening_indent, language)) = opening_fence(line) {
             i += 1;
             let body_start = i;
             while i < lines.len() {
                 let candidate = lines[i].trim_start_matches(' ');
                 let indent = lines[i].len() - candidate.len();
-                let suffix = candidate.trim_start_matches('`');
+                let suffix = candidate.trim_start_matches(marker);
                 if indent <= 3
                     && candidate.len() - suffix.len() >= fence_len
                     && suffix.trim_matches([' ', '\t']).is_empty()
@@ -212,18 +212,23 @@ fn numbered_line(line: &str) -> Option<(usize, &str)> {
     Some((digits.parse().ok()?, rest))
 }
 
-fn opening_fence(line: &str) -> Option<(usize, usize, &str)> {
+fn opening_fence(line: &str) -> Option<(char, usize, usize, &str)> {
     let fence = line.trim_start_matches(' ');
     let indent = line.len() - fence.len();
-    if indent > 3 || !fence.starts_with("```") {
+    if indent > 3 {
         return None;
     }
-    let info = fence.trim_start_matches('`');
+    let marker = fence.chars().next()?;
+    if !matches!(marker, '`' | '~') {
+        return None;
+    }
+    let info = fence.trim_start_matches(marker);
+    let length = fence.len() - info.len();
     // A backtick in the info string can be part of an inline code span.
-    if info.contains('`') {
+    if length < 3 || (marker == '`' && info.contains('`')) {
         return None;
     }
-    Some((fence.len() - info.len(), indent, info.trim()))
+    Some((marker, length, indent, info.trim()))
 }
 
 fn is_block_start(line: &str) -> bool {
@@ -336,6 +341,7 @@ fn is_row_line(line: &str) -> bool {
     if trimmed.starts_with('#')
         || trimmed.starts_with('>')
         || trimmed.starts_with("```")
+        || opening_fence(line).is_some()
         || trimmed.starts_with("- ")
         || trimmed.starts_with("* ")
         || trimmed.starts_with("+ ")
