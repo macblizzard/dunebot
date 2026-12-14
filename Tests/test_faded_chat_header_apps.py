@@ -100,10 +100,11 @@ class BothNativeConversationsMountIt(unittest.TestCase):
         core = source.index("private var core: some View")
         roster = source.index("                roster\n", core)
         fade = source.index("ConversationHeaderFade(", roster)
+        roster_declaration = source.index("private var roster: some View", fade)
         self.assertIn("height: proxy.size.height + Geometry.roomHeaderFade", source[fade:])
         self.assertLess(roster, fade)
-        self.assertIn(".background(alignment: .top)", source[roster_start:fade])
-        self.assertIn(".foregroundStyle(Tokens.textSecondary)", source[roster_start:fade],
+        self.assertIn(".background(alignment: .top)", source[roster:fade])
+        self.assertIn(".foregroundStyle(Tokens.textSecondary)", source[roster_declaration:],
                       "member labels need strong contrast over the glass")
         self.assertIn(".padding(.top, Geometry.roomHeaderFade + 12)", source,
                       "the first row must clear the floating roster inside the scroll view")
