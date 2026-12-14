@@ -184,7 +184,12 @@ class MidnightMacTopEdgeTests(unittest.TestCase):
         # rows to transparent; the header's own glass layer samples and blurs them instead, so the
         # dissolve is drawn there and the pane no longer cuts the top with its own mask.
         transcript = (ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift").read_text()
-        self.assertIn("ConversationHeaderFade()", transcript)
+        call = re.search(r"ConversationHeaderFade\s*\((?P<args>[^)]*)\)", transcript)
+        self.assertIsNotNone(call, "the Mac transcript no longer mounts the header glass")
+        assert call is not None
+        args = " ".join(call.group("args").split())
+        self.assertRegex(args, r"\bheight:\s*Geometry\.chatHeader\s*\+\s*6\s*\+\s*Geometry\.roomHeaderFade\b")
+        self.assertRegex(args, r"\bsolidHeight:\s*Geometry\.chatHeader\s*\+\s*6\b")
         self.assertNotIn("frame(height: Geometry.chatHeaderPill + 18)", PANE)
         fade = (ROOT / "Sources/DuneUI/ConversationHeaderFade.swift").read_text()
         self.assertIn(".ultraThinMaterial", fade)

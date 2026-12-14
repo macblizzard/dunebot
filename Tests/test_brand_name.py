@@ -329,7 +329,7 @@ class TheProductNamesItselfDunebot(unittest.TestCase):
 
     def test_the_window_title_and_the_menu_item_are_the_new_name(self) -> None:
         app = read("Apps/DuneMac/DuneMacApp.swift")
-        self.assertIn('WindowGroup("Dunebot") {', app)
+        self.assertIn('WindowGroup("Dunebot"', app)
         self.assertIn('Button("About Dunebot") {', app)
 
     def test_the_log_headers_name_the_app_and_the_host_separately(self) -> None:

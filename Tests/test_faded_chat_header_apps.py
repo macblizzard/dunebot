@@ -15,6 +15,7 @@ broken before are pinned here instead:
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -76,12 +77,24 @@ class TheGlassRecipeIsShared(unittest.TestCase):
 class BothNativeConversationsMountIt(unittest.TestCase):
     def test_the_mac_layers_it_between_transcript_and_header(self) -> None:
         transcript = read(MAC_TRANSCRIPT)
-        fade = transcript.index("ConversationHeaderFade()")
         # The search field is a control, not something for the decorative layer to wash over.
         search = transcript.index("                searchRow\n")
-        self.assertLess(search, fade, "an open search field would sit under the glass")
-        self.assertIn("if !search.isOpen {\n                    ConversationHeaderFade()", transcript,
-                      "search results would be washed out by the header glass")
+        # The fade is mounted only while the search bar is closed, after the search row. Its
+        # geometry follows ConversationHeader's full row plus the 6 pt inset, then dissolves for
+        # roomHeaderFade's tail below the controls.
+        fade = re.search(
+            r"if !search\.isOpen\s*\{\s*(?://[^\n]*\n\s*)*"
+            r"ConversationHeaderFade\s*\((?P<args>[^)]*)\)",
+            transcript,
+        )
+        self.assertIsNotNone(fade, "search results would be washed out by the header glass")
+        assert fade is not None
+        self.assertLess(search, fade.start(), "an open search field would sit under the glass")
+        self.assertEqual(transcript.count("ConversationHeaderFade("), 1,
+                         "the decorative fade must be mounted once")
+        args = " ".join(fade.group("args").split())
+        self.assertRegex(args, r"\bheight:\s*Geometry\.chatHeader\s*\+\s*6\s*\+\s*Geometry\.roomHeaderFade\b")
+        self.assertRegex(args, r"\bsolidHeight:\s*Geometry\.chatHeader\s*\+\s*6\b")
         pane = read(MAC_PANE)
         self.assertIn("ConversationHeader(model: model, store: store)", pane)
 

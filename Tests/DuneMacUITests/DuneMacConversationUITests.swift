@@ -53,8 +53,24 @@ final class DuneMacConversationUITests: XCTestCase {
         XCTAssertTrue(element(containing: "vault/attachments").exists, "markdown table missing")
         XCTAssertTrue(element(containing: "diff -rq ~/vault/docs").exists, "fenced code block missing")
         XCTAssertTrue(element(containing: "paying that cost once").exists, "long paragraph missing")
+        XCTAssertTrue(identifier("botPanelButton").waitForExistence(timeout: 10),
+                      "the conversation header is not on screen")
 
         screenshot("Populated conversation")
+    }
+
+    /// The same fixture under the light palette, so the glass and canvas tokens are checked in
+    /// both directions rather than only against Midnight's near-black page.
+    func testPopulatedTranscriptRendersInLightAppearance() {
+        launchFixture(extraArguments: ["-dunebot.theme", "parchment"])
+
+        XCTAssertTrue(element(containing: Self.userMessage).waitForExistence(timeout: 20),
+                      "the user's message is not on screen")
+        XCTAssertTrue(element(containing: "Vault backup audit").exists, "markdown heading missing")
+        XCTAssertTrue(identifier("botPanelButton").waitForExistence(timeout: 10),
+                      "the conversation header is not on screen")
+
+        screenshot("Populated conversation · Parchment")
     }
 
     // MARK: - In-chat search
@@ -223,10 +239,10 @@ final class DuneMacConversationUITests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func launchFixture() {
+    private func launchFixture(extraArguments: [String] = []) {
         app.launchArguments = ["-uiTestFixture",
                                "-uiTestFixtureToken",
-                               Self.fixtureToken]
+                               Self.fixtureToken] + extraArguments
         app.launch()
         // A hosted runner can start the app behind other windows; activation is what makes the
         // window query reliable, not `isHittable` (which depends on focus, not on existence).

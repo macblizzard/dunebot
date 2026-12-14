@@ -8,6 +8,11 @@ import os
 import Sparkle
 #endif
 
+/// Scene identifiers shared by the app and the UI-test launch harness.
+enum DuneMacWindowID {
+    static let workspace = "dunebot-workspace"
+}
+
 /// macOS window: **bot panel on the left, chat on the right** — the phone's two-pane shape, with
 /// no session list and no inspector column. The bot panel defaults to 280 pt and drags between
 /// 200 and 400; the conversation takes the rest on a 640 pt measure (`Geometry`).
@@ -126,7 +131,7 @@ struct DuneMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Dunebot") {
+        WindowGroup("Dunebot", id: DuneMacWindowID.workspace) {
             // The window root, with the launch screen over it until the app is usable. The gate is
             // `LaunchGateView` (the readiness decision) and the picture is `BootScreen`; the shell
             // underneath is built from the first frame, so the fade uncovers the workspace rather
@@ -210,6 +215,11 @@ struct DuneMacApp: App {
             ComputerControlMenu()
         } label: {
             ComputerControlMenuBarLabel()
+                .background {
+                    if UITestFixture.isActive {
+                        FixtureWindowOpener()
+                    }
+                }
         }
 
         Window("Paired Devices", id: "paired-devices") {

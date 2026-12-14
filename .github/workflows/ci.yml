@@ -282,6 +282,7 @@ jobs:
             -destination 'platform=macOS' -derivedDataPath build/ui-test-derived \
             -resultBundlePath build/DuneMac-UI.xcresult \
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testPopulatedTranscriptRendersMarkdownTableCodeAndProse \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testPopulatedTranscriptRendersInLightAppearance \
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testInChatSearchReportsAndNarrowsTheMatchCount \
             MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" test
       - name: Export XCTest screenshot attachments

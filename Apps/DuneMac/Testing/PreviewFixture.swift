@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import DuneAppKit
 import DuneKit
+import SwiftUI
 
 /// A frozen host for the macOS UI tests, and the only place one can be built.
 ///
@@ -147,6 +149,41 @@ extension UITestFixture {
             try? await Task.sleep(nanoseconds: 600_000_000)
             model.setVisibleBot(nil)
             client.emit(.messageComplete(session: sessionID, text: lateReply))
+        }
+    }
+}
+
+// MARK: - Window presentation
+
+/// Opens the workspace window for a fixture launch when SwiftUI's automatic scene launch leaves
+/// only the menu-bar extra on screen. Hosted XCTest can finish launch with the process foreground
+/// and no window; this asks the explicit `WindowGroup` id for the same real window a user gets.
+/// The view is only mounted for fixture launches, and never duplicates an already-open window.
+@MainActor
+struct FixtureWindowOpener: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onAppear {
+                guard UITestFixture.isActive else { return }
+                presentWorkspaceWindowIfNeeded()
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 800_000_000)
+                    presentWorkspaceWindowIfNeeded()
+                }
+            }
+    }
+
+    private func presentWorkspaceWindowIfNeeded() {
+        let hasWorkspaceWindow = NSApplication.shared.windows.contains { window in
+            window.canBecomeMain && !(window is NSPanel)
+        }
+        if !hasWorkspaceWindow {
+            openWindow(id: DuneMacWindowID.workspace)
         }
     }
 }

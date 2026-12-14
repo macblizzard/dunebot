@@ -43,6 +43,9 @@ final class ReplyNotifier: NSObject, ObservableObject, UNUserNotificationCenterD
     /// Ask once, on the first launch that has something to show. Called from the shell's `.task`,
     /// not from `applicationDidFinishLaunching`: the prompt lands on a window the user can see.
     func requestAuthorizationIfNeeded() {
+        // The deterministic UI-test fixture is offline and has no user to answer a system
+        // permission alert; asking during launch blocks the first window behind that prompt.
+        guard !UITestFixture.isActive else { return }
         guard !askedOnce, let center else { return }
         askedOnce = true
         center.delegate = self
@@ -62,6 +65,7 @@ final class ReplyNotifier: NSObject, ObservableObject, UNUserNotificationCenterD
     }
 
     func refreshAuthorization() {
+        guard !UITestFixture.isActive else { return }
         center?.getNotificationSettings { [weak self] settings in
             Task { @MainActor in self?.authorization = settings.authorizationStatus }
         }
