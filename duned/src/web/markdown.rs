@@ -195,9 +195,11 @@ fn parse(text: &str) -> Vec<Block> {
     blocks
 }
 
-/// `- text` or `* text`.
+/// `- text`, `* text`, or `+ text`.
 fn bullet_line(line: &str) -> Option<&str> {
-    line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
+    line.strip_prefix("- ")
+        .or_else(|| line.strip_prefix("* "))
+        .or_else(|| line.strip_prefix("+ "))
 }
 
 /// `1. text` — the digits, then a dot and a space.
