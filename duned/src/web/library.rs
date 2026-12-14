@@ -1001,6 +1001,22 @@ mod tests {
     }
 
     #[test]
+    fn markdown_preview_keeps_ordered_list_after_table() {
+        let dir = scratch("markdown-list-after-table");
+        let markdown = dir.join("README.md");
+        std::fs::write(
+            &markdown,
+            "| Name | Value |\n| --- | --- |\n| Example | 1 |\n1. Choose left | right\n2. Continue\n",
+        )
+        .unwrap();
+        let card = file_card("aria", &markdown, "README.md").into_string();
+
+        assert!(card.contains("<td class=\"\">Example</td>"), "{card}");
+        assert!(card.contains("<li>Choose left | right</li><li>Continue</li>"), "{card}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn only_a_pdf_with_pdf_bytes_gets_the_inline_viewer() {
         let dir = scratch("pdf-preview");
         let good = dir.join("report.pdf");

@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Browser Markdown keeps numbered lists separate from the preceding table when the first item contains a pipe.
+
 ## 0.1.778
 
 - **Markdown reads as a document in every Library.** A `.md`/`.markdown` file opened from the Mac,
