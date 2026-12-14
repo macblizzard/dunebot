@@ -41,10 +41,9 @@ public struct ConversationHeaderFade: View {
                 tint
             } else {
                 Rectangle().fill(.ultraThinMaterial)
-                // The material is the refraction; the canvas tint is what keeps a line of text
-                // under the header from competing with the title. It is the web recipe's 78%,
-                // raised for a person who has asked the system for more contrast.
-                tint.opacity(contrast == .increased ? 0.90 : 0.78)
+                // Let the material blur the transcript instead of painting a nearly opaque
+                // strip over it. The controls carry their own glass for label contrast.
+                tint.opacity(contrast == .increased ? 0.48 : 0.18)
             }
         }
         .frame(maxWidth: .infinity)
@@ -61,6 +60,9 @@ public struct ConversationHeaderFade: View {
         return LinearGradient(stops: [
             .init(color: .black, location: 0),
             .init(color: .black, location: solidLocation),
+            .init(color: .black.opacity(0.85), location: solidLocation + (1 - solidLocation) * 0.25),
+            .init(color: .black.opacity(0.50), location: solidLocation + (1 - solidLocation) * 0.50),
+            .init(color: .black.opacity(0.15), location: solidLocation + (1 - solidLocation) * 0.75),
             .init(color: .clear, location: 1),
         ], startPoint: .top, endPoint: .bottom)
     }

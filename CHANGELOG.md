@@ -5,6 +5,10 @@
 - Browser Markdown renders list items marked with `+` as bullets.
 - Browser Markdown keeps numbered lists separate from the preceding table when the first item contains a pipe.
 
+## 0.1.780
+
+- The native chat header glass covers the iPhone status area, with a lighter canvas tint and a softer dissolve below the floating controls.
+
 ## 0.1.779
 
 - **The chat header fades into glass on macOS and iOS.** The bot pill and a group chat's member

@@ -650,6 +650,11 @@ struct ConversationScreen: View {
                     solidHeight: proxy.size.height
                 )
             }
+            // The scroll view extends beneath the status bar. Extend only the decorative
+            // background there too; keep the controls inside the safe area. Applying this to
+            // the GeometryReader includes the top inset in its measured height, so the fade
+            // still ends below the complete search/status stack rather than moving upward.
+            .ignoresSafeArea(.container, edges: .top)
             .allowsHitTesting(false)
         }
     }
