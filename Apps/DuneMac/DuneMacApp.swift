@@ -167,22 +167,27 @@ struct DuneMacApp: App {
                     // Settings → About run; the store never learns what Sparkle is.
                     store.checkForUpdates = checkForUpdates
                     await store.attachFixtureHostIfNeeded()
-                    await store.connectOnLaunchIfPaired()
-                    // Computer use is a standing decision, not a screen. The switch was already on
-                    // when this launch began, so the socket has to come up here: the only other
-                    // caller is the Settings view's `.task`, which meant the Mac sat unreachable
-                    // until the owner opened Settings — and looked like "computer use isn't
-                    // activated" every time the app restarted. `pairingChanged` is idempotent and
-                    // no-ops when the switch is off or a loop is already live.
-                    LocalComputerService.shared.pairingChanged(address: store.pairing)
-                    // Last, so dialling the host is not delayed by the feed.
-                    checkForUpdatesAtLaunch()
-                    // …and the answer that actually reports. Sparkle's call above is kept for the
-                    // in-place install it alone can do, but its feed is a Pages document on a host
-                    // that no longer exists, so it has nothing to say and never will until that
-                    // site is published again. The app's own check reads the release assets, which
-                    // are 200, and its answer is what the panel's glyph draws.
-                    await updates.check(atLaunch: true)
+                    // A fixture launch is already attached to its frozen in-process host. Dialling
+                    // the saved pairing here would try the deliberately-invalid fixture address
+                    // and replace the fixture's connection with a failure.
+                    if !UITestFixture.isActive {
+                        await store.connectOnLaunchIfPaired()
+                        // Computer use is a standing decision, not a screen. The switch was already on
+                        // when this launch began, so the socket has to come up here: the only other
+                        // caller is the Settings view's `.task`, which meant the Mac sat unreachable
+                        // until the owner opened Settings — and looked like "computer use isn't
+                        // activated" every time the app restarted. `pairingChanged` is idempotent and
+                        // no-ops when the switch is off or a loop is already live.
+                        LocalComputerService.shared.pairingChanged(address: store.pairing)
+                        // Last, so dialling the host is not delayed by the feed.
+                        checkForUpdatesAtLaunch()
+                        // …and the answer that actually reports. Sparkle's call above is kept for the
+                        // in-place install it alone can do, but its feed is a Pages document on a host
+                        // that no longer exists, so it has nothing to say and never will until that
+                        // site is published again. The app's own check reads the release assets, which
+                        // are 200, and its answer is what the panel's glyph draws.
+                        await updates.check(atLaunch: true)
+                    }
                     // Then warm every bot's conversation behind the window, so switching bots
                     // paints instead of waiting on a resume. The model owns the task so a click on
                     // a bot can stand the walk down the way a tap does on the phone.

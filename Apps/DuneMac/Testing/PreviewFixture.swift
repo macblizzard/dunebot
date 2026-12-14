@@ -19,8 +19,12 @@ import SwiftUI
 /// hold is ticket-only (empty `deviceID`), which is the shape `WorkspaceStore` already refuses
 /// to use for bot icons (`loadBotFaces` returns early, `saveBotFace` throws
 /// `devicePairingRequired`) — so even the one path that would build a URL has nothing to dial.
-/// Every `HostClientProtocol` read answers from constants; anything that would change a host
-/// is left to the protocol defaults, which refuse rather than pretending a host agreed.
+/// The `AppModel` still gets a map of its HTTP+SSE wire (`model.botEvents`), but that client uses
+/// a fixture-only ephemeral `URLSession` whose `FixtureURLProtocol` answers `/v1/health`,
+/// `/v1/bots`, `/v1/bots/{bot}/messages`, `/turn` and `/events` in process. Every read answers
+/// from constants and the event stream is written locally, so no route reaches a socket or DNS.
+/// The other `HostClientProtocol` reads also answer from constants; anything that would change a
+/// host is left to the protocol defaults, which refuse rather than pretending a host agreed.
 ///
 /// **Preferences.** `WorkspaceStore` and `AppModel` read `UserDefaults.standard` directly, so a
 /// suite cannot be injected without changing both (and the geometry keys are private to
@@ -43,11 +47,13 @@ enum UITestFixture {
     /// The host name every fixture key is namespaced under.
     static let hostName = "dunebot-fixture"
 
-    /// The one session the fixture serves, and the one the transcript lives in.
-    static let sessionID: SessionID = "fixture-session-1"
-
     /// The bot that starts pinned.
     static let pinnedBotID = "assistant"
+
+    /// The one session the fixture serves, and the one the transcript lives in. A harness bot's
+    /// stored conversation is always filed under `harness-<bot>` by the daemon — and by
+    /// `AppModel`'s harness routes — so the fixture uses that same identity.
+    static let sessionID: SessionID = BotEventsClient.transcriptSession(for: pinnedBotID)
 
     /// The reply delivered after launch through `AppModel`'s own `.messageComplete` path —
     /// see `deliverLateReply`. It is what makes the unread dot real rather than injected.
@@ -93,7 +99,9 @@ enum UITestFixture {
         let client = FixtureHostClient()
         self.client = client
         isActive = true
-        let store = WorkspaceStore(model: AppModel(client: client, hostName: hostName),
+        let model = AppModel(client: client, hostName: hostName)
+        model.botEvents = FixtureHostTransport.makeBotEventsClient()
+        let store = WorkspaceStore(model: model,
                                    pairing: PairingAddress(baseURL: "wss://dunebot-fixture.invalid",
                                                            deviceID: "",
                                                            refreshToken: "fixture-only"))
@@ -273,6 +281,40 @@ enum FixtureContent {
         TranscriptEntry(id: "fixture-row-4", role: .assistant,
                         text: "Diff is scoped to docs: three files changed, none removed."),
     ]
+
+    /// The roster in `GET /v1/bots`'s own shape, so the fixture reaches the model through the
+    /// same decode a live host uses.
+    static var rosterRows: [[String: Any]] {
+        bots.map { bot -> [String: Any] in
+            [
+                "bot": bot.id,
+                "name": bot.displayName,
+                "harness": "fixture",
+                "bound": true,
+                "live": true,
+                "answering": false,
+                "unread": 0,
+                "session_id": BotEventsClient.transcriptSession(for: bot.id),
+                "last": [
+                    "text": "Ready when you are.",
+                    "role": "assistant",
+                    "at": 1_767_225_600.0,
+                ],
+            ]
+        }
+    }
+
+    /// The transcript in `GET /v1/bots/{bot}/messages`'s own shape.
+    static var transcriptRows: [[String: Any]] {
+        transcript.enumerated().map { index, entry -> [String: Any] in
+            [
+                "id": index + 1,
+                "role": entry.role.rawValue,
+                "text": entry.text,
+                "at": 1_767_225_600.0 + Double(index),
+            ]
+        }
+    }
 }
 
 // MARK: - Client
@@ -282,20 +324,14 @@ enum FixtureContent {
 /// failure rather than a fiction.
 final class FixtureHostClient: HostClientProtocol, @unchecked Sendable {
 
-    let events: AsyncStream<ClientEvent>
-    private let continuation: AsyncStream<ClientEvent>.Continuation
-
-    init() {
-        var captured: AsyncStream<ClientEvent>.Continuation!
-        events = AsyncStream { captured = $0 }
-        continuation = captured
-    }
-
-    /// Push one event onto the fixture's stream. Kept for the launch's late reply; the live model
-    /// reads the daemon's SSE stream instead, so the fixture also draws its reply from its own
-    /// transcript after the open.
+    /// Push one reply through the same `message.done` SSE frame a live daemon writes. The app's
+    /// `BotEventsClient` decodes it and publishes it on its event stream, which `AppModel.apply`
+    /// folds into the transcript and unread state — no view receives a second path.
     func emit(_ event: ClientEvent) {
-        continuation.yield(event)
+        guard case .messageComplete(_, let text) = event else { return }
+        let payload = (try? JSONSerialization.data(withJSONObject: ["text": text])) ?? Data("{}".utf8)
+        let json = String(decoding: payload, as: UTF8.self)
+        FixtureSSEHub.shared.broadcast(Data("event: message.done\ndata: \(json)\n\n".utf8))
     }
 
     func previews() async throws -> [String: BotConversationPreview] {
@@ -306,5 +342,176 @@ final class FixtureHostClient: HostClientProtocol, @unchecked Sendable {
                                                   timestamp: 1_767_225_600)
         }
         return rows
+    }
+}
+
+// MARK: - Offline HTTP + SSE transport
+
+/// Builds the fixture's `BotEventsClient` on an ephemeral session whose only protocol is
+/// `FixtureURLProtocol`. Nothing in this session resolves the fixture hostname or opens a socket.
+enum FixtureHostTransport {
+    static let origin = URL(string: "https://dunebot-fixture.invalid")!
+
+    static func makeBotEventsClient() -> BotEventsClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [FixtureURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        let credential = HostCredential.seeded(origin: origin,
+                                               accessToken: "fixture-only",
+                                               expiresIn: 86_400,
+                                               session: session)
+        return BotEventsClient(endpoint: {
+            HostEndpoint(baseURL: origin, credential: credential)
+        }, origin: { origin }, session: session)
+    }
+}
+
+/// The route table behind the fixture's `BotEventsClient`. Every URL still names the deliberately
+/// invalid fixture host; the protocol answers it from constants before any transport sees it.
+final class FixtureURLProtocol: URLProtocol {
+    private let sendQueue = DispatchQueue(label: "dev.dunebot.fixture.sse")
+    private let stateLock = NSLock()
+    private var active = false
+    private var heartbeat: DispatchSourceTimer?
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        request.url?.host == "dunebot-fixture.invalid"
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else {
+            fail(URLError(.badURL))
+            return
+        }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        let method = request.httpMethod ?? "GET"
+        switch (method, parts) {
+        case ("GET", ["v1", "health"]):
+            respond(status: 200, json: ["status": "ok"])
+        case ("GET", let p) where p.count == 2 && p[0] == "v1" && p[1] == "bots":
+            respond(status: 200, json: ["harness": true, "bots": FixtureContent.rosterRows])
+        case ("GET", let p) where p.count == 4 && p[0] == "v1" && p[1] == "bots"
+            && p[3] == "messages":
+            let bot = p[2]
+            let rows = bot == UITestFixture.pinnedBotID ? FixtureContent.transcriptRows : []
+            respond(status: 200, json: [
+                "session_id": BotEventsClient.transcriptSession(for: bot),
+                "total": rows.count,
+                "cursor": NSNull(),
+                "messages": rows,
+            ])
+        case ("GET", let p) where p.count == 4 && p[0] == "v1" && p[1] == "bots"
+            && p[3] == "turn":
+            respond(status: 200, json: ["running": false])
+        case ("GET", let p) where p.count == 4 && p[0] == "v1" && p[1] == "bots"
+            && p[3] == "events":
+            startEventStream(url: url)
+        default:
+            respond(status: 404,
+                    json: ["detail": "the fixture host has no route for \(method) \(url.path)"])
+        }
+    }
+
+    override func stopLoading() {
+        stateLock.lock()
+        active = false
+        heartbeat?.cancel()
+        heartbeat = nil
+        stateLock.unlock()
+        FixtureSSEHub.shared.detach(self)
+    }
+
+    /// Send one SSE chunk from any caller (the hub's reply or the stream's heartbeat).
+    func sendEvent(_ data: Data) {
+        sendQueue.async { [weak self] in
+            guard let self else { return }
+            self.stateLock.lock()
+            let isActive = self.active
+            self.stateLock.unlock()
+            guard isActive else { return }
+            self.client?.urlProtocol(self, didLoad: data)
+        }
+    }
+
+    private func startEventStream(url: URL) {
+        guard let response = HTTPURLResponse(url: url,
+                                             statusCode: 200,
+                                             httpVersion: "HTTP/1.1",
+                                             headerFields: [
+                                                "Content-Type": "text/event-stream",
+                                                "Cache-Control": "no-cache",
+                                             ]) else {
+            fail(URLError(.badServerResponse))
+            return
+        }
+        stateLock.lock()
+        active = true
+        stateLock.unlock()
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        sendEvent(Data(": keepalive\n\n".utf8))
+        let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+        timer.schedule(deadline: .now() + 10, repeating: 10)
+        timer.setEventHandler { [weak self] in
+            self?.sendEvent(Data(": keepalive\n\n".utf8))
+        }
+        stateLock.lock()
+        heartbeat = timer
+        stateLock.unlock()
+        timer.resume()
+        FixtureSSEHub.shared.attach(self)
+    }
+
+    private func respond(status: Int, json: Any) {
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url,
+                                             statusCode: status,
+                                             httpVersion: "HTTP/1.1",
+                                             headerFields: ["Content-Type": "application/json"]),
+              let body = try? JSONSerialization.data(withJSONObject: json) else {
+            fail(URLError(.badServerResponse))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if !body.isEmpty { client?.urlProtocol(self, didLoad: body) }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private func fail(_ error: Error) {
+        client?.urlProtocol(self, didFailWithError: error)
+    }
+}
+
+/// The open `/events` connections and the one late reply queued before the stream dialled.
+/// Connections register in `startLoading` and unregister in `stopLoading`; a frame emitted with no
+/// live connection waits for the next one instead of being dropped.
+final class FixtureSSEHub {
+    static let shared = FixtureSSEHub()
+    private let lock = NSLock()
+    private var connections: [ObjectIdentifier: FixtureURLProtocol] = [:]
+    private var pending: [Data] = []
+
+    func attach(_ connection: FixtureURLProtocol) {
+        lock.lock()
+        connections[ObjectIdentifier(connection)] = connection
+        let queued = pending
+        pending.removeAll()
+        lock.unlock()
+        for frame in queued { connection.sendEvent(frame) }
+    }
+
+    func detach(_ connection: FixtureURLProtocol) {
+        lock.lock()
+        connections.removeValue(forKey: ObjectIdentifier(connection))
+        lock.unlock()
+    }
+
+    func broadcast(_ frame: Data) {
+        lock.lock()
+        let targets = Array(connections.values)
+        if targets.isEmpty { pending.append(frame) }
+        lock.unlock()
+        for target in targets { target.sendEvent(frame) }
     }
 }
