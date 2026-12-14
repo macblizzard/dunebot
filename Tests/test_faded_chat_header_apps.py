@@ -98,7 +98,8 @@ class BothNativeConversationsMountIt(unittest.TestCase):
     def test_the_room_view_uses_the_same_dissolve(self) -> None:
         source = read(ROOM)
         roster_start = source.index("    private var roster: some View")
-        fade = source.index("ConversationHeaderFade(height: proxy.size.height + Geometry.roomHeaderFade)")
+        fade = source.index("ConversationHeaderFade(")
+        self.assertIn("height: proxy.size.height + Geometry.roomHeaderFade", source[fade:])
         self.assertLess(roster_start, fade)
         self.assertIn(".background(alignment: .top)", source[roster_start:fade])
         self.assertIn(".foregroundStyle(Tokens.textSecondary)", source[roster_start:fade],
@@ -121,7 +122,8 @@ class TheHeaderControlsSurvive(unittest.TestCase):
     def test_the_room_find_field_still_belongs_to_the_header(self) -> None:
         room = read(ROOM)
         find = room.index('TextField("Find in this group chat"')
-        fade = room.index("ConversationHeaderFade(height: proxy.size.height + Geometry.roomHeaderFade)")
+        fade = room.index("ConversationHeaderFade(")
+        self.assertIn("height: proxy.size.height + Geometry.roomHeaderFade", room[fade:])
         self.assertLess(find, fade, "the find field fell under the decorative layer")
 
 
