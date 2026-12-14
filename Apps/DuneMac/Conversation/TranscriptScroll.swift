@@ -159,7 +159,15 @@ struct TranscriptScroll: View {
                 searchShortcut
             }
 
-            transcript
+            // The floating header's glass. It begins below the search row, so an open field keeps
+            // its own solid surface, and it still starts at the top of the pane when the field is
+            // closed (the shortcut above is zero-height). It samples the rows scrolling under the
+            // pill and dissolves them; it takes no click or selection — only the header's controls
+            // do, and they are siblings above this view in `ConversationPane`.
+            ZStack(alignment: .top) {
+                transcript
+                ConversationHeaderFade()
+            }
         }
         // Escape closes the bar and clears it. Both doors are wired: the hidden button owns the key
         // while the field has the keyboard (a focused `TextField` cancels its own editing and the

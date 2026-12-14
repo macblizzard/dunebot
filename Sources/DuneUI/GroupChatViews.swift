@@ -561,10 +561,16 @@ public struct RoomChatView: View {
     }
 
     /// Roster, transcript, composer — the part that is the room rather than the frame around it.
+    ///
+    /// The roster floats over the transcript on the same glass as a bot chat's header: the room's
+    /// name lives in the navigation bar (or the Mac's pane header), while the members stay on the
+    /// reading surface. The rows scroll under the strip and dissolve through the material instead
+    /// of meeting a hairline, and the layer takes no touch — only the roster and the controls above
+    /// it do. The two presentations that carry a system navigation bar keep it: a room's back
+    /// button, centred title and edge-swipe are one package, and a custom bar is how that package
+    /// gets broken (`docs/UI-PITFALLS.md`).
     private var core: some View {
         VStack(spacing: 0) {
-            roster
-            Hairline(color: Tokens.border)
             if findOpen {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -582,7 +588,15 @@ public struct RoomChatView: View {
                 .padding(.vertical, 7)
                 Hairline(color: Tokens.border)
             }
-            transcript
+
+            ZStack(alignment: .top) {
+                transcript
+
+                ConversationHeaderFade(height: Geometry.roomHeaderFade)
+
+                roster
+            }
+
             Hairline(color: Tokens.border)
             composer
         }
@@ -667,7 +681,11 @@ public struct RoomChatView: View {
                 // The conversation's own gutter, so a room's bubbles start exactly where a bot
                 // chat's do and where this room's composer will.
                 .padding(.horizontal, Geometry.chatGutter)
-                .padding(.vertical, 12)
+                // Inside the scroll view, not outside it: the first row clears the floating
+                // roster, and a row above it scrolls *under* the glass rather than the whole
+                // viewport starting below it.
+                .padding(.top, Geometry.roomHeaderFade + 12)
+                .padding(.bottom, 12)
             }
             // Scrolling the transcript puts the keyboard away, the way a conversation does: reading
             // further back and typing are two different things, and the keyboard was covering the

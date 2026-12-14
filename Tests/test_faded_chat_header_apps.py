@@ -1,0 +1,153 @@
+"""The faded chat header, guarded from the source text.
+
+Neither app can be built on the Linux host that runs this suite, so the parts that have silently
+broken before are pinned here instead:
+
+* **one recipe** — the material, the canvas-role tint, the dissolve and the Reduce Transparency
+  fallback live in `ConversationHeaderFade`, not in a per-platform copy that can drift;
+* **pointer transparency** — the layer is decoration, so it must never become a lid over the
+  transcript: `allowsHitTesting(false)` is what keeps taps, drags and text selection on the rows;
+* **both apps, both kinds of conversation** — the Mac's pane, the phone's screen and the shared
+  room view all mount it, and their header controls stay above it in the same stack;
+* **the release metadata** — 0.1.779 is the native app's own patch; the docs and changelog prepare it
+  without claiming it has shipped, and the published host version stays independent of it.
+"""
+
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+FADE = ROOT / "Sources" / "DuneUI" / "ConversationHeaderFade.swift"
+TOKENS = ROOT / "Sources" / "DuneUI" / "Tokens.swift"
+MAC_PANE = ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationPane.swift"
+MAC_TRANSCRIPT = ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift"
+IOS_SCREEN = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
+ROOM = ROOT / "Sources" / "DuneUI" / "GroupChatViews.swift"
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+class TheGlassRecipeIsShared(unittest.TestCase):
+    def setUp(self) -> None:
+        self.source = read(FADE)
+
+    def test_it_uses_the_platform_material_and_the_canvas_token(self) -> None:
+        self.assertIn("Rectangle().fill(.ultraThinMaterial)", self.source,
+                      "the header is not backed by a real material blur")
+        self.assertIn("Tokens.canvas", self.source,
+                      "the fade invented a colour instead of using the page role")
+        self.assertNotIn("Color(hex:", self.source,
+                         "the fade must not carry a palette of its own")
+
+    def test_it_dissolves_instead_of_ending_at_an_edge(self) -> None:
+        self.assertIn(".mask(dissolve)", self.source)
+        self.assertIn("LinearGradient(stops:", self.source)
+        self.assertIn(".init(color: .clear, location: 1)", self.source)
+
+    def test_it_passes_touches_and_selection_through(self) -> None:
+        self.assertIn(".allowsHitTesting(false)", self.source,
+                      "the decorative layer would swallow taps meant for the transcript")
+        self.assertIn(".accessibilityHidden(true)", self.source,
+                      "VoiceOver would stop on decoration between the pill and the messages")
+
+    def test_reduce_transparency_gets_an_opaque_theme_scrim(self) -> None:
+        source = self.source
+        self.assertIn("accessibilityReduceTransparency", source)
+        branch = source.split("if reduceTransparency {", 1)[1].split("} else {", 1)[0]
+        self.assertIn("tint", branch,
+                      "Reduce Transparency has no readable fallback")
+        self.assertNotIn("ultraThinMaterial", branch,
+                         "the fallback still asks for the blur the person turned off")
+
+    def test_the_dissolve_reaches_past_the_pill(self) -> None:
+        tokens = read(TOKENS)
+        self.assertIn("public static let chatHeaderFade: CGFloat = 76", tokens)
+        self.assertIn("public static let roomHeaderFade: CGFloat = 36", tokens)
+        self.assertIn("height: CGFloat = Geometry.chatHeaderFade", self.source)
+
+
+class BothNativeConversationsMountIt(unittest.TestCase):
+    def test_the_mac_layers_it_between_transcript_and_header(self) -> None:
+        transcript = read(MAC_TRANSCRIPT)
+        fade = transcript.index("ConversationHeaderFade()")
+        # The search field is a control, not something for the decorative layer to wash over.
+        search = transcript.index("                searchRow\n")
+        self.assertLess(search, fade, "an open search field would sit under the glass")
+        pane = read(MAC_PANE)
+        self.assertIn("ConversationHeader(model: model, store: store)", pane)
+
+    def test_the_phone_screen_layers_it_under_the_floating_controls(self) -> None:
+        source = read(IOS_SCREEN)
+        fade = source.index(".overlay(alignment: .top) { ConversationHeaderFade() }")
+        controls = source.index(".overlay(alignment: .top) { floatingTop }")
+        self.assertLess(fade, controls,
+                        "the glass would sit over the search field and the pill")
+
+    def test_the_room_view_uses_the_same_dissolve(self) -> None:
+        source = read(ROOM)
+        fade = source.index("ConversationHeaderFade(height: Geometry.roomHeaderFade)")
+        roster = source.index("                roster\n", fade)
+        self.assertGreater(roster, fade,
+                           "the roster must stay above the decorative glass so it is readable")
+        self.assertIn(".padding(.top, Geometry.roomHeaderFade + 12)", source,
+                      "the first row must clear the floating roster inside the scroll view")
+
+
+class TheHeaderControlsSurvive(unittest.TestCase):
+    def test_the_mac_pill_and_its_identifier_are_untouched(self) -> None:
+        header = read(ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationHeader.swift")
+        self.assertIn('accessibilityIdentifier("botPanelButton")', header)
+        self.assertIn("store.toggleBotPanel()", header)
+
+    def test_the_phone_pill_and_its_identifier_are_untouched(self) -> None:
+        screen = read(IOS_SCREEN)
+        self.assertIn('accessibilityIdentifier("chatDrawerButton")', screen)
+        self.assertIn("showDrawer.toggle()", screen)
+
+    def test_the_room_find_field_still_belongs_to_the_header(self) -> None:
+        room = read(ROOM)
+        find = room.index('TextField("Find in this group chat"')
+        fade = room.index("ConversationHeaderFade(height: Geometry.roomHeaderFade)")
+        self.assertLess(find, fade, "the find field fell under the decorative layer")
+
+
+class TheNextNativeReleaseIsPrepared(unittest.TestCase):
+    VERSION = "0.1.779"
+    BUILD = "779"
+
+    def test_the_changelog_names_the_release(self) -> None:
+        changelog = read(ROOT / "CHANGELOG.md")
+        self.assertIn(f"## {self.VERSION}", changelog)
+        section = changelog.split(f"## {self.VERSION}", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("glass", section.lower())
+        self.assertIn("macOS and iOS", section)
+
+    def test_the_release_docs_agree_on_the_pair(self) -> None:
+        expected = f"{self.VERSION} (build {self.BUILD})"
+        for relative in ("docs/APPS.md", "docs/INSTALL.md"):
+            text = read(ROOT / relative)
+            self.assertIn(expected, text, f"{relative} does not name {expected}")
+
+        readme = read(ROOT / "README.md")
+        self.assertIn(f"`{self.VERSION}` (build `{self.BUILD}`)", readme)
+
+    def test_the_host_version_is_not_part_of_the_app_patch(self) -> None:
+        for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):
+            text = read(ROOT / relative)
+            self.assertIn("0.11.47", text, f"{relative} lost the published host version")
+            self.assertNotIn("0.11.779", text, f"{relative} folded the app patch into the host")
+
+    def test_the_next_app_build_is_not_advertised_as_published(self) -> None:
+        for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):
+            text = read(ROOT / relative)
+            self.assertNotIn("releases/tag/v0.1.779", text,
+                             f"{relative} links the unpublished app build as a release")
+
+
+if __name__ == "__main__":
+    unittest.main()

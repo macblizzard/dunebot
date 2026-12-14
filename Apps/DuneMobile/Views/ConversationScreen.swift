@@ -207,6 +207,9 @@ struct ConversationScreen: View {
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
         transcriptScroll
+        // The header's glass, under its controls: the rows scroll into it and dissolve, and it
+        // takes no touch — a drag that starts on a message still selects and scrolls that message.
+        .overlay(alignment: .top) { ConversationHeaderFade() }
         .overlay(alignment: .top) { floatingTop }
         .overlay(alignment: .bottom) { floatingComposer }
         // The speaker finished (or was stopped): no row claims to be reading any more.
@@ -604,8 +607,11 @@ struct ConversationScreen: View {
                 Spacer(minLength: 0)
 
                 // A mirror of the chevron's width, so the pill is centred on the screen rather
-                // than on the space the chevron left over.
-                Color.clear.frame(width: 44, height: 44)
+                // than on the space the chevron left over. It is layout only: a clear view is
+                // still hit-testable, and this one sits over the transcript's top-right corner.
+                Color.clear
+                    .frame(width: 44, height: 44)
+                    .allowsHitTesting(false)
             }
 
             if isSearching {
@@ -836,11 +842,11 @@ struct ConversationScreen: View {
                     .onChange(of: geo.size.width) { _, width in transcriptWidth = width }
             })
             .scrollDismissesKeyboard(.interactively)
-            // No mask at all. Every version of this had a fade somewhere — a long one at the foot, a
-            // short one, one that tracked the composer — and every version arrived as a shade above
-            // the compose box, because that is what a gradient over near-black looks like. The
-            // transcript now runs edge to edge, full strength, straight under the glass. Words are
-            // cut by the screen instead of dissolved by it.
+            // The fade is the header's own layer, above this scroll view (`baseScreen`), not a mask
+            // on the content: a mask can only make words transparent, while the material blurs what
+            // passes beneath it. Nothing is painted over the transcript at full strength, so the
+            // near-black canvases that made an earlier gradient read as a shade above the composer
+            // stay clean here — only the rows near the pill pass through the glass.
             // The way back to the newest message, on the same rule as the desktop's: it appears
             // only while the transcript's end is off screen.
             // The fade belongs to the button alone. Animating the scroll view is what made a

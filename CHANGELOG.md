@@ -4,6 +4,14 @@
 
 - Browser Markdown keeps numbered lists separate from the preceding table when the first item contains a pipe.
 
+## 0.1.779
+
+- **The chat header fades into glass on macOS and iOS.** The bot pill and a group chat's member
+  strip float over the transcript on a native material layer that blurs and dissolves downward, so
+  messages scroll under the header instead of stopping at a hard bar. The fade is decoration only —
+  taps, drags and text selection pass through to the rows beneath it — and Reduce Transparency
+  swaps the blur for the theme's canvas so the title stays legible.
+
 ## 0.1.778
 
 - **Markdown reads as a document in every Library.** A `.md`/`.markdown` file opened from the Mac,
