@@ -142,7 +142,7 @@ jobs:
     # every build that must be proven is proven on the owner's Mac (0.1.7xx releases), and
     # these two exist as a fallback to be run on purpose from the Actions tab.
     if: needs.changes.outputs.mac == 'true' && github.event_name == 'workflow_dispatch'
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
