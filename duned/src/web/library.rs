@@ -1017,6 +1017,16 @@ mod tests {
     }
 
     #[test]
+    fn markdown_preview_renders_plus_bullets() {
+        let dir = scratch("markdown-plus-bullets");
+        let markdown = dir.join("README.md");
+        std::fs::write(&markdown, "Before\n+ First\n+ Second\n").unwrap();
+        let card = file_card("aria", &markdown, "README.md").into_string();
+        assert!(card.contains("<ul class=\"md-list\"><li>First</li><li>Second</li></ul>"), "{card}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn only_a_pdf_with_pdf_bytes_gets_the_inline_viewer() {
         let dir = scratch("pdf-preview");
         let good = dir.join("report.pdf");
