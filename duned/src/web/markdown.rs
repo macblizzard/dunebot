@@ -245,14 +245,14 @@ fn parse_table(lines: &[&str], start: usize) -> Option<(Block, usize)> {
         return None;
     }
     let aligns = delimiter_alignments(lines[start + 1])?;
-    let header = split_cells(lines[start])?;
+    let header = split_cells(lines[start], true)?;
     if header.len() != aligns.len() {
         return None;
     }
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut i = start + 2;
     while i < lines.len() && is_row_line(lines[i]) {
-        if let Some(mut cells) = split_cells(lines[i]) {
+        if let Some(mut cells) = split_cells(lines[i], false) {
             cells.resize(header.len(), String::new());
             cells.truncate(header.len());
             rows.push(cells);
@@ -306,7 +306,7 @@ fn delimiter_alignments(line: &str) -> Option<Vec<Align>> {
     Some(aligns)
 }
 
-fn split_cells(line: &str) -> Option<Vec<String>> {
+fn split_cells(line: &str, allow_empty: bool) -> Option<Vec<String>> {
     if indentation_width(line) >= 4 {
         return None;
     }
@@ -319,7 +319,8 @@ fn split_cells(line: &str) -> Option<Vec<String>> {
         return None;
     }
     let cells = strip_outer_pipes(raw, trimmed);
-    if !cells.iter().any(|cell| !cell.trim().is_empty()) {
+    // Only a matching delimiter row can establish an all-empty header.
+    if !allow_empty && !cells.iter().any(|cell| !cell.trim().is_empty()) {
         return None;
     }
     Some(cells.into_iter().map(|cell| cell.trim().to_string()).collect())
@@ -346,7 +347,7 @@ fn is_row_line(line: &str) -> bool {
     if trimmed.chars().all(|c| c == '-' || c == '*' || c == '_') {
         return false;
     }
-    split_cells(line).is_some()
+    split_cells(line, false).is_some()
 }
 
 /// Split on pipes that are not escaped and not inside a backtick span.
@@ -1053,6 +1054,16 @@ mod tests {
         let body = html_of("```sh\nls -la");
         assert!(body.contains("<pre class=\"md-pre\">"), "{body}");
         assert!(body.contains("streaming"), "{body}");
+    }
+
+    #[test]
+    fn blank_table_headers_require_a_matching_delimiter() {
+        let body = html_of("| | |\n| --- | ---: |\n| a | b |");
+        assert!(body.contains(r#"<th class=""></th><th class="md-right"></th>"#), "{body}");
+        assert!(body.contains(r#"<td class="md-right">b</td>"#), "{body}");
+        assert!(html_of("|\n|---|").contains("<table>"));
+        assert!(!html_of("| | |\n|---|").contains("<table>"));
+        assert!(!html_of("| | |").contains("<table>"));
     }
 
     #[test]
