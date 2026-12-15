@@ -25,7 +25,6 @@ final class DuneMacConversationUITests: XCTestCase {
     private static let lastReply = "Backup verified while you were in the bot list."
     private static let userMessage = "Audit the vault backup and tell me which files changed."
     private static let longParagraphLead = "I take the first snapshot"
-    private static let longParagraphTail = "proves the filter worked"
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -111,15 +110,15 @@ final class DuneMacConversationUITests: XCTestCase {
         // Three rows mention "vault": the user turn, the assistant's answer, and the tool row.
         // The docs-only summary, the closing note, and the late reply do not.
         let count = staticText(identifier: "conversationSearchCount")
-        XCTAssertTrue(waitForLabel("1 of 3", on: count, timeout: 10),
-                      "expected 3 matches, got \(count.label)")
+        XCTAssertTrue(waitForText("1 of 3", on: count, timeout: 10),
+                      "expected 3 matches, got \(accessibleText(of: count))")
         screenshot("Search · vault · 3 matches")
 
         // Narrow the same query: only the answer's table row mentions attachments.
         app.typeKey("a", modifierFlags: .command)
         field.typeText("attachments")
-        XCTAssertTrue(waitForLabel("1 of 1", on: count, timeout: 10),
-                      "expected 1 match, got \(count.label)")
+        XCTAssertTrue(waitForText("1 of 1", on: count, timeout: 10),
+                      "expected 1 match, got \(accessibleText(of: count))")
         screenshot("Search · attachments · 1 match")
 
         window.buttons["Done"].click()
@@ -151,8 +150,8 @@ final class DuneMacConversationUITests: XCTestCase {
         field.click()
         field.typeText("vault")
         let count = staticText(identifier: "conversationSearchCount")
-        XCTAssertTrue(waitForLabel("1 of 3", on: count, timeout: 10),
-                      "expected 3 matches, got \(count.label)")
+        XCTAssertTrue(waitForText("1 of 3", on: count, timeout: 10),
+                      "expected 3 matches, got \(accessibleText(of: count))")
 
         app.typeKey(.escape, modifierFlags: [])
         let closed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: field)
@@ -164,8 +163,8 @@ final class DuneMacConversationUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10), "⌘F did not reopen the bar")
         field.click()
         field.typeText("vault")
-        XCTAssertTrue(waitForLabel("1 of 3", on: count, timeout: 10),
-                      "Escape left the query behind: \(count.label)")
+        XCTAssertTrue(waitForText("1 of 3", on: count, timeout: 10),
+                      "Escape left the query behind: \(accessibleText(of: count))")
     }
 
     /// The bot panel's own row is the mouse door to the same bar.
@@ -245,10 +244,8 @@ final class DuneMacConversationUITests: XCTestCase {
         // Ask the cheap collection (static texts) rather than a whole-tree descendants query:
         // without the fixture this launch may be showing a pairing sheet, and the generic query
         // took minutes to evaluate here.
-        let heading = window.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS[c] %@", "Vault backup audit")).firstMatch
-        let message = window.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS[c] %@", Self.userMessage)).firstMatch
+        let heading = staticText(containing: "Vault backup audit")
+        let message = staticText(containing: Self.userMessage)
         XCTAssertFalse(heading.waitForExistence(timeout: 3), "fixture content rendered in a normal launch")
         XCTAssertFalse(message.exists, "fixture transcript rendered in a normal launch")
         screenshot("Normal launch")
@@ -322,14 +319,18 @@ final class DuneMacConversationUITests: XCTestCase {
         XCTAssertTrue(positioned.exists, "the long paragraph disappeared after scrolling")
         XCTAssertTrue(pill.exists, "the floating header pill disappeared after scrolling")
 
+        let paragraphGroup = transcriptParagraphGroup()
+        XCTAssertTrue(paragraphGroup.waitForExistence(timeout: 10),
+                      "the enclosing group does not expose the fixture's long paragraph")
+
         let pillFrame = pill.frame
         let proseFrame = positioned.frame
         // The header's glass is solid through its controls and dissolves for ~60 pt below the pill.
         // Position the paragraph below the pill but overlapping that band, with its body continuing
         // past the dissolve so the screenshot shows real text reading through the fade.
-        XCTAssertTrue(proseFrame.minY >= pillFrame.maxY - 8,
+        XCTAssertTrue(proseFrame.minY >= pillFrame.maxY,
                       "the long paragraph is behind the pill rather than beneath it: prose=\(proseFrame), header=\(pillFrame)")
-        XCTAssertTrue(proseFrame.minY <= pillFrame.maxY + 48,
+        XCTAssertTrue(proseFrame.minY <= pillFrame.maxY + 40,
                       "the long paragraph did not reach the header band: prose=\(proseFrame), header=\(pillFrame)")
         XCTAssertTrue(proseFrame.maxY > pillFrame.maxY + 60,
                       "the long paragraph is hidden rather than visible under the header: prose=\(proseFrame), header=\(pillFrame)")
@@ -344,17 +345,23 @@ final class DuneMacConversationUITests: XCTestCase {
         screenshot(name)
     }
 
-    /// The long paragraph is a static text block rendered by `MacMarkdownText`. The transcript tags
-    /// each Markdown block as `<prefix>-block-<index>` through `markdownBlockIdentifierPrefix`; the
-    /// fixture assistant reply's long paragraph is block 1 (after the heading). Requiring both ends
-    /// of the prose keeps this a narrow static-text query and avoids the enclosing row's combined
-    /// accessibility label.
+    /// The long paragraph's frame comes from its dedicated static-text block rendered by
+    /// `MacMarkdownText`. The transcript tags each Markdown block as `<prefix>-block-<index>`
+    /// through `markdownBlockIdentifierPrefix`; the fixture assigns rows ids 1...5, so
+    /// `fixture-row-2` becomes `harness-2`, and its long paragraph is block 1 (after the heading).
+    /// Its prose is asserted through the enclosing accessibility Group because the child
+    /// StaticText's value can be abbreviated.
     private func transcriptParagraph() -> XCUIElement {
-        let predicate = NSPredicate(
-            format: "identifier BEGINSWITH[c] %@ AND identifier ENDSWITH[c] %@ AND label CONTAINS[c] %@ AND label CONTAINS[c] %@",
-            "transcriptReply-", "-block-1",
-            Self.longParagraphLead, Self.longParagraphTail)
-        return window.staticTexts.matching(predicate).firstMatch
+        staticText(identifier: "transcriptReply-harness-2-block-1")
+    }
+
+    /// The assistant reply's enclosing accessibility Group publishes the paragraph prose in its
+    /// label. macOS truncates that accessibility payload at 512 characters, so match the unique
+    /// opening phrase rather than the tail (which is present in the rendered fixture but past
+    /// the accessibility limit).
+    private func transcriptParagraphGroup() -> XCUIElement {
+        let predicate = NSPredicate(format: "label CONTAINS[c] %@", Self.longParagraphLead)
+        return window.groups.matching(predicate).firstMatch
     }
 
     private var transcriptScrollView: XCUIElement {
@@ -372,16 +379,16 @@ final class DuneMacConversationUITests: XCTestCase {
         var contentDownSign: CGFloat = 1
         var calibrated = false
         var stagnantScrolls = 0
-        let step: CGFloat = 24
+        let step: CGFloat = 16
 
-        for _ in 0..<32 {
+        for _ in 0..<40 {
             let pillFrame = pill.frame
             let before = prose.frame
-            if before.minY >= pillFrame.maxY - 8, before.minY <= pillFrame.maxY + 44 {
+            if before.minY >= pillFrame.maxY + 2, before.minY <= pillFrame.maxY + 36 {
                 return prose
             }
 
-            let wantContentDown = before.minY < pillFrame.maxY - 8
+            let wantContentDown = before.minY < pillFrame.maxY + 2
             let delta = (wantContentDown ? contentDownSign : -contentDownSign) * step
             scrollView.scroll(byDeltaX: 0, deltaY: delta)
             Thread.sleep(forTimeInterval: 0.1)
@@ -410,11 +417,18 @@ final class DuneMacConversationUITests: XCTestCase {
         return prose
     }
 
-    /// Label-matched static text inside the workspace window. Role-specific collections are cheap
-    /// to evaluate on macOS; a window-wide descendant/any query is what timed out in CI.
+    /// Text-matched element inside the workspace window. Role-specific collections are cheap to
+    /// evaluate on macOS; a window-wide descendant/any query is what timed out in CI. SwiftUI
+    /// exposes a `Text`'s string through `value` on macOS (often with a nil `label`), and an
+    /// assistant reply also publishes its full prose on the enclosing Group's `label` when the
+    /// child StaticText's value is abbreviated. Match the child by label/value first, then the
+    /// enclosing Group by label.
     private func staticText(containing text: String) -> XCUIElement {
-        let predicate = NSPredicate(format: "label CONTAINS[c] %@", text)
-        return window.staticTexts.matching(predicate).firstMatch
+        let textPredicate = NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", text, text)
+        let child = window.staticTexts.matching(textPredicate).firstMatch
+        if child.exists { return child }
+        let groupPredicate = NSPredicate(format: "label CONTAINS[c] %@", text)
+        return window.groups.matching(groupPredicate).firstMatch
     }
 
     private func staticText(identifier id: String) -> XCUIElement {
@@ -448,11 +462,19 @@ final class DuneMacConversationUITests: XCTestCase {
     }
 
     @discardableResult
-    private func waitForLabel(_ label: String, on element: XCUIElement, timeout: TimeInterval) -> Bool {
-        let expectation = expectation(for: NSPredicate(format: "label == %@", label),
-                                      evaluatedWith: element)
+    private func waitForText(_ text: String, on element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let expectation = expectation(
+            for: NSPredicate(format: "label == %@ OR value == %@", text, text),
+            evaluatedWith: element)
         let result = XCTWaiter.wait(for: [expectation], timeout: timeout)
         return result == .completed
+    }
+
+    /// SwiftUI static text can carry its words in either `label` or `value`; use whichever is set
+    /// for failure diagnostics instead of assuming `label` is non-empty.
+    private func accessibleText(of element: XCUIElement) -> String {
+        if !element.label.isEmpty { return element.label }
+        return (element.value as? String) ?? ""
     }
 
     private func screenshot(_ name: String) {
