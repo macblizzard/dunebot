@@ -9,7 +9,7 @@ broken before are pinned here instead:
   transcript: `allowsHitTesting(false)` is what keeps taps, drags and text selection on the rows;
 * **both apps, both kinds of conversation** — the Mac's pane, the phone's screen and the shared
   room view all mount it, and their header controls stay above it in the same stack;
-* **the release metadata** — 0.1.779 is the native app's own patch; the docs and changelog prepare it
+* **the release metadata** — 0.1.781 is the native app's own patch; the docs and changelog prepare it
   without claiming it has shipped, and the published host version stays independent of it.
 """
 
@@ -70,8 +70,34 @@ class TheGlassRecipeIsShared(unittest.TestCase):
     def test_the_dissolve_reaches_past_the_pill(self) -> None:
         tokens = read(TOKENS)
         self.assertIn("public static let chatHeaderFade: CGFloat = 76", tokens)
-        self.assertIn("public static let roomHeaderFade: CGFloat = 36", tokens)
+        self.assertIn("public static let roomHeaderFade: CGFloat = 24", tokens)
         self.assertIn("height: CGFloat = Geometry.chatHeaderFade", self.source)
+
+    def test_the_tint_and_increased_contrast_opacity_are_light_and_parameterized(self) -> None:
+        normal = self._default_opacity("defaultTintOpacity")
+        increased = self._default_opacity("defaultIncreasedContrastTintOpacity")
+        self.assertLessEqual(normal, 0.10,
+                             "the ordinary canvas wash must be materially lighter than 0.18")
+        self.assertLess(normal, 0.18)
+        self.assertGreater(increased, normal,
+                           "Increase Contrast must remain distinct from the ordinary wash")
+        self.assertLess(increased, 0.48,
+                        "Increase Contrast must not return to the heavy 0.48 tint")
+        self.assertIn("public var tintOpacity: Double", self.source)
+        self.assertIn("public var increasedContrastTintOpacity: Double", self.source)
+        self.assertIn("tintOpacity: Double = ConversationHeaderFade.defaultTintOpacity", self.source)
+        self.assertIn(
+            "increasedContrastTintOpacity: Double = ConversationHeaderFade.defaultIncreasedContrastTintOpacity",
+            self.source)
+        self.assertIn(
+            "tint.opacity(contrast == .increased ? increasedContrastTintOpacity : tintOpacity)",
+            self.source)
+
+    def _default_opacity(self, name: str) -> float:
+        match = re.search(rf"public static let {name}: Double = ([0-9.]+)", self.source)
+        self.assertIsNotNone(match, f"{name} is missing from the fade recipe")
+        assert match is not None
+        return float(match.group(1))
 
 
 class BothNativeConversationsMountIt(unittest.TestCase):
@@ -143,8 +169,8 @@ class TheHeaderControlsSurvive(unittest.TestCase):
 
 
 class TheNextNativeReleaseIsPrepared(unittest.TestCase):
-    VERSION = "0.1.779"
-    BUILD = "779"
+    VERSION = "0.1.781"
+    BUILD = "781"
 
     def test_the_changelog_names_the_release(self) -> None:
         changelog = read(ROOT / "CHANGELOG.md")
@@ -171,7 +197,7 @@ class TheNextNativeReleaseIsPrepared(unittest.TestCase):
     def test_the_next_app_build_is_not_advertised_as_published(self) -> None:
         for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):
             text = read(ROOT / relative)
-            self.assertNotIn("releases/tag/v0.1.779", text,
+            self.assertNotIn("releases/tag/v0.1.781", text,
                              f"{relative} links the unpublished app build as a release")
 
 
