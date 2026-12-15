@@ -192,5 +192,5 @@ class MidnightMacTopEdgeTests(unittest.TestCase):
         self.assertNotIn("frame(height: Geometry.chatHeaderPill + 18)", PANE)
         fade = (ROOT / "Sources/DuneUI/ConversationHeaderFade.swift").read_text()
         self.assertIn(".mask(dissolve)", fade)
-        self.assertNotIn(".ultraThinMaterial", fade)
+        self.assertIn(".ultraThinMaterial", fade)
         self.assertIn("height: CGFloat = Geometry.chatHeaderFade", fade)
