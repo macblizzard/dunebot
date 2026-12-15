@@ -9,8 +9,10 @@ import XCTest
 /// timing beyond bounded waits.
 ///
 /// Every lookup is by accessibility identifier or by the label the app already publishes; the
-/// only identifiers added for this suite are `conversationSearchToggle` and
-/// `conversationSearchCount`.
+/// identifiers added for this suite are `conversationSearchToggle`, `conversationSearchCount`,
+/// `conversationTranscript` and the transcript's per-block Markdown identifiers. Queries stay on
+/// narrow role collections (`staticTexts`, `buttons`, `textFields`, `scrollViews`) rather than a
+/// whole-window descendant scan, which timed out evaluating the macOS tree.
 final class DuneMacConversationUITests: XCTestCase {
 
     private var app: XCUIApplication!
@@ -45,21 +47,21 @@ final class DuneMacConversationUITests: XCTestCase {
     func testPopulatedTranscriptRendersMarkdownTableCodeAndProse() {
         launchFixture()
 
-        // A message row exists, and it is the one the user wrote.
-        let userRow = element(containing: Self.userMessage)
-        XCTAssertTrue(userRow.waitForExistence(timeout: 20), "the user's message is not on screen")
+        // A message exists, and it is the one the user wrote.
+        let userMessage = staticText(containing: Self.userMessage)
+        XCTAssertTrue(userMessage.waitForExistence(timeout: 20), "the user's message is not on screen")
 
         // The assistant's answer rendered as blocks: a heading, the table's cells, the fenced
         // code, and a sentence from the long paragraph.
-        XCTAssertTrue(element(containing: "Vault backup audit").waitForExistence(timeout: 10),
+        XCTAssertTrue(staticText(containing: "Vault backup audit").waitForExistence(timeout: 10),
                       "markdown heading missing")
-        XCTAssertTrue(element(containing: "vault/attachments").waitForExistence(timeout: 10),
+        XCTAssertTrue(staticText(containing: "vault/attachments").waitForExistence(timeout: 10),
                       "markdown table missing")
-        XCTAssertTrue(element(containing: "diff -rq ~/vault/docs").waitForExistence(timeout: 10),
+        XCTAssertTrue(staticText(containing: "diff -rq ~/vault/docs").waitForExistence(timeout: 10),
                       "fenced code block missing")
-        XCTAssertTrue(element(containing: "paying that cost once").waitForExistence(timeout: 10),
+        XCTAssertTrue(staticText(containing: "paying that cost once").waitForExistence(timeout: 10),
                       "long paragraph missing")
-        XCTAssertTrue(identifier("botPanelButton").waitForExistence(timeout: 10),
+        XCTAssertTrue(button(identifier: "botPanelButton").waitForExistence(timeout: 10),
                       "the conversation header is not on screen")
 
         screenshot("Populated conversation")
@@ -70,11 +72,11 @@ final class DuneMacConversationUITests: XCTestCase {
     func testPopulatedTranscriptRendersInLightAppearance() {
         launchFixture(extraArguments: ["-dunebot.theme", "parchment"])
 
-        XCTAssertTrue(element(containing: Self.userMessage).waitForExistence(timeout: 20),
+        XCTAssertTrue(staticText(containing: Self.userMessage).waitForExistence(timeout: 20),
                       "the user's message is not on screen")
-        XCTAssertTrue(element(containing: "Vault backup audit").waitForExistence(timeout: 10),
+        XCTAssertTrue(staticText(containing: "Vault backup audit").waitForExistence(timeout: 10),
                       "markdown heading missing")
-        XCTAssertTrue(identifier("botPanelButton").waitForExistence(timeout: 10),
+        XCTAssertTrue(button(identifier: "botPanelButton").waitForExistence(timeout: 10),
                       "the conversation header is not on screen")
 
         screenshot("Populated conversation · Parchment")
@@ -101,14 +103,14 @@ final class DuneMacConversationUITests: XCTestCase {
         // row), so open it the way a user does: ⌘F.
         app.typeKey("f", modifierFlags: .command)
 
-        let field = identifier("conversationSearchField")
+        let field = textField(identifier: "conversationSearchField")
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the conversation search field did not open")
         field.click()
         field.typeText("vault")
 
         // Three rows mention "vault": the user turn, the assistant's answer, and the tool row.
-        // The fourth (the docs-only summary) and the late reply do not.
-        let count = identifier("conversationSearchCount")
+        // The docs-only summary, the closing note, and the late reply do not.
+        let count = staticText(identifier: "conversationSearchCount")
         XCTAssertTrue(waitForLabel("1 of 3", on: count, timeout: 10),
                       "expected 3 matches, got \(count.label)")
         screenshot("Search · vault · 3 matches")
@@ -132,9 +134,9 @@ final class DuneMacConversationUITests: XCTestCase {
 
         app.typeKey("f", modifierFlags: .command)
 
-        XCTAssertTrue(identifier("conversationSearchField").waitForExistence(timeout: 10),
+        XCTAssertTrue(textField(identifier: "conversationSearchField").waitForExistence(timeout: 10),
                       "⌘F did not open the conversation bar")
-        XCTAssertFalse(identifier("sidebar.botSearch").exists,
+        XCTAssertFalse(sidebarSearchField.exists,
                        "⌘F opened the bot panel's filter instead of the conversation bar")
         screenshot("Search · opened over the transcript")
     }
@@ -144,11 +146,11 @@ final class DuneMacConversationUITests: XCTestCase {
         launchFixture()
 
         app.typeKey("f", modifierFlags: .command)
-        let field = identifier("conversationSearchField")
+        let field = textField(identifier: "conversationSearchField")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
         field.typeText("vault")
-        let count = identifier("conversationSearchCount")
+        let count = staticText(identifier: "conversationSearchCount")
         XCTAssertTrue(waitForLabel("1 of 3", on: count, timeout: 10),
                       "expected 3 matches, got \(count.label)")
 
@@ -171,13 +173,13 @@ final class DuneMacConversationUITests: XCTestCase {
         launchFixture()
 
         app.typeKey("e", modifierFlags: .command)
-        let row = element(containing: "Search this conversation")
+        let row = button(labelContaining: "Search this conversation")
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the bot panel's search row is missing")
         row.click()
 
-        XCTAssertTrue(identifier("conversationSearchField").waitForExistence(timeout: 10),
+        XCTAssertTrue(textField(identifier: "conversationSearchField").waitForExistence(timeout: 10),
                       "the panel's row did not open the conversation bar")
-        XCTAssertFalse(identifier("sidebar.botSearch").exists,
+        XCTAssertFalse(sidebarSearchField.exists,
                        "the panel's row opened the bot filter instead")
     }
 
@@ -186,7 +188,7 @@ final class DuneMacConversationUITests: XCTestCase {
     func testMessageContextMenuOffersShareAndCopy() {
         launchFixture()
 
-        let reply = element(containing: Self.lastReply)
+        let reply = staticText(containing: Self.lastReply)
         XCTAssertTrue(reply.waitForExistence(timeout: 20), "the last reply is not on screen")
         XCTAssertTrue(reply.exists, "the last reply is not reachable without scrolling")
 
@@ -303,78 +305,86 @@ final class DuneMacConversationUITests: XCTestCase {
 
         // Settle: the fixture's late reply is the last thing that changes the transcript, and
         // the search counts depend on it having landed.
-        XCTAssertTrue(element(containing: Self.lastReply).waitForExistence(timeout: 30),
+        XCTAssertTrue(staticText(containing: Self.lastReply).waitForExistence(timeout: 30),
                       "the fixture host never attached")
     }
 
     private func captureTranscriptUnderHeader(named name: String) {
-        let pill = identifier("botPanelButton")
+        let pill = button(identifier: "botPanelButton")
         XCTAssertTrue(pill.waitForExistence(timeout: 10), "the conversation header is not on screen")
         let prose = transcriptParagraph()
         XCTAssertTrue(prose.waitForExistence(timeout: 20), "the fixture's long paragraph is missing")
+        let scrollView = transcriptScrollView
+        XCTAssertTrue(scrollView.waitForExistence(timeout: 10),
+                      "the transcript scroll view is missing")
 
-        let positioned = scrollLongParagraphUnderHeader(prose, pill: pill)
+        let positioned = scrollLongParagraphUnderHeader(prose, in: scrollView, pill: pill)
         XCTAssertTrue(positioned.exists, "the long paragraph disappeared after scrolling")
         XCTAssertTrue(pill.exists, "the floating header pill disappeared after scrolling")
 
         let pillFrame = pill.frame
         let proseFrame = positioned.frame
-        XCTAssertTrue(proseFrame.minY >= pillFrame.maxY - 16,
-                      "the long paragraph did not reach the header band: prose=\(proseFrame), header=\(pillFrame)")
+        // The header's glass is solid through its controls and dissolves for ~60 pt below the pill.
+        // Position the paragraph below the pill but overlapping that band, with its body continuing
+        // past the dissolve so the screenshot shows real text reading through the fade.
+        XCTAssertTrue(proseFrame.minY >= pillFrame.maxY - 8,
+                      "the long paragraph is behind the pill rather than beneath it: prose=\(proseFrame), header=\(pillFrame)")
         XCTAssertTrue(proseFrame.minY <= pillFrame.maxY + 48,
-                      "the long paragraph scrolled past the header band: prose=\(proseFrame), header=\(pillFrame)")
+                      "the long paragraph did not reach the header band: prose=\(proseFrame), header=\(pillFrame)")
         XCTAssertTrue(proseFrame.maxY > pillFrame.maxY + 60,
-                      "the long paragraph is hidden rather than visible under the header: prose=\(proseFrame)")
+                      "the long paragraph is hidden rather than visible under the header: prose=\(proseFrame), header=\(pillFrame)")
+        XCTAssertTrue(proseFrame.minY < pillFrame.maxY + 60,
+                      "the long paragraph does not overlap the fade band: prose=\(proseFrame), header=\(pillFrame)")
         XCTAssertTrue(window.frame.intersects(proseFrame),
                       "the long paragraph is outside the workspace window after scrolling")
         XCTAssertTrue(window.frame.intersects(pillFrame),
                       "the header pill is outside the workspace window after scrolling")
 
+        // Only capture the named evidence once every positioning assertion above has passed.
         screenshot(name)
     }
 
-    /// The long paragraph is a static text block of its own, labelled with its prose. Requiring
-    /// both ends of that paragraph avoids matching the enclosing assistant row.
+    /// The long paragraph is a static text block rendered by `MacMarkdownText`. The transcript tags
+    /// each Markdown block as `<prefix>-block-<index>` through `markdownBlockIdentifierPrefix`; the
+    /// fixture assistant reply's long paragraph is block 1 (after the heading). Requiring both ends
+    /// of the prose keeps this a narrow static-text query and avoids the enclosing row's combined
+    /// accessibility label.
     private func transcriptParagraph() -> XCUIElement {
-        let predicate = NSPredicate(format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@",
-                                    Self.longParagraphLead, Self.longParagraphTail)
-        return window.descendants(matching: .any).matching(predicate).firstMatch
+        let predicate = NSPredicate(
+            format: "identifier BEGINSWITH[c] %@ AND identifier ENDSWITH[c] %@ AND label CONTAINS[c] %@ AND label CONTAINS[c] %@",
+            "transcriptReply-", "-block-1",
+            Self.longParagraphLead, Self.longParagraphTail)
+        return window.staticTexts.matching(predicate).firstMatch
     }
 
-    /// Locate the transcript's own scroll view instead of the sidebar or bot-panel scroll views.
-    /// The floating pill sits at the top centre of the conversation pane, so a point just below
-    /// it and inside the transcript frame identifies the right view without any app-wide query.
-    private func transcriptScrollView(below pill: XCUIElement) -> XCUIElement {
-        let anchor = CGPoint(x: pill.frame.midX, y: pill.frame.maxY + 80)
-        let scrollViews = window.scrollViews.allElementsBoundByIndex
-        if let match = scrollViews.first(where: { $0.exists && $0.frame.contains(anchor) }) {
-            return match
-        }
-        XCTFail("the transcript scroll view is missing below the header: \(window.debugDescription.prefix(3000))")
-        return window.scrollViews.firstMatch
+    private var transcriptScrollView: XCUIElement {
+        window.scrollViews.matching(identifier: "conversationTranscript").firstMatch
     }
 
     /// Move the long paragraph into the top/header region with bounded, verifying scrolls. The
     /// delta sign is calibrated from the first observed movement because XCTest's scroll delta is
-    /// expressed in scroll-view coordinates, not screen coordinates.
+    /// expressed in scroll-view coordinates, not screen coordinates. Stagnant scrolls at the edge
+    /// stop early instead of spinning, and exhausting the bound returns the current frame so the
+    /// capture assertions report the exact geometry.
     private func scrollLongParagraphUnderHeader(_ prose: XCUIElement,
+                                                 in scrollView: XCUIElement,
                                                  pill: XCUIElement) -> XCUIElement {
-        let scrollView = transcriptScrollView(below: pill)
         var contentDownSign: CGFloat = 1
         var calibrated = false
-        let step: CGFloat = 40
+        var stagnantScrolls = 0
+        let step: CGFloat = 24
 
-        for _ in 0..<24 {
+        for _ in 0..<32 {
             let pillFrame = pill.frame
             let before = prose.frame
-            if before.minY >= pillFrame.maxY - 12, before.minY <= pillFrame.maxY + 44 {
+            if before.minY >= pillFrame.maxY - 8, before.minY <= pillFrame.maxY + 44 {
                 return prose
             }
 
-            let wantContentDown = before.minY < pillFrame.maxY - 12
+            let wantContentDown = before.minY < pillFrame.maxY - 8
             let delta = (wantContentDown ? contentDownSign : -contentDownSign) * step
             scrollView.scroll(byDeltaX: 0, deltaY: delta)
-            Thread.sleep(forTimeInterval: 0.12)
+            Thread.sleep(forTimeInterval: 0.1)
 
             let after = prose.frame
             let movement = after.minY - before.minY
@@ -384,28 +394,52 @@ final class DuneMacConversationUITests: XCTestCase {
                     calibrated = true
                     let retry = (wantContentDown ? contentDownSign : -contentDownSign) * step
                     scrollView.scroll(byDeltaX: 0, deltaY: retry)
-                    Thread.sleep(forTimeInterval: 0.12)
+                    Thread.sleep(forTimeInterval: 0.1)
+                } else {
+                    stagnantScrolls += 1
+                    if stagnantScrolls >= 2 { break }
                 }
-            } else if !calibrated {
-                contentDownSign = movement > 0 ? (delta > 0 ? 1 : -1) : (delta > 0 ? -1 : 1)
-                calibrated = true
+            } else {
+                stagnantScrolls = 0
+                if !calibrated {
+                    contentDownSign = movement > 0 ? (delta > 0 ? 1 : -1) : (delta > 0 ? -1 : 1)
+                    calibrated = true
+                }
             }
         }
-
-        XCTFail("could not move the long paragraph into the header band: prose=\(prose.frame), header=\(pill.frame)")
         return prose
     }
 
-    /// Label- or value-matched element inside the workspace window, regardless of the role SwiftUI
-    /// picked for a block of markdown. Returned as a lazy query (no synchronous `.exists` preflight
-    /// and no all-application fallback), so every caller waits with its own bounded timeout.
-    private func element(containing text: String) -> XCUIElement {
-        let predicate = NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", text, text)
-        return window.descendants(matching: .any).matching(predicate).firstMatch
+    /// Label-matched static text inside the workspace window. Role-specific collections are cheap
+    /// to evaluate on macOS; a window-wide descendant/any query is what timed out in CI.
+    private func staticText(containing text: String) -> XCUIElement {
+        let predicate = NSPredicate(format: "label CONTAINS[c] %@", text)
+        return window.staticTexts.matching(predicate).firstMatch
     }
 
-    private func identifier(_ id: String) -> XCUIElement {
-        window.descendants(matching: .any).matching(identifier: id).firstMatch
+    private func staticText(identifier id: String) -> XCUIElement {
+        window.staticTexts.matching(identifier: id).firstMatch
+    }
+
+    private func button(identifier id: String) -> XCUIElement {
+        window.buttons.matching(identifier: id).firstMatch
+    }
+
+    private func button(labelContaining text: String) -> XCUIElement {
+        let predicate = NSPredicate(format: "label CONTAINS[c] %@", text)
+        return window.buttons.matching(predicate).firstMatch
+    }
+
+    private func textField(identifier id: String) -> XCUIElement {
+        window.textFields.matching(identifier: id).firstMatch
+    }
+
+    /// The sidebar's own filter field: prefer its published identifier, with its accessibility label
+    /// as a role-specific fallback if AppKit exposes the identifier on the enclosing container.
+    private var sidebarSearchField: XCUIElement {
+        let predicate = NSPredicate(format: "identifier == %@ OR label == %@",
+                                    "sidebar.botSearch", "Search bots and messages")
+        return window.textFields.matching(predicate).firstMatch
     }
 
     /// The sidebar's bot rows: the app labels each one "<name>, bot[, pinned][, unread]".

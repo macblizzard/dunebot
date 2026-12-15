@@ -241,6 +241,7 @@ struct TranscriptScroll: View {
                 .keyboardScrollProbe(keyboardScroll)
             }
             .keyboardScrolling(keyboardScroll)
+            .accessibilityIdentifier("conversationTranscript")
             // Floating over the transcript's foot — the strip just above the composer, which is
             // where the eye goes looking for it.
             .overlay(alignment: .bottom) { foot.padding(.bottom, bottomInset) }

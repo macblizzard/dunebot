@@ -16,6 +16,8 @@ struct MacBlockView: View {
     let block: Block
     let attributed: AttributedString?
     var metrics: ChatTextMetrics = .macOSScaled
+    /// Optional targeted identifier passed down to the leaf that renders the block.
+    var accessibilityIdentifier: String? = nil
 
     @ViewBuilder
     var body: some View {
@@ -25,21 +27,24 @@ struct MacBlockView: View {
                             size: metrics.fontSize(for: block),
                             color: Tokens.textSecondary,
                             codeSize: metrics.codeSize,
-                            lineSpacing: metrics.estimatedLineSpacing)
+                            lineSpacing: metrics.estimatedLineSpacing,
+                            accessibilityIdentifier: accessibilityIdentifier)
         case .heading:
             MacMarkdownText(attributed: text,
                             size: metrics.fontSize(for: block),
                             weight: .semibold,
                             color: Tokens.textPrimary,
                             codeSize: metrics.codeSize,
-                            lineSpacing: metrics.estimatedLineSpacing)
+                            lineSpacing: metrics.estimatedLineSpacing,
+                            accessibilityIdentifier: accessibilityIdentifier)
                 .padding(.top, 2)
         case .bullet, .numbered:
             MacMarkdownText(attributed: text,
                             size: metrics.fontSize(for: block),
                             color: Tokens.textSecondary,
                             codeSize: metrics.codeSize,
-                            lineSpacing: metrics.estimatedLineSpacing)
+                            lineSpacing: metrics.estimatedLineSpacing,
+                            accessibilityIdentifier: accessibilityIdentifier)
                 .padding(.leading, 13)
         case .quote:
             HStack(alignment: .top, spacing: 9) {
@@ -50,13 +55,19 @@ struct MacBlockView: View {
                                 size: metrics.fontSize(for: block),
                                 color: Tokens.textMuted,
                                 codeSize: metrics.codeSize,
-                                lineSpacing: metrics.estimatedLineSpacing)
+                                lineSpacing: metrics.estimatedLineSpacing,
+                                accessibilityIdentifier: accessibilityIdentifier)
             }
             .fixedSize(horizontal: false, vertical: true)
         case .code(let language, let body, let closed):
-            codeBlock(language: language, body: body, closed: closed)
+            codeBlock(language: language,
+                      body: body,
+                      closed: closed,
+                      accessibilityIdentifier: accessibilityIdentifier)
         case .table(let table):
-            MacTableBlock(table: table, metrics: metrics)
+            MacTableBlock(table: table,
+                          metrics: metrics,
+                          accessibilityIdentifier: accessibilityIdentifier)
         case .rule:
             Hairline(color: Tokens.borderStrong)
                 .padding(.vertical, 4)
@@ -67,7 +78,10 @@ struct MacBlockView: View {
         attributed ?? BlockText.attributed(for: block)
     }
 
-    private func codeBlock(language: String?, body: String, closed: Bool) -> some View {
+    private func codeBlock(language: String?,
+                           body: String,
+                           closed: Bool,
+                           accessibilityIdentifier: String? = nil) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text(languageLabel(language))
@@ -93,7 +107,8 @@ struct MacBlockView: View {
                             color: Tokens.textSecondary,
                             codeSize: metrics.codeSize,
                             isCodeBlock: true,
-                            lineSpacing: 3)
+                            lineSpacing: 3,
+                            accessibilityIdentifier: accessibilityIdentifier)
                 .padding(10)
         }
         .background(
@@ -122,6 +137,7 @@ struct MacBlockView: View {
 private struct MacTableBlock: View {
     let table: MarkdownTable
     var metrics: ChatTextMetrics
+    var accessibilityIdentifier: String? = nil
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -142,6 +158,7 @@ private struct MacTableBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(table.plainText)
+        .duneAccessibilityIdentifier(accessibilityIdentifier)
     }
 
     private func row(_ cells: [String], isHeader: Bool) -> some View {

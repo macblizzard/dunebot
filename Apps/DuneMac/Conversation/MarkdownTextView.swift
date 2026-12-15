@@ -15,11 +15,25 @@ func markdownMessage(_ text: String) -> AnyView {
     AnyView(MarkdownTextView(text: text))
 }
 
+private struct MarkdownBlockIdentifierPrefixKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    /// Prefix used by a transcript row to give each rendered markdown block a stable, targeted
+    /// accessibility identifier (`<prefix>-block-<index>`). Nil outside the transcript's rows.
+    var markdownBlockIdentifierPrefix: String? {
+        get { self[MarkdownBlockIdentifierPrefixKey.self] }
+        set { self[MarkdownBlockIdentifierPrefixKey.self] = newValue }
+    }
+}
+
 struct MarkdownTextView: View {
     let text: String
     var metrics: ChatTextMetrics = .macOSScaled
     var isStreaming: Bool = false
 
+    @Environment(\.markdownBlockIdentifierPrefix) private var blockIdentifierPrefix
     @State private var renderer = TranscriptRenderer()
     @State private var renderedSource = ""
 
@@ -64,7 +78,10 @@ struct MarkdownTextView: View {
             ForEach(Array(renderer.blocks.indices), id: \.self) { index in
                 MacBlockView(block: renderer.blocks[index],
                              attributed: renderer.attributed(at: index),
-                             metrics: metrics)
+                             metrics: metrics,
+                             accessibilityIdentifier: blockIdentifierPrefix.map {
+                                 "\($0)-block-\(index)"
+                             })
             }
 
             ForEach(fileLinks) { link in

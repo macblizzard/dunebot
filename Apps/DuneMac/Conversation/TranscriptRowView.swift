@@ -276,6 +276,8 @@ struct TranscriptRowView: View {
                             onOpen: { openLongBody(label.body) },
                             whole: {
                                 MarkdownTextView(text: label.body, metrics: .macOSScaled)
+                                    .environment(\.markdownBlockIdentifierPrefix,
+                                                 "transcriptReply-\(entry.id)")
                             },
                             expanded: { expandedBody })
             ),
@@ -287,7 +289,8 @@ struct TranscriptRowView: View {
     private func replyBody(of label: BotMessageLabel) -> AnyView? {
         guard let reply = label.reply,
               !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return AnyView(MarkdownTextView(text: reply, metrics: .macOSScaled))
+        return AnyView(MarkdownTextView(text: reply, metrics: .macOSScaled)
+            .environment(\.markdownBlockIdentifierPrefix, "transcriptReply-\(entry.id)-reply"))
     }
 
     // MARK: User
@@ -674,6 +677,9 @@ struct TranscriptRowView: View {
                                 onOpen: { openLongBody(prose) },
                                 whole: {
                                     MarkdownTextView(text: prose)
+                                        .environment(\.markdownBlockIdentifierPrefix,
+                                                     "transcriptReply-\(entry.id)")
+                                        .accessibilityElement(children: .contain)
                                         .accessibilityLabel("Dunebot said: \(prose)")
                                 },
                                 expanded: { expandedBody })
@@ -702,6 +708,9 @@ struct TranscriptRowView: View {
                                 onOpen: { openLongBody(prose) },
                                 whole: {
                                     MarkdownTextView(text: prose)
+                                        .environment(\.markdownBlockIdentifierPrefix,
+                                                     "transcriptReply-\(entry.id)")
+                                        .accessibilityElement(children: .contain)
                                         .accessibilityLabel("Dunebot said: \(prose)")
                                 },
                                 expanded: { expandedBody })
@@ -717,6 +726,9 @@ struct TranscriptRowView: View {
                             onOpen: { openLongBody(files.prose) },
                             whole: {
                                 MarkdownTextView(text: files.prose)
+                                    .environment(\.markdownBlockIdentifierPrefix,
+                                                 "transcriptReply-\(entry.id)")
+                                    .accessibilityElement(children: .contain)
                                     .accessibilityLabel("Dunebot said: \(files.prose)")
                             },
                             expanded: { expandedBody })
@@ -788,6 +800,9 @@ struct TranscriptRowView: View {
                             onOpen: { openLongBody(scan.prose) },
                             whole: {
                                 MarkdownTextView(text: scan.prose)
+                                    .environment(\.markdownBlockIdentifierPrefix,
+                                                 "transcriptReply-\(entry.id)-card")
+                                    .accessibilityElement(children: .contain)
                                     .accessibilityLabel("Dunebot said: \(scan.prose)")
                             },
                             expanded: { expandedBody })

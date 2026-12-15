@@ -23,6 +23,8 @@ struct MacMarkdownText: View {
     var codeSize: CGFloat = ChatTextMetrics.macOS.codeSize
     var isCodeBlock: Bool = false
     var lineSpacing: CGFloat = TypeScale.chatLineSpacing
+    /// Optional targeted identifier for the rendered block (used by the transcript's UI tests).
+    var accessibilityIdentifier: String? = nil
 
     var body: some View {
         messageBody
@@ -41,6 +43,7 @@ struct MacMarkdownText: View {
                 return .handled
             })
             .accessibilityLabel(String(attributed.characters))
+            .duneAccessibilityIdentifier(accessibilityIdentifier)
     }
 
     /// Text with links, or text that can be selected — not both.
@@ -117,6 +120,19 @@ struct MacMarkdownText: View {
             result.append(segment)
         }
         return Text(result)
+    }
+}
+
+extension View {
+    /// Apply an accessibility identifier only when the caller supplied one. Keeps normal app views
+    /// free of empty identifiers while letting the transcript tag blocks for targeted UI queries.
+    @ViewBuilder
+    func duneAccessibilityIdentifier(_ identifier: String?) -> some View {
+        if let identifier {
+            accessibilityIdentifier(identifier)
+        } else {
+            self
+        }
     }
 }
 

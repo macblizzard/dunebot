@@ -297,6 +297,13 @@ enum FixtureContent {
                             content: "sent 1,204 files · 1.2G · exit 0")),
         TranscriptEntry(id: "fixture-row-4", role: .assistant,
                         text: "Diff is scoped to docs: three files changed, none removed."),
+        // A closing note tall enough that the transcript scrolls past the floating header even on
+        // the default 840 pt window. Without it the fixture fits the viewport and the header-fade
+        // test cannot move the long paragraph into the fade band. Its words avoid the search terms
+        // the search-count test pins (`vault`, `attachments`).
+        TranscriptEntry(id: "fixture-row-5", role: .assistant, text: """
+        The archive checklist is complete. Every folder's timestamp matches the copy, the checksums agree from start to finish, and the run log shows no retries or skipped steps. The summary is short on purpose: a long report would bury the one question this pass answers, which is whether the copy is clean enough to trust for the next pass. Nothing else changed, so the follow-up can start from the quiet state left behind.
+        """),
     ]
 
     /// The roster in `GET /v1/bots`'s own shape, so the fixture reaches the model through the
