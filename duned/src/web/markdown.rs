@@ -134,7 +134,7 @@ fn parse(text: &str) -> Vec<Block> {
             continue;
         }
 
-        if line == "---" || line == "***" {
+        if is_rule(line) {
             blocks.push(Block::Rule);
             i += 1;
             continue;
@@ -226,12 +226,15 @@ fn opening_fence(line: &str) -> Option<(usize, usize, &str)> {
     Some((fence.len() - info.len(), indent, info.trim()))
 }
 
+fn is_rule(line: &str) -> bool {
+    matches!(line.trim_end_matches([' ', '\t']), "---" | "***")
+}
+
 fn is_block_start(line: &str) -> bool {
     opening_fence(line).is_some()
         || line.starts_with('#')
         || line.starts_with("> ")
-        || line == "---"
-        || line == "***"
+        || is_rule(line)
         || bullet_line(line).is_some()
         || numbered_line(line).is_some()
 }

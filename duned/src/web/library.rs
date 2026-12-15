@@ -1017,6 +1017,18 @@ mod tests {
     }
 
     #[test]
+    fn markdown_preview_keeps_rules_with_trailing_spaces() {
+        let dir = scratch("markdown-rule-spaces");
+        let markdown = dir.join("README.md");
+        std::fs::write(&markdown, "Before\n---  \nMiddle\n***\t\nAfter\n").unwrap();
+        let card = file_card("aria", &markdown, "README.md").into_string();
+
+        assert_eq!(card.matches("<hr class=\"md-rule\"").count(), 2, "{card}");
+        assert!(card.contains("<p class=\"md-p\">Middle</p>"), "{card}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn markdown_preview_renders_plus_bullets() {
         let dir = scratch("markdown-plus-bullets");
         let markdown = dir.join("README.md");
