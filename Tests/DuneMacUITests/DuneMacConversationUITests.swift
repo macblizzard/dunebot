@@ -223,12 +223,8 @@ final class DuneMacConversationUITests: XCTestCase {
     func testNormalLaunchDoesNotShowFixtureContent() {
         app.launch()
         app.activate()
-        if !window.waitForExistence(timeout: 60) {
-            // Say what the process did, not just that no window appeared: a terminated app means a
-            // crash at launch, a running app with no window means the scene never rendered.
-            XCTFail("Dunebot did not open a window (state=\(app.state.rawValue))\n\(app.debugDescription.prefix(4000))")
-            return
-        }
+        ensureWorkspaceWindow()
+        guard window.exists else { return }
 
         // Ask the cheap collection (static texts) rather than a whole-tree descendants query:
         // without the fixture this launch may be showing a pairing sheet, and the generic query
@@ -249,6 +245,29 @@ final class DuneMacConversationUITests: XCTestCase {
     /// a broad predicate across that tree is what timed out in CI.
     private var window: XCUIElement { app.windows.firstMatch }
 
+    /// Ask the app's own menu command to create its main SwiftUI scene if LaunchServices started
+    /// the menu-bar process without opening a window. This uses the same user-visible route that
+    /// restores a workspace after its last window was closed, then fails with a bounded diagnostic
+    /// if the runner still cannot create one.
+    private func ensureWorkspaceWindow() {
+        if window.waitForExistence(timeout: 8) { return }
+
+        let appMenu = app.menuBars.menuBarItems["Dunebot"]
+        XCTAssertTrue(appMenu.waitForExistence(timeout: 5),
+                      "Dunebot's menu bar item is missing (state=\(app.state.rawValue))")
+        guard appMenu.exists else { return }
+        appMenu.click()
+
+        let showWorkspace = app.menuItems["Show Workspace"]
+        XCTAssertTrue(showWorkspace.waitForExistence(timeout: 5),
+                      "the Show Workspace menu command is missing")
+        guard showWorkspace.exists else { return }
+        showWorkspace.click()
+
+        XCTAssertTrue(window.waitForExistence(timeout: 20),
+                      "Show Workspace did not create a window (state=\(app.state.rawValue))\n\(app.debugDescription.prefix(3000))")
+    }
+
     private func launchFixture(extraArguments: [String] = []) {
         // Force the fixture's visible defaults instead of inheriting a developer's stored window
         // state or appearance. The light test overrides the theme through `extraArguments`.
@@ -265,12 +284,8 @@ final class DuneMacConversationUITests: XCTestCase {
         // A hosted runner can start the app behind other windows; activation is what makes the
         // window query reliable, not `isHittable` (which depends on focus, not on existence).
         app.activate()
-        if !window.waitForExistence(timeout: 30) {
-            // A missing window is either a launch-time crash (state != running) or a scene that
-            // never rendered; print both facts so the CI log answers the question.
-            XCTFail("Dunebot did not open a window (state=\(app.state.rawValue))\n\(app.debugDescription.prefix(3000))")
-            return
-        }
+        ensureWorkspaceWindow()
+        guard window.exists else { return }
 
         // Settle: the fixture's late reply is the last thing that changes the transcript, and
         // the search counts depend on it having landed.

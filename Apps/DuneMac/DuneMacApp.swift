@@ -289,6 +289,12 @@ struct WorkspaceCommands: Commands {
         // check. Sparkle draws the "you're up to date" / "new version" panel itself, and an
         // in-flight download can be cancelled from it, so the app stays usable either way.
         CommandGroup(after: .appInfo) {
+            // A menu-bar app may be launched with no workspace window (for example after all
+            // windows were closed). Keep a supported route to reopen the main scene.
+            Button("Show Workspace") {
+                openWindow(id: DuneMacWindowID.workspace)
+            }
+
             Button("Check for Updates…") {
                 checkForUpdates()
             }

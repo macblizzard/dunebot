@@ -280,6 +280,7 @@ jobs:
           set -o pipefail
           xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMac -configuration Debug \
             -destination 'platform=macOS' -derivedDataPath build/ui-test-derived \
+            -parallel-testing-enabled NO \
             -resultBundlePath build/DuneMac-UI.xcresult \
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testPopulatedTranscriptRendersMarkdownTableCodeAndProse \
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testPopulatedTranscriptRendersInLightAppearance \
