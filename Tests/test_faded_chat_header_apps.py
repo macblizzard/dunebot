@@ -3,14 +3,15 @@
 Neither app can be built on the Linux host that runs this suite, so the parts that have silently
 broken before are pinned here instead:
 
-* **one recipe** — the material, the canvas-role tint, the dissolve and the Reduce Transparency
-  fallback live in `ConversationHeaderFade`, not in a per-platform copy that can drift;
+* **one recipe** — the canvas-role tint and the smooth dissolve live in `ConversationHeaderFade`,
+  not in a per-platform copy that can drift, and it paints the page colour rather than a material
+  strip that reads as a translucent bar over the dark canvas;
 * **pointer transparency** — the layer is decoration, so it must never become a lid over the
   transcript: `allowsHitTesting(false)` is what keeps taps, drags and text selection on the rows;
 * **both apps, both kinds of conversation** — the Mac's pane, the phone's screen and the shared
   room view all mount it, and their header controls stay above it in the same stack;
-* **the release metadata** — app 0.1.780 is the current published build; the docs and changelog
-  prepare 0.1.781 without claiming it has shipped, and the published host version stays independent
+* **the release metadata** — app 0.1.781 is the current published build; the docs and changelog
+  prepare 0.1.782 without claiming it has shipped, and the published host version stays independent
   of it.
 """
 
@@ -38,13 +39,15 @@ class TheGlassRecipeIsShared(unittest.TestCase):
     def setUp(self) -> None:
         self.source = read(FADE)
 
-    def test_it_uses_the_platform_material_and_the_canvas_token(self) -> None:
-        self.assertIn("Rectangle().fill(.ultraThinMaterial).opacity(materialOpacity)", self.source,
-                      "the header is not backed by an attenuated material blur")
-        self.assertIn("Tokens.canvas", self.source,
+    def test_it_paints_the_canvas_token_instead_of_a_material_strip(self) -> None:
+        self.assertIn("tint: Color = Tokens.canvas", self.source,
                       "the fade invented a colour instead of using the page role")
         self.assertNotIn("Color(hex:", self.source,
                          "the fade must not carry a palette of its own")
+        self.assertNotIn("ultraThinMaterial", self.source,
+                         "a material strip reads as a translucent bar over the near-black canvas")
+        self.assertIn("tint\n            .frame(maxWidth: .infinity)", self.source,
+                      "the layer no longer fills with the page colour")
 
     def test_it_dissolves_instead_of_ending_at_an_edge(self) -> None:
         self.assertIn(".mask(dissolve)", self.source)
@@ -52,6 +55,8 @@ class TheGlassRecipeIsShared(unittest.TestCase):
         self.assertIn("public var solidHeight: CGFloat", self.source)
         self.assertIn("solidHeight / max(height, 1)", self.source)
         self.assertIn(".init(color: .clear, location: 1)", self.source)
+        self.assertGreaterEqual(self.source.count(".init(color: .black"), 6,
+                                "the fade needs enough stops to read as a smooth gradient")
 
     def test_it_passes_touches_and_selection_through(self) -> None:
         self.assertIn(".allowsHitTesting(false)", self.source,
@@ -59,50 +64,25 @@ class TheGlassRecipeIsShared(unittest.TestCase):
         self.assertIn(".accessibilityHidden(true)", self.source,
                       "VoiceOver would stop on decoration between the pill and the messages")
 
-    def test_reduce_transparency_gets_an_opaque_theme_scrim(self) -> None:
-        source = self.source
-        self.assertIn("accessibilityReduceTransparency", source)
-        branch = source.split("if reduceTransparency {", 1)[1].split("} else {", 1)[0]
-        self.assertIn("tint", branch,
-                      "Reduce Transparency has no readable fallback")
-        self.assertNotIn("ultraThinMaterial", branch,
-                         "the fallback still asks for the blur the person turned off")
+    def test_the_fade_has_a_long_tail_below_the_controls(self) -> None:
+        self.assertIn("let fade = 1 - solidLocation", self.source)
+        for stop in ("fade * 0.18", "fade * 0.40", "fade * 0.62", "fade * 0.80", "fade * 0.93"):
+            self.assertIn(stop, self.source,
+                          "the dissolve collapsed back to a short border fade")
 
     def test_the_dissolve_reaches_past_the_pill(self) -> None:
         tokens = read(TOKENS)
         self.assertIn("public static let chatHeaderFade: CGFloat = 76", tokens)
         self.assertIn("public static let roomHeaderFade: CGFloat = 36", tokens)
-        self.assertIn("public static let headerFadeTail: CGFloat = 20", tokens)
+        self.assertIn("public static let headerFadeTail: CGFloat = 64", tokens,
+                      "the fade tail must be long enough to read as a gradient")
         self.assertIn("height: CGFloat = Geometry.chatHeaderFade", self.source)
 
-    def test_the_glass_is_attenuated_and_the_tint_stays_light(self) -> None:
-        self.assertAlmostEqual(self._default_opacity("defaultMaterialOpacity"), 0.65)
-        normal = self._default_opacity("defaultTintOpacity")
-        increased = self._default_opacity("defaultIncreasedContrastTintOpacity")
-        self.assertAlmostEqual(normal, 0.08,
-                               msg="the ordinary canvas wash must be much lighter than 0.18")
-        self.assertAlmostEqual(increased, 0.22,
-                               msg="Increase Contrast must be lighter than the heavy 0.48 tint")
-        self.assertGreater(increased, normal,
-                           "Increase Contrast must remain distinct from the ordinary wash")
-        self.assertIn("public var materialOpacity: Double", self.source)
-        self.assertIn("public var tintOpacity: Double", self.source)
-        self.assertIn("public var increasedContrastTintOpacity: Double", self.source)
-        self.assertIn("materialOpacity: Double = ConversationHeaderFade.defaultMaterialOpacity",
-                      self.source)
-        self.assertIn("tintOpacity: Double = ConversationHeaderFade.defaultTintOpacity", self.source)
-        self.assertIn(
-            "increasedContrastTintOpacity: Double = ConversationHeaderFade.defaultIncreasedContrastTintOpacity",
-            self.source)
-        self.assertIn(
-            "tint.opacity(contrast == .increased ? increasedContrastTintOpacity : tintOpacity)",
-            self.source)
-
-    def _default_opacity(self, name: str) -> float:
-        match = re.search(rf"public static let {name}: Double = ([0-9.]+)", self.source)
-        self.assertIsNotNone(match, f"{name} is missing from the fade recipe")
-        assert match is not None
-        return float(match.group(1))
+    def test_the_recipe_has_no_material_or_tint_knobs_left(self) -> None:
+        for leftover in ("defaultMaterialOpacity", "materialOpacity", "tintOpacity",
+                         "increasedContrastTintOpacity", "accessibilityReduceTransparency"):
+            self.assertNotIn(leftover, self.source,
+                             f"{leftover} is dead now that the layer is a plain canvas gradient")
 
 
 class BothNativeConversationsMountIt(unittest.TestCase):
@@ -174,16 +154,16 @@ class TheHeaderControlsSurvive(unittest.TestCase):
 
 
 class TheNextNativeReleaseIsPrepared(unittest.TestCase):
-    CURRENT_VERSION = "0.1.780"
-    CURRENT_BUILD = "780"
-    VERSION = "0.1.781"
-    BUILD = "781"
+    CURRENT_VERSION = "0.1.781"
+    CURRENT_BUILD = "781"
+    VERSION = "0.1.782"
+    BUILD = "782"
 
     def test_the_changelog_names_the_release(self) -> None:
         changelog = read(ROOT / "CHANGELOG.md")
         self.assertIn(f"## {self.VERSION}", changelog)
         section = changelog.split(f"## {self.VERSION}", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("glass", section.lower())
+        self.assertIn("gradient", section.lower())
         self.assertIn("macOS and iOS", section)
 
     def test_the_release_docs_agree_on_the_pair(self) -> None:
@@ -208,7 +188,7 @@ class TheNextNativeReleaseIsPrepared(unittest.TestCase):
     def test_the_next_app_build_is_not_advertised_as_published(self) -> None:
         for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):
             text = read(ROOT / relative)
-            self.assertNotIn("releases/tag/v0.1.781", text,
+            self.assertNotIn("releases/tag/v0.1.782", text,
                              f"{relative} links the unpublished app build as a release")
 
 

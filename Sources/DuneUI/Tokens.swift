@@ -220,9 +220,9 @@ public enum Geometry {
     public static let chatHeaderFade: CGFloat = 76
     /// The extra room above a room transcript's first row so it clears the floating roster.
     public static let roomHeaderFade: CGFloat = 36
-    /// The short dissolve below floating headers, keeping the next transcript lines out of a long
-    /// wash while still avoiding a hard edge.
-    public static let headerFadeTail: CGFloat = 20
+    /// How far the header fade tails past the floating controls. Long enough to read as a gradual
+    /// gradient fade rather than a translucent bar with a short border.
+    public static let headerFadeTail: CGFloat = 64
     /// The bot panel's own top inset. The panel hangs off the pill, so its face used to open
     /// jammed against the window's top edge (reported 2026-11-15); this gives it the same
     /// breathing room the sidebar's first row has.
