@@ -188,7 +188,7 @@ class MidnightMacTopEdgeTests(unittest.TestCase):
         self.assertIsNotNone(call, "the Mac transcript no longer mounts the header glass")
         assert call is not None
         args = " ".join(call.group("args").split())
-        self.assertRegex(args, r"\bheight:\s*Geometry\.chatHeader\s*\+\s*6\s*\+\s*Geometry\.roomHeaderFade\b")
+        self.assertRegex(args, r"\bheight:\s*Geometry\.chatHeader\s*\+\s*6\s*\+\s*Geometry\.headerFadeTail\b")
         self.assertRegex(args, r"\bsolidHeight:\s*Geometry\.chatHeader\s*\+\s*6\b")
         self.assertNotIn("frame(height: Geometry.chatHeaderPill + 18)", PANE)
         fade = (ROOT / "Sources/DuneUI/ConversationHeaderFade.swift").read_text()

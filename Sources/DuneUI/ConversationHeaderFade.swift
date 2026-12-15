@@ -21,12 +21,16 @@ public struct ConversationHeaderFade: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
+    /// The strength of the material over the transcript. Even the ultra-thin material frosts the
+    /// rows enough to hide them at full strength, so it is attenuated to keep the text beneath it
+    /// visibly discernible.
+    public static let defaultMaterialOpacity: Double = 0.65
     /// The canvas wash over the material at ordinary contrast. The material already frosts the
     /// transcript, so the tint stays light enough for the rows beneath it to remain readable.
-    public static let defaultTintOpacity: Double = 0.06
+    public static let defaultTintOpacity: Double = 0.08
     /// The stronger wash used when the system asks for Increase Contrast. It stays distinct from
     /// the ordinary tint without turning the glass back into an opaque strip.
-    public static let defaultIncreasedContrastTintOpacity: Double = 0.24
+    public static let defaultIncreasedContrastTintOpacity: Double = 0.22
 
     /// How far below the top of the conversation the dissolve reaches.
     public var height: CGFloat
@@ -34,6 +38,8 @@ public struct ConversationHeaderFade: View {
     public var tint: Color
     /// The opaque part of the dissolve, usually the measured height of the floating controls.
     public var solidHeight: CGFloat
+    /// The strength of the material blur.
+    public var materialOpacity: Double
     /// The canvas wash in ordinary contrast.
     public var tintOpacity: Double
     /// The canvas wash under Increase Contrast.
@@ -42,11 +48,13 @@ public struct ConversationHeaderFade: View {
     public init(height: CGFloat = Geometry.chatHeaderFade,
                 tint: Color = Tokens.canvas,
                 solidHeight: CGFloat? = nil,
+                materialOpacity: Double = ConversationHeaderFade.defaultMaterialOpacity,
                 tintOpacity: Double = ConversationHeaderFade.defaultTintOpacity,
                 increasedContrastTintOpacity: Double = ConversationHeaderFade.defaultIncreasedContrastTintOpacity) {
         self.height = height
         self.tint = tint
         self.solidHeight = solidHeight ?? height * 0.55
+        self.materialOpacity = materialOpacity
         self.tintOpacity = tintOpacity
         self.increasedContrastTintOpacity = increasedContrastTintOpacity
     }
@@ -56,7 +64,7 @@ public struct ConversationHeaderFade: View {
             if reduceTransparency {
                 tint
             } else {
-                Rectangle().fill(.ultraThinMaterial)
+                Rectangle().fill(.ultraThinMaterial).opacity(materialOpacity)
                 // Let the material blur the transcript instead of painting a nearly opaque
                 // strip over it. The controls carry their own glass for label contrast.
                 tint.opacity(contrast == .increased ? increasedContrastTintOpacity : tintOpacity)

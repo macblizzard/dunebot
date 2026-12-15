@@ -7,7 +7,7 @@
 
 ## 0.1.781
 
-- **The native chat header glass is shorter and clearer on macOS and iOS.** The fade below the floating controls ends sooner, and the transcript remains recognizable through a much lighter canvas tint over the material; Increase Contrast keeps a distinct stronger wash, and Reduce Transparency keeps the opaque canvas fallback.
+- **The native chat header glass is shorter and clearer on macOS and iOS.** The fade below the floating controls ends sooner, the material layer is attenuated, and the transcript remains recognizable through a lighter canvas tint; Increase Contrast keeps a distinct stronger wash, and Reduce Transparency keeps the opaque canvas fallback.
 
 ## 0.1.780
 

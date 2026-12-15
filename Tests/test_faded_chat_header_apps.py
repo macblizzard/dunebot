@@ -9,8 +9,9 @@ broken before are pinned here instead:
   transcript: `allowsHitTesting(false)` is what keeps taps, drags and text selection on the rows;
 * **both apps, both kinds of conversation** — the Mac's pane, the phone's screen and the shared
   room view all mount it, and their header controls stay above it in the same stack;
-* **the release metadata** — 0.1.781 is the native app's own patch; the docs and changelog prepare it
-  without claiming it has shipped, and the published host version stays independent of it.
+* **the release metadata** — app 0.1.780 is the current published build; the docs and changelog
+  prepare 0.1.781 without claiming it has shipped, and the published host version stays independent
+  of it.
 """
 
 from __future__ import annotations
@@ -38,8 +39,8 @@ class TheGlassRecipeIsShared(unittest.TestCase):
         self.source = read(FADE)
 
     def test_it_uses_the_platform_material_and_the_canvas_token(self) -> None:
-        self.assertIn("Rectangle().fill(.ultraThinMaterial)", self.source,
-                      "the header is not backed by a real material blur")
+        self.assertIn("Rectangle().fill(.ultraThinMaterial).opacity(materialOpacity)", self.source,
+                      "the header is not backed by an attenuated material blur")
         self.assertIn("Tokens.canvas", self.source,
                       "the fade invented a colour instead of using the page role")
         self.assertNotIn("Color(hex:", self.source,
@@ -70,21 +71,25 @@ class TheGlassRecipeIsShared(unittest.TestCase):
     def test_the_dissolve_reaches_past_the_pill(self) -> None:
         tokens = read(TOKENS)
         self.assertIn("public static let chatHeaderFade: CGFloat = 76", tokens)
-        self.assertIn("public static let roomHeaderFade: CGFloat = 24", tokens)
+        self.assertIn("public static let roomHeaderFade: CGFloat = 36", tokens)
+        self.assertIn("public static let headerFadeTail: CGFloat = 20", tokens)
         self.assertIn("height: CGFloat = Geometry.chatHeaderFade", self.source)
 
-    def test_the_tint_and_increased_contrast_opacity_are_light_and_parameterized(self) -> None:
+    def test_the_glass_is_attenuated_and_the_tint_stays_light(self) -> None:
+        self.assertAlmostEqual(self._default_opacity("defaultMaterialOpacity"), 0.65)
         normal = self._default_opacity("defaultTintOpacity")
         increased = self._default_opacity("defaultIncreasedContrastTintOpacity")
-        self.assertLessEqual(normal, 0.10,
-                             "the ordinary canvas wash must be materially lighter than 0.18")
-        self.assertLess(normal, 0.18)
+        self.assertAlmostEqual(normal, 0.08,
+                               msg="the ordinary canvas wash must be much lighter than 0.18")
+        self.assertAlmostEqual(increased, 0.22,
+                               msg="Increase Contrast must be lighter than the heavy 0.48 tint")
         self.assertGreater(increased, normal,
                            "Increase Contrast must remain distinct from the ordinary wash")
-        self.assertLess(increased, 0.48,
-                        "Increase Contrast must not return to the heavy 0.48 tint")
+        self.assertIn("public var materialOpacity: Double", self.source)
         self.assertIn("public var tintOpacity: Double", self.source)
         self.assertIn("public var increasedContrastTintOpacity: Double", self.source)
+        self.assertIn("materialOpacity: Double = ConversationHeaderFade.defaultMaterialOpacity",
+                      self.source)
         self.assertIn("tintOpacity: Double = ConversationHeaderFade.defaultTintOpacity", self.source)
         self.assertIn(
             "increasedContrastTintOpacity: Double = ConversationHeaderFade.defaultIncreasedContrastTintOpacity",
@@ -107,7 +112,7 @@ class BothNativeConversationsMountIt(unittest.TestCase):
         search = transcript.index("                searchRow\n")
         # The fade is mounted only while the search bar is closed, after the search row. Its
         # geometry follows ConversationHeader's full row plus the 6 pt inset, then dissolves for
-        # roomHeaderFade's tail below the controls.
+        # headerFadeTail below the controls.
         fade = re.search(
             r"if !search\.isOpen\s*\{\s*(?://[^\n]*\n\s*)*"
             r"ConversationHeaderFade\s*\((?P<args>[^)]*)\)",
@@ -119,7 +124,7 @@ class BothNativeConversationsMountIt(unittest.TestCase):
         self.assertEqual(transcript.count("ConversationHeaderFade("), 1,
                          "the decorative fade must be mounted once")
         args = " ".join(fade.group("args").split())
-        self.assertRegex(args, r"\bheight:\s*Geometry\.chatHeader\s*\+\s*6\s*\+\s*Geometry\.roomHeaderFade\b")
+        self.assertRegex(args, r"\bheight:\s*Geometry\.chatHeader\s*\+\s*6\s*\+\s*Geometry\.headerFadeTail\b")
         self.assertRegex(args, r"\bsolidHeight:\s*Geometry\.chatHeader\s*\+\s*6\b")
         pane = read(MAC_PANE)
         self.assertIn("ConversationHeader(model: model, store: store)", pane)
@@ -129,7 +134,7 @@ class BothNativeConversationsMountIt(unittest.TestCase):
         floating = source[source.index("private var floatingTop: some View"):
                           source.index("private var pill: some View")]
         self.assertIn(".background(alignment: .top)", floating)
-        self.assertIn("height: proxy.size.height + Geometry.roomHeaderFade", floating)
+        self.assertIn("height: proxy.size.height + Geometry.headerFadeTail", floating)
         self.assertIn("solidHeight: proxy.size.height", floating)
         self.assertNotIn(".overlay(alignment: .top) { ConversationHeaderFade() }", source,
                          "a fixed veil would stop short when search or status rows appear")
@@ -140,7 +145,7 @@ class BothNativeConversationsMountIt(unittest.TestCase):
         roster = source.index("                roster\n", core)
         fade = source.index("ConversationHeaderFade(", roster)
         roster_declaration = source.index("private var roster: some View", fade)
-        self.assertIn("height: proxy.size.height + Geometry.roomHeaderFade", source[fade:])
+        self.assertIn("height: proxy.size.height + Geometry.headerFadeTail", source[fade:])
         self.assertLess(roster, fade)
         self.assertIn(".background(alignment: .top)", source[roster:fade])
         self.assertIn(".foregroundStyle(Tokens.textSecondary)", source[roster_declaration:],
@@ -164,11 +169,13 @@ class TheHeaderControlsSurvive(unittest.TestCase):
         room = read(ROOM)
         find = room.index('TextField("Find in this group chat"')
         fade = room.index("ConversationHeaderFade(")
-        self.assertIn("height: proxy.size.height + Geometry.roomHeaderFade", room[fade:])
+        self.assertIn("height: proxy.size.height + Geometry.headerFadeTail", room[fade:])
         self.assertLess(find, fade, "the find field fell under the decorative layer")
 
 
 class TheNextNativeReleaseIsPrepared(unittest.TestCase):
+    CURRENT_VERSION = "0.1.780"
+    CURRENT_BUILD = "780"
     VERSION = "0.1.781"
     BUILD = "781"
 
@@ -180,19 +187,23 @@ class TheNextNativeReleaseIsPrepared(unittest.TestCase):
         self.assertIn("macOS and iOS", section)
 
     def test_the_release_docs_agree_on_the_pair(self) -> None:
+        current = f"{self.CURRENT_VERSION} (build {self.CURRENT_BUILD})"
         expected = f"{self.VERSION} (build {self.BUILD})"
         for relative in ("docs/APPS.md", "docs/INSTALL.md"):
             text = read(ROOT / relative)
-            self.assertIn(expected, text, f"{relative} does not name {expected}")
+            self.assertIn(current, text, f"{relative} does not name current app {current}")
+            self.assertIn(expected, text, f"{relative} does not name next app {expected}")
 
         readme = read(ROOT / "README.md")
+        self.assertIn(f"`{self.CURRENT_VERSION}` (build `{self.CURRENT_BUILD}`)", readme)
         self.assertIn(f"`{self.VERSION}` (build `{self.BUILD}`)", readme)
 
     def test_the_host_version_is_not_part_of_the_app_patch(self) -> None:
         for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):
             text = read(ROOT / relative)
             self.assertIn("0.11.48", text, f"{relative} lost the published host version")
-            self.assertNotIn("0.11.779", text, f"{relative} folded the app patch into the host")
+            self.assertNotIn("0.11.780", text, f"{relative} folded the app patch into the host")
+            self.assertNotIn("0.11.781", text, f"{relative} folded the app patch into the host")
 
     def test_the_next_app_build_is_not_advertised_as_published(self) -> None:
         for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):

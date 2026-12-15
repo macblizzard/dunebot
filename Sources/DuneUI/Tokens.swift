@@ -218,11 +218,11 @@ public enum Geometry {
     /// row (48 pt on the Mac with its top padding, 56 on the phone) and then dissolves for the rows
     /// that scroll beneath it, rather than ending on a hard edge at the pill's own height.
     public static let chatHeaderFade: CGFloat = 76
-    /// The same dissolve under a room's roster. A room's header is a 34 pt strip rather than a
-    /// pill, so its glass has a shorter reach; the transcript's first row starts just below it.
-    /// Kept to 24 pt so the fade below the floating controls ends promptly instead of washing
-    /// over the next lines of the transcript.
-    public static let roomHeaderFade: CGFloat = 24
+    /// The extra room above a room transcript's first row so it clears the floating roster.
+    public static let roomHeaderFade: CGFloat = 36
+    /// The short dissolve below floating headers, keeping the next transcript lines out of a long
+    /// wash while still avoiding a hard edge.
+    public static let headerFadeTail: CGFloat = 20
     /// The bot panel's own top inset. The panel hangs off the pill, so its face used to open
     /// jammed against the window's top edge (reported 2026-11-15); this gives it the same
     /// breathing room the sidebar's first row has.

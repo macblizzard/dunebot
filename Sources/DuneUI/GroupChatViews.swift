@@ -596,7 +596,7 @@ public struct RoomChatView: View {
                     .background(alignment: .top) {
                         GeometryReader { proxy in
                             ConversationHeaderFade(
-                                height: proxy.size.height + Geometry.roomHeaderFade,
+                                height: proxy.size.height + Geometry.headerFadeTail,
                                 solidHeight: proxy.size.height
                             )
                         }
