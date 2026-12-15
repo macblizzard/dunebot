@@ -120,9 +120,7 @@ fn parse(text: &str) -> Vec<Block> {
             continue;
         }
 
-        if line.starts_with('#') {
-            let level = line.chars().take_while(|c| *c == '#').count().min(6);
-            let text = line.trim_start_matches('#').trim();
+        if let Some((level, text)) = heading_line(line) {
             blocks.push(Block::Heading { level, text: text.to_string() });
             i += 1;
             continue;
@@ -226,9 +224,18 @@ fn opening_fence(line: &str) -> Option<(usize, usize, &str)> {
     Some((fence.len() - info.len(), indent, info.trim()))
 }
 
+fn heading_line(line: &str) -> Option<(usize, &str)> {
+    let text = line.trim_start_matches('#');
+    let level = line.len() - text.len();
+    if !(1..=6).contains(&level) || !(text.is_empty() || text.starts_with([' ', '\t'])) {
+        return None;
+    }
+    Some((level, text.trim()))
+}
+
 fn is_block_start(line: &str) -> bool {
     opening_fence(line).is_some()
-        || line.starts_with('#')
+        || heading_line(line).is_some()
         || line.starts_with("> ")
         || line == "---"
         || line == "***"
@@ -333,7 +340,7 @@ fn is_row_line(line: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    if trimmed.starts_with('#')
+    if heading_line(trimmed).is_some()
         || trimmed.starts_with('>')
         || trimmed.starts_with("```")
         || trimmed.starts_with("- ")
@@ -1007,6 +1014,15 @@ mod tests {
         assert!(body.contains("<strong>"), "the emphasis is structure: {body}");
         assert!(body.contains("&lt;b&gt;bold&lt;/b&gt;"), "{body}");
         assert!(!body.contains("<b>bold</b>"), "{body}");
+    }
+
+    #[test]
+    fn hashes_in_issue_references_are_literal() {
+        let body = html_of("Updates\n#123 resolved\n\n#release\n\n####### text\n\n##\tDetails");
+        for literal in ["#123 resolved", "#release", "####### text"] {
+            assert!(body.contains(literal), "{body}");
+        }
+        assert!(body.contains("<h2 class=\"md-heading\">Details</h2>"), "{body}");
     }
 
     #[test]
