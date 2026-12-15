@@ -197,6 +197,10 @@ fn parse(text: &str) -> Vec<Block> {
 
 /// `- text`, `* text`, or `+ text`.
 fn bullet_line(line: &str) -> Option<&str> {
+    if indentation_width(line) >= 4 {
+        return None;
+    }
+    let line = line.trim_start_matches(' ');
     line.strip_prefix("- ")
         .or_else(|| line.strip_prefix("* "))
         .or_else(|| line.strip_prefix("+ "))
@@ -1007,6 +1011,17 @@ mod tests {
         assert!(body.contains("<strong>"), "the emphasis is structure: {body}");
         assert!(body.contains("&lt;b&gt;bold&lt;/b&gt;"), "{body}");
         assert!(!body.contains("<b>bold</b>"), "{body}");
+    }
+
+    #[test]
+    fn indented_bullets_interrupt_paragraphs_and_group_as_a_list() {
+        for marker in ["-", "*", "+"] {
+            for indent in [" ", "  ", "   "] {
+                let body = html_of(&format!("Intro\n{indent}{marker} one\n{indent}{marker} two"));
+                assert!(body.contains(r#"<ul class="md-list"><li>one</li><li>two</li></ul>"#), "{body}");
+            }
+        }
+        assert!(!html_of("    - text").contains("<ul"));
     }
 
     #[test]
