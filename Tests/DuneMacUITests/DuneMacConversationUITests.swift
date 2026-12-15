@@ -22,6 +22,8 @@ final class DuneMacConversationUITests: XCTestCase {
 
     private static let lastReply = "Backup verified while you were in the bot list."
     private static let userMessage = "Audit the vault backup and tell me which files changed."
+    private static let longParagraphLead = "I take the first snapshot"
+    private static let longParagraphTail = "proves the filter worked"
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -76,6 +78,18 @@ final class DuneMacConversationUITests: XCTestCase {
                       "the conversation header is not on screen")
 
         screenshot("Populated conversation · Parchment")
+    }
+
+    /// The fade only exists in the rendered result: scroll the long paragraph into the floating
+    /// header's band and keep that frame, in both palettes, as the proof attachment.
+    func testHeaderFadeShowsTranscriptUnderGlassInMidnight() {
+        launchFixture()
+        captureTranscriptUnderHeader(named: "Header fade · Midnight · transcript under glass")
+    }
+
+    func testHeaderFadeShowsTranscriptUnderGlassInParchment() {
+        launchFixture(extraArguments: ["-dunebot.theme", "parchment"])
+        captureTranscriptUnderHeader(named: "Header fade · Parchment · transcript under glass")
     }
 
     // MARK: - In-chat search
@@ -291,6 +305,95 @@ final class DuneMacConversationUITests: XCTestCase {
         // the search counts depend on it having landed.
         XCTAssertTrue(element(containing: Self.lastReply).waitForExistence(timeout: 30),
                       "the fixture host never attached")
+    }
+
+    private func captureTranscriptUnderHeader(named name: String) {
+        let pill = identifier("botPanelButton")
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "the conversation header is not on screen")
+        let prose = transcriptParagraph()
+        XCTAssertTrue(prose.waitForExistence(timeout: 20), "the fixture's long paragraph is missing")
+
+        let positioned = scrollLongParagraphUnderHeader(prose, pill: pill)
+        XCTAssertTrue(positioned.exists, "the long paragraph disappeared after scrolling")
+        XCTAssertTrue(pill.exists, "the floating header pill disappeared after scrolling")
+
+        let pillFrame = pill.frame
+        let proseFrame = positioned.frame
+        XCTAssertTrue(proseFrame.minY >= pillFrame.maxY - 16,
+                      "the long paragraph did not reach the header band: prose=\(proseFrame), header=\(pillFrame)")
+        XCTAssertTrue(proseFrame.minY <= pillFrame.maxY + 48,
+                      "the long paragraph scrolled past the header band: prose=\(proseFrame), header=\(pillFrame)")
+        XCTAssertTrue(proseFrame.maxY > pillFrame.maxY + 60,
+                      "the long paragraph is hidden rather than visible under the header: prose=\(proseFrame)")
+        XCTAssertTrue(window.frame.intersects(proseFrame),
+                      "the long paragraph is outside the workspace window after scrolling")
+        XCTAssertTrue(window.frame.intersects(pillFrame),
+                      "the header pill is outside the workspace window after scrolling")
+
+        screenshot(name)
+    }
+
+    /// The long paragraph is a static text block of its own, labelled with its prose. Requiring
+    /// both ends of that paragraph avoids matching the enclosing assistant row.
+    private func transcriptParagraph() -> XCUIElement {
+        let predicate = NSPredicate(format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@",
+                                    Self.longParagraphLead, Self.longParagraphTail)
+        return window.descendants(matching: .any).matching(predicate).firstMatch
+    }
+
+    /// Locate the transcript's own scroll view instead of the sidebar or bot-panel scroll views.
+    /// The floating pill sits at the top centre of the conversation pane, so a point just below
+    /// it and inside the transcript frame identifies the right view without any app-wide query.
+    private func transcriptScrollView(below pill: XCUIElement) -> XCUIElement {
+        let anchor = CGPoint(x: pill.frame.midX, y: pill.frame.maxY + 80)
+        let scrollViews = window.scrollViews.allElementsBoundByIndex
+        if let match = scrollViews.first(where: { $0.exists && $0.frame.contains(anchor) }) {
+            return match
+        }
+        XCTFail("the transcript scroll view is missing below the header: \(window.debugDescription.prefix(3000))")
+        return window.scrollViews.firstMatch
+    }
+
+    /// Move the long paragraph into the top/header region with bounded, verifying scrolls. The
+    /// delta sign is calibrated from the first observed movement because XCTest's scroll delta is
+    /// expressed in scroll-view coordinates, not screen coordinates.
+    private func scrollLongParagraphUnderHeader(_ prose: XCUIElement,
+                                                 pill: XCUIElement) -> XCUIElement {
+        let scrollView = transcriptScrollView(below: pill)
+        var contentDownSign: CGFloat = 1
+        var calibrated = false
+        let step: CGFloat = 40
+
+        for _ in 0..<24 {
+            let pillFrame = pill.frame
+            let before = prose.frame
+            if before.minY >= pillFrame.maxY - 12, before.minY <= pillFrame.maxY + 44 {
+                return prose
+            }
+
+            let wantContentDown = before.minY < pillFrame.maxY - 12
+            let delta = (wantContentDown ? contentDownSign : -contentDownSign) * step
+            scrollView.scroll(byDeltaX: 0, deltaY: delta)
+            Thread.sleep(forTimeInterval: 0.12)
+
+            let after = prose.frame
+            let movement = after.minY - before.minY
+            if abs(movement) < 1 {
+                if !calibrated {
+                    contentDownSign = -contentDownSign
+                    calibrated = true
+                    let retry = (wantContentDown ? contentDownSign : -contentDownSign) * step
+                    scrollView.scroll(byDeltaX: 0, deltaY: retry)
+                    Thread.sleep(forTimeInterval: 0.12)
+                }
+            } else if !calibrated {
+                contentDownSign = movement > 0 ? (delta > 0 ? 1 : -1) : (delta > 0 ? -1 : 1)
+                calibrated = true
+            }
+        }
+
+        XCTFail("could not move the long paragraph into the header band: prose=\(prose.frame), header=\(pill.frame)")
+        return prose
     }
 
     /// Label- or value-matched element inside the workspace window, regardless of the role SwiftUI

@@ -267,7 +267,7 @@ extension ScriptedHost {
             }
             guard let name = body["name"] as? String,
                   let rename = body["rename"] as? String else { throw ScriptedTransportError.badRequest }
-            return (200, Self.categoryJSON(try await renameBotCategory(id: name, to: rename)))
+            return (200, Self.categoryJSON(try await renameBotCategory(id: name, name: rename)))
         case ("DELETE", let p) where p.count == 3 && p[0] == "v1" && p[1] == "categories":
             return (200, Self.categoryJSON(try await deleteBotCategory(id: p[2])))
         case ("PATCH", let p) where p.count == 3 && p[0] == "v1" && p[1] == "bots":
