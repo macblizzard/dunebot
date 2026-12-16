@@ -1192,6 +1192,40 @@ pub fn link(dune_home: &Path, bot_home: &Path, driver: &Driver) -> std::io::Resu
     Ok(true)
 }
 
+/// Point `bot_home`'s store config files (`omp`'s `models.yml`) at the host-level copy, creating the
+/// store directory above them.
+///
+/// Same one-copy rule as [`link`]: a driver's host-level config in `harness/<driver>/` is shared by
+/// every bot that runs it, so a model compat override (for example turning reasoning fully off)
+/// reaches every bot and a new bot without touching per-bot directories. A regular file already at
+/// the bot's path is left alone — it belongs to that bot's owner — and no link is made when the
+/// host-level file does not exist. A symlink already pointing at the target is not churned.
+pub fn link_config(dune_home: &Path, bot_home: &Path, driver: &Driver) -> std::io::Result<()> {
+    let Some(store) = driver.store else { return Ok(()) };
+    let host_dir = driver_dir(dune_home, driver.id);
+    let bot_dir = bot_home.join(store.dir);
+    for name in store.config_files {
+        let target = host_dir.join(name);
+        if !target.is_file() {
+            continue;
+        }
+        std::fs::create_dir_all(&bot_dir)?;
+        let link_path = bot_dir.join(name);
+        if let Ok(meta) = std::fs::symlink_metadata(&link_path) {
+            if meta.file_type().is_symlink() {
+                if std::fs::read_link(&link_path).ok().as_deref() == Some(target.as_path()) {
+                    continue;
+                }
+            } else {
+                continue;
+            }
+            std::fs::remove_file(&link_path)?;
+        }
+        std::os::unix::fs::symlink(&target, &link_path)?;
+    }
+    Ok(())
+}
+
 /// Every bound bot that runs `driver`, pointed at the host-level file. Called after a write so a
 /// credential set on the phone reaches a bot that was created last week.
 pub fn link_all(dune_home: &Path, driver: &Driver) -> Vec<String> {
@@ -1694,6 +1728,32 @@ mod tests {
         std::fs::write(&links[0], r#"{"anthropic":{"type":"api","key":"old"}}"#).unwrap();
         assert!(link(&home, &bot_homes[0], driver).unwrap());
         assert!(std::fs::symlink_metadata(&links[0]).unwrap().file_type().is_symlink());
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn store_config_files_are_linked_by_symlink_and_never_overwrite_a_bot_copy() {
+        let home = scratch("config-link");
+        let driver = drivers::find("omp").unwrap();
+        let host = driver_dir(&home, "omp");
+        std::fs::create_dir_all(&host).unwrap();
+        std::fs::write(host.join("models.yml"), "providers: {}\n").unwrap();
+
+        let aria = crate::harness::binding::harness_home(&home, "aria");
+        std::fs::create_dir_all(&aria).unwrap();
+        link_config(&home, &aria, driver).unwrap();
+        let link_path = aria.join(".omp/agent/models.yml");
+        assert!(std::fs::symlink_metadata(&link_path).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_link(&link_path).unwrap(), host.join("models.yml"));
+        assert_eq!(std::fs::read_to_string(&link_path).unwrap(), "providers: {}\n");
+
+        // A per-bot file is that bot's own config and is left alone.
+        let bo = crate::harness::binding::harness_home(&home, "bo");
+        std::fs::create_dir_all(bo.join(".omp/agent")).unwrap();
+        std::fs::write(bo.join(".omp/agent/models.yml"), "bot: own\n").unwrap();
+        link_config(&home, &bo, driver).unwrap();
+        assert!(std::fs::symlink_metadata(bo.join(".omp/agent/models.yml")).unwrap().is_file());
+        assert_eq!(std::fs::read_to_string(bo.join(".omp/agent/models.yml")).unwrap(), "bot: own\n");
         std::fs::remove_dir_all(&home).ok();
     }
 
