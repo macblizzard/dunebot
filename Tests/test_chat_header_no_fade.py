@@ -8,9 +8,8 @@ removal is pinned here:
   decorative layer over the transcript;
 * **no leftover recipe** — the fade source file and its header fade tokens are gone;
 * **controls survive** — the Mac pill, the phone pill and the room find field stay intact;
-* **release metadata** — app 0.1.784 is the current published build; the docs and changelog
-  prepare 0.1.785 without claiming it has shipped, and the published host version stays
-  independent of it.
+* **release metadata** — app 0.1.785 is the current published build; the docs and changelog
+  name it as published, and the published host version stays independent of it.
 """
 
 from __future__ import annotations
@@ -64,8 +63,6 @@ class TheHeaderControlsSurvive(unittest.TestCase):
 
 
 class TheNextNativeReleaseIsPrepared(unittest.TestCase):
-    CURRENT_VERSION = "0.1.784"
-    CURRENT_BUILD = "784"
     VERSION = "0.1.785"
     BUILD = "785"
 
@@ -76,30 +73,21 @@ class TheNextNativeReleaseIsPrepared(unittest.TestCase):
         self.assertIn("fade", section.lower())
         self.assertIn("macOS and iOS", section)
 
-    def test_the_release_docs_agree_on_the_pair(self) -> None:
-        current = f"{self.CURRENT_VERSION} (build {self.CURRENT_BUILD})"
-        expected = f"{self.VERSION} (build {self.BUILD})"
+    def test_the_release_docs_name_the_published_app(self) -> None:
+        current = f"{self.VERSION} (build {self.BUILD})"
         for relative in ("docs/APPS.md", "docs/INSTALL.md"):
             text = read(ROOT / relative)
             self.assertIn(current, text, f"{relative} does not name current app {current}")
-            self.assertIn(expected, text, f"{relative} does not name next app {expected}")
 
         readme = read(ROOT / "README.md")
-        self.assertIn(f"`{self.CURRENT_VERSION}` (build `{self.CURRENT_BUILD}`)", readme)
         self.assertIn(f"`{self.VERSION}` (build `{self.BUILD}`)", readme)
 
     def test_the_host_version_is_not_part_of_the_app_patch(self) -> None:
         for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):
             text = read(ROOT / relative)
-            self.assertIn("0.11.48", text, f"{relative} lost the published host version")
+            self.assertIn("0.11.57", text, f"{relative} lost the published host version")
             self.assertNotIn("0.11.780", text, f"{relative} folded the app patch into the host")
             self.assertNotIn("0.11.781", text, f"{relative} folded the app patch into the host")
-
-    def test_the_next_app_build_is_not_advertised_as_published(self) -> None:
-        for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):
-            text = read(ROOT / relative)
-            self.assertNotIn("releases/tag/v0.1.785", text,
-                             f"{relative} links the unpublished app build as a release")
 
 
 if __name__ == "__main__":

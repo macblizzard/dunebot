@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Host service 0.11.58: a host-level `harness/omp/models.yml` is linked into every omp bot's agent directory, so a model override (such as turning reasoning off) reaches every bot without copying the file; a per-bot file is left alone.
 - Browser Markdown renders list items marked with `+` as bullets.
 - Browser Markdown keeps numbered lists separate from the preceding table when the first item contains a pipe.
 

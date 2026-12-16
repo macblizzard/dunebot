@@ -8,7 +8,7 @@ Run AI agents on your own host and work with them from the browser, macOS, or iO
 
 [Get started](#get-started) · [Harnesses](#agent-harnesses) · [Documentation](https://dunebot.app/docs/) · [Releases](https://github.com/macblizzard/dunebot-releases/releases)
 
-**Current releases (16 Dec 2026):** the web app ships with host service `duned 0.11.48`. The current published macOS and iOS app is `0.1.784` (build `784`); the next build, `0.1.785` (build `785`), is prepared but not yet published. [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.48) · [All releases](https://github.com/macblizzard/dunebot-releases/releases)
+**Current releases (16 Dec 2026):** the web app ships with host service `duned 0.11.57`. The current published macOS and iOS app is `0.1.785` (build `785`). [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.57) · [All releases](https://github.com/macblizzard/dunebot-releases/releases)
 
 ![MIT licensed](https://img.shields.io/badge/license-MIT-blue) ![Apple client requirements](https://img.shields.io/badge/Apple%20clients-macOS%2014%2B%20%7C%20iOS%2017%2B-black)
 
