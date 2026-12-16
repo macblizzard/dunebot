@@ -356,6 +356,16 @@ fn raw_cells(line: &str) -> (Vec<String>, usize) {
     let mut pipes = 0usize;
     let mut code_ticks: Option<usize> = None;
     let chars: Vec<char> = line.chars().collect();
+    // Only matched runs protect pipes. Count possible closers once to avoid
+    // rescanning the rest of the row for each unmatched opener.
+    let mut remaining = std::collections::HashMap::new();
+    if line.contains('`') {
+        for group in chars.chunk_by(|a, b| a == b) {
+            if group[0] == '`' {
+                *remaining.entry(group.len()).or_insert(0usize) += 1;
+            }
+        }
+    }
     let mut i = 0;
     while i < chars.len() {
         let ch = chars[i];
@@ -369,8 +379,10 @@ fn raw_cells(line: &str) -> (Vec<String>, usize) {
             while i + run < chars.len() && chars[i + run] == '`' {
                 run += 1;
             }
+            let count = remaining.entry(run).or_default();
+            *count -= 1;
             code_ticks = match code_ticks {
-                None => Some(run),
+                None if *count > 0 => Some(run),
                 Some(open) if open == run => None,
                 other => other,
             };
@@ -1053,6 +1065,13 @@ mod tests {
         let body = html_of("```sh\nls -la");
         assert!(body.contains("<pre class=\"md-pre\">"), "{body}");
         assert!(body.contains("streaming"), "{body}");
+    }
+
+    #[test]
+    fn a_literal_backtick_does_not_swallow_table_columns() {
+        let body = html_of("| Key | Meaning |\n| --- | --- |\n| ` | Grave accent |\n| `a|b` | Pattern |");
+        assert!(body.contains("<td class=\"\">Grave accent</td>"), "{body}");
+        assert!(body.contains("<td class=\"\">Pattern</td>"), "{body}");
     }
 
     #[test]

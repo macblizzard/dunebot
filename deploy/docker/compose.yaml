@@ -17,7 +17,7 @@ services:
       context: ../..
       dockerfile: deploy/docker/Dockerfile.full
       args:
-        DUNED_VERSION: "0.11.48"
+        DUNED_VERSION: "0.11.55"
 
     container_name: duned
     restart: unless-stopped
