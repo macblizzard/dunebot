@@ -94,6 +94,16 @@ class TheHarnessObeysIt(unittest.TestCase):
         self.assertIn("config_options: used.config_options.clone()", HARNESS)
         self.assertIn("config_options,", PREWARM)
 
+    def test_a_prewarm_spawns_under_the_switch_too(self) -> None:
+        # A pre-warmed child answers the next turn, and `omp` only honours the off state at
+        # spawn (`--thinking off`); its `set_config_option` acknowledges `off` without turning
+        # thinking off. The warm path must therefore launch under the same switch as a cold turn.
+        self.assertIn(
+            "spawn_argv_for_turn(bound.binding.model.as_deref(), reasoning_off)", PREWARM
+        )
+        self.assertGreaterEqual(TURN.count("reasoning_disabled(&st.store)"), 2)
+        self.assertIn("prewarm::warm(&bound, &conversation.id, reasoning_off)", TURN)
+
     def test_the_off_value_is_honest(self) -> None:
         # An agent that offers only low/high (opencode's effort for a reasoning model) is not told
         # that low means off: the function returns None and the turn runs unchanged.

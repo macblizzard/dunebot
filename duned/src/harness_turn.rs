@@ -2469,7 +2469,11 @@ pub async fn prewarm_bot(
     let conversation = st.store.conversation_ensure(&bot);
     match tokio::time::timeout(
         harness::prewarm::ceiling(),
-        harness::prewarm::warm(&bound, &conversation.id),
+        harness::prewarm::warm(
+            &bound,
+            &conversation.id,
+            crate::bridge_routes::reasoning_disabled(&st.store),
+        ),
     )
     .await
     {
@@ -2511,7 +2515,8 @@ pub(crate) fn prewarm_in_background(st: &Arc<AppState>, bot: &str) {
             }
         };
         let conversation = st.store.conversation_ensure(&bot);
-        match harness::prewarm::warm(&bound, &conversation.id).await {
+        let reasoning_off = crate::bridge_routes::reasoning_disabled(&st.store);
+        match harness::prewarm::warm(&bound, &conversation.id, reasoning_off).await {
             Ok(report) => report.log(),
             Err(e) => eprintln!("duned prewarm bot={bot} failed ({}): {}", e.code, e.message),
         }

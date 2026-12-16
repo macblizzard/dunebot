@@ -196,7 +196,11 @@ fn gate() -> &'static Gate {
 /// spawned, so calling this on every tap and every foreground is not a storm — it is a map lookup.
 /// Only [`Outcome::Warmed`] costs a process and two round trips, and only the first caller inside a
 /// window pays it.
-pub async fn warm(bound: &BoundBot, conversation: &str) -> Result<PrewarmReport, HarnessError> {
+pub async fn warm(
+    bound: &BoundBot,
+    conversation: &str,
+    reasoning_off: bool,
+) -> Result<PrewarmReport, HarnessError> {
     let started = Instant::now();
     let mut report = PrewarmReport::new(bound, conversation);
     let pool = Pool::shared();
@@ -233,7 +237,7 @@ pub async fn warm(bound: &BoundBot, conversation: &str) -> Result<PrewarmReport,
     // loop by every tap, and the window is the thing that bounds it.
     gate().note(&bound.bot_id);
 
-    open(bound, conversation, &mut report).await?;
+    open(bound, conversation, reasoning_off, &mut report).await?;
     report.total = started.elapsed();
     Ok(report)
 }
@@ -245,6 +249,7 @@ pub async fn warm(bound: &BoundBot, conversation: &str) -> Result<PrewarmReport,
 async fn open(
     bound: &BoundBot,
     conversation: &str,
+    reasoning_off: bool,
     report: &mut PrewarmReport,
 ) -> Result<(), HarnessError> {
     bound.prepare().map_err(|e| {
@@ -277,7 +282,10 @@ async fn open(
     });
 
     // A pinned model is part of the launch where the driver takes it on argv (`omp acp --model`).
-    let (program, args) = bound.driver.spawn_argv_for(bound.binding.model.as_deref());
+    let (program, args) =
+        bound
+            .driver
+            .spawn_argv_for_turn(bound.binding.model.as_deref(), reasoning_off);
     let spawning = Instant::now();
     let client = match acp::AcpClient::spawn(
         &program,
