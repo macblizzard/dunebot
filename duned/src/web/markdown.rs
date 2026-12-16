@@ -128,7 +128,7 @@ fn parse(text: &str) -> Vec<Block> {
             continue;
         }
 
-        if let Some(rest) = line.strip_prefix("> ") {
+        if let Some(rest) = quote_line(line) {
             blocks.push(Block::Quote(rest.trim_end().to_string()));
             i += 1;
             continue;
@@ -195,6 +195,14 @@ fn parse(text: &str) -> Vec<Block> {
     blocks
 }
 
+fn quote_line(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    trimmed.strip_prefix("> ")
+}
+
 /// `- text`, `* text`, or `+ text`.
 fn bullet_line(line: &str) -> Option<&str> {
     line.strip_prefix("- ")
@@ -229,7 +237,7 @@ fn opening_fence(line: &str) -> Option<(usize, usize, &str)> {
 fn is_block_start(line: &str) -> bool {
     opening_fence(line).is_some()
         || line.starts_with('#')
-        || line.starts_with("> ")
+        || quote_line(line).is_some()
         || line == "---"
         || line == "***"
         || bullet_line(line).is_some()
@@ -1062,6 +1070,14 @@ mod tests {
         assert!(body.contains("<th class=\"\">a</th>"), "{body}");
         assert!(body.contains("<th class=\"md-right\">b</th>"), "{body}");
         assert!(body.contains("<td class=\"\">1</td>"), "{body}");
+    }
+
+    #[test]
+    fn indented_quotes_interrupt_paragraphs() {
+        for spaces in 0..=4 {
+            let body = html_of(&format!("Intro\n{}> quoted words", " ".repeat(spaces)));
+            assert_eq!(body.contains("<blockquote class=\"md-quote\">quoted words</blockquote>"), spaces <= 3, "{body}");
+        }
     }
 
     #[test]
