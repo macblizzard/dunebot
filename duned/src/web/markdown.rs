@@ -687,7 +687,7 @@ impl InlineParser {
             }
             if close_run == run {
                 let mut body: String = self.chars[open + run..cursor].iter().collect();
-                if body.chars().count() > 2 && body.starts_with(' ') && body.ends_with(' ') {
+                if body.starts_with(' ') && body.ends_with(' ') && !body.trim_matches(' ').is_empty() {
                     body = body[1..body.len() - 1].to_string();
                 }
                 self.flush(styles, link);
@@ -1018,6 +1018,13 @@ mod tests {
         assert!(body.contains("<pre class=\"md-pre\"><code>fn main() {}</code></pre>"), "{body}");
         assert!(body.contains("data-action=\"copy-code\""), "a code block carries its copy control: {body}");
         assert!(body.contains("md-code-lang\">rust<"), "the fence's language is named: {body}");
+    }
+
+    #[test]
+    fn inline_code_preserves_space_only_content() {
+        let body = html_of("Indent with `    ` or ` tab `.");
+        assert!(body.contains("<code>    </code>"), "{body}");
+        assert!(body.contains("<code>tab</code>"), "{body}");
     }
 
     #[test]
