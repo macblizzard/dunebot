@@ -5,6 +5,10 @@
 - Browser Markdown renders list items marked with `+` as bullets.
 - Browser Markdown keeps numbered lists separate from the preceding table when the first item contains a pipe.
 
+## 0.1.784
+
+- **Text under the chat header visibly blurs as it scrolls past the pill on macOS and iOS.** The blurred glass now keeps its backdrop blur at full strength through the 64 pt fade tail and eases it out only at the end, while the canvas wash alone fades rows toward the page colour. Previously the blur and the wash shared one mask, so the blur faded away and only dimmed, sharp text remained.
+
 ## 0.1.783
 
 - **The chat header is tinted glass again on macOS and iOS, without hiding what passes under it.** A thin blur plus a dark canvas wash keeps text faintly visible through the header as it scrolls past the pill, then dissolves smoothly over a 64 pt tail; Increase Contrast strengthens the wash and Reduce Transparency falls back to an opaque canvas.

@@ -10,8 +10,8 @@ broken before are pinned here instead:
   transcript: `allowsHitTesting(false)` is what keeps taps, drags and text selection on the rows;
 * **both apps, both kinds of conversation** — the Mac's pane, the phone's screen and the shared
   room view all mount it, and their header controls stay above it in the same stack;
-* **the release metadata** — app 0.1.782 is the current published build; the docs and changelog
-  prepare 0.1.783 without claiming it has shipped, and the published host version stays independent
+* **the release metadata** — app 0.1.783 is the current published build; the docs and changelog
+  prepare 0.1.784 without claiming it has shipped, and the published host version stays independent
   of it.
 """
 
@@ -49,6 +49,19 @@ class TheGlassRecipeIsShared(unittest.TestCase):
                       "the canvas wash must darken the material back toward the page colour")
         self.assertNotIn("Color(hex:", self.source,
                          "the fade must not carry a palette of its own")
+
+    def test_the_blur_keeps_its_strength_through_the_fade_tail(self) -> None:
+        self.assertIn("Rectangle().fill(.ultraThinMaterial)\n                    .mask(blurDissolve)",
+                      self.source,
+                      "masking the material with the wash's dissolve turns the header into a plain fade")
+        self.assertIn("tint.opacity(contrast == .increased ? increasedContrastTintOpacity : tintOpacity)\n                    .mask(dissolve)",
+                      self.source,
+                      "only the canvas wash should dissolve; the blur must stay under it")
+        self.assertIn("public static let blurFalloff: CGFloat = 24", self.source)
+        self.assertIn("height - falloff", self.source,
+                      "the blur must stay full strength until its short falloff at the tail's end")
+        self.assertNotIn(".frame(height: height)\n        .mask(dissolve)", self.source,
+                         "the whole stack is masked again, so sharp rows bleed through the blur")
 
     def test_it_dissolves_instead_of_ending_at_an_edge(self) -> None:
         self.assertIn(".mask(dissolve)", self.source)
@@ -184,10 +197,10 @@ class TheHeaderControlsSurvive(unittest.TestCase):
 
 
 class TheNextNativeReleaseIsPrepared(unittest.TestCase):
-    CURRENT_VERSION = "0.1.782"
-    CURRENT_BUILD = "782"
-    VERSION = "0.1.783"
-    BUILD = "783"
+    CURRENT_VERSION = "0.1.783"
+    CURRENT_BUILD = "783"
+    VERSION = "0.1.784"
+    BUILD = "784"
 
     def test_the_changelog_names_the_release(self) -> None:
         changelog = read(ROOT / "CHANGELOG.md")
@@ -218,7 +231,7 @@ class TheNextNativeReleaseIsPrepared(unittest.TestCase):
     def test_the_next_app_build_is_not_advertised_as_published(self) -> None:
         for relative in ("docs/APPS.md", "docs/INSTALL.md", "README.md"):
             text = read(ROOT / relative)
-            self.assertNotIn("releases/tag/v0.1.783", text,
+            self.assertNotIn("releases/tag/v0.1.784", text,
                              f"{relative} links the unpublished app build as a release")
 
 
