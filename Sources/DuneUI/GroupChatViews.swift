@@ -562,11 +562,10 @@ public struct RoomChatView: View {
 
     /// Roster, transcript, composer — the part that is the room rather than the frame around it.
     ///
-    /// The roster floats over the transcript on the same glass as a bot chat's header: the room's
-    /// name lives in the navigation bar (or the Mac's pane header), while the members stay on the
-    /// reading surface. The rows scroll under the strip and dissolve through the material instead
-    /// of meeting a hairline, and the layer takes no touch — only the roster and the controls above
-    /// it do. The two presentations that carry a system navigation bar keep it: a room's back
+    /// The roster floats over the transcript: the room's name lives in the navigation bar (or the
+    /// Mac's pane header), while the members stay on the reading surface. The rows scroll under
+    /// the strip and the control takes no touch — only the roster and the controls above it do.
+    /// The two presentations that carry a system navigation bar keep it: a room's back
     /// button, centred title and edge-swipe are one package, and a custom bar is how that package
     /// gets broken (`docs/UI-PITFALLS.md`).
     private var core: some View {
@@ -593,15 +592,6 @@ public struct RoomChatView: View {
                 transcript
 
                 roster
-                    .background(alignment: .top) {
-                        GeometryReader { proxy in
-                            ConversationHeaderFade(
-                                height: proxy.size.height + Geometry.headerFadeTail,
-                                solidHeight: proxy.size.height
-                            )
-                        }
-                        .allowsHitTesting(false)
-                    }
             }
 
             Hairline(color: Tokens.border)
@@ -689,7 +679,7 @@ public struct RoomChatView: View {
                 // chat's do and where this room's composer will.
                 .padding(.horizontal, Geometry.chatGutter)
                 // Inside the scroll view, not outside it: the first row clears the floating
-                // roster, and a row above it scrolls *under* the glass rather than the whole
+                // roster, and a row above it scrolls *under* the strip rather than the whole
                 // viewport starting below it.
                 .padding(.top, Geometry.roomHeaderFade + 12)
                 .padding(.bottom, 12)

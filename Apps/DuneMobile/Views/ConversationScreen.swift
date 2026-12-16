@@ -207,8 +207,8 @@ struct ConversationScreen: View {
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
         transcriptScroll
-        // The header's glass, under its controls: the rows scroll into it and dissolve, and it
-        // takes no touch — a drag that starts on a message still selects and scrolls that message.
+        // The header floats over the transcript; only its own controls take touches, so a drag
+        // that starts on a message still selects and scrolls that message.
         .overlay(alignment: .top) { floatingTop }
         .overlay(alignment: .bottom) { floatingComposer }
         // The speaker finished (or was stopped): no row claims to be reading any more.
@@ -641,22 +641,6 @@ struct ConversationScreen: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 4)
-        // Measure the full stack so search and status rows remain on the solid part of the glass.
-        // The extra dissolve follows the header instead of stopping at a fixed 76 pt.
-        .background(alignment: .top) {
-            GeometryReader { proxy in
-                ConversationHeaderFade(
-                    height: proxy.size.height + Geometry.headerFadeTail,
-                    solidHeight: proxy.size.height
-                )
-            }
-            // The scroll view extends beneath the status bar. Extend only the decorative
-            // background there too; keep the controls inside the safe area. Applying this to
-            // the GeometryReader includes the top inset in its measured height, so the fade
-            // still ends below the complete search/status stack rather than moving upward.
-            .ignoresSafeArea(.container, edges: .top)
-            .allowsHitTesting(false)
-        }
     }
 
     /// The pill itself: the whole capsule opens the verbs, which is what the ⋯ used to do.
@@ -691,7 +675,7 @@ struct ConversationScreen: View {
     }
 
     /// The composer over the transcript, measured: the last row scrolls clear of whatever height
-    /// the field has grown to, and the transcript's fade sits under it.
+    /// the field has grown to.
     private var floatingComposer: some View {
         composerArea
             .background(
@@ -857,14 +841,10 @@ struct ConversationScreen: View {
                     .onChange(of: geo.size.width) { _, width in transcriptWidth = width }
             })
             .scrollDismissesKeyboard(.interactively)
-            // The fade is the header's own layer, above this scroll view (`baseScreen`), not a mask
-            // on the content: a mask can only make words transparent, while the material blurs what
-            // passes beneath it. Nothing is painted over the transcript at full strength, so the
-            // near-black canvases that made an earlier gradient read as a shade above the composer
-            // stay clean here — only the rows near the pill pass through the glass.
+            // Nothing is painted over the transcript; the floating header controls sit above it.
             // The way back to the newest message, on the same rule as the desktop's: it appears
             // only while the transcript's end is off screen.
-            // The fade belongs to the button alone. Animating the scroll view is what made a
+            // Only the jump control animates. Animating the scroll view is what made a
             // streaming reply shimmer: every token's layout pass went through the animation.
             // The paperclip's dismiss scrim lives *below* the jump control: it exists to catch a
             // tap on the thread, not on a control the reader is aiming at. Applied to `body`, it sat

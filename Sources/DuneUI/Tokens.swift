@@ -214,15 +214,8 @@ public enum Geometry {
     // pixels the status chip used to get. The transcript's top inset is derived from this, so the
     // rows move with it rather than under it.
     public static let chatHeaderPill: CGFloat = 40
-    /// How far the header's glass reaches below the top of the conversation. It covers the floating
-    /// row (48 pt on the Mac with its top padding, 56 on the phone) and then dissolves for the rows
-    /// that scroll beneath it, rather than ending on a hard edge at the pill's own height.
-    public static let chatHeaderFade: CGFloat = 76
     /// The extra room above a room transcript's first row so it clears the floating roster.
     public static let roomHeaderFade: CGFloat = 36
-    /// How far the header fade tails past the floating controls. Long enough to read as a gradual
-    /// gradient fade rather than a translucent bar with a short border.
-    public static let headerFadeTail: CGFloat = 64
     /// The bot panel's own top inset. The panel hangs off the pill, so its face used to open
     /// jammed against the window's top edge (reported 2026-11-15); this gives it the same
     /// breathing room the sidebar's first row has.

@@ -179,18 +179,10 @@ class MidnightMacTopEdgeTests(unittest.TestCase):
     def test_the_shell_ignores_the_titlebar_inset(self) -> None:
         self.assertIn(".ignoresSafeArea(.container, edges: .top)", SHELL)
 
-    def test_the_transcript_dissolves_at_the_top_too(self) -> None:
-        # The top used to be a mask (clear to black) on the transcript. That now lives in the
-        # shared header fade layer so both apps draw the same canvas-coloured dissolve.
+    def test_the_transcript_has_no_top_fade(self) -> None:
+        # The header fade was removed entirely: no shared layer, no mount in the Mac transcript,
+        # and no opaque header strip cutting the rows off at the top edge.
         transcript = (ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift").read_text()
-        call = re.search(r"ConversationHeaderFade\s*\((?P<args>[^)]*)\)", transcript)
-        self.assertIsNotNone(call, "the Mac transcript no longer mounts the header glass")
-        assert call is not None
-        args = " ".join(call.group("args").split())
-        self.assertRegex(args, r"\bheight:\s*Geometry\.chatHeader\s*\+\s*6\s*\+\s*Geometry\.headerFadeTail\b")
-        self.assertRegex(args, r"\bsolidHeight:\s*Geometry\.chatHeader\s*\+\s*6\b")
+        self.assertNotIn("ConversationHeaderFade", transcript)
+        self.assertFalse((ROOT / "Sources/DuneUI/ConversationHeaderFade.swift").exists())
         self.assertNotIn("frame(height: Geometry.chatHeaderPill + 18)", PANE)
-        fade = (ROOT / "Sources/DuneUI/ConversationHeaderFade.swift").read_text()
-        self.assertIn(".mask(dissolve)", fade)
-        self.assertIn(".ultraThinMaterial", fade)
-        self.assertIn("height: CGFloat = Geometry.chatHeaderFade", fade)
