@@ -39,6 +39,11 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         /// True only for the synchronous `popViewController(animated:)` call that starts an
         /// interactive pop; the delegate proxy checks it to know which pop this is.
         private(set) var startingInteractivePop = false
+        /// Scroll views already made to wait for this recogniser (see `claimScrollPans`).
+        private var claimedScrolls = Set<ObjectIdentifier>()
+        /// Whether this drag's `.began` actually popped something; if not, `.ended` pops as a
+        /// plain animated pop so the swipe can never silently do nothing.
+        private var startedPopThisDrag = false
         private let delegateProxy = NavigationDelegateProxy()
         private weak var previousDelegate: UINavigationControllerDelegate?
 
@@ -50,6 +55,7 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             install()
+            claimScrollPans()
         }
 
         override func willMove(toParent parent: UIViewController?) {
@@ -90,27 +96,39 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             navigation.delegate = delegateProxy
             // Ours is the only pop now.
             navigation.interactivePopGestureRecognizer?.isEnabled = false
+            claimScrollPans()
         }
 
         @objc private func handle(_ recognizer: UIPanGestureRecognizer) {
             guard let view = host, let navigation = navigationController else { return }
             switch recognizer.state {
             case .began:
+                claimScrollPans()
                 interactive = nil
                 let t = UIPercentDrivenInteractiveTransition()
                 t.completionCurve = .easeOut
                 interactive = t
                 startingInteractivePop = true
-                navigation.popViewController(animated: true)
+                let popped = navigation.popViewController(animated: true)
                 startingInteractivePop = false
+                startedPopThisDrag = popped != nil
             case .changed:
                 guard let interactive else { return }
                 let dx = max(0, recognizer.translation(in: view).x)
                 interactive.update(min(1, dx / max(1, view.bounds.width)))
             case .ended, .cancelled, .failed:
-                guard let interactive else { return }
                 let dx = max(0, recognizer.translation(in: view).x)
                 let vx = recognizer.velocity(in: view).x
+                if !startedPopThisDrag {
+                    // The interactive pop never started (a navigation controller refusing during
+                    // another update, or no animator vended): fall back to a plain animated pop
+                    // at release, so the gesture still goes back.
+                    if recognizer.state == .ended, dx > 60, abs(dx) > abs(recognizer.translation(in: view).y) {
+                        _ = navigation.popViewController(animated: true)
+                    }
+                    return
+                }
+                guard let interactive else { return }
                 if recognizer.state == .ended,
                    dx > view.bounds.width * 0.3 || vx > 600 {
                     interactive.finish()
@@ -130,15 +148,38 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
                   let pan = recognizer as? UIPanGestureRecognizer,
                   let view = host
             else { return false }
-            let v = pan.velocity(in: view)
-            // Rightward and more across than up: a vertical drag is the transcript's.
-            guard v.x > 0, abs(v.x) > abs(v.y) else { return false }
             // A horizontally scrollable strip inside the page (attachment chips) owns its drags.
             let location = pan.location(in: view)
             if let hit = view.hitTest(location, with: nil), Self.inHorizontalScroll(hit) {
                 return false
             }
-            return true
+            // Translation first, velocity only as a fallback: by the time UIKit asks, the pan
+            // threshold has been crossed so the translation carries the direction, while velocity
+            // can still read as zero on a slow drag and would reject the gesture outright.
+            let t = pan.translation(in: view)
+            let v = pan.velocity(in: view)
+            let dx = abs(t.x) + abs(t.y) > 1 ? t.x : v.x
+            let dy = abs(t.x) + abs(t.y) > 1 ? t.y : v.y
+            // Rightward and more across than up: a vertical drag is the transcript's.
+            return dx > 0 && abs(dx) > abs(dy)
+        }
+
+        /// Makes the transcript's own scroll pan wait for this recogniser, so our rightward swipe
+        /// is not swallowed by the scroll view; a vertical drag fails our recogniser at once
+        /// (`gestureRecognizerShouldBegin` returns false), so scrolling is unaffected.
+        private func claimScrollPans() {
+            guard let pan, let root = host else { return }
+            func walk(_ view: UIView) {
+                if let scroll = view as? UIScrollView {
+                    let id = ObjectIdentifier(scroll)
+                    if !claimedScrolls.contains(id) {
+                        claimedScrolls.insert(id)
+                        scroll.panGestureRecognizer.require(toFail: pan)
+                    }
+                }
+                for sub in view.subviews { walk(sub) }
+            }
+            walk(root)
         }
 
         /// Whether a point is inside (or is) a scroll view that can scroll horizontally.

@@ -235,7 +235,8 @@ class ThePhoneKeepsItsWayBack(unittest.TestCase):
         # The transcript keeps its pan: touches are not cancelled, and a vertical drag scrolls
         # rather than going back.
         self.assertIn("cancelsTouchesInView = false", self.ENabler)
-        self.assertIn("abs(v.x) > abs(v.y)", self.ENabler)
+        self.assertIn("abs(dx) > abs(dy)", self.ENabler)
+        self.assertIn("require(toFail: pan)", self.ENabler)
 
     def test_the_composer_floats_so_it_has_no_border(self) -> None:
         self.assertIn("floats: true", self.CHAT)
