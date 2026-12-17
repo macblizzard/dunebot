@@ -961,7 +961,7 @@ fn trim_url_end(text: &str, start: usize, mut end: usize) -> usize {
             Some(ch) => ch,
             None => return end,
         };
-        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '\u{2026}') {
+        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '\u{2019}' | '\u{2026}') {
             end -= last.len_utf8();
             continue;
         }
@@ -1044,6 +1044,11 @@ mod tests {
         let body = html_of("go to https://example.com/x. now");
         assert!(body.contains("href=\"https://example.com/x\""), "{body}");
         assert!(body.contains("</a>."), "the full stop stays prose: {body}");
+        let internal = html_of("https://example.com/it’s-here");
+        assert!(internal.contains("href=\"https://example.com/it’s-here\""), "{internal}");
+        let quoted = html_of("Open ‘https://example.com/docs’.");
+        assert!(quoted.contains("href=\"https://example.com/docs\""), "{quoted}");
+        assert!(quoted.contains("</a>’."), "{quoted}");
         let code = html_of("`https://example.com`");
         assert!(!code.contains("<a "), "a URL in a code span is text about a URL: {code}");
     }
