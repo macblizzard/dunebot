@@ -459,6 +459,13 @@ fn draw(block: &Block) -> Markup {
 }
 
 fn heading(level: usize, text: &str) -> Markup {
+    // A closing hash run needs a separator. Keep literal suffixes such as C#.
+    let prefix = text.trim_end_matches('#');
+    let text = if prefix.is_empty() || prefix.ends_with([' ', '\t']) {
+        prefix.trim_end()
+    } else {
+        text
+    };
     let inner = inline(text);
     match level {
         1 => html! { h1 class="md-heading" { (inner) } },
@@ -990,6 +997,17 @@ mod tests {
 
     fn html_of(text: &str) -> String {
         render(text).into_string()
+    }
+
+    #[test]
+    fn heading_closing_hashes_are_markup() {
+        let body = html_of("## Setup ###  \n## C#\n## Release #2\n## ###");
+        assert_eq!(body, concat!(
+            r#"<h2 class="md-heading">Setup</h2>"#,
+            r#"<h2 class="md-heading">C#</h2>"#,
+            r#"<h2 class="md-heading">Release #2</h2>"#,
+            r#"<h2 class="md-heading"></h2>"#,
+        ));
     }
 
     #[test]
