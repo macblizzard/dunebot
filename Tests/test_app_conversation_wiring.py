@@ -97,6 +97,16 @@ def body(source: str, anchor: str, end: str = "\n    }") -> str:
     return tail.split(end, 1)[0] if end in tail else tail
 
 
+class MacConversationDrafts(unittest.TestCase):
+    def test_only_selection_restores_the_draft(self) -> None:
+        # A previous open can finish after the user has selected a different bot.
+        model = MODEL.read_text(encoding="utf-8")
+        selection = model.split("var selectedBotID:", 1)[1].split("@Published", 1)[0]
+        self.assertIn("draft = storedDraft(for: selectedBotID)", selection)
+        store = MAC_STORE.read_text(encoding="utf-8")
+        self.assertNotRegex(store, r"model\.draft\s*=\s*(?:self\.)?model\.storedDraft\(")
+
+
 class EveryConversationVerbHasItsHostRoute(unittest.TestCase):
     def test_each_verb_names_the_daemons_route(self) -> None:
         table = strip_comments(TABLE_SRC)
