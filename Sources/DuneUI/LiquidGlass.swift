@@ -57,25 +57,4 @@ public extension View {
                 .clipShape(shape)
         }
     }
-
-    /// A soft scroll-edge veil: content fades out as it passes behind floating chrome (the header
-    /// pill, the composer). iOS 26 has the system edge effect; every OS gets this gradient, which
-    /// is the stand-in the plan names for below 26.
-    ///
-    /// `edge` is `.top` or `.bottom`; the gradient runs from `color` at that edge to clear.
-    func duneEdgeVeil(_ edge: VerticalEdge, height: CGFloat = 56, color: Color) -> some View {
-        overlay(alignment: edge == .top ? .top : .bottom) {
-            LinearGradient(
-                stops: [
-                    .init(color: color, location: 0),
-                    .init(color: color.opacity(0.7), location: 0.45),
-                    .init(color: color.opacity(0), location: 1)
-                ],
-                startPoint: edge == .top ? .top : .bottom,
-                endPoint: edge == .top ? .bottom : .top
-            )
-            .frame(height: height)
-            .allowsHitTesting(false)
-        }
-    }
 }

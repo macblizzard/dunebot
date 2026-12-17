@@ -4,6 +4,11 @@
 
 - Browser Markdown renders list items marked with `+` as bullets.
 - Browser Markdown keeps numbered lists separate from the preceding table when the first item contains a pipe.
+- **Streaming text publishes on the display frame, not a timer.** A `FrameCoalescer` (CADisplayLink on iOS capped at 30 Hz; a common-mode one-shot timer on macOS) replaces the 40 ms `Task.sleep` beat, so a fast answer costs at most one layout per frame and the link pauses when idle.
+- **Chat motion has a named scale.** `Motion` gains durations (0.06–0.3 s), spring presets, sand easing curves and anti-flicker hysteresis delays; a `duneAnimation` modifier applies the same Reduce-Motion gate everywhere the new curves are used.
+- **The Mac chat header pill wears the platform glass** like the phone's (`.glassEffect` on 26+, material below), and its hover border uses the named duration.
+- **The composer has one primary button.** Stop appears while a turn runs with an empty field; text turns it back to Send (which steers into the running turn). Press feedback scales to 92 %, the field's grow/shrink animates on the pane curve, and the slash-command popup is glass.
+- **`duneGlass` takes a tint** for coloured glass surfaces, with the same material fallback below 26.
 
 ## 0.1.785
 

@@ -207,9 +207,6 @@ struct ConversationScreen: View {
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
         transcriptScroll
-        // The top of the transcript fades out as it passes behind the floating header controls,
-        // the scroll-edge treatment the canvas otherwise lacks.
-        .duneEdgeVeil(.top, height: 68, color: Tokens.canvas)
         // The header floats over the transcript; only its own controls take touches, so a drag
         // that starts on a message still selects and scrolls that message.
         .overlay(alignment: .top) { floatingTop }
