@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+- **Composer drafts are kept per bot** — text is parked as you type (host + bot keyed) and put back when you return to that bot or relaunch; sending clears it.
+- **Swipe back now works from anywhere on a chat and follows the finger**: dragging right from the middle of the window slides the chat out and the bot list in (percent-driven pop), instead of only the left edge snapping at the end.
+
+## 0.1.788
+
 - Browser Markdown renders list items marked with `+` as bullets.
 - Browser Markdown keeps numbered lists separate from the preceding table when the first item contains a pipe.
 - **Streaming text publishes on the display frame, not a timer.** A `FrameCoalescer` (CADisplayLink on iOS capped at 30 Hz; a common-mode one-shot timer on macOS) replaces the 40 ms `Task.sleep` beat, so a fast answer costs at most one layout per frame and the link pauses when idle.

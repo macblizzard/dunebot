@@ -88,6 +88,10 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var selectedBotID: String? {
         didSet {
             guard selectedBotID != oldValue else { return }
+            // Drafts belong to the bot they were typed for: park the text for the bot being left
+            // and put back whatever is stored for the bot being entered.
+            storeDraft(draft, for: oldValue)
+            draft = storedDraft(for: selectedBotID)
             // **Every door that changes the selection settles the pill.** There are several of them —
             // `selectBot`, a restore, a reconnect, a delete — and the one that forgot is why the pill
             // printed its fallback word after a switch while the log showed a correct label for the
@@ -869,7 +873,14 @@ public final class AppModel: ObservableObject {
     /// the host's order among themselves; anything unpinned stays in activity order.
     @Published public private(set) var pinnedBots: Set<String> = []
 
-    @Published public var draft: String = ""
+    /// Unsent composer text. Parked per bot in `Self.defaults` on every change (see `storeDraft`),
+    /// so a half-typed message survives both a bot switch and a relaunch.
+    @Published public var draft: String = "" {
+        didSet {
+            guard draft != oldValue else { return }
+            storeDraft(draft, for: selectedBotID)
+        }
+    }
     /// Picked but not yet sent. Held locally so a cancelled composer leaves nothing on the host.
     @Published public private(set) var pendingAttachments: [PendingAttachment] = []
     @Published public private(set) var sending = false
@@ -5578,6 +5589,29 @@ public final class AppModel: ObservableObject {
     public func isPinned(botID: String) -> Bool { pinnedBots.contains(botID) }
 
     private var pinnedBotsKey: String { "dunebot.pinnedBots.\(hostName)" }
+
+    // MARK: Drafts
+
+    /// The key one bot's draft is parked under. Host-scoped: two hosts can serve bots with the
+    /// same id, and a draft typed on one must not appear on the other.
+    private func draftKey(_ botID: String) -> String { "dunebot.draft.\(hostName).\(botID)" }
+
+    /// The draft stored for one bot on this host, or "" when none was ever typed.
+    public func storedDraft(for botID: String?) -> String {
+        guard let botID, !botID.isEmpty else { return "" }
+        return Self.defaults.string(forKey: draftKey(botID)) ?? ""
+    }
+
+    /// Park a draft for one bot; an empty string clears the stored copy.
+    public func storeDraft(_ text: String, for botID: String?) {
+        guard let botID, !botID.isEmpty else { return }
+        let key = draftKey(botID)
+        if text.isEmpty {
+            Self.defaults.removeObject(forKey: key)
+        } else {
+            Self.defaults.set(text, forKey: key)
+        }
+    }
 
     private func loadPinnedBots() {
         pinnedBots = Set(Self.defaults.stringArray(forKey: pinnedBotsKey) ?? [])

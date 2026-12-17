@@ -223,18 +223,19 @@ class ThePhoneKeepsItsWayBack(unittest.TestCase):
     def test_the_swipe_back_is_restored(self) -> None:
         # UIKit refuses the interactive pop while the bar is hidden; the enabler uncorks it.
         self.assertIn(".restoresSwipeBack(enabled: !showDrawer)", self.CHAT)
-        # Owning the gesture, not reviving the system one: hiding the bar disables that recogniser
-        # and a delegate does not bring it back — the repo's own notes say so.
-        self.assertIn("UIScreenEdgePanGestureRecognizer", self.ENabler)
-        self.assertIn("pan.edges = .left", self.ENabler)
+        # A full-screen pan, not the edge recogniser: the gesture works from the middle of the
+        # page, and the pop is percent-driven so the slide follows the finger while dragging.
+        self.assertIn("UIPanGestureRecognizer(target: self", self.ENabler)
+        self.assertIn("UIPercentDrivenInteractiveTransition", self.ENabler)
+        self.assertIn("SlidePopAnimator", self.ENabler)
         self.assertIn("let target = navigation.view", self.ENabler)
         self.assertIn("popViewController(animated: true)", self.ENabler)
         # One pop recogniser, or a single swipe pops twice.
         self.assertIn("interactivePopGestureRecognizer?.isEnabled = false", self.ENabler)
-        # The transcript keeps its pan: touches are not cancelled, and a vertical drag from the
-        # margin scrolls rather than going back.
+        # The transcript keeps its pan: touches are not cancelled, and a vertical drag scrolls
+        # rather than going back.
         self.assertIn("cancelsTouchesInView = false", self.ENabler)
-        self.assertIn("abs(translation.x) > abs(translation.y)", self.ENabler)
+        self.assertIn("abs(v.x) > abs(v.y)", self.ENabler)
 
     def test_the_composer_floats_so_it_has_no_border(self) -> None:
         self.assertIn("floats: true", self.CHAT)

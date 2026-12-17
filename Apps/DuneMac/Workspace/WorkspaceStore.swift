@@ -167,10 +167,6 @@ final class WorkspaceStore: ObservableObject {
 
     private let pairingStore = PairingStore()
     private var latencyTask: Task<Void, Never>?
-    /// Unsent composer text, parked under the bot it was typed for. A draft has no profile on
-    /// the host yet, so it belongs to the bot, not to a session id.
-    private var drafts: [String: String] = [:]
-
     private static let widthKey = "dunebot.workspace.sidebarWidth"
     static let sidebarHiddenKey = "dunebot.workspace.sidebarHidden"
 
@@ -483,12 +479,10 @@ final class WorkspaceStore: ObservableObject {
         // must mean "same open conversation", not just the same name.
         let isOpen = model.selectedSessionID != nil
         guard id != model.selectedBotID || wasShowingRoom || !isOpen else { return }
-        parkDraft()
-        model.draft = ""
         Task { [weak self] in
             guard let self else { return }
             await self.openConversation(for: id)
-            self.model.draft = self.drafts[id] ?? ""
+            self.model.draft = self.model.storedDraft(for: id)
         }
     }
 
@@ -500,7 +494,7 @@ final class WorkspaceStore: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             await self.openConversation(for: id)
-            self.model.draft = self.drafts[id] ?? ""
+            self.model.draft = self.model.storedDraft(for: id)
         }
     }
 
@@ -569,7 +563,7 @@ final class WorkspaceStore: ObservableObject {
     private func openConversationIfNeeded() async {
         guard model.selectedSessionID == nil, let bot = model.selectedBotID else { return }
         await openConversation(for: bot)
-        model.draft = drafts[bot] ?? ""
+        model.draft = model.storedDraft(for: bot)
     }
 
     /// What was open last, per host: a second machine on the same key would otherwise reopen
@@ -613,10 +607,6 @@ final class WorkspaceStore: ObservableObject {
     func connectOnLaunchIfPaired() async {
         guard isPaired, !connectAttempted, !didDisconnectThisRun, !isHostChoicePending else { return }
         await connect()
-    }
-
-    private func parkDraft() {
-        if let id = model.selectedBotID { drafts[id] = model.draft }
     }
 
     // MARK: Lifecycle
@@ -744,7 +734,6 @@ final class WorkspaceStore: ObservableObject {
         credentialRefusal = fresh == nil ? PairingMigration.legacyMessage : nil
         model = WorkspaceStore.makeModel(for: address, credential: fresh)
         wireSignOut(fresh)
-        drafts.removeAll()
         connectAttempted = false
         isSignInSheetPresented = false
         signInNotice = nil
@@ -792,7 +781,6 @@ final class WorkspaceStore: ObservableObject {
         credential = nil
         credentialRefusal = nil
         model = AppModel(client: UnpairedHostClient(), hostName: "dunebot")
-        drafts.removeAll()
         connectAttempted = false
         // Another host with a credential is one tap away, so the picker is the honest screen;
         // with nothing usable left, the connect step for this one is.
