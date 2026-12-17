@@ -34,14 +34,48 @@ public extension View {
     /// samples what is behind it rather than a flat fill.
     ///
     /// `interactive` marks a shape a finger lands on, so the glass answers the touch.
+    /// `tint` gives the glass a colour cast (a bot's swatch on a pill, the accent on a primary
+    /// control) while keeping the platform's refraction and specular edge.
     @ViewBuilder
-    func duneGlass<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
+    func duneGlass<S: Shape>(_ shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
         if #available(iOS 26.0, macOS 26.0, *) {
-            self.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            if let tint {
+                if interactive {
+                    self.glassEffect(.regular.tint(tint).interactive(), in: shape)
+                } else {
+                    self.glassEffect(.regular.tint(tint), in: shape)
+                }
+            } else {
+                self.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            }
         } else {
             self
                 .background(shape.fill(.ultraThinMaterial))
+                .overlay {
+                    if let tint { shape.fill(tint.opacity(0.28)) }
+                }
                 .clipShape(shape)
+        }
+    }
+
+    /// A soft scroll-edge veil: content fades out as it passes behind floating chrome (the header
+    /// pill, the composer). iOS 26 has the system edge effect; every OS gets this gradient, which
+    /// is the stand-in the plan names for below 26.
+    ///
+    /// `edge` is `.top` or `.bottom`; the gradient runs from `color` at that edge to clear.
+    func duneEdgeVeil(_ edge: VerticalEdge, height: CGFloat = 56, color: Color) -> some View {
+        overlay(alignment: edge == .top ? .top : .bottom) {
+            LinearGradient(
+                stops: [
+                    .init(color: color, location: 0),
+                    .init(color: color.opacity(0.7), location: 0.45),
+                    .init(color: color.opacity(0), location: 1)
+                ],
+                startPoint: edge == .top ? .top : .bottom,
+                endPoint: edge == .top ? .bottom : .top
+            )
+            .frame(height: height)
+            .allowsHitTesting(false)
         }
     }
 }

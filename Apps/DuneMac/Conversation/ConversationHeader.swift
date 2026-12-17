@@ -166,14 +166,12 @@ struct ConversationHeader: View {
             .padding(.trailing, 12)
             .padding(.vertical, 4)
             .frame(height: Geometry.chatHeaderPill)
-            // Solid, not 92%: the transcript runs behind this capsule, and a translucent fill let
-            // the text underneath show through the name. The shadow is what makes it read as
+            // The platform's glass, matching the phone's pill: real refraction over whatever
+            // scrolls behind it instead of an opaque capsule. The shadow is what makes it read as
             // floating over the content rather than pasted onto it.
-            .background(
-                Capsule().fill(Tokens.surface)
-                    .shadow(color: .black.opacity(hovered ? 0.45 : 0.35),
-                            radius: hovered ? 16 : 12, y: 4)
-            )
+            .duneGlass(Capsule(), interactive: true)
+            .shadow(color: .black.opacity(hovered ? 0.45 : 0.35),
+                    radius: hovered ? 16 : 12, y: 4)
             .overlay(
                 // The border is the hover signal now. The old one was a scale, which resized the
                 // capsule *and its hit box* on a spring — a click that arrived while the shape was
@@ -188,7 +186,7 @@ struct ConversationHeader: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovered)
+        .animation(reduceMotion ? nil : .easeOut(duration: Motion.Duration.micro), value: hovered)
         .onHover { inside in
             guard inside != hovered else { return }
             hovered = inside

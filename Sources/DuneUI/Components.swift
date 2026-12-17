@@ -143,6 +143,85 @@ public enum Motion {
     public static let press = Animation.easeOut(duration: 0.12)
     /// What every motion above becomes under Reduce Motion: a short cross-fade.
     public static let reduced = Animation.easeInOut(duration: 0.12)
+
+    // MARK: Named scale
+    //
+    // Every plain curve uses one of these steps instead of a literal; a spring keeps its own
+    // (that is a feel, not a time). Shortest first.
+
+    public enum Duration {
+        /// The pointer's fill coming and going.
+        public static let hover: TimeInterval = 0.06
+        /// A thing that swaps in place, a press, a small fade.
+        public static let quick: TimeInterval = 0.12
+        /// One step above quick, for a control that answers a gesture.
+        public static let micro: TimeInterval = 0.14
+        /// A thing that shows or hides; also Reduce Motion's stand-in for anything that would move.
+        public static let fade: TimeInterval = 0.2
+        /// An edge that travels a short way (a drawer, a folding list, the field growing a line).
+        public static let pane: TimeInterval = 0.22
+        /// A thing that crosses a larger distance or changes size a lot (a card, a page).
+        public static let move: TimeInterval = 0.3
+    }
+
+    /// Named spring physics so controls, pills and panels share one feel instead of
+    /// inventing response/damping numbers at the call site.
+    public enum Spring {
+        /// Fast and tight: a control answering a tap.
+        public static let snappy = Animation.spring(response: 0.28, dampingFraction: 0.86)
+        /// The header pill and other floating capsules.
+        public static let pill = Animation.spring(response: 0.38, dampingFraction: 0.82)
+        /// A sheet or panel arriving.
+        public static let sheet = Animation.spring(response: 0.45, dampingFraction: 0.88)
+        /// The softest: an appearance that should not draw attention to itself.
+        public static let gentle = Animation.spring(response: 0.55, dampingFraction: 0.92)
+    }
+
+    /// Exponential ease-out matching Sand: instant response, calm zero-bounce landing.
+    public static func sandEase(_ duration: TimeInterval = Duration.pane) -> Animation {
+        .timingCurve(0.2, 0, 0, 1, duration: duration)
+    }
+
+    /// Crisp snap ease-out for drawers, pills and state morphs.
+    public static func sandSnap(_ duration: TimeInterval = Duration.pane) -> Animation {
+        .timingCurve(0.16, 1, 0.3, 1, duration: duration)
+    }
+
+    // MARK: Anti-flicker hysteresis
+    //
+    // Wait this long before revealing a spinner/activity chrome so a fast read never flashes,
+    // and hold briefly before tearing it down so back-to-back steps do not thrash.
+
+    public static let loadingRevealDelay: TimeInterval = 0.35
+    public static let activityShowDelay: TimeInterval = 0.75
+    public static let activityExitDelay: TimeInterval = 0.5
+}
+
+/// Applies `animation` unless the Reduce Motion setting is on, in which case nothing slides,
+/// scales or springs — a thing that appears fades over `Motion.reduced` instead.
+///
+/// One Reduce Motion gate: use this instead of a bare `.animation(_:value:)` for anything that
+/// moves a thing rather than fading it.
+public struct DuneMotionModifier<Value: Equatable>: ViewModifier {
+    private let animation: Animation
+    private let value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    public init(_ animation: Animation, value: Value) {
+        self.animation = animation
+        self.value = value
+    }
+
+    public func body(content: Content) -> some View {
+        content.animation(reduceMotion ? Motion.reduced : animation, value: value)
+    }
+}
+
+public extension View {
+    /// Reduce-Motion-aware `.animation(_:value:)`.
+    func duneAnimation<Value: Equatable>(_ animation: Animation, value: Value) -> some View {
+        modifier(DuneMotionModifier(animation, value: value))
+    }
 }
 
 // MARK: - Haptics

@@ -55,7 +55,7 @@ class OneControlInTheRow(unittest.TestCase):
     def test_the_composer_draws_exactly_one_audio_control(self) -> None:
         row = between(COMPOSER,
                       "HStack(alignment: .bottom, spacing: 8) {",
-                      "rowCentred(Group {")
+                      "rowCentred(primaryButton)")
         # One insertion, at the foot of the row, where the microphone used to be.
         self.assertEqual(row.count("rowCentred(voiceControl)"), 1)
         self.assertNotIn("micControl", row)

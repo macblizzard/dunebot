@@ -351,18 +351,11 @@ public struct Composer: View {
                     rowCentred(voiceControl)
                 }
 
-                // The closure is spelled as a `Group` argument, not a trailing one: a bare
-                // `rowCentred { … }` infers the closure itself as the view.
-                rowCentred(Group {
-                    // Both controls while a turn runs: stop, and send-into-this-turn. One button
-                    // that swaps meaning is exactly why there was no way to say anything else.
-                    if isSending, let onInterrupt {
-                        interruptButton(onInterrupt)
-                        sendButton
-                    } else {
-                        sendButton
-                    }
-                })
+                // One primary button whose face follows the same rule the design reference uses:
+                // with text it is Send (a mid-turn send steers into the running turn), empty while a
+                // turn runs it is Stop, otherwise Send (disabled until there is something to send).
+                // The old pair — Stop beside Send — made the row read as a choice rather than a verb.
+                rowCentred(primaryButton)
             }
             .padding(.horizontal, 8)
             .padding(.top, 6)
@@ -495,8 +488,8 @@ public struct Composer: View {
             .frame(height: commandRowHeight)
         }
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Tokens.control)
+            Color.clear
+                .duneGlass(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.22), radius: 12, y: 4)
         )
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -644,6 +637,7 @@ public struct Composer: View {
                          placeholderColor: NSColor(Tokens.textPlaceholder))
             .frame(height: editorHeight)
             .frame(minHeight: rowHeight, alignment: .topLeading)
+            .duneAnimation(Motion.sandEase(Motion.Duration.pane), value: editorHeight)
         #else
         baseField
             .onChange(of: text) { previous, current in
@@ -662,6 +656,7 @@ public struct Composer: View {
                 Task { @MainActor in fieldFocus.wrappedValue = true }
             }
             .onSubmit { send() }
+            .duneAnimation(Motion.sandEase(Motion.Duration.pane), value: estimatedLines)
         #endif
     }
 
@@ -780,6 +775,36 @@ public struct Composer: View {
         }
     }
 
+    /// How many lines the draft is likely to occupy, used only as the trigger for the field's
+    /// grow/shrink animation so it lands on the `pane` curve instead of snapping a line at a time.
+    /// The text system still decides the real height.
+    private var estimatedLines: Int {
+        #if os(macOS)
+        return min(14, max(1, Int((editorHeight - rowHeight) / TypeScale.chatLine) + 1))
+        #else
+        let charsPerLine = 34
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { max(1, ($0.count + charsPerLine - 1) / charsPerLine) }
+            .reduce(0, +)
+        return min(8, max(1, lines))
+        #endif
+    }
+
+    /// The single primary button: Stop while a turn runs with an empty field, Send otherwise.
+    private var primaryButton: some View {
+        ZStack {
+            if isSending, !canSend, let onInterrupt {
+                interruptButton(onInterrupt)
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+            } else {
+                sendButton
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+            }
+        }
+        .animation(Motion.press, value: isSending)
+        .animation(Motion.press, value: canSend)
+    }
+
     private var sendButton: some View {
         Button(action: send) {
             Image(systemName: "arrow.up")
@@ -791,7 +816,7 @@ public struct Composer: View {
                 )
                 .contentShape(Circle())
         }
-        .buttonStyle(PressableButtonStyle())
+        .buttonStyle(ComposerPrimaryButtonStyle())
         .disabled(!canSend)
         .accessibilityLabel(isSending ? "Send into the running turn" : "Send message")
         .duneFocusQuiet()
@@ -809,7 +834,7 @@ public struct Composer: View {
                 .background(Circle().fill(Tokens.dangerSoft))
                 .contentShape(Circle())
         }
-        .buttonStyle(PressableButtonStyle())
+        .buttonStyle(ComposerPrimaryButtonStyle())
         .accessibilityLabel("Interrupt the turn")
         .duneFocusQuiet()
     }
@@ -882,6 +907,17 @@ private struct ComposerPreviewHost: View {
 #endif
 #endif
 #endif
+
+/// The composer's primary control: a press feedback of 92% scale on the `quick` curve,
+/// so the button answers the thumb without moving where the thumb is aiming.
+private struct ComposerPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .opacity(configuration.isPressed ? 0.9 : 1)
+            .animation(Motion.press, value: configuration.isPressed)
+    }
+}
 
 /// A circular composer control with a ring, and a fill that brightens under the pointer.
 ///

@@ -92,9 +92,9 @@ class MidnightGeometryTests(unittest.TestCase):
         self.assertEqual(value(TOKENS, "transcriptTopInset"), "84")
         # No bar: a header with a fill or a hairline is the thing the spec replaced.
         self.assertNotIn(".background(Tokens.canvas)\n        // Owned by the store", HEADER)
-        # The pill is the control, and it is opaque: the transcript scrolls behind it, so a
-        # translucent fill let the text underneath show through the name.
-        self.assertIn("Capsule().fill(Tokens.surface)", HEADER)
+        # The pill is the control, and it wears the platform glass (matching the phone's pill):
+        # real refraction over whatever scrolls behind it instead of an opaque capsule.
+        self.assertIn("duneGlass(Capsule(), interactive: true)", HEADER)
         self.assertNotIn("Tokens.surface.opacity(store.isBotPanelPresented", HEADER)
         self.assertIn("botPanelButton", HEADER, "the pill is the way into the bot's panel")
 

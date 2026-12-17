@@ -208,7 +208,9 @@ public final class AppModel: ObservableObject {
     /// caret (the jitter reported 2026-11-14). This is the copy the turn is *built* from, so nothing
     /// is lost between beats.
     var streamedText: String = ""
-    private var streamFlush: Task<Void, Never>?
+    /// Frame-coalesced publisher for `streamingText`: `appendStreamed` schedules one delivery on
+    /// the next display frame (at most 30 Hz) and `setStreamed` cancels anything pending.
+    private var streamCoalescer: FrameCoalescer?
     /// Turn/segment keys of the interim commentaries already written into the transcript, so a
     /// re-sent seal does not become a second bubble.
     private var sealedInterimKeys = Set<String>()
@@ -4372,24 +4374,23 @@ public final class AppModel: ObservableObject {
 
     // MARK: Unread
 
-    /// Consecutive tokens become one frame: at most one publish per 40 ms, which is a little over two
-    /// frames at 60 Hz and well under the rate a model writes.
+    /// Consecutive tokens become one frame: the coalescer delivers `streamingText` at most once per
+    /// display frame (30 Hz cap), so a 300-token answer is ~30 publishes, not 300 full body passes.
     private func appendStreamed(_ text: String) {
         streamedText += text
-        guard streamFlush == nil else { return }
-        streamFlush = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 40_000_000)
-            guard let self else { return }
-            self.streamFlush = nil
-            if self.streamingText != self.streamedText { self.streamingText = self.streamedText }
+        if streamCoalescer == nil {
+            streamCoalescer = FrameCoalescer { [weak self] in
+                guard let self else { return }
+                if self.streamingText != self.streamedText { self.streamingText = self.streamedText }
+            }
         }
+        streamCoalescer?.schedule()
     }
 
     /// Set both copies at once — every place that starts, resumes or ends a live turn — so the drawn
     /// value can never trail the true one through a state change.
     private func setStreamed(_ value: String) {
-        streamFlush?.cancel()
-        streamFlush = nil
+        streamCoalescer?.cancel()
         streamedText = value
         if streamingText != value { streamingText = value }
     }
