@@ -364,6 +364,16 @@ fn raw_cells(line: &str) -> (Vec<String>, usize) {
             i += 2;
             continue;
         }
+        // Preserve inline escapes for the span parser. An escaped backtick
+        // cannot open code across cells, and a doubled backslash escapes itself.
+        if code_ticks.is_none() && ch == '\\' && i + 1 < chars.len()
+            && matches!(chars[i + 1], '`' | '\\')
+        {
+            current.push(ch);
+            current.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
         if ch == '`' {
             let mut run = 0;
             while i + run < chars.len() && chars[i + run] == '`' {
@@ -1053,6 +1063,12 @@ mod tests {
         let body = html_of("```sh\nls -la");
         assert!(body.contains("<pre class=\"md-pre\">"), "{body}");
         assert!(body.contains("streaming"), "{body}");
+    }
+
+    #[test]
+    fn escaped_backticks_do_not_join_table_cells() {
+        let body = html_of("| Key | Example |\n| --- | --- |\n| \\` | \\`x |");
+        assert!(body.contains(r#"<td class="">`</td><td class="">`x</td>"#), "{body}");
     }
 
     #[test]
