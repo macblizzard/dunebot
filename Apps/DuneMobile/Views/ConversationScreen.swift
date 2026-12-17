@@ -200,30 +200,41 @@ struct ConversationScreen: View {
     /// back to the list where every row carries its own badge.
     private var unreadElsewhere: Int { model.unreadElsewhere(excludingBot: bot.id) }
 
-    /// The top safe-area inset the transcript pads back into its first row: the scroll view bleeds
-    /// under it for the iOS 26 scroll-edge glass, so without this the first row would sit behind the
-    /// status bar. Zero below 26, where the scroll view is still inset as before.
-    private var topSafeInset: CGFloat {
-        if #available(iOS 26.0, *) { Self.windowTopInset } else { 0 }
-    }
-
-    @MainActor
-    private static var windowTopInset: CGFloat {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
-        return window?.safeAreaInsets.top ?? 0
+    /// First-row top padding inside the transcript.
+    ///
+    /// On iOS 26 the header is a real `safeAreaBar`: it already insets the scroll view, so the
+    /// transcript only wants a small gap under it. Below 26 the header is an overlay and the
+    /// transcript keeps the clearance it always had.
+    private var transcriptTopPadding: CGFloat {
+        if #available(iOS 26.0, *) { 12 } else { 74 }
     }
 
     var body: some View {
         screenWithSheets
     }
 
+    /// The transcript with the floating header above it.
+    ///
+    /// iOS 26: the header is a custom `safeAreaBar`, which is what makes the system extend its
+    /// scroll-edge effect under it — rows passing beneath the glass pill blur and fade at the top
+    /// edge like a system bar. Below 26 the header stays a plain overlay (no edge effect exists).
+    @ViewBuilder
+    private var transcriptAndHeader: some View {
+        if #available(iOS 26.0, *) {
+            transcriptScroll
+                .safeAreaBar(edge: .top, spacing: 0) { floatingTop }
+                .duneScrollEdge(.top)
+        } else {
+            // The header floats over the transcript; only its own controls take touches, so a drag
+            // that starts on a message still selects and scrolls that message.
+            transcriptScroll
+                .overlay(alignment: .top) { floatingTop }
+        }
+    }
+
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
-        transcriptScroll
-        // The header floats over the transcript; only its own controls take touches, so a drag
-        // that starts on a message still selects and scrolls that message.
-        .overlay(alignment: .top) { floatingTop }
+        transcriptAndHeader
         .overlay(alignment: .bottom) { floatingComposer }
         // The speaker finished (or was stopped): no row claims to be reading any more.
         .onChange(of: voice.state) { _, state in
@@ -833,9 +844,9 @@ struct ConversationScreen: View {
                     // group chat: `Geometry.chatGutter`, never a number typed here.
                     .padding(.horizontal, Geometry.chatGutter)
                     // The pill sits over this: a fresh transcript starts below it, and a long one
-                    // scrolls behind it. The scroll view now bleeds into the top safe area for the
-                    // system scroll-edge glass, so its status-bar height is added back here.
-                    .padding(.top, 74 + topSafeInset)
+                    // scrolls behind it (iOS 26: the header is a safe-area bar and this is only
+                    // the small gap below it).
+                    .padding(.top, transcriptTopPadding)
                     // No bottom padding here: 20 pt of padding below the last row puts the scroll
                     // view's end 20 pt past everything that can be anchored, and `scrollTo` then
                     // stops short of it. The 20 pt live inside the footer below.
@@ -856,11 +867,6 @@ struct ConversationScreen: View {
                     .onChange(of: geo.size.width) { _, width in transcriptWidth = width }
             })
             .scrollDismissesKeyboard(.interactively)
-            // The floating header's glass only reads if something passes beneath it: the
-            // transcript runs under the top safe area as well, and on iOS 26 the system draws its
-            // soft scroll-edge glass at the top edge (below 26 the scroll view keeps its old
-            // inset-only position, so nothing changes there).
-            .duneScrollTopEdge()
             // Nothing is painted over the transcript; the floating header controls sit above it.
             // The way back to the newest message, on the same rule as the desktop's: it appears
             // only while the transcript's end is off screen.

@@ -9,7 +9,7 @@
 - **The Mac chat header pill wears the platform glass** like the phone's (`.glassEffect` on 26+, material below), and its hover border uses the named duration.
 - **The composer has one primary button.** Stop appears while a turn runs with an empty field; text turns it back to Send (which steers into the running turn). Press feedback scales to 92 %, the field's grow/shrink animates on the pane curve, and the slash-command popup is glass.
 - **`duneGlass` takes a tint** for coloured glass surfaces, with the same material fallback below 26.
-- **The phone's chat transcript runs under the top safe area and the iOS 26 system scroll-edge glass sits behind the floating header** (`.scrollEdgeEffectStyle(.soft, for: .top)`), so content passing beneath the pill blurs and fades like a system bar; below 26 the old inset-only position is kept.
+- **The phone's chat header is a real iOS 26 safe-area bar**, so the system extends its soft Liquid Glass scroll-edge effect under it: rows passing beneath the floating pill blur and fade at the top edge instead of colliding with the status bar. Below iOS 26 the header stays a plain overlay.
 
 ## 0.1.785
 

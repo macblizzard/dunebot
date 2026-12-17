@@ -72,19 +72,4 @@ public extension View {
             self
         }
     }
-
-    /// The chat transcript's top edge on iOS 26+: the scroll view bleeds under the top safe area
-    /// and the system draws its soft Liquid Glass scroll-edge effect there, so content passes
-    /// beneath the floating header pill and is blurred/faded at the edge like a system bar glass.
-    /// Below 26 both are no-ops and the transcript keeps its old safe-area position.
-    @ViewBuilder
-    func duneScrollTopEdge() -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            self
-                .scrollEdgeEffectStyle(.soft, for: .top)
-                .ignoresSafeArea(edges: .top)
-        } else {
-            self
-        }
-    }
 }
