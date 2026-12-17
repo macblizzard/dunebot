@@ -57,4 +57,34 @@ public extension View {
                 .clipShape(shape)
         }
     }
+
+    /// The system's soft Liquid Glass scroll-edge effect where the OS has it (iOS 26 / macOS 26):
+    /// content passing under floating chrome blurs and fades toward the edge — the treatment a
+    /// Liquid Glass bar gets. Below 26 this is a no-op, so nothing paints that was not asked for.
+    ///
+    /// Pair it with extending the scroll view under the top safe area (see `ConversationScreen`):
+    /// the effect only reads when something scrolls beneath the edge.
+    @ViewBuilder
+    func duneScrollEdge(_ edges: Edge.Set = .top) -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            self.scrollEdgeEffectStyle(.soft, for: edges)
+        } else {
+            self
+        }
+    }
+
+    /// The chat transcript's top edge on iOS 26+: the scroll view bleeds under the top safe area
+    /// and the system draws its soft Liquid Glass scroll-edge effect there, so content passes
+    /// beneath the floating header pill and is blurred/faded at the edge like a system bar glass.
+    /// Below 26 both are no-ops and the transcript keeps its old safe-area position.
+    @ViewBuilder
+    func duneScrollTopEdge() -> some View {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            self
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .ignoresSafeArea(edges: .top)
+        } else {
+            self
+        }
+    }
 }

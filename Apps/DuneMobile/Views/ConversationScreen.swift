@@ -200,6 +200,20 @@ struct ConversationScreen: View {
     /// back to the list where every row carries its own badge.
     private var unreadElsewhere: Int { model.unreadElsewhere(excludingBot: bot.id) }
 
+    /// The top safe-area inset the transcript pads back into its first row: the scroll view bleeds
+    /// under it for the iOS 26 scroll-edge glass, so without this the first row would sit behind the
+    /// status bar. Zero below 26, where the scroll view is still inset as before.
+    private var topSafeInset: CGFloat {
+        if #available(iOS 26.0, *) { Self.windowTopInset } else { 0 }
+    }
+
+    @MainActor
+    private static var windowTopInset: CGFloat {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first { $0.isKeyWindow } ?? scenes.first?.windows.first
+        return window?.safeAreaInsets.top ?? 0
+    }
+
     var body: some View {
         screenWithSheets
     }
@@ -819,8 +833,9 @@ struct ConversationScreen: View {
                     // group chat: `Geometry.chatGutter`, never a number typed here.
                     .padding(.horizontal, Geometry.chatGutter)
                     // The pill sits over this: a fresh transcript starts below it, and a long one
-                    // scrolls behind it.
-                    .padding(.top, 74)
+                    // scrolls behind it. The scroll view now bleeds into the top safe area for the
+                    // system scroll-edge glass, so its status-bar height is added back here.
+                    .padding(.top, 74 + topSafeInset)
                     // No bottom padding here: 20 pt of padding below the last row puts the scroll
                     // view's end 20 pt past everything that can be anchored, and `scrollTo` then
                     // stops short of it. The 20 pt live inside the footer below.
@@ -841,6 +856,11 @@ struct ConversationScreen: View {
                     .onChange(of: geo.size.width) { _, width in transcriptWidth = width }
             })
             .scrollDismissesKeyboard(.interactively)
+            // The floating header's glass only reads if something passes beneath it: the
+            // transcript runs under the top safe area as well, and on iOS 26 the system draws its
+            // soft scroll-edge glass at the top edge (below 26 the scroll view keeps its old
+            // inset-only position, so nothing changes there).
+            .duneScrollTopEdge()
             // Nothing is painted over the transcript; the floating header controls sit above it.
             // The way back to the newest message, on the same rule as the desktop's: it appears
             // only while the transcript's end is off screen.
