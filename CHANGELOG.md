@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.1.797
+
 - **A ⋯ button on the phone's chat header opens the chat actions drawer** — the same drawer the pill opens, matching the back chevron's glass circle on the right.
 
 ## 0.1.796
