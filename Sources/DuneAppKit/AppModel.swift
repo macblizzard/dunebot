@@ -2949,6 +2949,10 @@ public final class AppModel: ObservableObject {
         // to send, and refusing it here made "attach a file, tap send" look like a dead button.
         guard let sid = selectedSessionID, !sending,
               !text.isEmpty || !pendingAttachments.isEmpty else { return }
+        // Looking up the live turn crosses actors. Block a second Send before that
+        // lookup so both corrections and ordinary sends hold the same claim.
+        sending = true
+        defer { sending = false }
         // A second send into a turn the host is still answering is a **correction**, not a second
         // prompt — and for a driver that takes one it goes in without asking. On a Dunebot host
         // there is no busy policy to queue it: the one mid-turn verb the daemon has is
@@ -2962,21 +2966,10 @@ public final class AppModel: ObservableObject {
         // still answers `501`, and that falls through to the same cancel-and-send offer as before.
         if isStreaming, !text.isEmpty, pendingAttachments.isEmpty,
            let bot = selectedBotID, let turn = await liveHostTurn(for: bot) {
-            // Claim the turn while the route answers, exactly as an ordinary send does: a
-            // second ⌘↩ in the same instant must not post the correction twice.
-            sending = true
-            defer { sending = false }
             draft = ""
             await steer(text, turnID: turn)
             return
         }
-        // Claim the turn **synchronously**, before the first await. The edit below (and the
-        // attachment upload) each take a round trip, and a second Send or ⌘↩ that arrives while
-        // `sending` is still false re-enters this method and submits the same message twice.
-        // `defer` releases the claim on every exit path, including the refusals that return early
-        // with the draft restored.
-        sending = true
-        defer { sending = false }
         let attachedNames = pendingAttachments.map(\.name)
         // The bubble draws what was sent: the host's transcript carries no attachment metadata, so
         // this list is the only thing that can put a picture in the chat.
