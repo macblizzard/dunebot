@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Swiping back out of a chat no longer leaves that bot's row stuck on "Opening…" with dead taps**: the finger-tracked pop ran on UIKit's navigation controller without shrinking SwiftUI's navigation path, so a tap on the same row removed and re-added the same bot (no push) and the opening marker was never cleared. A completed pop now syncs the path, and a stale opening marker (no open behind it, or past the open deadline) is cleared so the row can always be opened again.
 ## 0.1.798
 
 - **Bot avatars are acted by the authored routine engine** — every activity maps to a mood, and the mood is a spring-smoothed script of key poses: the body turns, tips, rolls, hops and squashes, the eyes blink, widen, narrow and glance about with a saccade lean over a shallow 3D seat, a jelly wobble follows the body's own motion, and quintic blends ease into a routine, out of it, and back to rest. Finished and failed turns play once and rest; Reduce Motion holds a single still expression for the mood. The classic faces and generated avatars share the same transforms and eye pose (the old hover greeting is gone).

@@ -270,6 +270,18 @@ struct BotsTab: View {
                 .navigationDestination(for: Bot.self) { bot in
                     ConversationScreen(model: model, bot: bot)
                 }
+                // The finger-tracked swipe back pops the navigation controller directly, which does
+                // not shrink the bound path. Without this the path still names the bot you just
+                // swiped out of, a tap on that same row removes and re-adds the same value (no
+                // push), and the row sits on "Opening…" with taps doing nothing.
+                .onReceive(NotificationCenter.default.publisher(for: .duneSwipePopCompleted)) { _ in
+                    // One runloop hop: the notice lands inside UIKit's transition completion, and
+                    // the path is reconciled after the controller has settled.
+                    DispatchQueue.main.async {
+                        guard path.count > 0 else { return }
+                        path.removeLast()
+                    }
+                }
                 // A room pushes like a bot's conversation: same stack, same back gesture, and the
                 // list keeps its scroll position underneath instead of being covered by a modal.
                 .onOpenURL { openBannerURL($0) }

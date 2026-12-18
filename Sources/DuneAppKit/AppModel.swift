@@ -2147,7 +2147,16 @@ public final class AppModel: ObservableObject {
     /// cancels the open in flight and starts this one instead.
     @discardableResult
     public func beginOpen(_ botID: String) -> Bool {
-        guard openingBotID != botID else { return false }
+        if openingBotID == botID {
+            // The row still says "Opening…" but no open is in flight: the marker was left behind
+            // by a tap whose push never landed (the path did not change) or by an open that was
+            // superseded. A stale marker must not make the row untappable for the life of the app:
+            // clear it and let this tap start a fresh open.
+            guard openTask == nil else { return false }
+            openingBotID = nil
+            openStartedAt = nil
+            isOpeningConversation = false
+        }
         openTask?.cancel()
         openTask = nil
         openGeneration &+= 1
@@ -2248,7 +2257,17 @@ public final class AppModel: ObservableObject {
         } else if let inFlight = openTask {
             // Already running: a second caller (a `.task` that fired again, a banner and a tap
             // landing together) waits for *that* open rather than starting a competing one.
-            return await inFlight.value
+            let result = await inFlight.value
+            // The owner clears the gate when its generation is still current; if it was superseded
+            // mid-open that cleanup was skipped and the row would keep saying "Opening…", so the
+            // joiner clears what still names this bot.
+            if openingBotID == botID {
+                openingBotID = nil
+                isOpeningConversation = false
+                openStartedAt = nil
+                if openTask == inFlight { openTask = nil }
+            }
+            return result
         }
         let generation = openGeneration
         openStartedAt = Date()
@@ -2267,6 +2286,11 @@ public final class AppModel: ObservableObject {
                                            message: "the host has not answered in "
                                                     + "\(Int(Self.openDeadline))s",
                                            timedOut: true)
+            // The pane shows the Retry; the row must stop claiming to be opening and its tap must
+            // be able to start a fresh open instead of being refused by the gate for ever.
+            self.openingBotID = nil
+            self.isOpeningConversation = false
+            self.openStartedAt = nil
         }
         let opened = await work.value
         watchdog.cancel()

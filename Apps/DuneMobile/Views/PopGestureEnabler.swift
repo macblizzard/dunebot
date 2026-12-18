@@ -311,8 +311,17 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         }
 
         /// The slide animator finished (completed or cancelled): the interaction controller can go.
-        func popTransitionFinished() {
+        ///
+        /// A completed pop happened in UIKit, behind SwiftUI's back: `popViewController` on the
+        /// navigation controller does not shrink `NavigationStack`'s bound path, so the path stayed
+        /// `[bot]` while the list was what you saw. Tapping that same row then removed and re-added
+        /// the same bot (no net change, no push), leaving the row on "Opening…" with dead taps.
+        /// The stack's owner listens for this and drops the last element, so the path and UIKit
+        /// agree again. Cancelled pops changed nothing and post nothing.
+        func popTransitionFinished(completed: Bool) {
             interactive = nil
+            guard completed else { return }
+            NotificationCenter.default.post(name: .duneSwipePopCompleted, object: nil)
         }
 
         // MARK: Handlers
@@ -408,7 +417,7 @@ private final class NavigationDelegateProxy: NSObject, UINavigationControllerDel
                                     to toVC: UIViewController) -> UIViewControllerAnimatedTransitioning? {
         if operation == .pop, owner?.startingInteractivePop == true {
             let animator = SlidePopAnimator()
-            animator.onComplete = { [weak owner] in owner?.popTransitionFinished() }
+            animator.onComplete = { [weak owner] finished in owner?.popTransitionFinished(completed: finished) }
             return animator
         }
         return previous?.navigationController?(navigationController,
@@ -442,8 +451,9 @@ private final class NavigationDelegateProxy: NSObject, UINavigationControllerDel
 /// The slide the finger drives: the chat moves right with the drag, the previous screen (the bot
 /// list) slides in from the left with a parallax and a dim that lifts as it arrives.
 final class SlidePopAnimator: NSObject, UIViewControllerAnimatedTransitioning {
-    /// Called once the transition has completed, so the interaction controller can be released.
-    var onComplete: (() -> Void)?
+    /// Called once the transition has completed, with whether it finished (false when cancelled),
+    /// so the interaction controller can be released and a real pop can sync SwiftUI's path.
+    var onComplete: ((Bool) -> Void)?
 
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
         0.34
@@ -478,8 +488,9 @@ final class SlidePopAnimator: NSObject, UIViewControllerAnimatedTransitioning {
             dim.alpha = 0
         } completion: { _ in
             dim.removeFromSuperview()
-            transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
-            self.onComplete?()
+            let finished = !transitionContext.transitionWasCancelled
+            transitionContext.completeTransition(finished)
+            self.onComplete?(finished)
         }
     }
 }
@@ -495,4 +506,10 @@ extension View {
                 .allowsHitTesting(false)
         }
     }
+}
+
+extension Notification.Name {
+    /// Posted by the swipe back once a finger-tracked pop actually completed. The `NavigationStack`
+    /// that owns the path drops its last element on it (see `PopGestureEnabler.Probe`).
+    static let duneSwipePopCompleted = Notification.Name("dune.swipePopCompleted")
 }

@@ -107,7 +107,10 @@ class OneOpenAtATime(unittest.TestCase):
 
     def test_the_row_cannot_be_entered_twice_for_the_same_bot(self) -> None:
         begin = member(MODEL, OPEN_PATH["beginOpen"])
-        self.assertIn("guard openingBotID != botID else { return false }", begin)
+        # A live open for this bot refuses the second tap; a stale marker (no openTask) is cleared
+        # instead of wedging the row on "Opening…" for good.
+        self.assertIn("if openingBotID == botID {", begin)
+        self.assertIn("guard openTask == nil else { return false }", begin)
         self.assertIn("openTask?.cancel()", begin,
                       "a tap on a different row cancels the open in flight")
 
@@ -122,8 +125,11 @@ class OneOpenAtATime(unittest.TestCase):
     def test_a_second_caller_joins_the_open_in_flight(self) -> None:
         body = member(MODEL, OPEN_PATH["openNow"])
         self.assertIn("else if let inFlight = openTask {", body)
-        self.assertIn("return await inFlight.value", body,
+        self.assertIn("let result = await inFlight.value", body)
+        self.assertIn("return result", body,
                       "one open, shared — not two competing ones")
+        # And the joiner clears a gate the owner could not (its generation was superseded).
+        self.assertIn("if openTask == inFlight { openTask = nil }", body)
 
     def test_the_row_paints_and_pushes_through_the_one_gate(self) -> None:
         body = member(LIST, "private func openBot(_ bot: Bot) {")

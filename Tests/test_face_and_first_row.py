@@ -252,6 +252,39 @@ class ThePhoneKeepsItsWayBack(unittest.TestCase):
         self.assertIn("require(toFail: swipe)", self.ENabler)
         self.assertIn("abs(t.x) > abs(t.y)", self.ENabler)
 
+    def test_the_swipe_pop_keeps_swiftuis_path_in_step(self) -> None:
+        # The finger-tracked pop runs on UIKit's navigation controller, which does not shrink
+        # SwiftUI's bound path: the path stayed [bot], a tap on that same row removed and re-added
+        # the same value (no push), and the row sat on "Opening…" with dead taps. A completed pop
+        # must post the sync notice; a cancelled one must not; the stack's owner drops the last.
+        app = source("Apps", "DuneMobile", "DuneMobileApp.swift")
+        self.assertIn("let finished = !transitionContext.transitionWasCancelled", self.ENabler)
+        self.assertIn("self.onComplete?(finished)", self.ENabler)
+        self.assertIn("owner?.popTransitionFinished(completed: finished)", self.ENabler)
+        finish = self.ENabler.split("func popTransitionFinished", 1)[1].split("// MARK: Handlers", 1)[0]
+        self.assertIn("guard completed else { return }", finish)
+        self.assertIn("NotificationCenter.default.post(name: .duneSwipePopCompleted, object: nil)", finish)
+        self.assertIn("static let duneSwipePopCompleted", self.ENabler)
+        self.assertIn("publisher(for: .duneSwipePopCompleted)", app)
+        self.assertIn("guard path.count > 0 else { return }", app)
+        self.assertIn("path.removeLast()", app)
+
+    def test_a_stale_open_marker_cannot_wedge_a_row(self) -> None:
+        # The marker a tap sets must never outlive the open it stood for: a stale one (no open
+        # task behind it) is cleared by the next tap, a joiner clears an ownerless gate, and the
+        # deadline clears it too so the row stops saying "Opening…" and the Retry path works.
+        model = source("Sources", "DuneAppKit", "AppModel.swift")
+        begin = model.split("public func beginOpen(_ botID: String) -> Bool {", 1)[1] \
+            .split("/// Ask the host to open this bot's harness", 1)[0]
+        self.assertIn("if openingBotID == botID {", begin)
+        self.assertIn("guard openTask == nil else { return false }", begin)
+        opennow = model.split("public func openNow(_ botID: String) async -> SessionID? {", 1)[1] \
+            .split("/// Leave an open.", 1)[0]
+        self.assertIn("let result = await inFlight.value", opennow)
+        self.assertIn("if openingBotID == botID {", opennow)
+        self.assertIn("if openTask == inFlight { openTask = nil }", opennow)
+        self.assertIn("self.openingBotID = nil", opennow)
+
     def test_the_composer_floats_so_it_has_no_border(self) -> None:
         self.assertIn("floats: true", self.CHAT)
 
