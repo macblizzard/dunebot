@@ -603,9 +603,9 @@ struct ConversationScreen: View {
 
     /// The pill, over the transcript: the bot's face, its name, and the drawer's door.
     ///
-    /// The desktop's arrangement, ported: the pill is the control, so there is no ⋯ beside it and
-    /// no title bar above it. A chevron sits to its left because a phone needs a way back and the
-    /// bar that carried one is gone.
+    /// The desktop's arrangement, ported: the pill is one door to the drawer and the ⋯ beside it
+    /// is the other — the menu the desktop keeps in its header. A chevron sits to the left
+    /// because a phone needs a way back and the bar that carried one is gone.
     private var floatingTop: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
@@ -630,12 +630,23 @@ struct ConversationScreen: View {
 
                 Spacer(minLength: 0)
 
-                // A mirror of the chevron's width, so the pill is centred on the screen rather
-                // than on the space the chevron left over. It is layout only: a clear view is
-                // still hit-testable, and this one sits over the transcript's top-right corner.
-                Color.clear
-                    .frame(width: 44, height: 44)
-                    .allowsHitTesting(false)
+                // The drawer's second door, matching the chevron's circle: ⋯ opens the same
+                // chat actions sheet the pill does.
+                Button {
+                    Haptics.impact()
+                    withAnimation(Motion.sandSnap()) { showDrawer.toggle() }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .duneGlass(Circle(), interactive: true)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Chat actions")
+                .accessibilityIdentifier("chatMoreButton")
+                .duneFocusQuiet()
             }
 
             if isSearching {

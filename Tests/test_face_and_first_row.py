@@ -178,11 +178,14 @@ class ThePhoneFloatsLikeTheWindow(unittest.TestCase):
     CHAT = source("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
     MAC_SCROLL = source("Apps", "DuneMac", "Conversation", "TranscriptScroll.swift")
 
-    def test_no_navigation_bar_and_no_three_dots(self) -> None:
+    def test_no_navigation_bar_and_the_three_dots_is_the_drawer_door(self) -> None:
         self.assertIn(".toolbar(.hidden, for: .navigationBar)", self.CHAT)
         self.assertNotIn("ToolbarItem(placement: .topBarTrailing)", self.CHAT)
-        # The ellipse belongs to the bot list now, not to the conversation.
-        self.assertNotIn('systemName: "ellipsis"', self.CHAT)
+        # The ⋯ floats in the header (not a toolbar item) and opens the same drawer the pill does.
+        header = self.CHAT.split("private var floatingTop: some View", 1)[1].split("private var pill", 1)[0]
+        self.assertIn('Image(systemName: "ellipsis")', header)
+        self.assertIn("showDrawer.toggle()", header)
+        self.assertIn('accessibilityIdentifier("chatMoreButton")', header)
 
     def test_the_pill_is_the_door(self) -> None:
         pill = self.CHAT.split("private var pill: some View", 1)[1]
