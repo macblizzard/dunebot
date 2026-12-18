@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 - **Composer drafts are kept per bot** — text is parked as you type (host + bot keyed) and put back when you return to that bot or relaunch; sending clears it.
-- **Swipe back from anywhere on a chat on iOS 26**: the screen enables UIKit's system content-pop gesture (`interactiveContentPopGestureRecognizer`), so a left-to-right drag from the middle of the window slides the chat out and the bot list in with the finger-tracked slide. Before iOS 26 the owned left-edge pop stays.
+- **Swipe back works from anywhere on a chat, following the finger**: a full-screen pan on the chat slides it out and brings the bot list in from the left with a dim, finishing or springing back on release; the transcript's scroll pan waits for the swipe so scrolling still works. The left-edge pop keeps its own recogniser as before.
 
 ## 0.1.788
 
