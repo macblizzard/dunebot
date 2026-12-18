@@ -221,22 +221,23 @@ class ThePhoneKeepsItsWayBack(unittest.TestCase):
     ENabler = source("Apps", "DuneMobile", "Views", "PopGestureEnabler.swift")
 
     def test_the_swipe_back_is_restored(self) -> None:
-        # UIKit refuses the interactive pop while the bar is hidden; the enabler uncorks it.
+        # UIKit refuses the interactive pop while the bar is hidden; ours owns the gesture.
         self.assertIn(".restoresSwipeBack(enabled: !showDrawer)", self.CHAT)
-        # Owned recognisers: a full-screen pan drives a drag from anywhere in the chat...
-        self.assertIn("UIPanGestureRecognizer(target: self", self.ENabler)
-        self.assertIn("popViewController(animated: false)", self.ENabler)
-        # ...and the proven left-edge recogniser stays the edge band's own path.
+        # A recogniser that reads the touches itself (shouldBegin can be asked with zero
+        # translation), plus the proven left-edge recogniser for the edge band.
+        self.assertIn("SwipeBackRecognizer(target: self", self.ENabler)
         self.assertIn("UIScreenEdgePanGestureRecognizer", self.ENabler)
         self.assertIn("edge.edges = .left", self.ENabler)
         self.assertIn("let target = navigation.view", self.ENabler)
+        # The slide is our own transforms; on release it pops without animating.
+        self.assertIn("popViewController(animated: false)", self.ENabler)
         self.assertIn("popViewController(animated: true)", self.ENabler)
-        # Both system pop recognisers are off: ours is the only pop.
+        # Both system pop recognisers stay off: ours is the only pop.
         self.assertIn("interactivePopGestureRecognizer?.isEnabled = false", self.ENabler)
         self.assertIn("interactiveContentPopGestureRecognizer?.isEnabled = false", self.ENabler)
-        # The transcript's scroll pan waits for ours and touches are not cancelled.
+        # The transcript's scroll pan waits for ours; touches are not cancelled.
         self.assertIn("cancelsTouchesInView = false", self.ENabler)
-        self.assertIn("require(toFail: pan)", self.ENabler)
+        self.assertIn("require(toFail: swipe)", self.ENabler)
         self.assertIn("abs(t.x) > abs(t.y)", self.ENabler)
 
     def test_the_composer_floats_so_it_has_no_border(self) -> None:

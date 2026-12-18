@@ -1,26 +1,116 @@
 import SwiftUI
 import UIKit
 
+/// A one-finger swipe-back recogniser that decides for itself when a drag starts.
+///
+/// UIKit's own pop gestures cannot be revived under a hidden bar — with the bar hidden the
+/// navigation controller's private transition delegate turns the touches away before any
+/// delegate is asked, and on iOS 26 that is true of both the edge pop and the new content pop.
+/// Leaving the first move to `gestureRecognizerShouldBegin` also proved fragile: translation and
+/// velocity can still read zero when UIKit asks. So this subclass reads the touches directly: a
+/// vertical drag fails at once (the transcript scrolls), a touch starting in the left-edge band
+/// is left to the edge recogniser, and once the finger has travelled right past the slop the
+/// drag begins and this reports travel and flick speed for the slide.
+final class SwipeBackRecognizer: UIGestureRecognizer {
+    /// Where the first touch landed, in the recogniser's view.
+    private(set) var start = CGPoint.zero
+    /// Horizontal travel since the touch began, clamped at zero.
+    private(set) var travel: CGFloat = 0
+    /// Speed along x over the last move, points per second.
+    private(set) var speedX: CGFloat = 0
+    /// Called with the starting point: true means "not for me" (the edge band, a carousel).
+    var refusesStart: ((CGPoint) -> Bool)?
+    private var failed = false
+    private var lastX: CGFloat = 0
+    private var lastTime: TimeInterval = 0
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        guard state == .possible, !failed, touches.count == 1,
+              let touch = touches.first, let view else {
+            failed = true
+            state = .failed
+            return
+        }
+        let point = touch.location(in: view)
+        start = point
+        lastX = point.x
+        lastTime = touch.timestamp
+        if refusesStart?(point) == true {
+            failed = true
+            state = .failed
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard !failed, let touch = touches.first, let view else { return }
+        let point = touch.location(in: view)
+        let dx = point.x - start.x
+        let dy = point.y - start.y
+
+        if state == .possible {
+            // A vertical drag belongs to the transcript; a leftward one is not ours either.
+            if abs(dy) > 14 && abs(dy) >= abs(dx) { failed = true; state = .failed; return }
+            if dx < -12 && abs(dx) > abs(dy) { failed = true; state = .failed; return }
+            if dx > 12 && abs(dx) > abs(dy) {
+                travel = dx
+                state = .began
+            }
+        } else if state == .began || state == .changed {
+            let dt = touch.timestamp - lastTime
+            if dt > 0.001 { speedX = (point.x - lastX) / CGFloat(dt) }
+            travel = max(0, dx)
+            state = .changed
+        }
+        lastX = point.x
+        lastTime = touch.timestamp
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        if !failed, state == .began || state == .changed {
+            state = .ended
+        } else {
+            failed = true
+            state = .failed
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        if !failed, state == .began || state == .changed {
+            state = .cancelled
+        } else {
+            failed = true
+            state = .failed
+        }
+    }
+
+    override func reset() {
+        super.reset()
+        failed = false
+        travel = 0
+        speedX = 0
+    }
+}
+
 /// The swipe back, from anywhere on the page and following the finger.
 ///
 /// The chat hides its navigation bar and draws its own chrome; that takes UIKit's pop gestures
-/// with it, and on iOS 26 neither the edge pop nor the content pop could be revived from
-/// SwiftUI — forcing them enabled changed nothing on device. So this owns the gesture: a
-/// full-screen `UIPanGestureRecognizer` on the navigation controller's view that drives the
-/// slide itself.
+/// with it. So this owns the gesture: `SwipeBackRecognizer` for a drag from anywhere, plus the
+/// proven `UIScreenEdgePanGestureRecognizer` for the left-edge band (the build that worked on
+/// device), the edge band being refused by the custom recogniser so the two never compete.
 ///
-/// Two mechanics make that reliable:
-///
-/// - **The transcript's scroll pan waits for ours** (`require(toFail:)`, re-applied on every
-///   update because the scroll view appears after the screen does). A vertical drag fails our
-///   recogniser at once in `gestureRecognizerShouldBegin`, so scrolling is unaffected; a rightward
-///   horizontal drag begins ours and the scroll view never sees it.
+/// - **The transcript's scroll pan waits for ours** (`require(toFail:)`, re-applied by a small
+///   poll because the scroll view appears after the screen does). A vertical drag fails our
+///   recogniser at once, so scrolling is unaffected; a rightward drag begins ours and the scroll
+///   view never sees it.
 /// - **The slide is our own view transforms**: the chat moves right by the drag, the previous
-///   screen (the bot list) sits underneath, sliding in from a quarter width left with a dim that
-///   lifts as it arrives. On release it either finishes and pops without animation (the screens
-///   already look exactly like the pop's end state), or springs back.
-///
-/// `cancelsTouchesInView = false` keeps taps and the transcript's own gestures alive.
+///   screen sits underneath sliding in from a quarter width left with a dim that lifts as it
+///   arrives. On release it finishes and pops without animation (the screens already look like
+///   the pop's end state), or springs back.
+/// - `cancelsTouchesInView = false` keeps taps and the transcript's own gestures alive.
 struct PopGestureEnabler: UIViewControllerRepresentable {
     /// Off while something is covering the page — the bot's own sheet, which has its own way out.
     var enabled: Bool = true
@@ -33,9 +123,7 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
 
     final class Probe: UIViewController, UIGestureRecognizerDelegate {
         private weak var host: UIView?
-        private weak var pan: UIPanGestureRecognizer?
-        /// The recognised pre-26 edge pop (proven on device): kept as the edge band's own path so
-        /// the left-edge swipe can never regress while the full-screen pan handles the middle.
+        private weak var swipe: SwipeBackRecognizer?
         private weak var edgePan: UIScreenEdgePanGestureRecognizer?
         private var isWanted = true
 
@@ -46,7 +134,12 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         private var dragging = false
         /// Scroll views already made to wait for our recogniser (see `claimScrollPans`).
         private var claimedScrolls = Set<ObjectIdentifier>()
-        private var lateClaimTimer: Timer?
+        private var pollTimer: Timer?
+
+        // Debug HUD (temporary): what fired while trying the swipe.
+        private weak var hud: UILabel?
+        private var edgeBegan = 0, edgeEnded = 0, swipeBegan = 0, swipeEnded = 0
+        private var lastTravel: CGFloat = 0
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
@@ -56,7 +149,7 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             install()
-            scheduleLateClaim()
+            startPolling()
         }
 
         override func willMove(toParent parent: UIViewController?) {
@@ -68,28 +161,30 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
 
         func setEnabled(_ wanted: Bool) {
             isWanted = wanted
-            pan?.isEnabled = wanted
+            swipe?.isEnabled = wanted
             edgePan?.isEnabled = wanted
-            // Cheap and idempotent: a screen update is the reliable moment the transcript's
-            // scroll view exists, and the requirement has to be in place before the next drag.
-            claimScrollPans()
         }
 
         private func install() {
-            guard pan == nil, let navigation = navigationController,
+            guard swipe == nil, let navigation = navigationController,
                   let target = navigation.view
             else { return }
 
-            let p = UIPanGestureRecognizer(target: self, action: #selector(handle(_:)))
-            p.maximumNumberOfTouches = 1
-            p.cancelsTouchesInView = false
-            p.delaysTouchesBegan = false
-            p.delegate = self
-            p.isEnabled = isWanted
-            target.addGestureRecognizer(p)
-
-            host = target
-            pan = p
+            let custom = SwipeBackRecognizer(target: self, action: #selector(handleSwipe(_:)))
+            custom.cancelsTouchesInView = false
+            custom.delaysTouchesBegan = false
+            custom.delegate = self
+            custom.isEnabled = isWanted
+            custom.refusesStart = { [weak self] point in
+                guard let self, let host = self.host else { return false }
+                // The left-edge band is the edge recogniser's own path.
+                if point.x < 28 { return true }
+                // A horizontally scrollable strip inside the page (attachment chips) owns its drags.
+                if let hit = host.hitTest(point, with: nil), Probe.inHorizontalScroll(hit) { return true }
+                return false
+            }
+            target.addGestureRecognizer(custom)
+            swipe = custom
 
             let edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(handleEdge(_:)))
             edge.edges = .left
@@ -99,50 +194,83 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             edge.isEnabled = isWanted
             target.addGestureRecognizer(edge)
             edgePan = edge
-            // Ours is the only pop: the system's two (including iOS 26's content pop) stay off,
-            // or a drag starts two transitions at once.
+
+            host = target
+            // Ours are the only pops: the system's two (including iOS 26's content pop) stay off.
             navigation.interactivePopGestureRecognizer?.isEnabled = false
             if #available(iOS 26.0, *) {
                 navigation.interactiveContentPopGestureRecognizer?.isEnabled = false
             }
+            installHUD(on: target)
             claimScrollPans()
+            startPolling()
         }
 
-        private func scheduleLateClaim() {
-            guard lateClaimTimer == nil else { return }
-            // A Timer on the main run loop (not an async closure): the transcript's scroll view
-            // is built after the screen appears, and this catches it once.
-            let timer = Timer(timeInterval: 0.7, target: self, selector: #selector(lateClaim),
-                              userInfo: nil, repeats: false)
-            RunLoop.main.add(timer, forMode: .common)
-            lateClaimTimer = timer
+        private func startPolling() {
+            guard pollTimer == nil, navigationController != nil else { return }
+            let t = Timer(timeInterval: 0.25, target: self, selector: #selector(poll),
+                          userInfo: nil, repeats: true)
+            RunLoop.main.add(t, forMode: .common)
+            pollTimer = t
         }
 
-        @objc private func lateClaim() {
-            lateClaimTimer = nil
+        @objc private func poll() {
             claimScrollPans()
+            refreshHUD()
         }
 
         private func teardown() {
-            lateClaimTimer?.invalidate()
-            lateClaimTimer = nil
+            pollTimer?.invalidate(); pollTimer = nil
             dragging = false
             dragDim?.removeFromSuperview(); dragDim = nil
             dragTo?.removeFromSuperview(); dragTo?.transform = .identity; dragTo = nil
             dragFrom?.transform = .identity; dragFrom = nil
-            if let pan { host?.removeGestureRecognizer(pan) }
-            pan = nil
+            if let swipe { host?.removeGestureRecognizer(swipe) }
+            swipe = nil
             if let edgePan { host?.removeGestureRecognizer(edgePan) }
             edgePan = nil
+            hud?.removeFromSuperview(); hud = nil
+        }
+
+        // MARK: Debug HUD (temporary)
+
+        private func installHUD(on target: UIView) {
+            let label = UILabel()
+            label.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
+            label.textColor = .white
+            label.backgroundColor = UIColor.black.withAlphaComponent(0.6)
+            label.numberOfLines = 0
+            label.isUserInteractionEnabled = false
+            label.frame = CGRect(x: 6, y: 60, width: 300, height: 46)
+            target.addSubview(label)
+            hud = label
+            refreshHUD()
+        }
+
+        private func refreshHUD() {
+            guard let label = hud else { return }
+            let vcs = navigationController?.viewControllers.count ?? -1
+            label.text = "vcs \(vcs) sc \(claimedScrolls.count) en \(isWanted ? 1 : 0)\n"
+                + "swipe \(swipeBegan)/\(swipeEnded) dx \(Int(lastTravel))\n"
+                + "edge \(edgeBegan)/\(edgeEnded)"
+            label.sizeToFit()
+            label.frame.size.width = 300
+            label.frame.size.height = 46
+            label.superview?.bringSubviewToFront(label)
         }
 
         // MARK: Drag
 
-        /// The edge band's pop, unchanged from the build that worked on device: a completed
-        /// left-edge drag pops.
+        /// The edge band's pop: unchanged from the build that worked on device.
         @objc private func handleEdge(_ recognizer: UIScreenEdgePanGestureRecognizer) {
-            guard recognizer.state == .ended, let view = host,
-                  let navigation = navigationController,
+            if recognizer.state == .began { edgeBegan += 1; refreshHUD() }
+            guard recognizer.state == .ended else {
+                if recognizer.state == .failed || recognizer.state == .cancelled { refreshHUD() }
+                return
+            }
+            edgeEnded += 1
+            refreshHUD()
+            guard let view = host, let navigation = navigationController,
                   navigation.viewControllers.count > 1, !dragging
             else { return }
             let t = recognizer.translation(in: view)
@@ -150,14 +278,22 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             navigation.popViewController(animated: true)
         }
 
-        @objc private func handle(_ recognizer: UIPanGestureRecognizer) {
+        @objc private func handleSwipe(_ recognizer: SwipeBackRecognizer) {
             switch recognizer.state {
             case .began:
+                swipeBegan += 1
+                lastTravel = recognizer.travel
+                refreshHUD()
                 beginDrag()
             case .changed:
-                updateDrag(recognizer)
+                lastTravel = recognizer.travel
+                refreshHUD()
+                updateDrag(travel: recognizer.travel)
             case .ended:
-                endDrag(recognizer)
+                swipeEnded += 1
+                lastTravel = recognizer.travel
+                refreshHUD()
+                endDrag(travel: recognizer.travel, speed: recognizer.speedX)
             case .cancelled, .failed:
                 cancelDrag()
             default:
@@ -197,25 +333,24 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             dragging = true
         }
 
-        private func updateDrag(_ recognizer: UIPanGestureRecognizer) {
+        private func updateDrag(travel: CGFloat) {
             guard dragging, let from = dragFrom, let to = dragTo, let host else { return }
             let w = host.bounds.width
             guard w > 0 else { return }
-            let dx = min(max(0, recognizer.translation(in: host).x), w)
+            let dx = min(max(0, travel), w)
             let progress = dx / w
             from.transform = CGAffineTransform(translationX: dx, y: 0)
             to.transform = CGAffineTransform(translationX: -w * 0.3 + dx * 0.3, y: 0)
             dragDim?.alpha = 1 - progress
         }
 
-        private func endDrag(_ recognizer: UIPanGestureRecognizer) {
+        private func endDrag(travel: CGFloat, speed: CGFloat) {
             guard dragging, let navigation = navigationController,
                   let host, let from = dragFrom, let to = dragTo
             else { return }
             let w = host.bounds.width
-            let dx = max(0, recognizer.translation(in: host).x)
-            let velocity = recognizer.velocity(in: host).x
-            let commit = dx > w * 0.3 || velocity > 600
+            let dx = max(0, travel)
+            let commit = dx > w * 0.3 || speed > 600
             dragging = false
 
             if commit {
@@ -270,52 +405,24 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
 
         // MARK: UIGestureRecognizerDelegate
 
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard isWanted, let navigation = navigationController,
-                  navigation.viewControllers.count > 1
-            else { return false }
-            // The edge recogniser is a pan subclass and has its own direction check; it must not
-            // be handed the full-screen pan's band rejection below.
-            if recognizer is UIScreenEdgePanGestureRecognizer {
-                return true
-            }
-            guard let pan = recognizer as? UIPanGestureRecognizer,
-                  let view = host
-            else { return false }
-            // A horizontally scrollable strip inside the page (attachment chips) owns its drags.
-            let location = pan.location(in: view)
-            if let hit = view.hitTest(location, with: nil), Self.inHorizontalScroll(hit) {
-                return false
-            }
-            // The left-edge band belongs to the edge recogniser above (the proven path).
-            if location.x < 28 { return false }
-            // Translation first, velocity only as a fallback: the pan threshold is already
-            // crossed when UIKit asks, while velocity can still read zero on a slow drag.
-            let t = pan.translation(in: view)
-            if abs(t.x) + abs(t.y) > 1 {
-                return t.x > 0 && abs(t.x) > abs(t.y)
-            }
-            let v = pan.velocity(in: view)
-            return v.x > 0 && abs(v.x) > abs(v.y)
-        }
-
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-            // The transcript's own vertical pan may run alongside the swipe.
-            otherGestureRecognizer.view is UIScrollView
+            // Permissive like the build that worked on device: never block the transcript's own pan.
+            true
         }
 
-        /// Makes every scroll view in the page wait for this recogniser, so the transcript's
-        /// scroll pan cannot swallow a rightward drag. A vertical drag fails ours at once, so
-        /// scrolling is unaffected.
+        /// Makes every vertically scrolling view in the page wait for our recogniser, so the
+        /// transcript's scroll pan cannot swallow a rightward drag. A vertical drag fails ours at
+        /// once, so scrolling is unaffected. Called by the poll as the hierarchy settles.
         private func claimScrollPans() {
-            guard let pan, let root = host else { return }
+            guard let swipe, let root = host else { return }
             func walk(_ view: UIView) {
-                if let scroll = view as? UIScrollView {
+                if let scroll = view as? UIScrollView,
+                   !(scroll.contentSize.width > scroll.bounds.width + 4) {
                     let id = ObjectIdentifier(scroll)
                     if !claimedScrolls.contains(id) {
                         claimedScrolls.insert(id)
-                        scroll.panGestureRecognizer.require(toFail: pan)
+                        scroll.panGestureRecognizer.require(toFail: swipe)
                     }
                 }
                 for sub in view.subviews { walk(sub) }
