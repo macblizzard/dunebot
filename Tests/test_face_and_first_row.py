@@ -220,6 +220,13 @@ class ThePhoneKeepsItsWayBack(unittest.TestCase):
     DRAWER = source("Apps", "DuneMobile", "Views", "ConversationDrawer.swift")
     ENabler = source("Apps", "DuneMobile", "Views", "PopGestureEnabler.swift")
 
+    def test_swipe_release_discards_a_flick_after_a_pause(self) -> None:
+        release = self.ENabler.split("override func touchesEnded", 1)[1].split("state = .ended", 1)[0]
+        # A short drag can exceed the speed threshold, then stop until lift-off.
+        self.assertIn("touch.timestamp - lastTime > 0.1", release)
+        self.assertIn("speedX = 0", release)
+        self.assertIn("travel = max(0, touch.location(in: view).x - start.x)", release)
+
     def test_the_swipe_back_is_restored(self) -> None:
         # UIKit refuses the interactive pop while the bar is hidden; ours owns the gesture.
         self.assertIn(".restoresSwipeBack(enabled: !showDrawer)", self.CHAT)

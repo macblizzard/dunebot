@@ -70,6 +70,11 @@ final class SwipeBackRecognizer: UIGestureRecognizer {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
         if !failed, state == .began || state == .changed {
+            if let touch = touches.first, let view {
+                travel = max(0, touch.location(in: view).x - start.x)
+                // A stationary finger sends no moves. Expire the last flick after a pause.
+                if touch.timestamp - lastTime > 0.1 { speedX = 0 }
+            }
             state = .ended
         } else {
             failed = true
