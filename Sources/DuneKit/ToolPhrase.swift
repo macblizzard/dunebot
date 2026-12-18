@@ -147,10 +147,14 @@ public enum ToolPhrase {
                 let rest = text[range.upperBound...]
                 if let colon = rest.firstIndex(of: ":"), let quote = rest[colon...].firstIndex(of: "\"") {
                     let after = rest[rest.index(after: quote)...]
+                    let value: String
                     if let end = after.firstIndex(of: "\"") {
-                        let value = String(after[..<end])
-                        if !value.isEmpty { out[key] = value }
+                        value = String(after[..<end])
+                    } else {
+                        // The call is still streaming in: the value runs to the cut.
+                        value = String(after).trimmingCharacters(in: CharacterSet(charactersIn: "}\" \n\t"))
                     }
+                    if !value.isEmpty { out[key] = value }
                 }
             }
         }
@@ -279,7 +283,9 @@ public enum ToolPhrase {
             }
             return "\(tasks.count) tasks"
         }
-        guard let key = primary[tool] ?? fallbackKeys.first(where: { args[$0] != nil }) else {
+        let wanted = primary[tool].flatMap { args[$0] != nil ? $0 : nil }
+            ?? fallbackKeys.first(where: { args[$0] != nil })
+        guard let key = wanted else {
             return string(args["__raw"]).map { oneLine(redact($0)) } ?? ""
         }
         var value = args[key]

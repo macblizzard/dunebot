@@ -15,7 +15,7 @@ final class MarkdownAlertTests: XCTestCase {
     func testEveryKindIsRecognisedWhateverTheCase() {
         for kind in MarkdownAlertKind.allCases {
             let marker = kind.rawValue.uppercased()
-            let blocks = IncrementalMarkdown.parse("> [!\\(marker)]\n> body")
+            let blocks = IncrementalMarkdown.parse("> [!\(marker)]\n> body")
             XCTAssertEqual(blocks, [.alert(kind: kind, text: "body")], marker)
         }
     }
@@ -26,7 +26,7 @@ final class MarkdownAlertTests: XCTestCase {
     }
 
     func testAnUnknownMarkerAndAPlainQuoteStayQuotes() {
-        XCTAssertEqual(IncrementalMarkdown.parse("> [!UNKNOWN]\n> text"), [.quote("[!UNKNOWN]")])
+        XCTAssertEqual(IncrementalMarkdown.parse("> [!UNKNOWN]\n> text"), [.quote("[!UNKNOWN]"), .quote("text")])
         XCTAssertEqual(IncrementalMarkdown.parse("> just a quote"), [.quote("just a quote")])
     }
 
