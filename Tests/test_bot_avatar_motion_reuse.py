@@ -75,64 +75,57 @@ def swift_declaration(text: str, marker: str) -> str:
 
 
 class TheDrawnBranchReusesOneMotionLanguage(unittest.TestCase):
+    """Both faces are acted by the ported acting engine (`BotFacePlayer` in `BotFace/`)."""
+
     def setUp(self) -> None:
         self.source = read(BOT_AVATAR_VIEW)
         self.drawn = swift_declaration(self.source, "private func drawnBody(")
-        self.shape = swift_declaration(self.source, "private func content(")
-        # The frame chooser itself: a result builder cannot hold an `if` that assigns, so both
-        # branches ask one helper instead of repeating the ladder.
-        self.helper = swift_declaration(self.source, "private func motionFrame(")
+        self.shape = swift_declaration(self.source, "private var shapeBody:")
+        self.engine = read(UI / "BotFace" / "BotFaceActor.swift")
+        self.renderer = read(UI / "BotFace" / "BotFaceShapeView.swift")
 
     def test_the_drawn_branch_asks_for_the_shared_frame(self) -> None:
-        self.assertIn("motionFrame(at: time, traits: traits, moves: moves, awake: awake)", self.drawn,
-                      "the drawn branch no longer asks the one frame chooser for its frame")
-        self.assertEqual(self.helper.count("BotAvatarMotion.performedFrame("), 1,
-                         "the frame chooser no longer asks the shape face's motion for its frame")
-        for argument in ("activity: activity",
-                         "traits: traits",
-                         "at: time",
-                         "side: Double(size)"):
-            self.assertIn(argument, self.helper, f"the drawn frame is missing {argument!r}")
-        # `time` is the timeline's own date, hoisted so the wake frame can share it.
+        for branch in (self.drawn, self.shape):
+            self.assertIn("player.frame(at: time, activity: activity, seed: seed, facing: facing,", branch,
+                          "a branch stopped asking the acting player for its pose")
+        for argument in ("activity: activity", "seed: seed", "facing: facing", "reduceMotion: reduce"):
+            self.assertIn(argument, self.shape, f"the shape frame is missing {argument!r}")
         self.assertIn("let time = context.date.timeIntervalSinceReferenceDate", self.drawn)
+        self.assertIn("let time = context.date.timeIntervalSinceReferenceDate", self.shape)
 
     def test_both_branches_call_the_same_function(self) -> None:
-        # One call site, two callers: the shape body and the drawn body both ask `motionFrame`, and
-        # `motionFrame` is the only thing that asks the motion for a frame.
-        self.assertEqual(self.source.count("BotAvatarMotion.performedFrame("), 1,
-                         "a second motion source has appeared")
-        self.assertEqual(self.source.count("motionFrame(at: time, traits: traits, moves: moves, awake: awake)"), 2,
-                         "one of the two branches stopped asking the shared frame chooser")
+        # The acting lives in one player; no branch reaches for the old motion model any more.
+        self.assertEqual(self.source.count("player.frame(at: time,"), 2,
+                         "one of the two branches stopped asking the shared player")
+        self.assertEqual(self.engine.count("func frame(at time: Double"), 1)
+        self.assertNotIn("BotAvatarPerformance", code(BOT_AVATAR_VIEW))
+        self.assertNotIn("performedFrame", code(BOT_AVATAR_VIEW))
 
     def test_the_body_is_applied_the_way_the_shape_path_applies_it(self) -> None:
-        # The shape path first, so the drawn one is checked against what it is copying.
-        for shape_expression in (".scaleEffect(x: body.scaleX, y: body.scaleY)",
-                                 ".rotationEffect(.degrees(body.rotate))",
-                                 ".offset(x: body.translateX * size, y: body.translateY * size)",
-                                 ".brightness(body.brightness)"):
-            self.assertIn(shape_expression, self.shape,
-                          f"the shape path no longer applies {shape_expression!r}")
-        for drawn_expression in (".scaleEffect(x: frame.body.scaleX, y: frame.body.scaleY)",
-                                 ".rotationEffect(.degrees(frame.body.rotate))",
-                                 ".offset(x: frame.body.translateX * size, y: frame.body.translateY * size)",
-                                 ".brightness(frame.body.brightness)"):
-            self.assertIn(drawn_expression, self.drawn,
-                          f"the drawn avatar does not apply {drawn_expression!r}")
+        # The shape face draws through the engine's own stage and bend transforms; the drawn
+        # branch hands the same two matrices to its view.
+        content = swift_declaration(self.source, "private func content(")
+        self.assertIn("BotFaceShape(facePath: facePath,", content)
+        # The shape face builds them inside `BotFaceShape`; the drawn branch names them itself.
+        self.assertEqual(self.source.count("BotFaceShape.stageTransform(pose.body, side: Double(size))"), 1)
+        self.assertEqual(self.source.count("BotFaceShape.bendTransform(pose.wobble)"), 1)
+        self.assertIn("let stage = Self.stageTransform(pose.body, side: side)", self.renderer)
+        self.assertIn(".projectionEffect(ProjectionTransform(stage))", self.renderer)
+        self.assertIn(".projectionEffect(ProjectionTransform(bend))", self.renderer)
+        self.assertIn(".projectionEffect(ProjectionTransform(CATransform3DConcat(stage, bend)))", self.drawn)
 
     def test_the_clock_is_the_shape_paths_clock(self) -> None:
-        shape = swift_declaration(self.source, "private var shapeBody:")
-        self.assertIn("BotAvatarMotion.frameInterval(for: activity)", shape)
-        self.assertIn("BotAvatarMotion.frameInterval(for: activity)", self.drawn,
-                      "the drawn branch runs on its own interval instead of the face's")
-        self.assertIn("paused: !moves", self.drawn)
-        # No hard-coded cadence in the drawn branch: the interval comes from the motion model.
-        self.assertNotIn("0.1", self.drawn)
+        for branch in (self.drawn, self.shape):
+            self.assertIn("let interval: Double = moves && (BotMood.mood(for: activity) != nil || player.isSettling)", branch)
+            self.assertIn("TimelineView(.animation(minimumInterval: interval, paused: !moves))", branch)
+        # 60 Hz while acting or settling, 10 Hz otherwise; no bare hard-coded paused clock.
+        self.assertEqual(self.source.count("? 1.0 / 60.0 : 1.0 / 10.0"), 2)
         # And the drawn avatar's own 10 Hz breathing constant is still there, untouched.
         self.assertIn("frameInterval = 0.1", read(VIEW))
 
     def test_no_drawn_avatar_file_invents_a_motion(self) -> None:
-        # The performance vocabulary lives in one place; a `struct OpenBotAvatarMotion` (or a jump
-        # track) inside the renderer would be the second language this change exists to avoid.
+        # The acting vocabulary lives in `BotFace/`; a second motion type inside the renderer would
+        # be the second language this change exists to avoid.
         for path in sorted(AVATAR.rglob("*.swift")):
             text = code(path)
             with self.subTest(file=path.name):
@@ -199,7 +192,7 @@ class TheEyesAreHandedOverNotSecondClocked(unittest.TestCase):
         drawn = swift_declaration(read(BOT_AVATAR_VIEW), "private func drawnBody(")
         # Two ways in and no third: acting, or the pointer's greeting. An idle list row is drawn at
         # rest (no drift clock), so it has no frame of its own to pass down.
-        self.assertIn("eyeOverride: (moves || awake)", drawn,
+        self.assertIn("eyeOverride: moves ? OpenBotAvatarEyeOverride(eyes: eyes) : nil", drawn,
                       "the override is applied even when the face is holding still")
 
     def test_the_rest_pose_channels_of_the_drawn_face_are_untouched(self) -> None:
@@ -242,29 +235,31 @@ class ThePetKeepsItsOwnLayer(unittest.TestCase):
 
 class EveryCalmCaseHoldsTheRestPose(unittest.TestCase):
     def setUp(self) -> None:
-        self.drawn = swift_declaration(read(BOT_AVATAR_VIEW), "private func drawnBody(")
+        self.source = read(BOT_AVATAR_VIEW)
+        self.drawn = swift_declaration(self.source, "private func drawnBody(")
+        self.shape = swift_declaration(self.source, "private var shapeBody:")
 
     def test_every_gate_is_the_shape_paths(self) -> None:
-        for gate in ("BotAvatarMotion.allows(",
-                     "reduceMotion: reduceMotion || systemReduceMotion",
-                     "animates: animates && appAllowsMotion",
-                     "&& scenePhase == .active",
-                     "minimumSize: animatingFrom",
-                     "paused: !moves && !awake"):
-            self.assertIn(gate, self.drawn, f"the drawn branch lost the {gate!r} gate")
+        for branch in (self.drawn, self.shape):
+            for gate in ("BotAvatarMotion.allows(",
+                         "let reduce = reduceMotion || systemReduceMotion",
+                         "animates: animates && appAllowsMotion",
+                         "&& scenePhase == .active",
+                         "minimumSize: animatingFrom",
+                         "paused: !moves"):
+                self.assertIn(gate, branch, f"a branch lost the {gate!r} gate")
 
     def test_no_motion_means_the_rest_frame(self) -> None:
-        helper = swift_declaration(read(BOT_AVATAR_VIEW), "private func motionFrame(")
-        # Two entrances and the rest: acting, the pointer's greeting, and nothing else. An idle
-        # list row is at rest — there is no drift instant handed to it any more.
-        self.assertEqual(helper.count("return .rest"), 1)
-        self.assertNotIn("drift", helper)
-        self.assertIn("eyeOverride: (moves || awake)", self.drawn)
+        # No motion: the rest pose is handed to the renderer rather than a stale last frame.
+        for branch in (self.drawn, self.shape):
+            self.assertIn(": BotFacePose()", branch)
+        self.assertIn("let pose = moves", self.drawn)
+        self.assertIn("let pose = moves", self.shape)
 
     def test_the_app_switch_reaches_the_drawn_breath_too(self) -> None:
-        # The drawn branch used to pass `animates: animates`, so Settings → Appearance could not
-        # stop a generated face at all.
-        self.assertIn("animates: (animates || awake) && appAllowsMotion,", self.drawn)
+        # The drawn branch passes its own animates through the app's motion switch as well.
+        self.assertIn("animates: animates && appAllowsMotion,", self.drawn)
+        self.assertIn("reduceMotion: reduceMotion,", self.drawn)
 
     def test_the_floor_and_its_callers_are_unchanged(self) -> None:
         self.assertIn("animatingFrom: Double = BotAvatarMotion.minimumAnimatingSize",

@@ -1,4 +1,5 @@
 import DuneKit
+import QuartzCore
 import SwiftUI
 
 /// The sizes a face is drawn at on more than one surface, so they are stated once.
@@ -69,17 +70,15 @@ public enum BotAvatarSize {
 /// active eyes, not spinning rings. Below 24 pt, under Reduce Motion, or when `animates` is false,
 /// the face holds still.
 ///
-/// **On top of that acting, a busy face performs** (`BotAvatarPerformance`): a jump and a flip
-/// alternating every few seconds, saccades and the odd double take between them, and a squint on its
-/// own slower clock. That is a deliberate departure from the reference, asked for on 2026-11-16; the
-/// port itself is untouched, which is why the two live in separate functions and only this view
-/// composes them.
+/// **The acting is an authored routine engine** (`BotFaceMotion`, `BotFacePlayer`): each activity
+/// maps to a mood (`BotMood`), a mood is a spring-smoothed script of key poses over time, and the
+/// player blends into it, loops it, plays a once-only mood once, and eases back to rest when the act
+/// ends — with a jelly wobble following the body's own motion. The renderer (`BotFaceShape`) then
+/// draws the body under that transform and the eyes under the engine's eye formulas.
 ///
-/// **A bot with a generated avatar wears the same face twice.** The drawn branch (`drawnBody`) draws
-/// `OpenBotAvatarView` and then performs *this* model over it — one `performedFrame` per tick, its
-/// body as the outer transform and its eyes handed down through `eyeOverride:` — so the hop, the
-/// flip, the darts and the blink are the ones above, not a second, quieter set written for the new
-/// renderer.
+/// **A bot with a generated avatar wears the same acting.** The drawn branch (`drawnBody`) draws
+/// `OpenBotAvatarView` inside the same stage and wobble transforms, and hands the engine's eye pose
+/// down through `eyeOverride:`.
 public struct BotAvatarView: View {
     /// The bot's id. The colour and the shape are both derived from it when nothing is stored.
     public var identity: String
@@ -96,15 +95,8 @@ public struct BotAvatarView: View {
     /// `false` for its idle rows, which is the difference between one face rebuilding per frame and
     /// twenty.
     public var animates: Bool
-    /// The pointer is on this face's row: wake it up.
-    ///
-    /// A woken face greets once — a short hop and lean with the eyes turned toward the row's content
-    /// (`BotAvatarWake`) — and then settles into the reference's idle float for as long as the pointer
-    /// stays. Two things keep it honest: it lifts the *resting* rule (the `animates` flag and the size
-    /// floor) only while this is true, never as a permanent change; and it never borrows the busy
-    /// performance, because a hovered row is idle, not working. Reduce Motion refuses the greeting.
-    ///
-    /// The phone has no pointer, so only the Mac passes `true`.
+    /// Kept for source compatibility. The acting engine has no hover greeting: an idle face rests
+    /// until its activity changes, so the pointer on a row no longer starts a second motion clock.
     public var wakesOnHover: Bool
     /// The size at which this face starts moving. Defaults to the house floor; a surface where the
     /// face *is* the status (the working row) passes `0` so even a 16 pt icon moves.
@@ -156,9 +148,9 @@ public struct BotAvatarView: View {
     /// helper so flipping it redraws the faces that are on screen.
     @AppStorage(BotAvatarMotion.defaultsKey) private var appAllowsMotion = true
 
-    /// When the pointer arrived, so the greeting has a start instant. Cleared on the way out, so
-    /// coming back plays the hello again.
-    @State private var wokeAt: Double?
+    /// The face's acting player: mood in, pose out (`BotFacePlayer`). A class held in `@State`, so
+    /// its bookkeeping across ticks never mutates SwiftUI state during a body pass.
+    @State private var player = BotFacePlayer()
 
     public init(identity: String,
                 color: String? = nil,
@@ -207,67 +199,50 @@ public struct BotAvatarView: View {
                 shapeBody
             }
         }
-        // A new arrival is a new hello: the greeting runs from the instant the pointer lands, and
-        // the face goes back to its resting look the moment it leaves.
-        .onChange(of: wakesOnHover) { _, awake in
-            wokeAt = awake ? Date().timeIntervalSinceReferenceDate : nil
-        }
     }
 
-    /// Whether the pointer is holding this face awake.
+    /// The generated avatar, acted by the same engine as the shape face: the routine's body
+    /// transform and jelly bend wrap its drawing, and the engine's eye pose travels down through
+    /// `eyeOverride:` so its eyes blink and look in step with the classic face.
     ///
-    /// It answers nothing about `animates` or the size floor on purpose — those keep the *resting*
-    /// list cheap, and a hover lifts them only for as long as it lasts. Reduce Motion, the app's own
-    /// switch and a backgrounded window still say no.
-    private var isAwake: Bool {
-        BotAvatarWake.allows(wakesOnHover: wakesOnHover,
-                             reduceMotion: reduceMotion || systemReduceMotion,
-                             appAllowsMotion: appAllowsMotion,
-                             isActiveScene: scenePhase == .active)
-    }
-
-    /// The generated avatar, performing the motions the shape face already has.
-    ///
-    /// The drawn avatar has life of its own inside (`OpenBotAvatarState.pose` breathes it and sways
-    /// it), and that is now the *inside* of the face, not the whole of it: since 2026-11-16 a bot
-    /// that is busy also hops, flips and squints. That language lives in `BotAvatarMotion` /
-    /// `BotAvatarPerformance`, and it is asked for here exactly as `shapeBody` asks for it — one
-    /// `performedFrame` per tick, on the same clock (the same interval, the same phase seed, the
-    /// same gates) — rather than being written a second time for the new renderer:
-    ///
-    /// * the frame's **body** becomes the outer transform, the same three modifiers in the same
-    ///   order as the shape path (`.scaleEffect`, `.rotationEffect`, `.offset`), plus the same
-    ///   `.brightness`;
-    /// * the frame's **eyes** travel down through `eyeOverride:`, so the drawn eyes blink and look
-    ///   where the old face's do, instead of on a second clock of their own.
-    ///
-    /// Under Reduce Motion, with `animates` false, in a background window, below `animatingFrom`, or
-    /// in a state that rests, `moves` is false: the frame is `.rest`, the override is nil (the drawn
-    /// avatar keeps its own idle blinking and its own breath as it does today) and the timeline is
-    /// paused. Nothing else moves it: an idle row is drawn at rest.
+    /// Under Reduce Motion, with `animates` false, in a background window or below `animatingFrom`,
+    /// `moves` is false: the drawn avatar keeps its own resting drawing and the timeline pauses.
     private func drawnBody(_ face: BotAvatarDocument) -> some View {
-        // The identity both faces are seeded from, so a bot's hop and its drawn breath share a
-        // phase rather than drifting apart.
         let resolved = BotAvatarIdentity.resolve(identity: identity, explicitColor: face.color)
+        let reduce = reduceMotion || systemReduceMotion
+        // A once-only mood (a finished turn, a failure) plays even though activity.isAnimated is
+        // false for those two — the old resting rule would keep it from ever starting.
+        let wantOnce = BotMood.mood(for: activity)?.once == true
         let moves = BotAvatarMotion.allows(activity: activity,
-                                           reduceMotion: reduceMotion || systemReduceMotion,
+                                           reduceMotion: reduce,
                                            animates: animates && appAllowsMotion
                                                && scenePhase == .active,
                                            size: size,
                                            minimumSize: animatingFrom)
-        let awake = isAwake
-        let traits = BotAvatarMotionTraits(identity: resolved.identity)
+            || (wantOnce && animates && appAllowsMotion && scenePhase == .active && !reduce
+                && Double(size) >= animatingFrom)
+        let seed = BotAvatarHash.identitySeed(for: resolved.identity)
+        let facing = seed % 2 == 0 ? 1 : -1
         let state = OpenBotAvatarStateChoice(activity: activity)
+        let interval: Double = moves && (BotMood.mood(for: activity) != nil || player.isSettling)
+            ? 1.0 / 60.0 : 1.0 / 10.0
 
-        return TimelineView(.animation(minimumInterval: awake ? BotAvatarWake.frameInterval
-                                                              : BotAvatarMotion.frameInterval(for: activity),
-                                       paused: !moves && !awake)) { context in
+        return TimelineView(.animation(minimumInterval: interval, paused: !moves)) { context in
             let time = context.date.timeIntervalSinceReferenceDate
-            // One frame, the same call the shape face makes: the state's own acting with the jump,
-            // flip, darts and squint performed over it — or, while the pointer is on the row, the
-            // one-off greeting that settles into the reference's idle float. Resolved by one helper,
-            // because a result builder cannot take an `if` that assigns.
-            let frame = motionFrame(at: time, traits: traits, moves: moves, awake: awake)
+            let pose = moves
+                ? player.frame(at: time, activity: activity, seed: seed, facing: facing,
+                               reduceMotion: reduce)
+                : BotFacePose()
+            let stage = BotFaceShape.stageTransform(pose.body, side: Double(size))
+            let bend = BotFaceShape.bendTransform(pose.wobble)
+            let shut = pose.isStill
+                ? min(max(pose.eyes.lids, 0), 1)
+                : (pose.lidsLeft + pose.lidsRight) / 2
+            let wideBoost = min(max(pose.eyes.wide, 0), 1) * 0.16
+            let eyes = BotAvatarEyePose(offsetX: pose.eyes.x * 0.24,
+                                        offsetY: pose.eyes.y * 0.24,
+                                        scaleX: 1 + 0.10 * shut,
+                                        scaleY: max(0.08, (1 + wideBoost) * (1 - 0.90 * shut)))
 
             OpenBotAvatarView(definition: face.definition,
                               color: face.color,
@@ -275,40 +250,13 @@ public struct BotAvatarView: View {
                               state: state,
                               mood: OpenBotAvatarState.mood(for: activity),
                               size: size,
-                              // The app's own motion switch stops the drawn breath too; it never
-                              // reached this branch before. A woken face breathes whatever the
-                              // resting rule said, and below the size floor too — for the length of
-                              // the hover only.
-                              animates: (animates || awake) && appAllowsMotion,
+                              animates: animates && appAllowsMotion,
                               reduceMotion: reduceMotion,
-                              animatingFrom: awake ? 0 : animatingFrom,
+                              animatingFrom: animatingFrom,
                               label: label,
-                              eyeOverride: (moves || awake)
-                                  ? OpenBotAvatarEyeOverride(eyes: frame.eyes) : nil)
-                .scaleEffect(x: frame.body.scaleX, y: frame.body.scaleY)
-                .rotationEffect(.degrees(frame.body.rotate))
-                .offset(x: frame.body.translateX * size, y: frame.body.translateY * size)
-                .brightness(frame.body.brightness)
+                              eyeOverride: moves ? OpenBotAvatarEyeOverride(eyes: eyes) : nil)
+                .projectionEffect(ProjectionTransform(CATransform3DConcat(stage, bend)))
         }
-    }
-
-    /// The one place a frame is chosen for either face: woken (the pointer is on the row), acting
-    /// (the state and its performance), or at rest. A result builder cannot hold an `if` that
-    /// assigns, which is why this is a function and not a statement list.
-    ///
-    /// A resting face holds still. Lists draw their idle rows with `animates: false` and no other
-    /// clock: an idle row that kept drifting was the always-on motion that made a scrolling list
-    /// feel heavy, and "nothing when nothing is happening" is the cheaper, calmer answer.
-    private func motionFrame(at time: Double,
-                             traits: BotAvatarMotionTraits,
-                             moves: Bool,
-                             awake: Bool) -> BotAvatarMotion.Frame {
-        if awake { return BotAvatarWake.frame(at: time, since: wokeAt, traits: traits) }
-        if moves {
-            return BotAvatarMotion.performedFrame(activity: activity, traits: traits, at: time,
-                                                   side: Double(size))
-        }
-        return .rest
     }
 
     /// The face this view draws: the definition it was handed (a preview, the editor), else what the
@@ -335,26 +283,34 @@ public struct BotAvatarView: View {
 
     private var shapeBody: some View {
         let resolved = BotAvatarIdentity.resolve(identity: identity, explicitColor: color)
+        let reduce = reduceMotion || systemReduceMotion
+        // A once-only mood (a finished turn, a failure) plays even though activity.isAnimated is
+        // false for those two — the old resting rule would keep it from ever starting.
+        let wantOnce = BotMood.mood(for: activity)?.once == true
         let moves = BotAvatarMotion.allows(activity: activity,
-                                           reduceMotion: reduceMotion || systemReduceMotion,
+                                           reduceMotion: reduce,
                                            animates: animates && appAllowsMotion
                                                && scenePhase == .active,
                                            size: size,
                                            minimumSize: animatingFrom)
-        let awake = isAwake
-        let traits = BotAvatarMotionTraits(identity: resolved.identity)
+            || (wantOnce && animates && appAllowsMotion && scenePhase == .active && !reduce
+                && Double(size) >= animatingFrom)
+        let seed = BotAvatarHash.identitySeed(for: resolved.identity)
+        let facing = seed % 2 == 0 ? 1 : -1
 
         // Built once per body evaluation, not once per tick: the shape's arcs were being re-rastered
-        // 30 times a second inside the timeline closure (`A8_mark_constmask` in Tinker's sample).
+        // every frame inside the timeline closure (`A8_mark_constmask` in Tinker's sample).
         let facePath = resolved.shape.path(inSide: size)
+        let interval: Double = moves && (BotMood.mood(for: activity) != nil || player.isSettling)
+            ? 1.0 / 60.0 : 1.0 / 10.0
 
-        // `body` gets result-builder semantics from the protocol; this property does not, so a body
-        // with more than one statement needs the return spelled out.
-        return TimelineView(.animation(minimumInterval: awake ? BotAvatarWake.frameInterval
-                                                             : BotAvatarMotion.frameInterval(for: activity),
-                                paused: !moves && !awake)) { context in
-            content(resolved: resolved, facePath: facePath, traits: traits, moves: moves,
-                    awake: awake, date: context.date)
+        return TimelineView(.animation(minimumInterval: interval, paused: !moves)) { context in
+            let time = context.date.timeIntervalSinceReferenceDate
+            let pose = moves
+                ? player.frame(at: time, activity: activity, seed: seed, facing: facing,
+                               reduceMotion: reduce)
+                : BotFacePose()
+            content(resolved: resolved, facePath: facePath, pose: pose)
         }
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
@@ -367,65 +323,22 @@ public struct BotAvatarView: View {
     @ViewBuilder
     private func content(resolved: BotAvatarIdentity,
                          facePath: Path,
-                         traits: BotAvatarMotionTraits,
-                         moves: Bool,
-                         awake: Bool = false,
-                         date: Date) -> some View {
-        let time = date.timeIntervalSinceReferenceDate
-        // One frame, evaluated exactly as the reference's `logoAvatarFrame`, with the state's stunts
-        // performed over it: the body breathes (and bobs while writing), the eyes and lids follow the
-        // state's authored track, a scheduled blink closes them, and — in every busy state — the face
-        // also jumps, flips, darts and squints between the acting (`BotAvatarPerformance`, asked for
-        // 2026-11-16). Idle, waiting and error keep the reference's own stillness.
-        //
-        // A woken face (the pointer is on its row) replaces all of that with one greeting and then
-        // the reference's idle float — the row is being looked at, not working.
-        let frame = motionFrame(at: time, traits: traits, moves: moves, awake: awake)
-        let body = frame.body
-        let eyes = frame.eyes
-
+                         pose: BotFacePose) -> some View {
         ZStack {
             if resolved.isImage {
                 // A photo avatar is the caller's to draw. An empty face is the honest placeholder
                 // for a shape module.
                 Color.clear
             } else {
-                ZStack {
-                    facePath
-                        .fill(resolved.color.color)
-                        .brightness(body.brightness)
-                    eyesLayer(resolved: resolved, pose: eyes)
-                }
-                .frame(width: size, height: size)
-                .scaleEffect(x: body.scaleX, y: body.scaleY)
-                .rotationEffect(.degrees(body.rotate))
-                .offset(x: body.translateX * size, y: body.translateY * size)
+                BotFaceShape(facePath: facePath,
+                             bodyColor: resolved.color.color,
+                             eyeInk: eyeInk(bodyHex: resolved.color.hex),
+                             size: size,
+                             pose: pose,
+                             geometry: BotAvatarGeometry.shipped)
             }
         }
         .frame(width: size, height: size)
-    }
-
-    private func eyesLayer(resolved: BotAvatarIdentity, pose: BotAvatarEyePose) -> some View {
-        let geometry = BotAvatarGeometry.shipped
-        let scale = CGFloat(geometry.scale(forSide: Double(size)))
-        let box = geometry.eyes.bounds
-
-        return ZStack(alignment: .topLeading) {
-            ForEach(geometry.eyes.bars) { bar in
-                RoundedRectangle(cornerRadius: CGFloat(bar.cornerRadius) * scale, style: .continuous)
-                    .fill(eyeInk(bodyHex: resolved.color.hex))
-                    .frame(width: CGFloat(bar.width) * scale, height: CGFloat(bar.height) * scale)
-                    .offset(x: CGFloat(bar.x - geometry.viewBox.minX) * scale,
-                            y: CGFloat(bar.y - geometry.viewBox.minY) * scale)
-            }
-        }
-        .frame(width: size, height: size, alignment: .topLeading)
-        // The reference transforms the eyes about their own centre; the frame's centre is the view
-        // box's (114.5, 114.5), eight units below the eyes' (114.2705, 106.2705). At the sizes this
-        // draws, that is under a third of a point, and pinning the anchor to the frame keeps the
-        // layer's transforms independent of the body's.
-        .scaleEffect(x: pose.scaleX, y: pose.scaleY, anchor: .center)
-        .offset(x: pose.offsetX * box.width * scale, y: pose.offsetY * box.height * scale)
     }
 
     private func eyeInk(bodyHex: String) -> Color {

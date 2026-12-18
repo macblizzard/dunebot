@@ -190,7 +190,7 @@ class TheFaceMovesLikeTheReference(unittest.TestCase):
         # `TimelineView` costs nothing, which is what keeps a roster of twenty rows cheap.
         # The beat is per activity now — idle draws at a third of the rate — and a face also stops
         # when its window is not frontmost (Tinker's 42 %-of-a-core report, 2026-11-16).
-        self.assertIn("BotAvatarMotion.frameInterval(for: activity)", self.AVATAR)
+        self.assertIn("let interval: Double = moves && (BotMood.mood(for: activity) != nil || player.isSettling)", self.AVATAR)
         self.assertIn("paused: !moves", self.AVATAR)
         self.assertIn("scenePhase == .active", self.AVATAR)
         self.assertIn("public static let frameInterval: Double = 1.0 / 30.0", self.MOTION)

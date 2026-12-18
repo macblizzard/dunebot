@@ -532,90 +532,18 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
         self.assertIn(".truncationMode(.tail)", self.status_line())
 
 
-class AHoveredRowWakesItsFace(unittest.TestCase):
-    """Pointer on the row: the face greets, then floats — one row, never a busy performance."""
+class ThePointerAddsNoSecondClock(unittest.TestCase):
+    """The acting engine has no hover greeting: one player per face, one beat."""
 
-    WAKE = read(UI / "BotAvatarWake.swift")
-    AVATAR = read(UI / "BotAvatarView.swift")
-    SIDEBAR = read(SIDEBAR)
-    PHONE = read(PHONE_LIST)
-
-    def awake_rule(self) -> str:
-        return between(self.AVATAR, "private var isAwake: Bool {", "    /// The generated avatar")
-
-    def row(self) -> str:
-        return between(self.SIDEBAR,
-                       "private func row(for bot: Bot, isHovered: Bool = false,",
-                       "/// A hidden bot is not gone")
-
-    def test_the_row_hands_its_hover_to_the_avatar(self) -> None:
-        row = self.row()
-        self.assertIn("wakesOnHover: isHovered", row)
-        # The resting rule is the one it always was: only a *busy* row animates at rest, and the
-        # face is drawn at the row's fixed size, so nothing about the row moves as it greets.
-        self.assertIn("animates: store.activity(for: bot.id) != .idle", row)
-        self.assertIn("size: metrics.avatar", row)
-        self.assertEqual(row.count("wakesOnHover:"), 1)
-
-    def test_the_rest_rule_is_relaxed_only_while_hovered(self) -> None:
-        rule = self.awake_rule()
-        self.assertIn("wakesOnHover: wakesOnHover", rule)
-        # Deliberately not part of it: the resting floor and flags are lifted by the hover itself,
-        # never edited, so a row that is not hovered behaves exactly as it does today.
-        for resting in ("animates", "animatingFrom", "size:", "minimumSize"):
-            self.assertNotIn(resting, rule, f"the wake rule consults {resting!r}")
-        # Every calm case still says no.
-        self.assertIn("reduceMotion: reduceMotion || systemReduceMotion", rule)
-        self.assertIn("appAllowsMotion: appAllowsMotion", rule)
-        self.assertIn("isActiveScene: scenePhase == .active", rule)
-        # And a face with `animates: false` still holds its rest pose: `moves` is unchanged.
-        shape = between(self.AVATAR, "private var shapeBody: some View {", "// Built once per body")
-        self.assertIn("animates: animates && appAllowsMotion", shape)
-        self.assertIn("minimumSize: animatingFrom", shape)
-
-    def test_reduce_motion_suppresses_the_hop(self) -> None:
-        allows = between(self.WAKE, "public static func allows(", "/// The frame at an instant.")
-        self.assertIn("wakesOnHover && !reduceMotion && appAllowsMotion && isActiveScene", allows)
-        # The greeting is only ever sampled through `isAwake`, which is that function.
-        for branch in (between(self.AVATAR, "private var shapeBody: some View {",
-                               "// Built once per body"),
-                       between(self.AVATAR, "private func drawnBody(", "/// The face this view draws:")):
-            self.assertIn("let awake = isAwake", branch)
-
-    def test_the_wake_never_borrows_the_busy_performance(self) -> None:
-        wake = without_comments(self.WAKE)
-        self.assertNotIn("performedFrame", wake)
-        self.assertNotIn("BotAvatarPerformance", wake)
-        self.assertNotIn(".working", wake)
-        # The hello settles into the reference's own idle float, which is reused, not re-authored.
-        self.assertIn("BotAvatarMotion.bodyPose(activity: .idle, at: time, traits: traits)", wake)
-        self.assertIn("BotAvatarMotion.eyePose(traits: traits, at: time)", wake)
-        self.assertIn("return settled", wake)
-
-    def test_the_hop_is_small_and_never_lays_out_the_row(self) -> None:
-        # Fractions of the face's own side, like every other pose here — so they move the drawing,
-        # not the layout: a translate/rotate/scale cannot change the row's height or hit target.
-        self.assertIn("translateY: -0.10 * arc", self.WAKE)
-        self.assertIn("rotate: gaze * 3.0 * arc", self.WAKE)
-        # The eyes lead the hop and then come home.
-        self.assertIn("offsetX: gaze * 0.20 * min(1, t * 4)", self.WAKE)
-        self.assertIn("guard elapsed < greetingDuration else { return settled }", self.WAKE)
-        # Applied as transforms over a fixed frame, exactly as the shape face already does it.
-        self.assertIn(".frame(width: size, height: size)", self.AVATAR)
-
-    def test_the_cost_is_one_row_at_the_busy_beat(self) -> None:
-        self.assertIn("public static let frameInterval: Double = BotAvatarMotion.frameInterval", self.WAKE)
-        # The woken timeline is the only place the beat is raised, and never past 30 Hz.
-        timeline = self.AVATAR.count("minimumInterval: awake ? BotAvatarWake.frameInterval")
-        self.assertEqual(timeline, 2, "both branches must use the woken beat")
-        self.assertIn("paused: !moves && !awake", self.AVATAR)
-        self.assertNotIn("1.0 / 60", self.AVATAR)
-        self.assertNotIn("1.0 / 60", self.WAKE)
-        # Nothing else in the Mac app wakes a face: one hovered row, one animating face.
-        self.assertNotIn("wakesOnHover: true", self.SIDEBAR)
+    def test_the_view_has_no_wake_rule(self) -> None:
+        avatar = read(ROOT / "Sources" / "DuneUI" / "BotAvatarView.swift")
+        self.assertNotIn("isAwake", avatar)
+        self.assertNotIn("BotAvatarWake", avatar)
+        self.assertNotIn("awake ?", avatar)
+        self.assertFalse((ROOT / "Sources" / "DuneUI" / "BotAvatarWake.swift").exists())
 
     def test_the_phone_has_no_pointer_so_it_passes_nothing(self) -> None:
-        self.assertNotIn("wakesOnHover", self.PHONE)
+        self.assertNotIn("wakesOnHover", read(PHONE_LIST))
 
 
 if __name__ == "__main__":

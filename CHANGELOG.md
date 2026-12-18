@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Bot avatars are acted by the authored routine engine** — every activity maps to a mood, and the mood is a spring-smoothed script of key poses: the body turns, tips, rolls, hops and squashes, the eyes blink, widen, narrow and glance about with a saccade lean over a shallow 3D seat, a jelly wobble follows the body's own motion, and quintic blends ease into a routine, out of it, and back to rest. Finished and failed turns play once and rest; Reduce Motion holds a single still expression for the mood. The classic faces and generated avatars share the same transforms and eye pose (the old hover greeting is gone).
 ## 0.1.797
 
 - **A ⋯ button on the phone's chat header opens the chat actions drawer** — the same drawer the pill opens, matching the back chevron's glass circle on the right.

@@ -34,9 +34,10 @@ BRIDGE = (DAEMON / "src" / "bridge_routes.rs").read_text(encoding="utf-8")
 class TheFaceIsAShippedBody(unittest.TestCase):
     def test_the_body_is_filled_and_carries_two_eyes(self) -> None:
         # One solid mass with the two bars cut out of it — the same drawing the reference ships.
+        renderer = source("Sources", "DuneUI", "BotFace", "BotFaceShapeView.swift")
         self.assertIn("resolved.shape.path(inSide: size)", AVATAR)
-        self.assertIn(".fill(resolved.color.color)", AVATAR)
-        self.assertIn("geometry.eyes.bars", AVATAR)
+        self.assertIn("facePath.fill(bodyColor)", renderer)
+        self.assertIn("geometry.eyes.bars", renderer)
         self.assertIn("BotAvatarPalette.eyeTone(forBody: bodyHex)", AVATAR)
 
     def test_the_line_art_and_the_old_portrait_are_gone(self) -> None:
