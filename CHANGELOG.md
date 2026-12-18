@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 0.1.796
+
 - **Host service 0.11.64 — browser Markdown fixes**: code fenced with tildes; indented bullets, numbered lists, block quotes and dividers with trailing spaces or tabs; optional closing hashes stripped from headings while leading `#` issue references stay literal; blank table headers when the delimiter width matches; unmatched or escaped backticks no longer join or swallow table cells; closing smart quotes stay out of link destinations; whitespace-only inline code is preserved.
 - **Host service 0.11.64: a host-level `harness/omp/models.yml` is linked into every omp bot's agent directory** on prepare, so a model override reaches every bot without copying the file; a per-bot file is left alone.
 - **Mac: a late conversation open no longer overwrites the unsent draft** for the bot selected since.
