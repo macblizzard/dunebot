@@ -209,6 +209,11 @@ class ADeltaMutatesTheModelThePaneObserves(unittest.TestCase):
         self.assertIn("@MainActor public final class AppModel: ObservableObject", flat(MODEL))
         self.assertIn("await self.apply(event)", flat(MODEL))
 
+    def test_phone_search_indexes_only_the_visible_streaming_remainder(self):
+        search = flat(block(IOS_SCREEN, "private var searchMatches:", "private var selectedSearchID:"))
+        self.assertIn("extra: model.visibleStreamingText.isEmpty", search)
+        self.assertIn("(id: Self.streamingSearchID, text: model.visibleStreamingText)", search)
+
     def test_both_panes_read_the_streaming_text_from_the_observed_model(self):
         self.assertIn("@ObservedObject var model: AppModel", MAC_SCROLL)
         self.assertIn("StreamingAssistantBubble(text: model.visibleStreamingText", flat(MAC_SCROLL))
