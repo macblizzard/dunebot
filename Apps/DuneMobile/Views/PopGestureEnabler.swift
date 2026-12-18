@@ -133,7 +133,9 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         /// interactive pop; the delegate proxy checks it to know which pop this is.
         private(set) var startingInteractivePop = false
         private let delegateProxy = NavigationDelegateProxy()
-        private weak var previousDelegate: UINavigationControllerDelegate?
+        /// Strong on purpose: UIKit holds its delegate weakly, and letting SwiftUI's delegate
+        /// deallocate while the proxy is in front would silence SwiftUI's own navigation updates.
+        private var previousDelegate: UINavigationControllerDelegate?
 
         /// Scroll views already made to wait for our recogniser (see `claimScrollPans`).
         private var claimedScrolls = Set<ObjectIdentifier>()
@@ -208,13 +210,36 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         }
 
         private func rearmDelegate() {
-            guard let navigation = navigationController else { return }
-            if navigation.delegate !== delegateProxy {
-                previousDelegate = navigation.delegate
-                delegateProxy.owner = self
-                delegateProxy.previous = navigation.delegate
-                navigation.delegate = delegateProxy
+            guard let navigation = navigationController, isOnTop() else { return }
+            let current = navigation.delegate
+            if current === delegateProxy { return }
+            if let other = current as? NavigationDelegateProxy {
+                // A screen that is no longer on top still has its proxy in front: take over from
+                // it rather than chaining proxies behind each other (a chain that can loop back
+                // on itself during fast switching and blow the stack).
+                previousDelegate = other.previous
+                other.previous = nil
+                other.owner = nil
+            } else {
+                previousDelegate = current
             }
+            delegateProxy.owner = self
+            delegateProxy.previous = previousDelegate
+            navigation.delegate = delegateProxy
+        }
+
+        /// Whether this enabler is inside the screen that is actually on top of the stack.
+        /// Only the visible chat may own the navigation controller's delegate or claim pans.
+        private func isOnTop() -> Bool {
+            guard let navigation = navigationController,
+                  let top = navigation.topViewController
+            else { return false }
+            var candidate: UIView? = viewIfLoaded
+            while let current = candidate {
+                if current === top.view { return true }
+                candidate = current.superview
+            }
+            return false
         }
 
         private func startPolling() {
@@ -226,6 +251,7 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         }
 
         @objc private func poll() {
+            guard isOnTop() else { return }
             claimScrollPans()
             rearmDelegate()
         }
@@ -238,6 +264,7 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             edgePan = nil
             if let navigation = navigationController, navigation.delegate === delegateProxy {
                 navigation.delegate = previousDelegate
+                previousDelegate = nil
             }
         }
 
@@ -249,7 +276,10 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         private func beginPop() {
             guard interactive == nil, startingInteractivePop == false,
                   let navigation = navigationController,
-                  navigation.viewControllers.count > 1
+                  navigation.viewControllers.count > 1,
+                  // Never start a pop on top of a push or pop still running: UIKit has no
+                  // transition to attach the interaction controller to and the stack breaks.
+                  navigation.transitionCoordinator == nil
             else { return }
             let t = UIPercentDrivenInteractiveTransition()
             t.completionCurve = .easeOut
@@ -266,14 +296,18 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         private func endPop(travel: CGFloat, speedX: CGFloat) {
             guard let t = interactive else { return }
             let commit = travel > width() * 0.3 || speedX > 600
-            interactive = nil
+            // `interactive` stays alive until the transition reports completion (see
+            // `popTransitionFinished`): UIKit does not retain the interaction controller for us.
             if commit { t.finish() } else { t.cancel() }
         }
 
         private func abortPop() {
-            guard let t = interactive else { return }
+            interactive?.cancel()
+        }
+
+        /// The slide animator finished (completed or cancelled): the interaction controller can go.
+        func popTransitionFinished() {
             interactive = nil
-            t.cancel()
         }
 
         // MARK: Handlers
@@ -360,14 +394,17 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
 /// itself — but only for the interactive pop the swipe is driving.
 private final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
     weak var owner: PopGestureEnabler.Probe?
-    weak var previous: UINavigationControllerDelegate?
+    /// Strong: this proxy is the only thing holding SwiftUI's delegate while it is in front.
+    var previous: UINavigationControllerDelegate?
 
     @objc func navigationController(_ navigationController: UINavigationController,
                                     animationControllerFor operation: UINavigationController.Operation,
                                     from fromVC: UIViewController,
                                     to toVC: UIViewController) -> UIViewControllerAnimatedTransitioning? {
         if operation == .pop, owner?.startingInteractivePop == true {
-            return SlidePopAnimator()
+            let animator = SlidePopAnimator()
+            animator.onComplete = { [weak owner] in owner?.popTransitionFinished() }
+            return animator
         }
         return previous?.navigationController?(navigationController,
                                               animationControllerFor: operation,
@@ -400,6 +437,9 @@ private final class NavigationDelegateProxy: NSObject, UINavigationControllerDel
 /// The slide the finger drives: the chat moves right with the drag, the previous screen (the bot
 /// list) slides in from the left with a parallax and a dim that lifts as it arrives.
 final class SlidePopAnimator: NSObject, UIViewControllerAnimatedTransitioning {
+    /// Called once the transition has completed, so the interaction controller can be released.
+    var onComplete: (() -> Void)?
+
     func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
         0.34
     }
@@ -434,6 +474,7 @@ final class SlidePopAnimator: NSObject, UIViewControllerAnimatedTransitioning {
         } completion: { _ in
             dim.removeFromSuperview()
             transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
+            self.onComplete?()
         }
     }
 }
