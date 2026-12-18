@@ -482,7 +482,6 @@ final class WorkspaceStore: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             await self.openConversation(for: id)
-            self.model.draft = self.model.storedDraft(for: id)
         }
     }
 
@@ -494,7 +493,6 @@ final class WorkspaceStore: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             await self.openConversation(for: id)
-            self.model.draft = self.model.storedDraft(for: id)
         }
     }
 
@@ -563,7 +561,6 @@ final class WorkspaceStore: ObservableObject {
     private func openConversationIfNeeded() async {
         guard model.selectedSessionID == nil, let bot = model.selectedBotID else { return }
         await openConversation(for: bot)
-        model.draft = model.storedDraft(for: bot)
     }
 
     /// What was open last, per host: a second machine on the same key would otherwise reopen
