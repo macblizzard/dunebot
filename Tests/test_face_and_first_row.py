@@ -289,9 +289,10 @@ class TheChromeIsGlass(unittest.TestCase):
     def test_every_floating_pill_uses_it(self) -> None:
         self.assertIn(".duneGlass(Circle(), interactive: true)", self.CHAT)   # back pill
         self.assertIn(".duneGlass(Capsule(), interactive: true)", self.CHAT)  # bot pill
-        # Four: the two above, the way to the newest message, and the search field — which used to
-        # be drawn bare onto the transcript and read as part of the conversation.
-        self.assertEqual(self.CHAT.count("duneGlass"), 4)
+        # Five: the two above, the ⋯ drawer button (same circle as the back pill), the way to the
+        # newest message, and the search field — which used to be drawn bare onto the transcript
+        # and read as part of the conversation.
+        self.assertEqual(self.CHAT.count("duneGlass"), 5)
 
     def test_the_floating_shape_has_one_radius(self) -> None:
         # The mismatched shapes left the canvas showing in every corner: a pill inside a rounded
