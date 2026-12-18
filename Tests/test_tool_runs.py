@@ -58,7 +58,8 @@ class AppTests(unittest.TestCase):
             self.assertIn("rowCache.rows(", source, name)
             self.assertIn("TranscriptRowCache", source, name)
             self.assertIn("case .toolRun(let run):", source, name)
-            self.assertIn("ToolRunGroup(run: run)", source, name)
+            # The run carries the bot whose face is its running indicator.
+            self.assertIn("ToolRunGroup(run: run,", source, name)
 
     def test_the_running_calls_are_folded_in_not_drawn_twice(self) -> None:
         # The phone used to draw its live tools in a section of their own; inside the grouped rows

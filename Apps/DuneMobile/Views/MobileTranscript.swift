@@ -977,6 +977,8 @@ struct MobileTranscriptRow: View {
 
             messageTime
         }
+        // The reply is one rounded block against the canvas, the way the reference draws it.
+        .replyBubble()
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: cardTaskKey) { await loadCards() }
         return Group {

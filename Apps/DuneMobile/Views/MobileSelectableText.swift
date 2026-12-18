@@ -176,6 +176,9 @@ enum MobileProse {
             // caller hands the builder a block it does not draw.
             appendInline(text, size: TypeScale.chatBody, color: Tokens.textMuted, to: output)
 
+        case .alert(_, let text):
+            appendInline(text, size: TypeScale.chatBody, color: Tokens.textSecondary, to: output)
+
         case .code(_, let body, _):
             output.append(NSAttributedString(string: body, attributes: [
                 .font: monospacedFont(size: 13),

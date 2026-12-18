@@ -1067,7 +1067,10 @@ struct ConversationScreen: View {
                         }
                         .id(entry.id)
                 case .toolRun(let run):
-                    ToolRunGroup(run: run) { entry in
+                    ToolRunGroup(run: run,
+                                 bot: bot.id,
+                                 color: app.botFaces[bot.id]?.raw,
+                                 activity: model.activity(forBot: bot.id)) { entry in
                         MobileTranscriptRow(entry: entry, botTint: botTint,
                                             running: runningToolIDs, botID: bot.id,
                                             reaction: model.reaction(forRowID: entry.rowID,
@@ -1112,7 +1115,8 @@ struct ConversationScreen: View {
                                       bot: model.selectedBot?.id,
                                       color: model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
                                       activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working,
-                                      clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) })
+                                      clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) },
+                                      step: model.currentLiveTool?.phrase)
                     .overlay {
                         if selectedSearchID == Self.streamingSearchID {
                             RoundedRectangle(cornerRadius: 8)

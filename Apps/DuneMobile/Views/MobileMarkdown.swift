@@ -47,7 +47,7 @@ struct MobileMarkdownText: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: ReplyChrome.blockGap) {
             ForEach(Array(Self.runs(of: blocks).enumerated()), id: \.offset) { _, run in
                 switch run {
                 case .prose(let prose):
@@ -154,9 +154,12 @@ private struct MobileMarkdownBlock: View {
             }
             .fixedSize(horizontal: false, vertical: true)
 
+        case .alert(let kind, let text):
+            ReplyAlertView(kind: kind, text: text, bodySize: bodySize)
+
         case .rule:
-            Hairline(color: Tokens.borderGrouped)
-                .padding(.vertical, 2)
+            // A rule is quiet space, not a drawn line, the way the reference lays it out.
+            Color.clear.frame(height: ReplyChrome.spacerHeight)
         }
     }
 
@@ -356,6 +359,10 @@ struct MobileStreamingBubble: View {
     /// The turn's clock, from `AppModel.turnClock(forBot:)`: beside the status word while there is
     /// nothing to read, and above the text once there is.
     var clock: TurnClock?
+    /// The call in flight right now, in words ("running npm test"), from
+    /// `AppModel.currentLiveTool?.phrase`. While it is here, the status row beside the face says
+    /// what the bot is doing rather than only that it is working.
+    var step: String? = nil
 
     @State private var markdown = IncrementalMarkdown()
     @State private var caretOn = false
@@ -364,9 +371,11 @@ struct MobileStreamingBubble: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if markdown.blocks.isEmpty {
-                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock)
+                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
             } else {
-                if let clock {
+                if step != nil {
+                    WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
+                } else if let clock {
                     TurnStatusLine(activity: activity, clock: clock)
                 }
                 MobileMarkdownText(blocks: markdown.blocks)

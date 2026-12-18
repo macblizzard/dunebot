@@ -36,6 +36,9 @@ public enum BlockText {
         case .quote(let text):
             return InlineMarkdown.attributedString(text)
 
+        case .alert(_, let text):
+            return InlineMarkdown.attributedString(text)
+
         case .code(let language, let body, _):
             var code = SyntaxHighlighter.attributed(body, languageHint: language)
             // Code blocks are marked as blocks, not as inline spans: the app draws
@@ -76,6 +79,8 @@ public enum BlockText {
         case .numbered(let index, let text):
             return "\(index). " + InlineMarkdown.plainText(text)
         case .quote(let text):
+            return InlineMarkdown.plainText(text)
+        case .alert(_, let text):
             return InlineMarkdown.plainText(text)
         case .code(_, let body, _):
             return body

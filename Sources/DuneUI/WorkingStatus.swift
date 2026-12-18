@@ -20,6 +20,10 @@ public struct WorkingStatus: View {
     /// The turn this row is standing in for: its duration beside the phrase, counting for as long as
     /// the turn runs. `nil` where the caller has no clock.
     public var clock: TurnClock?
+    /// The tool call the bot is running this moment, already in words ("running npm test"), from
+    /// `AppModel.currentLiveTool?.phrase`. While it is here it replaces the bare state word, so the
+    /// line says what the bot is doing rather than only that it is doing something.
+    public var step: String?
 
 
     /// One line of the phrase, in points.
@@ -50,6 +54,8 @@ public struct WorkingStatus: View {
     /// space was wide enough to read as two objects (owner, 2026-11-29).
     public static let avatarGap: CGFloat = 6
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// One sentence, earned from what the bot is doing — never a rotation of moods.
     ///
     /// This row used to cycle eight kaomoji phrases ("untangling…", "pondering…") every few seconds.
@@ -68,14 +74,26 @@ public struct WorkingStatus: View {
         }
     }
 
+    /// What the row says: the current step when there is one ("Running npm test…"), else the
+    /// activity's own word ("Working…").
+    public static func line(for activity: BotAvatarActivity, step: String? = nil) -> String {
+        if let step = step?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty {
+            let words = step.prefix(1).uppercased() + step.dropFirst()
+            return words.hasSuffix("\u{2026}") ? words : words + "\u{2026}"
+        }
+        return phrase(for: activity)
+    }
+
     public init(bot: String? = nil,
                 activity: BotAvatarActivity = .working,
                 color: String? = nil,
-                clock: TurnClock? = nil) {
+                clock: TurnClock? = nil,
+                step: String? = nil) {
         self.bot = bot
         self.activity = activity
         self.color = color
         self.clock = clock
+        self.step = step
     }
 
     public var body: some View {
@@ -106,13 +124,7 @@ public struct WorkingStatus: View {
                 SpinningRing(color: Tokens.accent, size: 11, lineWidth: 1.5)
             }
 
-            Text(WorkingStatus.phrase(for: activity))
-                .font(TypeScale.font(Tokens.textMD))
-                .foregroundStyle(Tokens.textMuted)
-                // One line by contract: the phrases are short, and a single line is what lets the
-                // stack's centre be the *first* line's centre (see the comment above the `HStack`).
-                .lineLimit(1)
-                .contentTransition(.opacity)
+            statusText
 
             if let clock {
                 TurnClockLabel(clock: clock)
@@ -122,5 +134,34 @@ public struct WorkingStatus: View {
         }
         .padding(.vertical, 2)
         .accessibilityLabel("Dunebot is working")
+    }
+
+    /// The line itself. When it changes (one tool gives way to the next) the old line reels up and
+    /// the new one comes in from below — 0.24 s, fast-out curve, no fade — the way the reference's
+    /// activity line turns over. Reduce Motion swaps the words in place.
+    @ViewBuilder
+    private var statusText: some View {
+        let text = WorkingStatus.line(for: activity, step: step)
+        if reduceMotion {
+            styledLine(text)
+        } else {
+            ZStack(alignment: .leading) {
+                styledLine(text)
+                    .id(text)
+                    .transition(.asymmetric(insertion: .move(edge: .bottom),
+                                            removal: .move(edge: .top)))
+            }
+            .clipped()
+            .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24), value: text)
+        }
+    }
+
+    private func styledLine(_ text: String) -> some View {
+        Text(text)
+            .font(TypeScale.font(Tokens.textMD))
+            .foregroundStyle(Tokens.textMuted)
+            // One line by contract: the phrases are short, and a single line is what lets the
+            // stack's centre be the *first* line's centre (see the comment above the `HStack`).
+            .lineLimit(1)
     }
 }

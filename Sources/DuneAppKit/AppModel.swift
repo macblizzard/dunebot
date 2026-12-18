@@ -321,6 +321,10 @@ public final class AppModel: ObservableObject {
         public var isRunning: Bool
         public var durationMS: Int?
 
+        /// One line of present-tense words for this call, e.g. "running npm test" or
+        /// "reading package.json" — what the status row beside the bot's face says right now.
+        public var phrase: String { ToolPhrase.phrase(name: name, input: input) }
+
         public init(id: String,
                     name: String,
                     input: String = "",
@@ -7301,6 +7305,10 @@ public final class AppModel: ObservableObject {
     }
 
     /// The running turn's cards, or nothing when the user turned tool calls off.
+    /// The call the bot is working on this moment: the newest one still in flight. `nil` when no
+    /// tool is running (thinking, writing, or between calls).
+    public var currentLiveTool: LiveTool? { liveTools.last(where: { $0.isRunning }) }
+
     public var visibleLiveToolEntries: [TranscriptEntry] {
         TranscriptVisibility.showsLiveCards(showToolCalls: showToolCalls, hasLiveTools: !liveTools.isEmpty)
             ? liveToolEntries : []

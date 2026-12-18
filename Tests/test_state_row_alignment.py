@@ -103,7 +103,14 @@ class TheStateRowIsOneLine(unittest.TestCase):
         there is one line. The phrase is held to one line, so the two are the same; a row that ever
         wraps must revisit this guard instead of silently floating the face to the block's middle.
         """
-        self.assertIn(".lineLimit(1)", self.body,
+        # The text is drawn by `statusText` / `styledLine` (the reel that turns one step into the
+        # next lives there), so the contract is read on the file's code, where the one `Text` the
+        # row draws holds its line to one line.
+        self.assertIn("statusText", self.body,
+                      "the row draws one line, plain under Reduce Motion and reeling otherwise")
+        self.assertEqual(self.code.count("styledLine(text)"), 2,
+                         "one styled line, handed to both branches of the reel")
+        self.assertIn(".lineLimit(1)", self.code,
                       "the one-line contract is what makes .center the first line's centre")
 
     # -- size ------------------------------------------------------------------------------------
@@ -148,7 +155,7 @@ class TheStateRowIsOneLine(unittest.TestCase):
 
     def test_both_shells_draw_this_one_row(self) -> None:
         for shell, name in ((MAC_SCROLL, "Mac"), (PHONE_MARKDOWN, "phone")):
-            self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color, clock: clock)", shell,
+            self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)", shell,
                           f"the {name} shell no longer draws the state row this file guards")
 
 

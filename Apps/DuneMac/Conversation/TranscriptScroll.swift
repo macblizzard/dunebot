@@ -414,7 +414,10 @@ struct TranscriptScroll: View {
                         .id(entry.id)
                         .background(fill([entry.id], among: matched, selected: selected))
                 case .toolRun(let run):
-                    ToolRunGroup(run: run) { entry in
+                    ToolRunGroup(run: run,
+                                 bot: model.selectedBot?.id,
+                                 color: model.selectedBot.flatMap { faces[$0.id]?.raw },
+                                 activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working) { entry in
                         messageRow(entry)
                             .background(fill([entry.id], among: matched, selected: selected))
                     }
@@ -442,7 +445,8 @@ struct TranscriptScroll: View {
                                          bot: model.selectedBot?.id,
                                          color: model.selectedBot.flatMap { faces[$0.id]?.raw },
                                          activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working,
-                                         clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) })
+                                         clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) },
+                                         step: model.currentLiveTool?.phrase)
                     .id(streamingID)
                     .background(fill([streamingID], among: matched, selected: selected))
                     .transition(.opacity)
@@ -798,14 +802,20 @@ struct StreamingAssistantBubble: View {
     /// The turn's clock: drawn beside the state word, and kept above the streamed text so the
     /// duration survives the moment the spinner gives way to words.
     var clock: TurnClock?
+    /// The call in flight right now, in words ("running npm test"), from
+    /// `AppModel.currentLiveTool?.phrase` — shown beside the face, above the words, the way the
+    /// reference keeps a one-line activity row through the whole turn.
+    var step: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !text.isEmpty, let clock {
+            if !text.isEmpty, step != nil {
+                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
+            } else if !text.isEmpty, let clock {
                 TurnStatusLine(activity: activity, clock: clock)
             }
             if text.isEmpty {
-                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock)
+                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
             } else {
                 MarkdownTextView(text: text, isStreaming: true)
             }

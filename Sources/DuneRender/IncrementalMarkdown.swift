@@ -12,6 +12,9 @@ public enum Block: Equatable, Sendable {
     case numbered(index: Int, text: String)
     case code(language: String?, body: String, closed: Bool)
     case quote(String)
+    /// A GitHub-style callout (`> [!NOTE]`, `> [!TIP]`, `> [!IMPORTANT]`, `> [!WARNING]`,
+    /// `> [!CAUTION]`): the marker line is consumed and the block is drawn as an alert card.
+    case alert(kind: MarkdownAlertKind, text: String)
     case rule
     /// A GitHub-style pipe table, already split into cells by `MarkdownTableParser`.
     case table(MarkdownTable)
@@ -24,9 +27,14 @@ public extension Block {
     var isProse: Bool {
         switch self {
         case .paragraph, .heading, .bullet, .numbered: return true
-        case .code, .table, .quote, .rule: return false
+        case .code, .table, .quote, .alert, .rule: return false
         }
     }
+}
+
+/// The five GitHub-style alert kinds a `> [!KIND]` quote line can name.
+public enum MarkdownAlertKind: String, Sendable, CaseIterable {
+    case note, tip, important, warning, caution
 }
 
 public struct IncrementalMarkdown: Sendable {
@@ -160,9 +168,25 @@ public struct IncrementalMarkdown: Sendable {
                 continue
             }
 
-            if line.hasPrefix("> ") {
+            if line.hasPrefix("> ") || line == ">" {
                 flushParagraph()
-                append(.quote(String(line.dropFirst(2))), at: lineOffset)
+                let first = String(line.dropFirst(line.hasPrefix("> ") ? 2 : 1))
+                let marker = first.trimmingCharacters(in: .whitespaces)
+                if marker.hasPrefix("[!"), marker.hasSuffix("]"),
+                   let kind = MarkdownAlertKind(rawValue: String(marker.dropFirst(2).dropLast()).lowercased()) {
+                    // The alert body: the quote lines that follow the marker line, up to the first
+                    // line that is not a quote. Joined as written, so paragraphs inside keep breaks.
+                    var body: [String] = []
+                    while index < lines.count {
+                        let next = lines[index].text
+                        guard next.hasPrefix("> ") || next == ">" else { break }
+                        body.append(String(next.dropFirst(next.hasPrefix("> ") ? 2 : 1)))
+                        index += 1
+                    }
+                    append(.alert(kind: kind, text: body.joined(separator: "\n")), at: lineOffset)
+                    continue
+                }
+                append(.quote(first), at: lineOffset)
                 continue
             }
 

@@ -1,6 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## 0.1.800
+
+- **Bot replies arrive as chat blocks in a rounded reply surface** — the whole answer sits in one 18 pt rounded block raised slightly off the canvas (14 × 8 pt padding on the phone, 12 × 7 on the Mac), with 11 pt between its blocks, so an answer reads as one object instead of loose lines.
+- **GitHub-style alerts draw as tinted callout cards** — `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]` quotes are consumed into an alert block: a 10 pt rounded card in the kind's tint with a symbol, a 13 pt semibold title and the body beneath. A horizontal rule is now quiet space (12 pt) rather than a drawn hairline.
+- **The state line says what the bot is doing this moment, beside its moving face** — while a tool runs, the one-line status row reads the call in words ("Running npm test…", "Reading Thing.swift", "Searching the web for swiftui scroll edge effect") instead of only "Working…": a phrase builder turns the common tools and harness aliases (bash, Read, Glob, WebSearch…) into a verb and a short subject, cuts long subjects at 36 characters, folds `cd … &&` and `sudo` commands to their words and masks tokens. A step change reels up and the next comes in from below over 0.24 s (fast-out curve, no fade); Reduce Motion swaps words in place. The row keeps the bot's own avatar animation as its indicator.
+- **A folded tool run shows the bot's face and its running step** — the run header's dot becomes the bot's moving avatar in the run's activity, and its title turns over to the call in flight, the same reel as the status row.
+- **Alerts, reply blocks and rules render the same in both shells** — phone and Mac markdown renderers share the callout view and spacing.
+
+## 0.1.799
 
 - **Swiping back out of a chat no longer leaves that bot's row stuck on "Opening…" with dead taps**: the finger-tracked pop ran on UIKit's navigation controller without shrinking SwiftUI's navigation path, so a tap on the same row removed and re-added the same bot (no push) and the opening marker was never cleared. A completed pop now syncs the path, and a stale opening marker (no open behind it, or past the open deadline) is cleared so the row can always be opened again.
 ## 0.1.798

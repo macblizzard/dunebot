@@ -90,9 +90,11 @@ private struct HostMarkdownBlock: View {
         case .table(let table):
             HostMarkdownTable(table: table, bodySize: bodySize)
 
+        case .alert(let kind, let text):
+            ReplyAlertView(kind: kind, text: text, bodySize: bodySize)
         case .rule:
-            Hairline(color: Tokens.borderStrong)
-                .padding(.vertical, 4)
+            // A rule is quiet space, not a drawn line, the way the reference lays it out.
+            Color.clear.frame(height: ReplyChrome.spacerHeight)
         }
     }
 

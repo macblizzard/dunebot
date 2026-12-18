@@ -765,6 +765,8 @@ struct TranscriptRowView: View {
                     .opacity(isHovered || isSpeaking ? 1 : 0.8)
             }
         }
+        // The reply is one rounded block against the canvas, the way the reference draws it.
+        .replyBubble()
         .frame(maxWidth: .infinity, alignment: .leading)
         .onHover { isHovered = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovered)
