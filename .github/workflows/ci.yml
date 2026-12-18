@@ -154,6 +154,56 @@ jobs:
         run: command -v xcodegen >/dev/null || brew install xcodegen
       - name: Generate project
         run: xcodegen generate
+      # The phone's IPA is built first: it is the artifact the owner tests with, and a slow or
+      # starved macOS leg (or the 75-minute cap on the UI tests) must not hold it back. The Mac
+      # build follows on the same runner; both artifacts are still uploaded before the UI test.
+      # Debug is not redundant with the Release archive: 96 `#if DEBUG` blocks exist across the app
+      # targets and only this job compiles them.
+      - name: Build iOS app (simulator, Debug)
+        run: |
+          set -o pipefail
+          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd-ios \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      # The archive rides along: same tree, same generated project, and one macOS runner instead of
+      # two. A second job generated the project again and compiled DuneMobile again for this.
+      - name: Archive (no signing)
+        run: |
+          set -o pipefail
+          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/DuneMobile.xcarchive \
+            -derivedDataPath build/ipa-dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" PROVISIONING_PROFILE_SPECIFIER="" \
+            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" archive
+      - name: Package Payload into .ipa
+        run: |
+          set -euo pipefail
+          PRODUCT=$(python3 Tools/release/product_name.py)
+          APP=$(find build/DuneMobile.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
+          echo "app: $APP"
+          rm -rf Payload && mkdir -p Payload dist
+          cp -R "$APP" Payload/
+          # The directory inside the IPA is what an installer shows, so it carries the product name.
+          # Rename only when it differs: the archive is already `Dunebot.app` whenever PRODUCT_NAME
+          # and the release name agree, and `mv a a` fails with "Invalid argument" — which is how a
+          # green compile still produced no .ipa (2026-12-06).
+          BUILT="Payload/$(basename "$APP" .app)"
+          if [ "$BUILT.app" != "Payload/$PRODUCT.app" ]; then
+            mv "$BUILT.app" "Payload/$PRODUCT.app"
+          fi
+          # Ad-hoc signature so the binary is valid on arm64 even before FlareStore re-signs it.
+          codesign --force --deep --sign - "Payload/$PRODUCT.app" || echo "ad-hoc signing skipped"
+          zip -qry "dist/$PRODUCT-unsigned.ipa" Payload
+          unzip -l "dist/$PRODUCT-unsigned.ipa" | head -20
+          du -h "dist/$PRODUCT-unsigned.ipa"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        with:
+          name: Dunebot-unsigned-ipa
+          path: dist/Dunebot-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 2
       - name: Build macOS app
         run: |
           set -o pipefail
@@ -213,46 +263,6 @@ jobs:
           hdiutil detach "$MNT" >/dev/null
           rmdir "$MNT"
           ls -la dist
-      # Debug is not redundant with the Release archive: 96 `#if DEBUG` blocks exist across the app
-      # targets and only this job compiles them.
-      - name: Build iOS app (simulator, Debug)
-        run: |
-          set -o pipefail
-          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd-ios \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-      # The archive rides along: same tree, same generated project, and one macOS runner instead of
-      # two. A second job generated the project again and compiled DuneMobile again for this.
-      - name: Archive (no signing)
-        run: |
-          set -o pipefail
-          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath build/DuneMobile.xcarchive \
-            -derivedDataPath build/ipa-dd \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            CODE_SIGN_ENTITLEMENTS="" PROVISIONING_PROFILE_SPECIFIER="" \
-            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" archive
-      - name: Package Payload into .ipa
-        run: |
-          set -euo pipefail
-          PRODUCT=$(python3 Tools/release/product_name.py)
-          APP=$(find build/DuneMobile.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
-          echo "app: $APP"
-          rm -rf Payload && mkdir -p Payload dist
-          cp -R "$APP" Payload/
-          # The directory inside the IPA is what an installer shows, so it carries the product name.
-          # Rename only when it differs: the archive is already `Dunebot.app` whenever PRODUCT_NAME
-          # and the release name agree, and `mv a a` fails with "Invalid argument" — which is how a
-          # green compile still produced no .ipa (2026-12-06).
-          BUILT="Payload/$(basename "$APP" .app)"
-          if [ "$BUILT.app" != "Payload/$PRODUCT.app" ]; then
-            mv "$BUILT.app" "Payload/$PRODUCT.app"
-          fi
-          # Ad-hoc signature so the binary is valid on arm64 even before FlareStore re-signs it.
-          codesign --force --deep --sign - "Payload/$PRODUCT.app" || echo "ad-hoc signing skipped"
-          zip -qry "dist/$PRODUCT-unsigned.ipa" Payload
-          unzip -l "dist/$PRODUCT-unsigned.ipa" | head -20
-          du -h "dist/$PRODUCT-unsigned.ipa"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         # Only a push (i.e. `main`) produces a publishable build. A pull request from a fork would
         # otherwise hand a maintainer an artifact shaped by the PR's own project.yml. A dispatch
@@ -265,13 +275,6 @@ jobs:
           if-no-files-found: error
           # Published within minutes of the run ending; 90 days of every build is what filled the
           # account's 500 MB of Actions storage.
-          retention-days: 2
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        with:
-          name: Dunebot-unsigned-ipa
-          path: dist/Dunebot-unsigned.ipa
-          if-no-files-found: error
           retention-days: 2
       # Keep the existing deterministic macOS fixture screenshots as reviewable evidence.
       # This exercises transcript rendering and the in-chat search bar without network access.
