@@ -95,21 +95,20 @@ final class SwipeBackRecognizer: UIGestureRecognizer {
     }
 }
 
-/// The swipe back, from anywhere on the page and following the finger.
+/// The swipe back, from anywhere on the page and driven by the finger.
 ///
 /// The chat hides its navigation bar and draws its own chrome; that takes UIKit's pop gestures
-/// with it. So this owns the gesture: `SwipeBackRecognizer` for a drag from anywhere, plus the
-/// proven `UIScreenEdgePanGestureRecognizer` for the left-edge band (the build that worked on
-/// device), the edge band being refused by the custom recogniser so the two never compete.
+/// with it. So this owns the gesture: `SwipeBackRecognizer` for a drag from anywhere, plus a
+/// `UIScreenEdgePanGestureRecognizer` for the left-edge band, the edge band being refused by the
+/// custom recogniser so the two never compete. Both drive one `UIPercentDrivenInteractiveTransition`
+/// with `SlidePopAnimator` — the chat follows the drag and the bot list slides in with a parallax
+/// and a dim, then the release either finishes the pop or springs back.
 ///
 /// - **The transcript's scroll pan waits for ours** (`require(toFail:)`, re-applied by a small
 ///   poll because the scroll view appears after the screen does). A vertical drag fails our
-///   recogniser at once, so scrolling is unaffected; a rightward drag begins ours and the scroll
-///   view never sees it.
-/// - **The slide is our own view transforms**: the chat moves right by the drag, the previous
-///   screen sits underneath sliding in from a quarter width left with a dim that lifts as it
-///   arrives. On release it finishes and pops without animation (the screens already look like
-///   the pop's end state), or springs back.
+///   recogniser at once, so scrolling is unaffected.
+/// - **The navigation controller's delegate is proxied** so only this pop gets the finger-tracked
+///   animator; every other navigation animation still goes to SwiftUI's own delegate.
 /// - `cancelsTouchesInView = false` keeps taps and the transcript's own gestures alive.
 struct PopGestureEnabler: UIViewControllerRepresentable {
     /// Off while something is covering the page — the bot's own sheet, which has its own way out.
@@ -127,19 +126,18 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         private weak var edgePan: UIScreenEdgePanGestureRecognizer?
         private var isWanted = true
 
-        /// Views taking part in the finger-tracked slide while a drag is live.
-        private weak var dragFrom: UIView?
-        private weak var dragTo: UIView?
-        private weak var dragDim: UIView?
-        private var dragging = false
+        /// The interaction controller of the pop currently following the finger. Kept alive until
+        /// the next drag starts: UIKit holds it for the transition's lifetime.
+        private(set) var interactive: UIPercentDrivenInteractiveTransition?
+        /// True only for the synchronous `popViewController(animated:)` call that starts an
+        /// interactive pop; the delegate proxy checks it to know which pop this is.
+        private(set) var startingInteractivePop = false
+        private let delegateProxy = NavigationDelegateProxy()
+        private weak var previousDelegate: UINavigationControllerDelegate?
+
         /// Scroll views already made to wait for our recogniser (see `claimScrollPans`).
         private var claimedScrolls = Set<ObjectIdentifier>()
         private var pollTimer: Timer?
-
-        // Debug HUD (temporary): what fired while trying the swipe.
-        private weak var hud: UILabel?
-        private var edgeBegan = 0, edgeEnded = 0, swipeBegan = 0, swipeEnded = 0
-        private var lastTravel: CGFloat = 0
 
         override func didMove(toParent parent: UIViewController?) {
             super.didMove(toParent: parent)
@@ -163,6 +161,8 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             isWanted = wanted
             swipe?.isEnabled = wanted
             edgePan?.isEnabled = wanted
+            // SwiftUI can reset its delegate on its own updates: keep the proxy in front.
+            rearmDelegate()
         }
 
         private func install() {
@@ -196,14 +196,25 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             edgePan = edge
 
             host = target
-            // Ours are the only pops: the system's two (including iOS 26's content pop) stay off.
+            // Ours are the only pops: the system's two (including iOS 26's content pop) stay off,
+            // or a drag starts two transitions at once.
             navigation.interactivePopGestureRecognizer?.isEnabled = false
             if #available(iOS 26.0, *) {
                 navigation.interactiveContentPopGestureRecognizer?.isEnabled = false
             }
-            installHUD(on: target)
+            rearmDelegate()
             claimScrollPans()
             startPolling()
+        }
+
+        private func rearmDelegate() {
+            guard let navigation = navigationController else { return }
+            if navigation.delegate !== delegateProxy {
+                previousDelegate = navigation.delegate
+                delegateProxy.owner = self
+                delegateProxy.previous = navigation.delegate
+                navigation.delegate = delegateProxy
+            }
         }
 
         private func startPolling() {
@@ -216,191 +227,91 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
 
         @objc private func poll() {
             claimScrollPans()
-            refreshHUD()
+            rearmDelegate()
         }
 
         private func teardown() {
             pollTimer?.invalidate(); pollTimer = nil
-            dragging = false
-            dragDim?.removeFromSuperview(); dragDim = nil
-            dragTo?.removeFromSuperview(); dragTo?.transform = .identity; dragTo = nil
-            dragFrom?.transform = .identity; dragFrom = nil
             if let swipe { host?.removeGestureRecognizer(swipe) }
             swipe = nil
             if let edgePan { host?.removeGestureRecognizer(edgePan) }
             edgePan = nil
-            hud?.removeFromSuperview(); hud = nil
-        }
-
-        // MARK: Debug HUD (temporary)
-
-        private func installHUD(on target: UIView) {
-            let label = UILabel()
-            label.font = .monospacedSystemFont(ofSize: 10, weight: .medium)
-            label.textColor = .white
-            label.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-            label.numberOfLines = 0
-            label.isUserInteractionEnabled = false
-            label.frame = CGRect(x: 6, y: 60, width: 300, height: 46)
-            target.addSubview(label)
-            hud = label
-            refreshHUD()
-        }
-
-        private func refreshHUD() {
-            guard let label = hud else { return }
-            let vcs = navigationController?.viewControllers.count ?? -1
-            label.text = "vcs \(vcs) sc \(claimedScrolls.count) en \(isWanted ? 1 : 0)\n"
-                + "swipe \(swipeBegan)/\(swipeEnded) dx \(Int(lastTravel))\n"
-                + "edge \(edgeBegan)/\(edgeEnded)"
-            label.sizeToFit()
-            label.frame.size.width = 300
-            label.frame.size.height = 46
-            label.superview?.bringSubviewToFront(label)
-        }
-
-        // MARK: Drag
-
-        /// The edge band's pop: unchanged from the build that worked on device.
-        @objc private func handleEdge(_ recognizer: UIScreenEdgePanGestureRecognizer) {
-            if recognizer.state == .began { edgeBegan += 1; refreshHUD() }
-            guard recognizer.state == .ended else {
-                if recognizer.state == .failed || recognizer.state == .cancelled { refreshHUD() }
-                return
+            if let navigation = navigationController, navigation.delegate === delegateProxy {
+                navigation.delegate = previousDelegate
             }
-            edgeEnded += 1
-            refreshHUD()
-            guard let view = host, let navigation = navigationController,
-                  navigation.viewControllers.count > 1, !dragging
-            else { return }
-            let t = recognizer.translation(in: view)
-            guard t.x > 60, abs(t.x) > abs(t.y) else { return }
-            navigation.popViewController(animated: true)
         }
 
-        @objc private func handleSwipe(_ recognizer: SwipeBackRecognizer) {
+        // MARK: Interactive pop
+
+        private func width() -> CGFloat { max(1, host?.bounds.width ?? 1) }
+
+        /// Starts the finger-tracked pop: the transition begins at 0% and waits for updates.
+        private func beginPop() {
+            guard interactive == nil, startingInteractivePop == false,
+                  let navigation = navigationController,
+                  navigation.viewControllers.count > 1
+            else { return }
+            let t = UIPercentDrivenInteractiveTransition()
+            t.completionCurve = .easeOut
+            interactive = t
+            startingInteractivePop = true
+            navigation.popViewController(animated: true)
+            startingInteractivePop = false
+        }
+
+        private func updatePop(progress: CGFloat) {
+            interactive?.update(min(max(progress, 0), 1))
+        }
+
+        private func endPop(travel: CGFloat, speedX: CGFloat) {
+            guard let t = interactive else { return }
+            let commit = travel > width() * 0.3 || speedX > 600
+            interactive = nil
+            if commit { t.finish() } else { t.cancel() }
+        }
+
+        private func abortPop() {
+            guard let t = interactive else { return }
+            interactive = nil
+            t.cancel()
+        }
+
+        // MARK: Handlers
+
+        /// The left-edge band, driven the same way as the full-screen drag.
+        @objc private func handleEdge(_ recognizer: UIScreenEdgePanGestureRecognizer) {
+            guard let view = host else { return }
             switch recognizer.state {
             case .began:
-                swipeBegan += 1
-                lastTravel = recognizer.travel
-                refreshHUD()
-                beginDrag()
+                beginPop()
             case .changed:
-                lastTravel = recognizer.travel
-                refreshHUD()
-                updateDrag(travel: recognizer.travel)
+                let dx = recognizer.translation(in: view).x
+                updatePop(progress: dx / width())
             case .ended:
-                swipeEnded += 1
-                lastTravel = recognizer.travel
-                refreshHUD()
-                endDrag(travel: recognizer.travel, speed: recognizer.speedX)
+                let t = recognizer.translation(in: view)
+                let v = recognizer.velocity(in: view)
+                guard t.x > 0, abs(t.x) > abs(t.y) else { abortPop(); return }
+                endPop(travel: t.x, speedX: v.x)
             case .cancelled, .failed:
-                cancelDrag()
+                abortPop()
             default:
                 break
             }
         }
 
-        private func beginDrag() {
-            guard !dragging, let navigation = navigationController,
-                  let canvas = navigation.view
-            else { return }
-            let vcs = navigation.viewControllers
-            guard vcs.count > 1 else { return }
-
-            let from = vcs[vcs.count - 1].view!
-            let to = vcs[vcs.count - 2].view!
-            let holder = from.superview ?? canvas
-            let bounds = holder.bounds
-            guard bounds.width > 0 else { return }
-
-            // The previous screen sits under the chat, a quarter width left, and slides in more
-            // slowly than the chat leaves — the system's quarter-slide feel.
-            to.removeFromSuperview()
-            holder.insertSubview(to, belowSubview: from)
-            to.frame = bounds
-            to.transform = CGAffineTransform(translationX: -bounds.width * 0.3, y: 0)
-
-            let dim = UIView(frame: bounds)
-            dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            dim.backgroundColor = UIColor.black.withAlphaComponent(0.22)
-            dim.isUserInteractionEnabled = false
-            holder.insertSubview(dim, aboveSubview: to)
-
-            dragFrom = from
-            dragTo = to
-            dragDim = dim
-            dragging = true
-        }
-
-        private func updateDrag(travel: CGFloat) {
-            guard dragging, let from = dragFrom, let to = dragTo, let host else { return }
-            let w = host.bounds.width
-            guard w > 0 else { return }
-            let dx = min(max(0, travel), w)
-            let progress = dx / w
-            from.transform = CGAffineTransform(translationX: dx, y: 0)
-            to.transform = CGAffineTransform(translationX: -w * 0.3 + dx * 0.3, y: 0)
-            dragDim?.alpha = 1 - progress
-        }
-
-        private func endDrag(travel: CGFloat, speed: CGFloat) {
-            guard dragging, let navigation = navigationController,
-                  let host, let from = dragFrom, let to = dragTo
-            else { return }
-            let w = host.bounds.width
-            let dx = max(0, travel)
-            let commit = dx > w * 0.3 || speed > 600
-            dragging = false
-
-            if commit {
-                UIView.animate(withDuration: 0.26, delay: 0,
-                               options: [.curveEaseOut, .allowUserInteraction]) {
-                    from.transform = CGAffineTransform(translationX: w, y: 0)
-                    to.transform = .identity
-                    self.dragDim?.alpha = 0
-                } completion: { _ in
-                    self.finishPop(navigation)
-                }
-            } else {
-                UIView.animate(withDuration: 0.22, delay: 0,
-                               options: [.curveEaseOut, .allowUserInteraction]) {
-                    from.transform = .identity
-                    to.transform = CGAffineTransform(translationX: -w * 0.3, y: 0)
-                    self.dragDim?.alpha = 1
-                } completion: { _ in
-                    self.restoreAfterCancel()
-                }
+        @objc private func handleSwipe(_ recognizer: SwipeBackRecognizer) {
+            switch recognizer.state {
+            case .began:
+                beginPop()
+            case .changed:
+                updatePop(progress: recognizer.travel / width())
+            case .ended:
+                endPop(travel: recognizer.travel, speedX: recognizer.speedX)
+            case .cancelled, .failed:
+                abortPop()
+            default:
+                break
             }
-        }
-
-        private func finishPop(_ navigation: UINavigationController) {
-            // Both screens already look like the pop's end state: drop the dragged copies and let
-            // UIKit pop without animating, so the next layout is the finished one.
-            dragDim?.removeFromSuperview(); dragDim = nil
-            dragTo?.removeFromSuperview(); dragTo?.transform = .identity; dragTo = nil
-            dragFrom?.transform = .identity; dragFrom = nil
-            _ = navigation.popViewController(animated: false)
-        }
-
-        private func cancelDrag() {
-            guard dragging, let from = dragFrom, let to = dragTo, let host else { return }
-            let w = host.bounds.width
-            dragging = false
-            UIView.animate(withDuration: 0.2, delay: 0,
-                           options: [.curveEaseOut, .allowUserInteraction]) {
-                from.transform = .identity
-                to.transform = CGAffineTransform(translationX: -w * 0.3, y: 0)
-                self.dragDim?.alpha = 1
-            } completion: { _ in
-                self.restoreAfterCancel()
-            }
-        }
-
-        private func restoreAfterCancel() {
-            dragDim?.removeFromSuperview(); dragDim = nil
-            dragTo?.removeFromSuperview(); dragTo?.transform = .identity; dragTo = nil
-            dragFrom?.transform = .identity; dragFrom = nil
         }
 
         // MARK: UIGestureRecognizerDelegate
@@ -441,6 +352,88 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
                 current = candidate.superview
             }
             return false
+        }
+    }
+}
+
+/// Forwards everything to the delegate SwiftUI installed, and answers the two pop questions
+/// itself — but only for the interactive pop the swipe is driving.
+private final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
+    weak var owner: PopGestureEnabler.Probe?
+    weak var previous: UINavigationControllerDelegate?
+
+    @objc func navigationController(_ navigationController: UINavigationController,
+                                    animationControllerFor operation: UINavigationController.Operation,
+                                    from fromVC: UIViewController,
+                                    to toVC: UIViewController) -> UIViewControllerAnimatedTransitioning? {
+        if operation == .pop, owner?.startingInteractivePop == true {
+            return SlidePopAnimator()
+        }
+        return previous?.navigationController?(navigationController,
+                                              animationControllerFor: operation,
+                                              from: fromVC,
+                                              to: toVC)
+    }
+
+    @objc func navigationController(_ navigationController: UINavigationController,
+                                    interactionControllerFor animationController: UIViewControllerAnimatedTransitioning) -> UIViewControllerInteractiveTransitioning? {
+        // Only the pop our own animator renders is driven by the finger; every other pop (the
+        // back button, a programmatic pop) stays a normal non-interactive transition.
+        if let interactive = owner?.interactive, animationController is SlidePopAnimator {
+            return interactive
+        }
+        return previous?.navigationController?(navigationController,
+                                              interactionControllerFor: animationController)
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if super.responds(to: aSelector) { return true }
+        return previous?.responds(to: aSelector) ?? false
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        if super.responds(to: aSelector) { return nil }
+        return previous
+    }
+}
+
+/// The slide the finger drives: the chat moves right with the drag, the previous screen (the bot
+/// list) slides in from the left with a parallax and a dim that lifts as it arrives.
+final class SlidePopAnimator: NSObject, UIViewControllerAnimatedTransitioning {
+    func transitionDuration(using transitionContext: UIViewControllerContextTransitioning?) -> TimeInterval {
+        0.34
+    }
+
+    func animateTransition(using transitionContext: UIViewControllerContextTransitioning) {
+        guard let from = transitionContext.viewController(forKey: .from),
+              let to = transitionContext.viewController(forKey: .to)
+        else {
+            transitionContext.completeTransition(false)
+            return
+        }
+        let container = transitionContext.containerView
+        let bounds = container.bounds
+        let width = bounds.width
+
+        container.insertSubview(to.view, belowSubview: from.view)
+        from.view.frame = bounds
+        to.view.frame = bounds.offsetBy(dx: -width * 0.3, dy: 0)
+
+        let dim = UIView(frame: bounds)
+        dim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        dim.backgroundColor = UIColor.black.withAlphaComponent(0.22)
+        dim.isUserInteractionEnabled = false
+        to.view.addSubview(dim)
+
+        UIView.animate(withDuration: transitionDuration(using: transitionContext),
+                       delay: 0,
+                       options: [.curveEaseOut, .allowUserInteraction]) {
+            from.view.frame = bounds.offsetBy(dx: width, dy: 0)
+            to.view.frame = bounds
+            dim.alpha = 0
+        } completion: { _ in
+            dim.removeFromSuperview()
+            transitionContext.completeTransition(!transitionContext.transitionWasCancelled)
         }
     }
 }

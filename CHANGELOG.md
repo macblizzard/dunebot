@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 - **Composer drafts are kept per bot** — text is parked as you type (host + bot keyed) and put back when you return to that bot or relaunch; sending clears it.
-- **Swipe back works from anywhere on a chat, following the finger**: a custom recogniser (plus the left-edge one for the edge band) drives the slide itself — the chat follows the drag, the bot list slides in from the left, and release finishes the pop or springs back. The transcript's scroll pan waits for the swipe so scrolling still works. (This build also shows a tiny debug strip at the top-left for the swipe.)
+- **Swipe back works from anywhere on a chat and follows the finger**: the custom recogniser (plus the left-edge one for the edge band) drives a percent-driven interactive pop with a slide animator — the chat moves right with the drag, the bot list slides in from the left with a dim, and release finishes the pop or springs back. The transcript's scroll pan waits for the swipe so scrolling still works.
 
 ## 0.1.788
 

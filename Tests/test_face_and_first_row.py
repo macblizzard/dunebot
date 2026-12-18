@@ -224,14 +224,15 @@ class ThePhoneKeepsItsWayBack(unittest.TestCase):
         # UIKit refuses the interactive pop while the bar is hidden; ours owns the gesture.
         self.assertIn(".restoresSwipeBack(enabled: !showDrawer)", self.CHAT)
         # A recogniser that reads the touches itself (shouldBegin can be asked with zero
-        # translation), plus the proven left-edge recogniser for the edge band.
+        # translation), plus the left-edge recogniser for the edge band.
         self.assertIn("SwipeBackRecognizer(target: self", self.ENabler)
         self.assertIn("UIScreenEdgePanGestureRecognizer", self.ENabler)
         self.assertIn("edge.edges = .left", self.ENabler)
         self.assertIn("let target = navigation.view", self.ENabler)
-        # The slide is our own transforms; on release it pops without animating.
-        self.assertIn("popViewController(animated: false)", self.ENabler)
-        self.assertIn("popViewController(animated: true)", self.ENabler)
+        # Both drive a finger-tracked interactive pop with our own slide animator.
+        self.assertIn("UIPercentDrivenInteractiveTransition", self.ENabler)
+        self.assertIn("SlidePopAnimator", self.ENabler)
+        self.assertIn("interactionControllerFor", self.ENabler)
         # Both system pop recognisers stay off: ours is the only pop.
         self.assertIn("interactivePopGestureRecognizer?.isEnabled = false", self.ENabler)
         self.assertIn("interactiveContentPopGestureRecognizer?.isEnabled = false", self.ENabler)
