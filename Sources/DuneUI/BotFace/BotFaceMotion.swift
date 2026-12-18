@@ -12,6 +12,7 @@
 // Ported from the face engine shared with the HQ app so both apps' bots move identically.
 
 import CoreGraphics
+import DuneKit
 import Foundation
 
 /// Where the body is: moved (shares of the head's side, + right and down), tilted (`roll`, degrees, + clockwise),
