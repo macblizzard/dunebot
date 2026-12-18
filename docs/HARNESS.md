@@ -401,7 +401,9 @@ command and the import run with `PI_CODING_AGENT_DIR` set to it, so `agent.db` a
 its top. `Driver::auth_file` names that store file (`.omp/agent/agent.db`, relative to a bot's home),
 which is how one host-level login is linked into every bot's own agent directory — the same one-login
 shape as `opencode` and Codex — and `Driver::store` carries the paths, the command and the variable
-names. The Agent runtimes row shows, for this host: the `models.yml` path and whether it exists, the
+names. A host-level `models.yml` is linked the same way into each bot's agent directory (a regular
+per-bot file is left alone), so a model override such as `compat.reasoningDisableMode: none-effort`
+applies to every omp bot without copying the file. The Agent runtimes row shows, for this host: the `models.yml` path and whether it exists, the
 `agent.db` path and whether it exists, the provider variables and whether each is set, and the exact
 command to sign in — with the agent directory made explicit, because `omp login` with a different one
 would write a login this daemon never reads:

@@ -953,6 +953,22 @@ mod tests {
     }
 
     #[test]
+    fn markdown_preview_renders_tilde_fences() {
+        let dir = scratch("markdown-tilde-fence");
+        let markdown = dir.join("README.md");
+        std::fs::write(
+            &markdown,
+            "Before\n  ~~~~text\n  first\n  ~~~\n  ````\n  last\n ~~~~\nAfter\n",
+        )
+        .unwrap();
+        let card = file_card("aria", &markdown, "README.md").into_string();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(card.contains("<p class=\"md-p\">Before</p>"), "{card}");
+        assert!(card.contains("<code>first\n~~~\n````\nlast</code>"), "{card}");
+        assert!(card.contains("<p class=\"md-p\">After</p>"), "{card}");
+    }
+
+    #[test]
     fn markdown_preview_preserves_nested_fence_text() {
         let dir = scratch("markdown-nested-fence");
         let markdown = dir.join("README.md");
@@ -1013,6 +1029,34 @@ mod tests {
 
         assert!(card.contains("<td class=\"\">Example</td>"), "{card}");
         assert!(card.contains("<li>Choose left | right</li><li>Continue</li>"), "{card}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn markdown_preview_keeps_indented_ordered_list_after_table() {
+        let dir = scratch("markdown-indented-list-after-table");
+        let markdown = dir.join("README.md");
+        std::fs::write(
+            &markdown,
+            "| Name | Value |\n| --- | --- |\n| Example | 1 |\n  1. Choose left | right\n  2. Continue\n",
+        )
+        .unwrap();
+        let card = file_card("aria", &markdown, "README.md").into_string();
+
+        assert!(card.contains("<td class=\"\">Example</td>"), "{card}");
+        assert!(card.contains("<li>Choose left | right</li><li>Continue</li>"), "{card}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn markdown_preview_keeps_rules_with_trailing_spaces() {
+        let dir = scratch("markdown-rule-spaces");
+        let markdown = dir.join("README.md");
+        std::fs::write(&markdown, "Before\n---  \nMiddle\n***\t\nAfter\n").unwrap();
+        let card = file_card("aria", &markdown, "README.md").into_string();
+
+        assert_eq!(card.matches("<hr class=\"md-rule\"").count(), 2, "{card}");
+        assert!(card.contains("<p class=\"md-p\">Middle</p>"), "{card}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -72,13 +72,13 @@ fn parse(text: &str) -> Vec<Block> {
 
         // A fence opens a code block: the language is the rest of the fence's line, and everything
         // to the closing fence (or to the end, while streaming) is the body.
-        if let Some((fence_len, opening_indent, language)) = opening_fence(line) {
+        if let Some((marker, fence_len, opening_indent, language)) = opening_fence(line) {
             i += 1;
             let body_start = i;
             while i < lines.len() {
                 let candidate = lines[i].trim_start_matches(' ');
                 let indent = lines[i].len() - candidate.len();
-                let suffix = candidate.trim_start_matches('`');
+                let suffix = candidate.trim_start_matches(marker);
                 if indent <= 3
                     && candidate.len() - suffix.len() >= fence_len
                     && suffix.trim_matches([' ', '\t']).is_empty()
@@ -120,21 +120,19 @@ fn parse(text: &str) -> Vec<Block> {
             continue;
         }
 
-        if line.starts_with('#') {
-            let level = line.chars().take_while(|c| *c == '#').count().min(6);
-            let text = line.trim_start_matches('#').trim();
+        if let Some((level, text)) = heading_line(line) {
             blocks.push(Block::Heading { level, text: text.to_string() });
             i += 1;
             continue;
         }
 
-        if let Some(rest) = line.strip_prefix("> ") {
+        if let Some(rest) = quote_line(line) {
             blocks.push(Block::Quote(rest.trim_end().to_string()));
             i += 1;
             continue;
         }
 
-        if line == "---" || line == "***" {
+        if is_rule(line) {
             blocks.push(Block::Rule);
             i += 1;
             continue;
@@ -195,15 +193,31 @@ fn parse(text: &str) -> Vec<Block> {
     blocks
 }
 
+fn quote_line(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    trimmed.strip_prefix("> ")
+}
+
 /// `- text`, `* text`, or `+ text`.
 fn bullet_line(line: &str) -> Option<&str> {
+    if indentation_width(line) >= 4 {
+        return None;
+    }
+    let line = line.trim_start_matches(' ');
     line.strip_prefix("- ")
         .or_else(|| line.strip_prefix("* "))
         .or_else(|| line.strip_prefix("+ "))
 }
 
-/// `1. text` — the digits, then a dot and a space.
+/// `1. text` — up to three leading spaces, then the digits, a dot, and a space.
 fn numbered_line(line: &str) -> Option<(usize, &str)> {
+    if indentation_width(line) >= 4 {
+        return None;
+    }
+    let line = line.trim_start_matches(' ');
     let digits: String = line.chars().take_while(|c| c.is_ascii_digit()).collect();
     if digits.is_empty() {
         return None;
@@ -212,26 +226,43 @@ fn numbered_line(line: &str) -> Option<(usize, &str)> {
     Some((digits.parse().ok()?, rest))
 }
 
-fn opening_fence(line: &str) -> Option<(usize, usize, &str)> {
+fn opening_fence(line: &str) -> Option<(char, usize, usize, &str)> {
     let fence = line.trim_start_matches(' ');
     let indent = line.len() - fence.len();
-    if indent > 3 || !fence.starts_with("```") {
+    if indent > 3 {
         return None;
     }
-    let info = fence.trim_start_matches('`');
+    let marker = fence.chars().next()?;
+    if !matches!(marker, '`' | '~') {
+        return None;
+    }
+    let info = fence.trim_start_matches(marker);
+    let length = fence.len() - info.len();
     // A backtick in the info string can be part of an inline code span.
-    if info.contains('`') {
+    if length < 3 || (marker == '`' && info.contains('`')) {
         return None;
     }
-    Some((fence.len() - info.len(), indent, info.trim()))
+    Some((marker, length, indent, info.trim()))
+}
+
+fn heading_line(line: &str) -> Option<(usize, &str)> {
+    let text = line.trim_start_matches('#');
+    let level = line.len() - text.len();
+    if !(1..=6).contains(&level) || !(text.is_empty() || text.starts_with([' ', '\t'])) {
+        return None;
+    }
+    Some((level, text.trim()))
+}
+
+fn is_rule(line: &str) -> bool {
+    matches!(line.trim_end_matches([' ', '\t']), "---" | "***")
 }
 
 fn is_block_start(line: &str) -> bool {
     opening_fence(line).is_some()
-        || line.starts_with('#')
-        || line.starts_with("> ")
-        || line == "---"
-        || line == "***"
+        || heading_line(line).is_some()
+        || quote_line(line).is_some()
+        || is_rule(line)
         || bullet_line(line).is_some()
         || numbered_line(line).is_some()
 }
@@ -245,14 +276,14 @@ fn parse_table(lines: &[&str], start: usize) -> Option<(Block, usize)> {
         return None;
     }
     let aligns = delimiter_alignments(lines[start + 1])?;
-    let header = split_cells(lines[start])?;
+    let header = split_cells(lines[start], true)?;
     if header.len() != aligns.len() {
         return None;
     }
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut i = start + 2;
     while i < lines.len() && is_row_line(lines[i]) {
-        if let Some(mut cells) = split_cells(lines[i]) {
+        if let Some(mut cells) = split_cells(lines[i], false) {
             cells.resize(header.len(), String::new());
             cells.truncate(header.len());
             rows.push(cells);
@@ -306,7 +337,7 @@ fn delimiter_alignments(line: &str) -> Option<Vec<Align>> {
     Some(aligns)
 }
 
-fn split_cells(line: &str) -> Option<Vec<String>> {
+fn split_cells(line: &str, allow_empty: bool) -> Option<Vec<String>> {
     if indentation_width(line) >= 4 {
         return None;
     }
@@ -319,7 +350,8 @@ fn split_cells(line: &str) -> Option<Vec<String>> {
         return None;
     }
     let cells = strip_outer_pipes(raw, trimmed);
-    if !cells.iter().any(|cell| !cell.trim().is_empty()) {
+    // Only a matching delimiter row can establish an all-empty header.
+    if !allow_empty && !cells.iter().any(|cell| !cell.trim().is_empty()) {
         return None;
     }
     Some(cells.into_iter().map(|cell| cell.trim().to_string()).collect())
@@ -333,9 +365,10 @@ fn is_row_line(line: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    if trimmed.starts_with('#')
+    if heading_line(trimmed).is_some()
         || trimmed.starts_with('>')
         || trimmed.starts_with("```")
+        || opening_fence(line).is_some()
         || trimmed.starts_with("- ")
         || trimmed.starts_with("* ")
         || trimmed.starts_with("+ ")
@@ -346,7 +379,7 @@ fn is_row_line(line: &str) -> bool {
     if trimmed.chars().all(|c| c == '-' || c == '*' || c == '_') {
         return false;
     }
-    split_cells(line).is_some()
+    split_cells(line, false).is_some()
 }
 
 /// Split on pipes that are not escaped and not inside a backtick span.
@@ -356,6 +389,16 @@ fn raw_cells(line: &str) -> (Vec<String>, usize) {
     let mut pipes = 0usize;
     let mut code_ticks: Option<usize> = None;
     let chars: Vec<char> = line.chars().collect();
+    // Only matched runs protect pipes. Count possible closers once to avoid
+    // rescanning the rest of the row for each unmatched opener.
+    let mut remaining = std::collections::HashMap::new();
+    if line.contains('`') {
+        for group in chars.chunk_by(|a, b| a == b) {
+            if group[0] == '`' {
+                *remaining.entry(group.len()).or_insert(0usize) += 1;
+            }
+        }
+    }
     let mut i = 0;
     while i < chars.len() {
         let ch = chars[i];
@@ -364,13 +407,25 @@ fn raw_cells(line: &str) -> (Vec<String>, usize) {
             i += 2;
             continue;
         }
+        // Preserve inline escapes for the span parser. An escaped backtick
+        // cannot open code across cells, and a doubled backslash escapes itself.
+        if code_ticks.is_none() && ch == '\\' && i + 1 < chars.len()
+            && matches!(chars[i + 1], '`' | '\\')
+        {
+            current.push(ch);
+            current.push(chars[i + 1]);
+            i += 2;
+            continue;
+        }
         if ch == '`' {
             let mut run = 0;
             while i + run < chars.len() && chars[i + run] == '`' {
                 run += 1;
             }
+            let count = remaining.entry(run).or_default();
+            *count -= 1;
             code_ticks = match code_ticks {
-                None => Some(run),
+                None if *count > 0 => Some(run),
                 Some(open) if open == run => None,
                 other => other,
             };
@@ -459,6 +514,13 @@ fn draw(block: &Block) -> Markup {
 }
 
 fn heading(level: usize, text: &str) -> Markup {
+    // A closing hash run needs a separator. Keep literal suffixes such as C#.
+    let prefix = text.trim_end_matches('#');
+    let text = if prefix.is_empty() || prefix.ends_with([' ', '\t']) {
+        prefix.trim_end()
+    } else {
+        text
+    };
     let inner = inline(text);
     match level {
         1 => html! { h1 class="md-heading" { (inner) } },
@@ -687,7 +749,7 @@ impl InlineParser {
             }
             if close_run == run {
                 let mut body: String = self.chars[open + run..cursor].iter().collect();
-                if body.chars().count() > 2 && body.starts_with(' ') && body.ends_with(' ') {
+                if body.starts_with(' ') && body.ends_with(' ') && !body.trim_matches(' ').is_empty() {
                     body = body[1..body.len() - 1].to_string();
                 }
                 self.flush(styles, link);
@@ -961,7 +1023,7 @@ fn trim_url_end(text: &str, start: usize, mut end: usize) -> usize {
             Some(ch) => ch,
             None => return end,
         };
-        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '\u{2026}') {
+        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '\u{2019}' | '\u{2026}') {
             end -= last.len_utf8();
             continue;
         }
@@ -993,6 +1055,17 @@ mod tests {
     }
 
     #[test]
+    fn heading_closing_hashes_are_markup() {
+        let body = html_of("## Setup ###  \n## C#\n## Release #2\n## ###");
+        assert_eq!(body, concat!(
+            r#"<h2 class="md-heading">Setup</h2>"#,
+            r#"<h2 class="md-heading">C#</h2>"#,
+            r#"<h2 class="md-heading">Release #2</h2>"#,
+            r#"<h2 class="md-heading"></h2>"#,
+        ));
+    }
+
+    #[test]
     fn escaping_comes_first() {
         let body = html_of("<script>alert(1)</script> and <img src=x onerror=alert(2)>");
         assert!(!body.contains("<script"), "a script tag must not reach the page: {body}");
@@ -1010,6 +1083,26 @@ mod tests {
     }
 
     #[test]
+    fn hashes_in_issue_references_are_literal() {
+        let body = html_of("Updates\n#123 resolved\n\n#release\n\n####### text\n\n##\tDetails");
+        for literal in ["#123 resolved", "#release", "####### text"] {
+            assert!(body.contains(literal), "{body}");
+        }
+        assert!(body.contains("<h2 class=\"md-heading\">Details</h2>"), "{body}");
+    }
+
+    #[test]
+    fn indented_bullets_interrupt_paragraphs_and_group_as_a_list() {
+        for marker in ["-", "*", "+"] {
+            for indent in [" ", "  ", "   "] {
+                let body = html_of(&format!("Intro\n{indent}{marker} one\n{indent}{marker} two"));
+                assert!(body.contains(r#"<ul class="md-list"><li>one</li><li>two</li></ul>"#), "{body}");
+            }
+        }
+        assert!(!html_of("    - text").contains("<ul"));
+    }
+
+    #[test]
     fn headings_lists_code_and_links_are_elements() {
         let body = html_of("# Title\n\n- one\n- two\n\n1. first\n2. second\n\n```rust\nfn main() {}\n```");
         assert!(body.contains("<h1 class=\"md-heading\">Title</h1>"), "{body}");
@@ -1018,6 +1111,13 @@ mod tests {
         assert!(body.contains("<pre class=\"md-pre\"><code>fn main() {}</code></pre>"), "{body}");
         assert!(body.contains("data-action=\"copy-code\""), "a code block carries its copy control: {body}");
         assert!(body.contains("md-code-lang\">rust<"), "the fence's language is named: {body}");
+    }
+
+    #[test]
+    fn inline_code_preserves_space_only_content() {
+        let body = html_of("Indent with `    ` or ` tab `.");
+        assert!(body.contains("<code>    </code>"), "{body}");
+        assert!(body.contains("<code>tab</code>"), "{body}");
     }
 
     #[test]
@@ -1044,6 +1144,11 @@ mod tests {
         let body = html_of("go to https://example.com/x. now");
         assert!(body.contains("href=\"https://example.com/x\""), "{body}");
         assert!(body.contains("</a>."), "the full stop stays prose: {body}");
+        let internal = html_of("https://example.com/it’s-here");
+        assert!(internal.contains("href=\"https://example.com/it’s-here\""), "{internal}");
+        let quoted = html_of("Open ‘https://example.com/docs’.");
+        assert!(quoted.contains("href=\"https://example.com/docs\""), "{quoted}");
+        assert!(quoted.contains("</a>’."), "{quoted}");
         let code = html_of("`https://example.com`");
         assert!(!code.contains("<a "), "a URL in a code span is text about a URL: {code}");
     }
@@ -1056,12 +1161,43 @@ mod tests {
     }
 
     #[test]
+    fn blank_table_headers_require_a_matching_delimiter() {
+        let body = html_of("| | |\n| --- | ---: |\n| a | b |");
+        assert!(body.contains(r#"<th class=""></th><th class="md-right"></th>"#), "{body}");
+        assert!(body.contains(r#"<td class="md-right">b</td>"#), "{body}");
+        assert!(html_of("|\n|---|").contains("<table>"));
+        assert!(!html_of("| | |\n|---|").contains("<table>"));
+        assert!(!html_of("| | |").contains("<table>"));
+    }
+
+    #[test]
+    fn a_literal_backtick_does_not_swallow_table_columns() {
+        let body = html_of("| Key | Meaning |\n| --- | --- |\n| ` | Grave accent |\n| `a|b` | Pattern |");
+        assert!(body.contains("<td class=\"\">Grave accent</td>"), "{body}");
+        assert!(body.contains("<td class=\"\">Pattern</td>"), "{body}");
+    }
+
+    #[test]
+    fn escaped_backticks_do_not_join_table_cells() {
+        let body = html_of("| Key | Example |\n| --- | --- |\n| \\` | \\`x |");
+        assert!(body.contains(r#"<td class="">`</td><td class="">`x</td>"#), "{body}");
+    }
+
+    #[test]
     fn a_pipe_table_is_a_table() {
         let body = html_of("| a | b |\n| --- | ---: |\n| 1 | 2 |");
         assert!(body.contains("<table>"), "{body}");
         assert!(body.contains("<th class=\"\">a</th>"), "{body}");
         assert!(body.contains("<th class=\"md-right\">b</th>"), "{body}");
         assert!(body.contains("<td class=\"\">1</td>"), "{body}");
+    }
+
+    #[test]
+    fn indented_quotes_interrupt_paragraphs() {
+        for spaces in 0..=4 {
+            let body = html_of(&format!("Intro\n{}> quoted words", " ".repeat(spaces)));
+            assert_eq!(body.contains("<blockquote class=\"md-quote\">quoted words</blockquote>"), spaces <= 3, "{body}");
+        }
     }
 
     #[test]

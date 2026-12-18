@@ -361,6 +361,7 @@ impl BoundBot {
             std::fs::create_dir_all(parent)?;
         }
         let _ = crate::harness::credentials::link(&self.dune_home, &self.harness_home, self.driver);
+        let _ = crate::harness::credentials::link_config(&self.dune_home, &self.harness_home, self.driver);
         Ok(())
     }
 
