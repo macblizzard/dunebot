@@ -281,8 +281,7 @@ class ThePhoneKeepsItsWayBack(unittest.TestCase):
         opennow = model.split("public func openNow(_ botID: String) async -> SessionID? {", 1)[1] \
             .split("/// Leave an open.", 1)[0]
         self.assertIn("let result = await inFlight.value", opennow)
-        self.assertIn("if openingBotID == botID {", opennow)
-        self.assertIn("if openTask == inFlight { openTask = nil }", opennow)
+        self.assertIn("if openingBotID == botID, openTask == inFlight {", opennow)
         self.assertIn("self.openingBotID = nil", opennow)
 
     def test_the_composer_floats_so_it_has_no_border(self) -> None:
