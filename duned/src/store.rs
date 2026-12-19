@@ -565,6 +565,12 @@ pub const KIND_CHAT: &str = "chat";
 /// the columns beside it; see `Store::append_bot_message`.
 pub const KIND_BOT_MESSAGE: &str = "bot-message";
 
+/// The `kind` on a routine's prompt row. A routine fires its prompt as the turn's words, but the
+/// prompt is the bot's own long instruction text, not something the owner said: the transcript
+/// draws the report and leaves the prompt behind the `routine` kind (`prompt_hidden` in the route
+/// shape) so the chat shows what the bot did, not the instructions it was given.
+pub const KIND_ROUTINE: &str = "routine";
+
 /// The columns every `HarnessRow` reader selects, in the order `harness_row_from` reads them.
 /// One list, so the paged transcript, the single-row read and the search cannot disagree about
 /// which column is which when one of them gains a field.
@@ -1588,12 +1594,38 @@ impl Store {
         role: &str,
         content: &str,
     ) -> i64 {
+        self.append_harness_message_kind(
+            bot,
+            conversation_id,
+            session_id,
+            turn_id,
+            role,
+            content,
+            KIND_CHAT,
+        )
+    }
+
+    /// The same insert as [`Store::append_harness_message_to`], with the row's `kind` set.
+    ///
+    /// A routine's prompt row is written with [`KIND_ROUTINE`]: it is a `user` row so the agent's
+    /// transcript and the marker ("the user's current request") agree, but the prompt is the
+    /// bot's own instructions rather than the owner's words, and the reader hides it.
+    pub fn append_harness_message_kind(
+        &self,
+        bot: &str,
+        conversation_id: &str,
+        session_id: &str,
+        turn_id: &str,
+        role: &str,
+        content: &str,
+        kind: &str,
+    ) -> i64 {
         let conn = self.conn.lock().unwrap();
         conn.execute(
             "INSERT INTO harness_messages
-                (bot, session_id, turn_id, role, content, timestamp, conversation_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![bot, session_id, turn_id, role, content, now(), conversation_id],
+                (bot, session_id, turn_id, role, content, timestamp, conversation_id, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![bot, session_id, turn_id, role, content, now(), conversation_id, kind],
         )
         .ok();
         conn.last_insert_rowid()
@@ -1650,19 +1682,23 @@ impl Store {
         let limit = limit.clamp(1, 200);
         // One column list, one mapper: the paged read, the single-row read and the search all ask
         // for a `HarnessRow`, and three copies of eleven indices is three places to forget a column.
+        // A routine's prompt row stays in the table (context injection and compaction read it),
+        // but it is the bot's own instructions, not words anyone in the chat said: every reader
+        // that pages the *shown* transcript — both apps, the browser page and the preview — leaves
+        // it out here, once.
         let sql = match before_id {
             Some(_) => format!(
                 "SELECT {HARNESS_COLUMNS} FROM harness_messages m
                  JOIN conversations c
                    ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
-                 WHERE m.bot = ?1 AND m.id < ?2
+                 WHERE m.bot = ?1 AND m.id < ?2 AND m.kind != '{KIND_ROUTINE}'
                  ORDER BY m.id DESC LIMIT ?3"
             ),
             None => format!(
                 "SELECT {HARNESS_COLUMNS} FROM harness_messages m
                  JOIN conversations c
                    ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
-                 WHERE m.bot = ?1
+                 WHERE m.bot = ?1 AND m.kind != '{KIND_ROUTINE}'
                  ORDER BY m.id DESC LIMIT ?2"
             ),
         };
@@ -1699,6 +1735,7 @@ impl Store {
              JOIN conversations c
                ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
              WHERE m.role IN ('user', 'assistant')
+               AND m.kind != '{KIND_ROUTINE}'
                AND m.content IS NOT NULL AND length(trim(m.content)) > 0
                AND m.content LIKE ?1 ESCAPE '\\'
              ORDER BY m.timestamp DESC, m.id DESC LIMIT ?2"
@@ -1717,6 +1754,20 @@ impl Store {
                 Ok(rows)
             })
             .unwrap_or_default()
+    }
+
+    /// Whether one conversation holds a routine's prompt row — the marker the transcript route
+    /// reports as `prompt_hidden`, since `harness_page` leaves those rows out.
+    pub fn has_routine_prompt(&self, bot: &str, conversation_id: &str) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM harness_messages
+                           WHERE bot = ?1 AND conversation_id = ?2 AND kind = ?3)",
+            params![bot, conversation_id, KIND_ROUTINE],
+            |r| r.get::<_, i64>(0),
+        )
+        .map(|found| found != 0)
+        .unwrap_or(false)
     }
 
     /// How much transcript this bot has, so a client can stop paging before it asks.
@@ -1815,6 +1866,7 @@ impl Store {
                ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
              WHERE m.bot = ?1 AND length(trim(m.content)) > 0
                AND m.role IN ('user','assistant')
+               AND m.kind != '{KIND_ROUTINE}'
              ORDER BY m.id DESC LIMIT 1"
         );
         conn.query_row(&sql, params![bot], |r| harness_row_from(r, 0))

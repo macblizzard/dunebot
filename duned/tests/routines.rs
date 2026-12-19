@@ -383,7 +383,8 @@ async fn a_one_shot_fires_once_records_and_reads_completed() {
         .expect("the row is still there");
     assert_eq!(row["runs"], serde_json::json!(1), "{row}");
 
-    // And the turn is a real transcript row: the prompt reached the bot.
+    // The turn is a real transcript row — the bot's report — but the routine's prompt is the
+    // bot's own instructions and is left out of the transcript the chat draws.
     let transcript: Value = client
         .get(format!("{}/v1/bots/aria/messages", server.base))
         .bearer_auth(&token)
@@ -393,15 +394,27 @@ async fn a_one_shot_fires_once_records_and_reads_completed() {
         .json()
         .await
         .expect("transcript body");
-    let texts: Vec<&str> = transcript["messages"]
-        .as_array()
-        .expect("rows")
+    let rows = transcript["messages"].as_array().expect("rows");
+    let texts: Vec<&str> = rows.iter().filter_map(|r| r["text"].as_str()).collect();
+    assert!(
+        texts.iter().any(|t| t.contains("fake: starting:")),
+        "the routine's answer is in the transcript: {texts:?}"
+    );
+    // The fixture's answer quotes its prompt, so check the *user* rows: the routine's prompt is
+    // never drawn as a message the owner sent.
+    let user_rows: Vec<&str> = rows
         .iter()
+        .filter(|r| r["role"].as_str() == Some("user"))
         .filter_map(|r| r["text"].as_str())
         .collect();
     assert!(
-        texts.iter().any(|t| t.contains("routines fired once")),
-        "the routine's prompt reached the bot: {texts:?}"
+        !user_rows.iter().any(|t| t.contains("routines fired once")),
+        "the routine's prompt is not drawn in the transcript: {user_rows:?}"
+    );
+    assert_eq!(
+        transcript["prompt_hidden"],
+        serde_json::json!(true),
+        "the page says a routine prompt was left out: {transcript}"
     );
 
     // The file is private after all of that writing.
@@ -715,13 +728,35 @@ async fn deleting_a_queued_routine_prevents_its_turn() {
                 .await
                 .expect("transcript body");
             let messages = transcript["messages"].as_array().expect("messages");
-            let has_prompt = |prompt: &str| {
-                messages
-                    .iter()
-                    .any(|row| row["text"].as_str() == Some(prompt))
-            };
-            assert!(has_prompt("surviving queued turn"));
-            assert!(!has_prompt("deleted queued turn"), "deleted routine fired");
+            // Routine prompts are not drawn: they survive only as the agent's context, so no
+            // `user` row the owner would read is a routine's prompt.
+            let user_prompts: Vec<&str> = messages
+                .iter()
+                .filter(|row| row["role"].as_str() == Some("user"))
+                .filter_map(|row| row["text"].as_str())
+                .filter(|text| {
+                    ["first turn", "deleted queued turn", "surviving queued turn"]
+                        .iter()
+                        .any(|prompt| *text == *prompt)
+                })
+                .collect();
+            assert!(
+                user_prompts.is_empty(),
+                "routine prompts are not drawn: {user_prompts:?} in {transcript}"
+            );
+            let answers = messages
+                .iter()
+                .filter(|row| row["role"].as_str() == Some("assistant"))
+                .filter_map(|row| row["text"].as_str())
+                .filter(|text| text.contains("tick"))
+                .count();
+            // `first turn` (busy 5 s) and `surviving queued turn` answered; the deleted one did not.
+            assert!(answers >= 2, "the surviving queued run answered: {transcript}");
+            assert_eq!(
+                transcript["prompt_hidden"],
+                serde_json::json!(true),
+                "the page says routine prompts were left out: {transcript}"
+            );
             return;
         }
     }
