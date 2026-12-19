@@ -4,6 +4,9 @@
 
 - **A chat no longer sits on "Opening…" after a swipe-back or a phone wake-up**: two causes fixed. A row tap during a pop, or on a stale path, now always pushes its screen (the path is emptied first when the list is the visible root) and a re-tap on a row whose open is in flight pushes and joins that open instead of dying. And the five-minute access-token mint is bounded to two 5 s attempts instead of one 20 s stall, while returning to the foreground pre-warms the token beside the face refresh — so one dead socket after sleep can no longer freeze every request and the opening screen behind it.
 - **The live status text shimmers like HQ's** — while the bot is working, a band `4ch + 80` wide leaning 15° sweeps across the state line at 200 pt/s and rests inside its 2 s lap: dark mode lights the glyphs up, light mode dims them, with HQ's 17-stop sine falloff; every shimmer reads the same clock and Reduce Motion turns it off. A waiting, failed or finished state holds still.
+- **Reply alerts render inline Markdown** — bold, links and code inside `> [!NOTE]`-style callouts now draw formatted instead of showing literal markers (#77).
+- **Code blocks keep their leading blank lines** — a fenced sample that starts with an empty line no longer loses it on the Mac or phone (#78).
+- **A late conversation open can no longer clear a same-bot Retry** — only the open that still owns the generation clears the indicator (#76), and iOS search scans only the visible streaming remainder so stale search hits are gone (#75).
 - **The state line keeps one row; launch still opens on roster + session.**
 
 ## 0.1.803

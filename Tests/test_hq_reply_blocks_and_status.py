@@ -115,7 +115,7 @@ class TheLiveStatusTextShimmers(unittest.TestCase):
         self.assertIn("public static let period: Double = 2", shim)
         self.assertIn("public static let leanDegrees: Double = 15", shim)
         self.assertIn("4 * (fontSize * 0.6) + 80", shim)
-        self.assertIn("Gradient.Stop(color: glow.opacity(alpha * dim)", shim)
+        self.assertIn("Gradient.Stop(color: glow.opacity(pair.1 * dim)", shim)
         self.assertIn("TimelineView(.animation(minimumInterval: 1.0 / 30))", shim)
         self.assertIn("if !active || reduceMotion {", shim)
         self.assertIn("truncatingRemainder(dividingBy: Self.period)", shim)
