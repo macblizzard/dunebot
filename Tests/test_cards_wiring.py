@@ -153,8 +153,16 @@ class LoaderTests(unittest.TestCase):
         self.assertIn("public func reset()", LOADER)
 
     def test_a_tap_ticks_the_chosen_action_and_locks_the_rest(self) -> None:
-        self.assertIn("resolved: Card.Resolved(action: action.send)", LOADER)
+        self.assertIn("ticked(card, send: action.send)", LOADER)
+        self.assertIn("resolved: Card.Resolved(action: send)", LOADER)
         self.assertIn("!card.isResolved", LOADER)
+        # The answer is remembered by session + card id (not the message row) and persisted, so a
+        # replied card stays ticked after the row is re-keyed or the app relaunches.
+        self.assertIn("private struct ChoiceKey: Hashable", LOADER)
+        self.assertIn("public init(store: UserDefaults? = nil)", LOADER)
+        self.assertIn("public static let shared = CardLoader(store: .standard)", LOADER)
+        self.assertIn('card.actions.contains(where: { $0.send == chosen || $0.label == chosen })', LOADER)
+        self.assertIn("remember(action.send, session: session, cardID: cardID)", LOADER)
         # The card itself is never mutated: the tick is a copy of the host's document, and an
         # optimistic tick must not lose the draft email it was drawn from — or, for a `blocks` card,
         # the block list that is the whole of what it draws.
@@ -173,6 +181,8 @@ class LoaderTests(unittest.TestCase):
             "testABrokenDocumentIsUnavailableNotACrash",
             "testChoosingAnActionTicksItAndLocksTheRest",
             "testASecondTapCannotAnswerTwice",
+            "testAnAnswerSurvivesTheRowBeingRekeyed",
+            "testAnAnswerSurvivesARelaunch",
             "testAFailedLoadLeavesTheProseExactlyAsWritten",
         ):
             self.assertIn(name, LOADER_TESTS, name)

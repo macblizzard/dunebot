@@ -61,7 +61,19 @@ public final class CardLoader {
 
     /// The cache every row shares. Two replies naming the same card are one request, and a row
     /// scrolled out and back in is not a second one.
-    public static let shared = CardLoader()
+    ///
+    /// The shared loader also remembers the answers this device gave, in `UserDefaults`, so an
+    /// approved card stays ticked after the app relaunches — even when the bot never wrote
+    /// `resolved` into the card file itself (the reported "it asks again after I chose").
+    public static let shared = CardLoader(store: .standard)
+
+    /// One answered card: the session and the card id, not the message that showed it. A row can
+    /// be re-keyed as a live message turns into a stored one (`live:…` → `row:NN`), and the answer
+    /// must survive that as well as a new launch.
+    private struct ChoiceKey: Hashable {
+        let session: String
+        let cardID: String
+    }
 
     private var states: [Key: State] = [:]
     /// A call already on its way, so two rows showing one card await it instead of starting another.
@@ -71,8 +83,53 @@ public final class CardLoader {
     /// never a wrong answer, because a row keeps its own copy in view state and only asks again for
     /// a card it does not hold.
     private static let cacheLimit = 256
+    /// The answers this device gave, keyed by session and card id. The default initialiser is
+    /// memory-only for tests; the shared loader passes the standard store.
+    private var choices: [ChoiceKey: String] = [:]
+    private let store: UserDefaults?
 
-    public init() {}
+    public init(store: UserDefaults? = nil) {
+        self.store = store
+    }
+
+    private static func defaultsKey(_ key: ChoiceKey) -> String {
+        "dune.card.chosen.\(key.session).\(key.cardID)"
+    }
+
+    /// The answer this device already gave this card, if any.
+    private func chosenAction(session: String, cardID: String) -> String? {
+        let key = ChoiceKey(session: session, cardID: cardID)
+        if let kept = choices[key] { return kept }
+        guard let stored = store?.string(forKey: Self.defaultsKey(key)), !stored.isEmpty else {
+            return nil
+        }
+        choices[key] = stored
+        return stored
+    }
+
+    private func remember(_ send: String, session: String, cardID: String) {
+        guard !send.isEmpty else { return }
+        let key = ChoiceKey(session: session, cardID: cardID)
+        choices[key] = send
+        store?.set(send, forKey: Self.defaultsKey(key))
+    }
+
+    /// The card as this device's answer left it — the host document is never rewritten, only the
+    /// copy that is drawn carries the tick.
+    private func ticked(_ card: Card, send: String) -> Card {
+        Card(schema: card.schema,
+             kind: card.kind,
+             title: card.title,
+             status: card.status,
+             body: card.body,
+             actions: card.actions,
+             resolved: Card.Resolved(action: send),
+             email: card.email,
+             // A block list is not a question, so it never resolves — but the copy is still the
+             // whole card, and dropping the blocks would leave the cached document unable to draw
+             // itself.
+             blocks: card.blocks)
+    }
 
     /// What is already known, without touching the network.
     public func state(cardID: String, session: String, message: String) -> State {
@@ -101,7 +158,15 @@ public final class CardLoader {
                 let answer = try await fetch(ref.id, session, message)
                 // `CardModel.decode` never throws: a document this client cannot draw is
                 // `.unavailable`, which the row shows as the same one-line apology.
-                return .loaded(CardModel.decode(answer.card))
+                var state = State.loaded(CardModel.decode(answer.card))
+                // An answered card stays answered here even when the host's copy never says so
+                // and the row was re-keyed or the app relaunched since the tap.
+                if case .loaded(.available(let card)) = state, !card.isResolved,
+                   let chosen = self.chosenAction(session: session, cardID: ref.id),
+                   card.actions.contains(where: { $0.send == chosen || $0.label == chosen }) {
+                    state = .loaded(.available(self.ticked(card, send: chosen)))
+                }
+                return state
             } catch let error as CardFetchError {
                 return .unavailable(error)
             } catch {
@@ -125,27 +190,23 @@ public final class CardLoader {
                        session: String,
                        message: String) -> State {
         let key = Key(session: session, message: message, cardID: cardID)
-        guard let known = states[key],
+        // The row may have been re-keyed since the card was drawn (a live message became a stored
+        // one): the same session and card id is the same card, and its choice is still this one.
+        let known = states[key]
+            ?? states.first { entry in
+                entry.key.session == session && entry.key.cardID == cardID
+                    && entry.value.card != nil
+            }?.value
+        guard let known,
               case .loaded(.available(let card)) = known,
               !card.isResolved else {
             return states[key] ?? .idle
         }
         // `Card` is immutable on purpose — the chosen action is a copy, so the cached document
         // stays exactly what the host sent and the tick is clearly this device's own optimism.
-        let ticked = Card(schema: card.schema,
-                          kind: card.kind,
-                          title: card.title,
-                          status: card.status,
-                          body: card.body,
-                          actions: card.actions,
-                          resolved: Card.Resolved(action: action.send),
-                          email: card.email,
-                          // A block list is not a question, so it never resolves — but the copy is
-                          // still the whole card, and dropping the blocks would leave the cached
-                          // document unable to draw itself.
-                          blocks: card.blocks)
-        let state = State.loaded(.available(ticked))
+        let state = State.loaded(.available(ticked(card, send: action.send)))
         states[key] = state
+        remember(action.send, session: session, cardID: cardID)
         return state
     }
 
@@ -154,5 +215,6 @@ public final class CardLoader {
     public func reset() {
         states.removeAll()
         inFlight.removeAll()
+        choices.removeAll()
     }
 }

@@ -204,6 +204,49 @@ final class CardLoaderTests: XCTestCase {
         XCTAssertTrue(scan.prose.contains("Say yes and I will book it."))
     }
 
+    func testAnAnswerSurvivesTheRowBeingRekeyed() async throws {
+        // The live message becomes a stored one after the turn: a new message id for the same
+        // card, whose host copy still says unresolved (the bot never wrote `resolved`).
+        let loader = CardLoader()
+        let fetch = { (_: String, _: String, _: String) in
+            CardFetch(card: self.cardJSON(), mtime: "", final: false)
+        }
+        _ = await loader.load(ref(), session: session, message: "live:harness-1", using: fetch)
+        let card = loader.state(cardID: "c-9b", session: session, message: "live:harness-1").card
+        let approve = try XCTUnwrap(card?.actions.first)
+        _ = loader.choose(approve, cardID: "c-9b", session: session, message: "live:harness-1")
+
+        let reloaded = await loader.load(ref(), session: session, message: "row:99", using: fetch)
+        guard case .loaded(.available(let answered)) = reloaded else {
+            return XCTFail("the card should reload, got \(reloaded)")
+        }
+        XCTAssertTrue(answered.isResolved)
+        XCTAssertEqual(answered.state(of: approve), .chosen)
+        XCTAssertEqual(answered.state(of: answered.actions[1]), .locked)
+    }
+
+    func testAnAnswerSurvivesARelaunch() async throws {
+        let suite = "CardLoaderTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let fetch = { (_: String, _: String, _: String) in
+            CardFetch(card: self.cardJSON(), mtime: "", final: false)
+        }
+        let first = CardLoader(store: defaults)
+        _ = await first.load(ref(), session: session, message: message, using: fetch)
+        let approve = try XCTUnwrap(first.state(cardID: "c-9b", session: session, message: message).card?.actions.first)
+        _ = first.choose(approve, cardID: "c-9b", session: session, message: message)
+
+        let second = CardLoader(store: defaults)
+        let reloaded = await second.load(ref(), session: session, message: message, using: fetch)
+        guard case .loaded(.available(let answered)) = reloaded else {
+            return XCTFail("the card should reload, got \(reloaded)")
+        }
+        XCTAssertEqual(answered.resolved?.action, "APPROVE c-9b",
+                       "the tick this device gave the card is remembered across launches")
+        XCTAssertEqual(answered.state(of: approve), .chosen)
+    }
+
     func testResetForgetsEveryRead() async {
         let loader = CardLoader()
         _ = await loader.load(ref(), session: "s1", message: message) { _, _, _ in

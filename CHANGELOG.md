@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.805
+
+- **An answered approval card stays answered** — the tick and lock this device gave a card are remembered by session + card id, not only by the message row that showed it, and survive the row being re-keyed from a live message to a stored one and a relaunch. So a card whose host file still says unresolved (the bot never wrote `resolved`) no longer comes back active and re-sends the same APPROVE message on a second tap.
+
 ## 0.1.804
 
 - **A chat no longer sits on "Opening…" after a swipe-back or a phone wake-up**: two causes fixed. A row tap during a pop, or on a stale path, now always pushes its screen (the path is emptied first when the list is the visible root) and a re-tap on a row whose open is in flight pushes and joins that open instead of dying. And the five-minute access-token mint is bounded to two 5 s attempts instead of one 20 s stall, while returning to the foreground pre-warms the token beside the face refresh — so one dead socket after sleep can no longer freeze every request and the opening screen behind it.
