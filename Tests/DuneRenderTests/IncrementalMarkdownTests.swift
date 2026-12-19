@@ -18,6 +18,18 @@ final class IncrementalMarkdownTests: XCTestCase {
         XCTAssertTrue(blocks.contains(.rule))
     }
 
+    func testIndentedClosingFenceKeepsFollowingProseSeparate() {
+        for spaces in 1...3 {
+            var md = IncrementalMarkdown()
+            md.append("```swift\n    ```\n")
+            md.append(String(repeating: " ", count: spaces) + "```\t\nAfter")
+            XCTAssertEqual(md.blocks, [
+                .code(language: "swift", body: "    ```", closed: true),
+                .paragraph("After"),
+            ])
+        }
+    }
+
     func testLongFenceContainsShorterFences() {
         var md = IncrementalMarkdown()
         let sample = "```swift\nlet x = 1\n```\n````text"

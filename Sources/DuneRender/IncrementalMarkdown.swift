@@ -140,9 +140,11 @@ public struct IncrementalMarkdown: Sendable {
                 while index < lines.count {
                     let inner = lines[index].text
                     index += 1
-                    let closingWidth = inner.prefix { $0 == "`" }.count
+                    let indent = inner.prefix(3).prefix { $0 == " " }.count
+                    let candidate = inner.dropFirst(indent)
+                    let closingWidth = candidate.prefix { $0 == "`" }.count
                     if closingWidth >= fenceWidth,
-                       inner.dropFirst(closingWidth).allSatisfy({ $0 == " " || $0 == "\t" }) {
+                       candidate.dropFirst(closingWidth).allSatisfy({ $0 == " " || $0 == "\t" }) {
                         closed = true
                         break
                     }
