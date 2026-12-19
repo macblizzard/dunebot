@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import DuneUI
 @testable import DuneKit
@@ -17,6 +18,34 @@ final class WorkingStatusLineTests: XCTestCase {
         XCTAssertEqual(WorkingStatus.line(for: .waiting, step: "running npm test"), WorkingStatus.phrase(for: .waiting))
         XCTAssertEqual(WorkingStatus.line(for: .blocked, step: "running npm test"), WorkingStatus.phrase(for: .blocked))
         XCTAssertEqual(WorkingStatus.line(for: .done, step: "running npm test"), WorkingStatus.phrase(for: .done))
+    }
+
+    func testAFastCallIsHeldForTheMinimumDwell() {
+        var reel = WorkingStepReel()
+        let t0 = Date(timeIntervalSince1970: 100)
+        XCTAssertEqual(reel.offer("reading a.swift", at: t0), 0)
+        XCTAssertEqual(reel.shown, "reading a.swift")
+        // A faster call cannot replace it yet: it waits out the rest of the dwell.
+        let wait = reel.offer("reading b.swift", at: t0.addingTimeInterval(0.25))
+        XCTAssertEqual(wait, WorkingStatus.minimumDwell - 0.25, accuracy: 0.0001)
+        XCTAssertEqual(reel.shown, "reading a.swift")
+        // After the dwell a different call replaces it immediately.
+        XCTAssertEqual(reel.offer("reading c.swift", at: t0.addingTimeInterval(1.2)), 0)
+        XCTAssertEqual(reel.shown, "reading c.swift")
+    }
+
+    func testABetweenCallsGapKeepsTheLastCall() {
+        var reel = WorkingStepReel()
+        let t0 = Date(timeIntervalSince1970: 200)
+        reel.offer("running npm test", at: t0)
+        // Nil means no tool running this instant; the held call stays on the line.
+        XCTAssertEqual(reel.offer(nil, at: t0.addingTimeInterval(3)), 0)
+        XCTAssertEqual(reel.shown, "running npm test")
+        // A new turn's first call after the terminal clear is accepted at once.
+        reel.clear()
+        XCTAssertNil(reel.shown)
+        XCTAssertEqual(reel.offer("searching the web", at: t0.addingTimeInterval(10)), 0)
+        XCTAssertEqual(reel.shown, "searching the web")
     }
 
     func testWithoutAStepNoStateWordIsShown() {

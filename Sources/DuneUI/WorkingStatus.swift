@@ -94,6 +94,21 @@ public struct WorkingStatus: View {
         return ""
     }
 
+    /// The shortest time a live call stays on the line before another call may replace it. A fast
+    /// tool (a read, a glob) can finish in tens of milliseconds; without a floor its phrase would
+    /// flash past unreadably between faster calls.
+    public static let minimumDwell: TimeInterval = 1.0
+
+    /// Whether this activity ends the turn's working line (and so drops the held tool phrase).
+    public static func isTerminal(_ activity: BotAvatarActivity) -> Bool {
+        switch activity {
+        case .waiting, .blocked, .done, .idle: return true
+        default: return false
+        }
+    }
+
+    @State private var reel = WorkingStepReel()
+
     public init(bot: String? = nil,
                 activity: BotAvatarActivity = .working,
                 color: String? = nil,
@@ -144,6 +159,35 @@ public struct WorkingStatus: View {
         }
         .padding(.vertical, 2)
         .accessibilityLabel("Dunebot is working")
+        // A live call is held on the line until the next one can replace it; between calls the
+        // last call stays visible instead of the row falling back to a bare clock. Ending the turn
+        // clears the hold so the next turn starts crisp.
+        .task(id: "\(activity.rawValue)|\(step ?? "")") {
+            await holdStep(step)
+        }
+        .onChange(of: activity) { _, now in
+            if WorkingStatus.isTerminal(now) { reel.clear() }
+        }
+    }
+
+    /// Feed the view's current live call into the hold. The `.task(id: step)` cancellation makes a
+    /// newer call supersede a pending swap; the old phrase stays until the dwell has passed.
+    @MainActor
+    private func holdStep(_ step: String?) async {
+        guard let next = WorkingStatus.trimmedStep(step) else { return }
+        let wait = reel.offer(next, at: Date())
+        guard wait > 0 else { return }
+        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+        guard !Task.isCancelled else { return }
+        reel.accept(next, at: Date())
+    }
+
+    /// The step with its edges cut, or nil when there is nothing to say.
+    public static func trimmedStep(_ step: String?) -> String? {
+        guard let value = step?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
+            return nil
+        }
+        return value
     }
 
     /// The line itself. When it changes (one tool gives way to the next) the old line reels up and
@@ -151,7 +195,7 @@ public struct WorkingStatus: View {
     /// activity line turns over. Reduce Motion swaps the words in place.
     @ViewBuilder
     private var statusText: some View {
-        let text = WorkingStatus.line(for: activity, step: step)
+        let text = WorkingStatus.line(for: activity, step: reel.shown)
         if text.isEmpty {
             // Between tool calls the state word is gone on purpose: the moving face and the clock
             // are the status, so nothing flips in and out beside a live call.
@@ -187,5 +231,45 @@ public struct WorkingStatus: View {
         case .waiting, .blocked, .done, .idle: return false
         default: return true
         }
+    }
+}
+
+
+/// The live-call line's hold: a call stays visible for at least `minimumDwell`, and the last call
+/// kept through the gap until the next one arrives (the row never drops back to a bare clock
+/// between calls). Cleared at the end of the turn.
+public struct WorkingStepReel: Equatable, Sendable {
+    public private(set) var shown: String?
+    private var shownAt: Date?
+
+    public init() {}
+
+    /// Offer the current live call. Returns 0 when it is accepted now (first call, same call, or
+    /// the previous call has had its dwell) and otherwise the seconds to wait before accepting it.
+    /// `nil` (no tool running this moment) keeps the held call on the line.
+    @discardableResult
+    public mutating func offer(_ candidate: String?, at now: Date) -> TimeInterval {
+        guard let candidate, !candidate.isEmpty else { return 0 }
+        if candidate == shown { return 0 }
+        if shown != nil, let shownAt {
+            let elapsed = max(0, now.timeIntervalSince(shownAt))
+            if elapsed < WorkingStatus.minimumDwell {
+                return WorkingStatus.minimumDwell - elapsed
+            }
+        }
+        shown = candidate
+        shownAt = now
+        return 0
+    }
+
+    /// Take the pending candidate once the dwell has passed.
+    public mutating func accept(_ candidate: String, at now: Date) {
+        shown = candidate
+        shownAt = now
+    }
+
+    public mutating func clear() {
+        shown = nil
+        shownAt = nil
     }
 }

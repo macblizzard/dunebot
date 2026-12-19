@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.808
+
+- **A live tool call stays readable and never leaves a blank gap** — the status line holds a call for at least 1 second (a fast read or glob can no longer flash past), keeps the last call visible between calls instead of falling back to a bare timer, and only replaces it when the next call has had its turn; ending the turn clears the hold.
+
 ## 0.1.807
 
 - **A card choice is silent and never comes back as a chat bubble** — tapping an option on a native approval card now sends its action text to the bot as a hidden prompt: the bot acts on it, the card shows its resolved tick, and no device draws "APPROVE c-…" as a message the person typed (not immediately, not after reloading the transcript, and not on another device — the host stores that row with a hidden `card` kind that every shown-transcript reader leaves out). This also covers a card answered while a turn is already running.

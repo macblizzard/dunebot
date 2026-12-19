@@ -92,6 +92,19 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
         self.assertIn('return ""', block)
         self.assertIn("if text.isEmpty {", row)
 
+    def test_a_live_call_is_held_for_a_second_and_kept_between_calls(self) -> None:
+        row = read("Sources/DuneUI/WorkingStatus.swift")
+        self.assertIn("public static let minimumDwell: TimeInterval = 1.0", row)
+        self.assertIn("await holdStep(step)", row)
+        self.assertIn("let wait = reel.offer(next, at: Date())", row)
+        self.assertIn("reel.accept(next, at: Date())", row)
+        self.assertIn("WorkingStatus.line(for: activity, step: reel.shown)", row)
+        self.assertIn("if WorkingStatus.isTerminal(now) { reel.clear() }", row)
+        self.assertIn("public struct WorkingStepReel: Equatable, Sendable", row)
+        # Nil (no tool this instant) keeps the held call rather than blanking the line.
+        reel = row[row.index("public struct WorkingStepReel"):]
+        self.assertIn("guard let candidate, !candidate.isEmpty else { return 0 }", reel)
+
     def test_the_phrase_masks_secrets(self) -> None:
         phrase = read("Sources/DuneKit/ToolPhrase.swift")
         self.assertIn("redact(", phrase)
