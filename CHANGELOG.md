@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.806
+
+- **A card choice is silent and never comes back as a chat bubble** — tapping an option on a native approval card now sends its action text to the bot as a hidden prompt: the bot acts on it, the card shows its resolved tick, and no device draws "APPROVE c-…" as a message the person typed (not immediately, not after reloading the transcript, and not on another device — the host stores that row with a hidden `card` kind that every shown-transcript reader leaves out). This also covers a card answered while a turn is already running.
+- **An answered card stays answered** — the tick and lock this device gave a card are remembered by session + card id, not only by the message row that showed it, and survive the row being re-keyed from a live message to a stored one and a relaunch. So a card whose host file still says unresolved (the bot never wrote `resolved`) no longer comes back active and re-sends the same APPROVE message on a second tap.
+
 ## 0.1.805
 
 - **An answered approval card stays answered** — the tick and lock this device gave a card are remembered by session + card id, not only by the message row that showed it, and survive the row being re-keyed from a live message to a stored one and a relaunch. So a card whose host file still says unresolved (the bot never wrote `resolved`) no longer comes back active and re-sends the same APPROVE message on a second tap.

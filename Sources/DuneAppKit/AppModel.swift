@@ -2979,7 +2979,12 @@ public final class AppModel: ObservableObject {
         return error.localizedDescription
     }
 
+    /// True only while `sendCardAction` is driving the ordinary `send()` path: the words are a
+    /// card's chosen option, so they travel as a hidden prompt and never draw a user bubble.
+    private var sendingCardAction = false
+
     public func send() async {
+        let cardAction = sendingCardAction
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         // An attachment on its own is a complete message: a PDF with no comment is a normal thing
         // to send, and refusing it here made "attach a file, tap send" look like a dead button.
@@ -3077,10 +3082,14 @@ public final class AppModel: ObservableObject {
         // The bubble shows what the user typed; an attachment-only send names its files instead of
         // rendering an empty row.
         let bubbleText = text.isEmpty ? attachedNames.joined(separator: ", ") : text
-        transcript.append(TranscriptEntry(id: optimisticID, role: .user, text: bubbleText,
-                                          at: Date(), attachments: sentAttachments))
-        // Remembered for the next launch: a transcript reloaded from the host has no pictures.
-        SentAttachmentVault.record(sessionID: sid, text: bubbleText, attachments: sentAttachments)
+        // A card action is a control, not typed words: no optimistic bubble for it, here or in the
+        // stored transcript the host writes with `kind = "card"`.
+        if !cardAction {
+            transcript.append(TranscriptEntry(id: optimisticID, role: .user, text: bubbleText,
+                                              at: Date(), attachments: sentAttachments))
+            // Remembered for the next launch: a transcript reloaded from the host has no pictures.
+            SentAttachmentVault.record(sessionID: sid, text: bubbleText, attachments: sentAttachments)
+        }
         if !isMidTurn {
             setStreamed("")
             reasoningText = ""
@@ -3121,11 +3130,29 @@ public final class AppModel: ObservableObject {
             lastSendError = error.localizedDescription
             ClientLog.note("send failed: \(error.localizedDescription)",
                            level: .error, category: "send")
-            draft = text // never lose what the user typed
+            // Never lose what the user typed. A card action is not typed words: keep them out of
+            // the composer, the error line already says what happened.
+            if !cardAction { draft = text // never lose what the user typed
+            }
             // By id, not by position: switching bots or sessions while the submit was in flight
             // empties the transcript, and a blind `removeLast()` would trap on it.
             transcript.removeAll { $0.id == optimisticID }
         }
+    }
+
+    /// A card button was tapped: send its action text as the bot's next prompt without ever drawing
+    /// it as a message the person typed. The card's own tick is the visible answer; the host marks
+    /// the prompt row hidden so no device, now or after a reload, shows "APPROVE c-…" in the chat.
+    public func sendCardAction(_ text: String) async {
+        let action = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !action.isEmpty, !sending else { return }
+        let typed = draft
+        draft = action
+        sendingCardAction = true
+        defer { sendingCardAction = false }
+        await send()
+        // Never leave the action's words in the composer; put back whatever the person was typing.
+        if draft.isEmpty || draft == action { draft = typed }
     }
 
     // MARK: Which path runs this bot's turns
@@ -3139,6 +3166,7 @@ public final class AppModel: ObservableObject {
     /// (a send is never refused for being busy), and none of those is one of the engine's four
     /// mid-turn dispositions, so nothing is announced that the daemon did not say.
     private func submitTurn(sid: SessionID, text: String) async throws {
+        let card = sendingCardAction
         guard let bot = selectedBotID, let events = botEvents else {
             throw BotEventsError.notHarnessBacked
         }
@@ -3159,7 +3187,11 @@ public final class AppModel: ObservableObject {
         }
         harnessStreamBot = bot
         observeHarnessEvents()
-        _ = try await events.send(bot: bot, text: text)
+        if card {
+            _ = try await events.send(bot: bot, text: text, card: true)
+        } else {
+            _ = try await events.send(bot: bot, text: text)
+        }
         // A turn can end before this POST returns (a refusal, or an answer with no text). The
         // spinner follows the host's registry from the first moment, not a local timer: if `/turn`
         // already says it is over, this clears it now instead of waiting for a terminal frame that
@@ -3802,31 +3834,44 @@ public final class AppModel: ObservableObject {
     /// * Any other refusal → the host's sentence above the composer and the words back in it,
     ///   because the only thing the owner can do next is send them again.
     public func steer(_ text: String, turnID: String) async {
+        let card = sendingCardAction
         guard let bot = selectedBotID, let events = botEvents else {
-            draft = text
+            if !card { draft = text }
             announceNote(HostRouteRefusal(.sessionSteer).message)
             return
         }
         do {
-            let ack = try await events.steer(bot: bot, turnID: turnID, text: text)
+            let ack: HostSteerAck
+            if card {
+                ack = try await events.steerCard(bot: bot, turnID: turnID, text: text)
+            } else {
+                ack = try await events.steer(bot: bot, turnID: turnID, text: text)
+            }
             // The host wrote the row before it answered, so the read is what puts it in the
-            // transcript — at the point it was sent, above the rest of the answer.
+            // transcript — at the point it was sent, above the rest of the answer. A card action's
+            // row is `kind = "card"` and the transcript leaves it out, so nothing is echoed here.
             let read = await refreshHarnessTranscript(bot)
-            if !read {
+            if !read && !card {
                 // The conversation could not be re-read (a dropped stream, a host that stopped
                 // answering): echo the words locally rather than pretend the correction vanished.
                 transcript.append(TranscriptEntry(id: "steer-\(ack.turnID)-\(UUID().uuidString)",
                                                   role: .user, text: ack.text, at: ack.at ?? Date()))
             }
-            if ack.queued {
-                let place = ack.position.map { " (number \($0) in its queue)" } ?? ""
-                announceNote("Queued\(place) — it runs the moment this turn ends")
-            } else {
-                announceNote("Correction sent into the turn that is running")
+            if !card {
+                if ack.queued {
+                    let place = ack.position.map { " (number \($0) in its queue)" } ?? ""
+                    announceNote("Queued\(place) — it runs the moment this turn ends")
+                } else {
+                    announceNote("Correction sent into the turn that is running")
+                }
             }
             lastSendError = nil
         } catch {
             if Self.isSteerUnsupported(error) {
+                if card {
+                    lastSendError = "This bot cannot take a card choice mid-turn — tap the card again when it is done."
+                    return
+                }
                 steerOffer = SteerOffer(turnID: turnID, text: text)
                 lastSendError = nil
                 announceNote("This bot's driver cannot take a mid-turn correction — cancel the turn "
@@ -3837,8 +3882,8 @@ public final class AppModel: ObservableObject {
             }
             let why = Self.retireReason(error)
             lastSendError = why
-            announceNote(why)
-            draft = text
+            if !card { announceNote(why) }
+            if !card { draft = text }
             ClientLog.note("steer refused: \(why)", level: .warning, category: "send")
         }
     }

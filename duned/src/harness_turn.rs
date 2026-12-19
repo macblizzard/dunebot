@@ -603,6 +603,30 @@ impl TurnHub {
         turn_id: &str,
         text: String,
     ) -> Result<SteerHand, SteerRefused> {
+        self.hand_steer_marked(store, bot, turn_id, text, false)
+    }
+
+    /// The same mid-turn hand-over for a card action's text: `card` writes the queued row with
+    /// `kind = "card"` so no transcript shows it.
+    fn hand_steer_card(
+        &self,
+        store: &Store,
+        bot: &str,
+        turn_id: &str,
+        text: String,
+        card: bool,
+    ) -> Result<SteerHand, SteerRefused> {
+        self.hand_steer_marked(store, bot, turn_id, text, card)
+    }
+
+    fn hand_steer_marked(
+        &self,
+        store: &Store,
+        bot: &str,
+        turn_id: &str,
+        text: String,
+        card: bool,
+    ) -> Result<SteerHand, SteerRefused> {
         let mut running = match self.running.lock() {
             Ok(running) => running,
             Err(poisoned) => poisoned.into_inner(),
@@ -627,14 +651,26 @@ impl TurnHub {
         // owner's words the moment they were sent, and a correction that was refused never exists as
         // a row at all. It belongs to the conversation the turn is speaking in, and — until the
         // queue fires it — to the turn it interrupted.
-        let row = store.append_harness_message_to(
-            bot,
-            &conversation,
-            &conversation,
-            turn_id,
-            "user",
-            &text,
-        );
+        let row = if card {
+            store.append_harness_message_kind(
+                bot,
+                &conversation,
+                &conversation,
+                turn_id,
+                "user",
+                &text,
+                crate::store::KIND_CARD,
+            )
+        } else {
+            store.append_harness_message_to(
+                bot,
+                &conversation,
+                &conversation,
+                turn_id,
+                "user",
+                &text,
+            )
+        };
         queue.push_back(Queued {
             row,
             text,
@@ -668,6 +704,7 @@ impl TurnHub {
         conversation_id: &str,
         zone: Option<String>,
         platform: crate::prompt::Platform,
+        card: bool,
     ) -> Result<SteerHand, SteerRefused> {
         let mut running = match self.running.lock() {
             Ok(running) => running,
@@ -690,14 +727,26 @@ impl TurnHub {
         if queue.len() >= MAX_QUEUED {
             return Err(SteerRefused::Full(queue.len()));
         }
-        let row = store.append_harness_message_to(
-            bot,
-            conversation_id,
-            conversation_id,
-            turn_id,
-            "user",
-            &text,
-        );
+        let row = if card {
+            store.append_harness_message_kind(
+                bot,
+                conversation_id,
+                conversation_id,
+                turn_id,
+                "user",
+                &text,
+                crate::store::KIND_CARD,
+            )
+        } else {
+            store.append_harness_message_to(
+                bot,
+                conversation_id,
+                conversation_id,
+                turn_id,
+                "user",
+                &text,
+            )
+        };
         queue.push_back(Queued {
             row,
             text,
@@ -1127,6 +1176,10 @@ struct TurnInput {
     /// The prompt is a routine's own instructions, not something the owner said: its `user` row is
     /// written with `kind = "routine"` and the transcript route leaves it out of the chat.
     routine: bool,
+    /// The prompt is a card action's text (`APPROVE c-…`) chosen by tapping a card button: the bot
+    /// gets it as the turn's words, but its `user` row is written with `kind = "card"` and no
+    /// transcript shows it — a tap is a control, not a chat message.
+    card: bool,
 }
 
 /// How often a running turn says "still working" on the event stream.
@@ -1275,6 +1328,8 @@ async fn run_turn(
     if input.user_row.is_none() {
         let kind = if input.routine {
             crate::store::KIND_ROUTINE
+        } else if input.card {
+            crate::store::KIND_CARD
         } else {
             crate::store::KIND_CHAT
         };
@@ -1977,6 +2032,7 @@ fn settle_or_drain(st: &Arc<AppState>, bot: &str, turn_id: &str) {
             platform: next.platform,
             user_row: Some(next.row),
             routine: false,
+            card: false,
         },
     ));
 }
@@ -2217,6 +2273,9 @@ pub async fn post_message(
     // Where the owner is, as the device knows it. Optional on purpose: an app that predates this
     // field sends no zone and the fleet rules' fallback applies, so the rollout cannot break a send.
     let zone = crate::prompt::client_timezone(value.get("timezone").and_then(Value::as_str));
+    // A card's button sends its action as a prompt the bot acts on, but the transcript must never
+    // draw it as something the person typed: `card: true` marks the row hidden.
+    let card = value.get("card").and_then(Value::as_bool).unwrap_or(false);
 
     if !binding::has_binding_file(&st.home, &bot) {
         return Err(bad(StatusCode::NOT_FOUND, "no such bot"));
@@ -2254,6 +2313,7 @@ pub async fn post_message(
                 &conversation.id,
                 zone.clone(),
                 crate::prompt::Platform::App,
+                card,
             );
             match take_mid_turn(&bot, &running, &text, hand).await? {
                 MidTurn::Answered(mut answer) => {
@@ -2285,6 +2345,7 @@ pub async fn post_message(
                 zone: zone.clone(),
                 platform: crate::prompt::Platform::App,
                 routine: false,
+                card,
             },
         ));
 
@@ -2357,6 +2418,7 @@ pub(crate) async fn forward_bot_message(
                     conversation_id,
                     None,
                     crate::prompt::Platform::Bot,
+                    false,
                 ) {
                     Ok(hand) => match take_mid_turn(bot, &running, prompt, Ok(hand)).await? {
                         MidTurn::Answered(_) => return Ok(Forwarded { reply: None }),
@@ -2398,6 +2460,7 @@ pub(crate) async fn forward_bot_message(
                 zone: None,
                 platform: crate::prompt::Platform::Bot,
                 routine: false,
+                card: false,
             },
         ));
         let deadline = tokio::time::Instant::now() + wait;
@@ -2778,10 +2841,15 @@ pub async fn steer_turn(
             "a correction is longer than 8000 characters",
         ));
     }
+    let card = value.get("card").and_then(Value::as_bool).unwrap_or(false);
 
     // One decision, taken under the slot's own lock: into the live turn, or onto the host's queue —
     // or refused, with the reason the HTTP answer names.
-    let hand = hub().hand_steer(&st.store, &bot, &turn_id, text.clone());
+    let hand = if card {
+        hub().hand_steer_card(&st.store, &bot, &turn_id, text.clone(), true)
+    } else {
+        hub().hand_steer(&st.store, &bot, &turn_id, text.clone())
+    };
     match take_mid_turn(&bot, &turn_id, &text, hand).await? {
         MidTurn::Answered(answer) => Ok((StatusCode::ACCEPTED, Json(answer))),
         MidTurn::Retry(SteerRefused::NotRunning) => Err(refused(
@@ -3435,6 +3503,7 @@ fn claim_and_spawn(
             zone: None,
             platform,
             routine,
+            card: false,
         },
     ));
     Ok(RoutineFire { turn_id, receiver })
@@ -4637,6 +4706,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A card's option is a control, not typed words: the action text reaches the agent as the
+    /// turn's prompt but its `card` row never draws in the transcript, preview or search.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_card_action_is_tagged_and_left_out_of_the_transcript() {
+        let dir = scratch("card-action");
+        let st = state_on(&dir);
+        binding_for(&st.home, "cardbot", r#"{"harness":"opencode"}"#);
+        let conversation = st.store.conversation_ensure("cardbot");
+        let ordinary = st.store.append_harness_message_to(
+            "cardbot", &conversation.id, &conversation.id, "turn-1", "user", "clean the caches",
+        );
+        let action = st.store.append_harness_message_kind(
+            "cardbot", &conversation.id, &conversation.id, "turn-1", "user",
+            "APPROVE c-test-card", crate::store::KIND_CARD,
+        );
+        let answer = st.store.append_harness_message_to(
+            "cardbot", &conversation.id, &conversation.id, "turn-1", "assistant", "cleared",
+        );
+        st.store.finish_harness_message("cardbot", answer, "cleared");
+
+        let stored = st.store.harness_row("cardbot", action).expect("the action row is kept");
+        assert_eq!(stored.kind, crate::store::KIND_CARD);
+        assert!(st.store.harness_recent_in("cardbot", &conversation.id, 10)
+            .iter().any(|row| row.id == action), "the agent still reads the action from context");
+
+        let page = get_messages(
+            State(Arc::clone(&st)), auth(), Path("cardbot".to_string()),
+            Query(PageQuery { before: None, limit: None }),
+        ).await.expect("the transcript");
+        let messages = page.0["messages"].as_array().expect("messages");
+        let ids: Vec<i64> = messages.iter().filter_map(|row| row["id"].as_i64()).collect();
+        assert!(ids.contains(&ordinary) && ids.contains(&answer), "{messages:?}");
+        assert!(!ids.contains(&action), "the card action is not drawn: {messages:?}");
+        assert!(!messages.iter().any(|row| row["text"].as_str()
+            .map(|t| t.contains("APPROVE c-test-card")).unwrap_or(false)),
+            "no row carries the action text: {messages:?}");
+        let preview = st.store.harness_preview("cardbot").expect("a preview");
+        assert_eq!(preview.id, answer, "the preview is the reply, not the hidden action");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// One queue per conversation, drained in order and exactly once: each turn that ends hands the
     /// slot to the message at the front, and the last hand-back frees the bot.
     #[tokio::test]
@@ -4727,6 +4837,7 @@ mod tests {
                 zone: None,
                 platform: crate::prompt::Platform::App,
                 routine: false,
+                card: false,
             },
         )
         .await;

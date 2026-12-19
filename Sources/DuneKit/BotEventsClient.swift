@@ -984,7 +984,7 @@ public actor BotEventsClient {
     /// `POST /v1/bots/{bot}/messages` — the harness turn.
     ///
     /// One prompt: the host claims the turn, persists the rows and streams the reply.
-    public func send(bot: String, text: String) async throws -> HarnessTurn {
+    public func send(bot: String, text: String, card: Bool = false) async throws -> HarnessTurn {
         let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw BotEventsError.noBot }
 
@@ -1000,6 +1000,9 @@ public actor BotEventsClient {
         var body: [String: Any] = ["text": text]
         let zone = TimeZone.current.identifier
         if !zone.isEmpty { body["timezone"] = zone }
+        // A card's button sends its action as a prompt the bot acts on; the flag keeps its words
+        // out of every shown transcript (the card's tick is the only visible state).
+        if card { body["card"] = true }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         // This turn's stage marks start here, so the one line the next report reads is this turn's
@@ -2257,6 +2260,28 @@ extension BotEventsClient {
                                       url: try Self.steerURL(bot: botName, turnID: turnID,
                                                              base: endpoint.baseURL),
                                       body: ["text": body],
+                                      via: endpoint)
+        return HostSteerAck(bot: (object["bot"] as? String) ?? botName,
+                            turnID: (object["turn_id"] as? String) ?? turnID,
+                            text: (object["text"] as? String) ?? body,
+                            at: Self.date(object["at"]),
+                            queued: (object["queued"] as? Bool) ?? false,
+                            position: object["position"] as? Int)
+    }
+
+    /// A card action chosen while a turn is running: the same steer route with `card: true`, so the
+    /// host writes the prompt row hidden instead of drawing "APPROVE c-…" in the chat.
+    public func steerCard(bot: String, turnID: String, text: String) async throws -> HostSteerAck {
+        let botName = try Self.botName(bot)
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else {
+            throw BotEventsError.hostRefused(status: 422, detail: "a correction cannot be empty")
+        }
+        let endpoint = try await endpoint()
+        let object = try await answer(.post,
+                                      url: try Self.steerURL(bot: botName, turnID: turnID,
+                                                             base: endpoint.baseURL),
+                                      body: ["text": body, "card": true],
                                       via: endpoint)
         return HostSteerAck(bot: (object["bot"] as? String) ?? botName,
                             turnID: (object["turn_id"] as? String) ?? turnID,

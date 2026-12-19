@@ -570,6 +570,10 @@ pub const KIND_BOT_MESSAGE: &str = "bot-message";
 /// draws the report and leaves the prompt behind the `routine` kind (`prompt_hidden` in the route
 /// shape) so the chat shows what the bot did, not the instructions it was given.
 pub const KIND_ROUTINE: &str = "routine";
+/// The `kind` on a card action's prompt row. A card tap is a control, not a chat message: its
+/// action text (`APPROVE c-…`) reaches the agent as the turn's words, but the row is hidden from
+/// every shown transcript the same way a routine's prompt is.
+pub const KIND_CARD: &str = "card";
 
 /// The columns every `HarnessRow` reader selects, in the order `harness_row_from` reads them.
 /// One list, so the paged transcript, the single-row read and the search cannot disagree about
@@ -1691,14 +1695,14 @@ impl Store {
                 "SELECT {HARNESS_COLUMNS} FROM harness_messages m
                  JOIN conversations c
                    ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
-                 WHERE m.bot = ?1 AND m.id < ?2 AND m.kind != '{KIND_ROUTINE}'
+                 WHERE m.bot = ?1 AND m.id < ?2 AND m.kind NOT IN ('{KIND_ROUTINE}', '{KIND_CARD}')
                  ORDER BY m.id DESC LIMIT ?3"
             ),
             None => format!(
                 "SELECT {HARNESS_COLUMNS} FROM harness_messages m
                  JOIN conversations c
                    ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
-                 WHERE m.bot = ?1 AND m.kind != '{KIND_ROUTINE}'
+                 WHERE m.bot = ?1 AND m.kind NOT IN ('{KIND_ROUTINE}', '{KIND_CARD}')
                  ORDER BY m.id DESC LIMIT ?2"
             ),
         };
@@ -1735,7 +1739,7 @@ impl Store {
              JOIN conversations c
                ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
              WHERE m.role IN ('user', 'assistant')
-               AND m.kind != '{KIND_ROUTINE}'
+               AND m.kind NOT IN ('{KIND_ROUTINE}', '{KIND_CARD}')
                AND m.content IS NOT NULL AND length(trim(m.content)) > 0
                AND m.content LIKE ?1 ESCAPE '\\'
              ORDER BY m.timestamp DESC, m.id DESC LIMIT ?2"
@@ -1866,7 +1870,7 @@ impl Store {
                ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
              WHERE m.bot = ?1 AND length(trim(m.content)) > 0
                AND m.role IN ('user','assistant')
-               AND m.kind != '{KIND_ROUTINE}'
+               AND m.kind NOT IN ('{KIND_ROUTINE}', '{KIND_CARD}')
              ORDER BY m.id DESC LIMIT 1"
         );
         conn.query_row(&sql, params![bot], |r| harness_row_from(r, 0))

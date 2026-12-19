@@ -864,7 +864,7 @@ struct TranscriptRowView: View {
                                                      cardID: ref.id,
                                                      session: session,
                                                      message: entry.messageID)
-        NotificationCenter.default.post(name: .genUICardSend, object: nil,
+        NotificationCenter.default.post(name: .duneCardAction, object: nil,
                                         userInfo: ["text": action.send, "bot": bot])
     }
 
