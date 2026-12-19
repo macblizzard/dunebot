@@ -18,6 +18,14 @@ final class IncrementalMarkdownTests: XCTestCase {
         XCTAssertTrue(blocks.contains(.rule))
     }
 
+    func testFencedCodeKeepsLeadingBlankLines() {
+        var md = IncrementalMarkdown()
+        md.append("```swift\n\n\nlet x = 1\n")
+        XCTAssertEqual(md.blocks, [.code(language: "swift", body: "\n\nlet x = 1", closed: false)])
+        md.append("```\n")
+        XCTAssertEqual(md.blocks, [.code(language: "swift", body: "\n\nlet x = 1", closed: true)])
+    }
+
     func testStreamingCodeFenceStaysOpen() {
         var md = IncrementalMarkdown()
         md.append("```swift\nlet x = 1\n")
