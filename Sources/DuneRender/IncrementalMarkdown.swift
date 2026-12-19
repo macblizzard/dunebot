@@ -133,13 +133,15 @@ public struct IncrementalMarkdown: Sendable {
             if line.hasPrefix("```") {
                 flushParagraph()
                 let language = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                let bodyStart = index
                 var body = ""
                 var closed = false
                 while index < lines.count {
                     let inner = lines[index].text
                     index += 1
                     if inner.hasPrefix("```") { closed = true; break }
-                    body += (body.isEmpty ? "" : "\n") + inner
+                    if index > bodyStart + 1 { body += "\n" }
+                    body += inner
                 }
                 append(.code(language: language.isEmpty ? nil : language, body: body, closed: closed),
                        at: lineOffset)
