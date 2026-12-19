@@ -115,7 +115,7 @@ public struct ReplyAlertView: View {
                     .foregroundStyle(Tokens.textPrimary)
             }
             if !text.isEmpty {
-                Text(text)
+                Text(InlineMarkdown.attributedString(text))
                     .font(TypeScale.font(bodySize))
                     .foregroundStyle(Tokens.textSecondary)
                     .lineSpacing(TypeScale.chatLineSpacing)
