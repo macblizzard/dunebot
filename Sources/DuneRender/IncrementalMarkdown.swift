@@ -132,14 +132,20 @@ public struct IncrementalMarkdown: Sendable {
             // is still streaming (that is why `closed` exists).
             if line.hasPrefix("```") {
                 flushParagraph()
-                let language = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                let fenceWidth = line.prefix { $0 == "`" }.count
+                let language = String(line.dropFirst(fenceWidth)).trimmingCharacters(in: .whitespaces)
                 let bodyStart = index
                 var body = ""
                 var closed = false
                 while index < lines.count {
                     let inner = lines[index].text
                     index += 1
-                    if inner.hasPrefix("```") { closed = true; break }
+                    let closingWidth = inner.prefix { $0 == "`" }.count
+                    if closingWidth >= fenceWidth,
+                       inner.dropFirst(closingWidth).allSatisfy({ $0 == " " || $0 == "\t" }) {
+                        closed = true
+                        break
+                    }
                     if index > bodyStart + 1 { body += "\n" }
                     body += inner
                 }
