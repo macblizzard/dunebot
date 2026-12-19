@@ -3,6 +3,7 @@
 ## 0.1.808
 
 - **A live tool call stays readable and never leaves a blank gap** — the status line holds a call for at least 1 second (a fast read or glob can no longer flash past), keeps the last call visible between calls instead of falling back to a bare timer, and only replaces it when the next call has had its turn; ending the turn clears the hold.
+- **Nested Markdown examples stay inside native code blocks** — a fenced sample containing its own backtick line no longer closes early on the Mac or phone; the closing fence must match the opening fence's width (#80).
 
 ## 0.1.807
 
