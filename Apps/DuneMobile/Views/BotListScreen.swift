@@ -508,7 +508,6 @@ struct BotListScreen: View {
                     UnreadBeacon(diameter: 8)
                 }
             }
-            .padding(.trailing, 48)
             .padding(.vertical, metrics.rowPadding)
             .frame(minHeight: metrics.rowHeight)
             .contentShape(Rectangle())
@@ -839,7 +838,7 @@ struct BotListScreen: View {
         writeCategories { try await model.moveBotCategory(id: category.id, by: offset) }
     }
 
-    /// The two verbs, shared by the heading's long press and its ⋯. Ends are greyed out by the same
+    /// The two verbs, reachable by a long press on the heading. Ends are greyed out by the same
     /// predicate the Mac uses, so the two surfaces cannot disagree about where a group can go.
     @ViewBuilder
     private func categoryArrangeItems(_ group: BotGroup) -> some View {
@@ -885,23 +884,6 @@ struct BotListScreen: View {
             // Pinned and Uncategorized presents nothing rather than a menu with nothing in it.
             .contextMenu { categoryArrangeItems(group) }
             .duneFocusQuiet()
-
-            // And the visible door, because a long press on a heading is not something a person
-            // finds. Only categories get it: Pinned and Uncategorized cannot move (2026-11-21).
-            if arrangeableCategory(group) != nil {
-                Menu {
-                    categoryArrangeItems(group)
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Tokens.textTertiary)
-                        .frame(width: 26, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .menuIndicator(.hidden)
-                .accessibilityLabel("Arrange \(group.name)")
-                .duneFocusQuiet()
-            }
         }
         .textCase(nil)
     }

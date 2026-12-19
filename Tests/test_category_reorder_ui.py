@@ -36,11 +36,11 @@ class BothTargetsHaveTheControl(unittest.TestCase):
         self.assertIn(".contextMenu {", MAC)
         self.assertIn('Label("Move “\\(category.name)” Up", systemImage: "arrow.up")', MAC)
         self.assertIn('Label("Move “\\(category.name)” Down", systemImage: "arrow.down")', MAC)
-        # The phone has both doors: the long press every row already has, and a visible ⋯ on a
-        # heading, because a long press on a heading is a gesture nobody discovers.
+        # The phone keeps arrange on the heading's long press only: the visible ⋯ beside each
+        # category was removed (owner, 2026-12-18) so the list reads clean.
         self.assertIn(".contextMenu { categoryArrangeItems(group) }", IOS)
-        self.assertIn("Menu {\n                    categoryArrangeItems(group)", IOS)
-        self.assertIn('.accessibilityLabel("Arrange \\(group.name)")', IOS)
+        self.assertNotIn("categoryArrangeItems(group)\n                } label:", IOS)
+        self.assertNotIn('.accessibilityLabel("Arrange \\(group.name)")', IOS)
 
 
 class TheCallPathIsTheOneThatAlreadyExisted(unittest.TestCase):

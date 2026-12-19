@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.802
+
+- **The phone's category headers drop the ⋯ menu** — arranging a category is on its long press (Move Up / Move Down) only, and the empty gutter the menu reserved is gone, so the bot rows and headings run to their own trailing edge.
+
 ## 0.1.801
 
 - **The phone's bot list drops the ⋯ menu beside every row** — the rows read clean again; a long press (and the swipe actions) still open the row's menu: Bot Settings, sessions, category, previous conversations, pin and hide.

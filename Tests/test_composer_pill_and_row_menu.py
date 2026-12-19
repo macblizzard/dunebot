@@ -437,6 +437,8 @@ class TheBotRowHasNoOverflowButton(unittest.TestCase):
         self.assertNotIn("ellipsis", phone_row)
         self.assertNotIn("More actions for", phone_row)
         self.assertNotIn(".overlay(alignment: .trailing)", phone_row)
+        # No empty gutter is kept where the ⋯ used to sit: the row runs to its own edge.
+        self.assertNotIn(".padding(.trailing, 48)", phone_row)
         # The trailing edge is still the beacon's, and the menus are still the row's own.
         self.assertIn("UnreadBeacon(diameter: 8)", phone_row)
         self.assertIn(".contextMenu {", phone_row)
