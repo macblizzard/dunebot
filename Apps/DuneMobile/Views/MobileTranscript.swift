@@ -1068,8 +1068,8 @@ struct MobileTranscriptRow: View {
                                                      cardID: ref.id,
                                                      session: session,
                                                      message: entry.messageID)
-        NotificationCenter.default.post(name: .duneCardAction, object: nil,
-                                        userInfo: ["text": action.send, "bot": botID])
+        NotificationCenter.default.post(name: .genUICardSend, object: nil,
+                                        userInfo: ["text": action.send, "silent": true, "bot": botID])
     }
 
     /// When it was sent, dim and small: something to check, not something to read.

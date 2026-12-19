@@ -17,21 +17,20 @@ def read(rel: str) -> str:
 
 
 class CardActionsStayOutOfTheChatTests(unittest.TestCase):
-    def test_both_transcripts_post_the_silent_card_action_notification(self) -> None:
+    def test_both_transcripts_mark_a_card_tap_silent(self) -> None:
         for rel in ("Apps/DuneMobile/Views/MobileTranscript.swift",
                     "Apps/DuneMac/Conversation/TranscriptRowView.swift"):
             source = read(rel)
             choose = source[source.index("private func choose(_ action: Card.Action"):]
-            self.assertIn("NotificationCenter.default.post(name: .duneCardAction", choose, rel)
-            self.assertIn('"text": action.send', choose, rel)
-            self.assertNotIn("name: .genUICardSend", choose, rel)
+            self.assertIn("NotificationCenter.default.post(name: .genUICardSend", choose, rel)
+            self.assertIn('userInfo: ["text": action.send, "silent": true, "bot"', choose, rel)
 
-    def test_both_apps_send_a_card_action_through_the_silent_model_path(self) -> None:
+    def test_both_apps_send_a_silent_card_action_through_the_model_path(self) -> None:
         phone = read("Apps/DuneMobile/Views/ConversationScreen.swift")
-        self.assertIn("for: .duneCardAction", phone)
+        self.assertIn('note.userInfo?["silent"] as? Bool == true', phone)
         self.assertIn("await model.sendCardAction(text)", phone)
         mac = read("Apps/DuneMac/Workspace/WorkspaceRoot.swift")
-        self.assertIn("for: .duneCardAction", mac)
+        self.assertIn('note.userInfo?["silent"] as? Bool == true', mac)
         self.assertIn("await store.model.sendCardAction(text)", mac)
         # Genui board buttons still send ordinary visible messages.
         self.assertIn("for: .genUICardSend", phone)

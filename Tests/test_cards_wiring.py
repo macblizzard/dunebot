@@ -226,9 +226,10 @@ class HookTests(unittest.TestCase):
         self.assertIn(".unavailable(CardModel.unavailableMessage)", source, name)
         self.assertIn("case .idle, .loading:", source, name)
 
-        # A tap is a silent action: its own notification, never the genui composer-send one.
-        self.assertIn("NotificationCenter.default.post(name: .duneCardAction", source, name)
-        self.assertNotIn('name: .genUICardSend,\n                                        userInfo: ["text": action.send', source, name)
+        # A tap is a silent action: the same notification, with `silent` telling the receiver to
+        # send it hidden instead of putting it in the composer as typed words.
+        self.assertIn("NotificationCenter.default.post(name: .genUICardSend", source, name)
+        self.assertIn('userInfo: ["text": action.send, "silent": true, "bot"', source, name)
         self.assertIn('"text": action.send', source, name)
         self.assertNotIn("URLSession", source, name)
 

@@ -154,10 +154,6 @@ public struct GenUICard: View {
 public extension Notification.Name {
     /// A card's button was tapped. `userInfo["text"]` is the message, `["bot"]` the bot it came from.
     static let genUICardSend = Notification.Name("dunebot.genui.send")
-    /// A native approval card's option was chosen: `userInfo["text"]` is the action's send text.
-    /// Handled like a send but marked hidden, so the action reaches the bot and never appears as a
-    /// chat bubble; the card's tick is the only visible result.
-    static let duneCardAction = Notification.Name("dunebot.card.action")
     /// A card asked for text to be put in the composer instead of sent.
     static let genUICardFill = Notification.Name("dunebot.genui.fill")
 }

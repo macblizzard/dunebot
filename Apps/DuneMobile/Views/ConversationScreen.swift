@@ -324,14 +324,15 @@ struct ConversationScreen: View {
         // A card in this conversation: the phone already holds the pairing, so the resolver is one
         // call, and a card's button comes back as a notification.
         .environment(\.genUICards, app.genUICards(for: bot.id))
-        .onReceive(NotificationCenter.default.publisher(for: .duneCardAction)) { note in
-            // A card option is a control: send the action as a hidden prompt (the bot acts on it,
-            // no "APPROVE …" bubble in the chat), while the card itself shows the resolved tick.
-            guard let text = note.userInfo?["text"] as? String else { return }
-            Task { await model.sendCardAction(text) }
-        }
         .onReceive(NotificationCenter.default.publisher(for: .genUICardSend)) { note in
             guard let text = note.userInfo?["text"] as? String else { return }
+            // A card option is a control, not typed words: `silent` sends the action as a hidden
+            // prompt (the bot acts on it, no "APPROVE …" bubble in the chat), while the card itself
+            // shows the resolved tick. Genui composer buttons stay ordinary visible sends.
+            if note.userInfo?["silent"] as? Bool == true {
+                Task { await model.sendCardAction(text) }
+                return
+            }
             model.draft = text
             Task { await model.send() }
         }
