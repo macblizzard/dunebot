@@ -56,7 +56,9 @@ class TheHostOwnsTheGroups(unittest.TestCase):
     def test_the_client_contract_is_read_on_connect_and_after_a_write(self) -> None:
         # The Mac read the roster on connect and never the groups: creating one on the phone was
         # invisible there. Both of these are the fix, and both are easy to delete by accident.
-        self.assertIn("await loadBotCategories()", MODEL.split("public func start()", 1)[1].split("public func stop()", 1)[0])
+        # Launch reads categories beside the model label and the update check, after the gate
+        # has opened — not one by one ahead of the selected session.
+        self.assertIn("async let categories: Void = loadBotCategories()", MODEL)
         self.assertIn("await model.loadBotCategories()", MAC_STORE)
         # And after a write, the document is re-read from the host instead of trusted from the answer.
         self.assertIn("await loadBotCategories()", MODEL.split("private func writeBotCategories", 1)[1])

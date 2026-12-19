@@ -2,6 +2,7 @@
 
 ## 0.1.803
 
+- **Faster launch — the splash lifts on the roster and session, not on a chain of enrichment reads**: the roster is read once instead of twice, the bot list's preview sweep no longer holds the roster's answer, and the categories, model label and host-update check now load in parallel after the gate has opened rather than one round trip after another ahead of it.
 - **One live status row, no fighting**: the turn keeps one WorkingStatus row from the first token to the last — the bot's moving face, the clock, and either the call in flight ("Running npm test…") or, between calls, the state word ("Thinking…"). The plain state line no longer swaps in when a step is absent, a waiting/failed/finished state always wins over a stale running step, and the folded tool-run header is a quiet count again instead of a second face-and-phrase row repeating the status line.
 
 ## 0.1.802

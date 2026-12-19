@@ -253,10 +253,12 @@ class TheRosterArrivesBeforeTheEmptyState(unittest.TestCase):
 
     def test_the_roster_is_read_before_the_list_is_published(self) -> None:
         start = function(MODEL, "private func performStart() async {")
-        roster = start.index("await loadHarnessRoster()")
         bots = start.index("await loadBots()")
-        self.assertLess(roster, bots,
-                        "the roster is what the list is built from, so it is read first")
+        sessions = start.index("await loadSessions()")
+        self.assertLess(bots, sessions,
+                        "the roster is read in one request before this bot's session is set")
+        self.assertNotIn("loadHarnessRoster()", start,
+                         "no second roster read ahead of loadBots")
 
     def test_load_bots_reads_and_publishes_the_one_roster(self) -> None:
         load = function(MODEL, "public func loadBots() async {")

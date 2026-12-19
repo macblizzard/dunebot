@@ -1416,7 +1416,6 @@ public final class AppModel: ObservableObject {
         loadRoomReadSeq()
         loadHiddenBots()
         loadPinnedBots()
-        await loadHarnessRoster()
         if !hostReachable {
             connection = .failed("\(hostName) is not answering. Check that it is reachable, "
                                  + "then try again.")
@@ -1426,12 +1425,21 @@ public final class AppModel: ObservableObject {
             return
         }
         observeHarnessEvents()
+        // One roster read, not two: `loadBots` asks `GET /v1/bots` itself and paints it.
         await loadBots()
-        await loadBotCategories()
-        await loadModelLabel()
-        await checkHostUpdate()
+        // The launch gate's second answer is this bot's session, known without a request; it
+        // comes before the enrichment reads so the splash lifts as soon as the list is in hand
+        // rather than after the categories, the model pill and the update check each went out in
+        // turn over the wire.
         await loadSessions()
         startUnreadSweep()
+        // Independent reads, in parallel, once the app is already on screen: the categories, the
+        // model label and the host-update check each used to sit between the roster and the
+        // session, one round trip after another.
+        async let categories: Void = loadBotCategories()
+        async let modelLabel: Void = loadModelLabel()
+        async let hostUpdate: Void = checkHostUpdate()
+        _ = await (categories, modelLabel, hostUpdate)
     }
 
     /// `GET /v1/health` through the HTTP client's own endpoint.
@@ -1673,8 +1681,10 @@ public final class AppModel: ObservableObject {
             // on screen to be moved, and the branch cannot fire while a bot is selected.
             selectedBotID = Self.defaultBot(in: bots, hostName: hostName)?.id
         }
-        // The bot list's third line belongs to the list, so it is loaded with the list.
-        await loadBotPreviews()
+        // The bot list's third line belongs to the list, but its read is a preview sweep (and a
+        // reconcile of the open chat) that can wait behind the list: the launch gate only needs
+        // the roster, so the previews fill in from the sweep instead of holding the splash.
+        Task { [weak self] in await self?.loadBotPreviews() }
     }
 
     /// The host's own roster, and the route each of its bots uses.

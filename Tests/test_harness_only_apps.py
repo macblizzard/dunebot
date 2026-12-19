@@ -68,8 +68,10 @@ class TheConnectionIsTheHostNotTheSocket(unittest.TestCase):
         self.assertIn("hostReachable = await probeHost()", start)
         self.assertIn("if hostReachable {\n            connection = .connected", start)
         self.assertLess(start.index("hostReachable = await probeHost()"),
-                        start.index("await loadHarnessRoster()"),
+                        start.index("await loadBots()"),
                         "the host is asked what it is before any list is read")
+        self.assertNotIn("loadHarnessRoster()", start,
+                         "one roster read: loadBots asks GET /v1/bots itself")
         # And a launch that reached nothing still fails, after the roster read, with the reason.
         self.assertIn("if !hostReachable {", start)
         self.assertNotIn("client.connect()", start, "there is no relay socket to dial any more")
