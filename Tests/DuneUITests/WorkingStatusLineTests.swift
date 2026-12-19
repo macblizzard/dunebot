@@ -19,8 +19,14 @@ final class WorkingStatusLineTests: XCTestCase {
         XCTAssertEqual(WorkingStatus.line(for: .done, step: "running npm test"), WorkingStatus.phrase(for: .done))
     }
 
-    func testWithoutAStepTheActivityWordStands() {
-        XCTAssertEqual(WorkingStatus.line(for: .working, step: nil), WorkingStatus.phrase(for: .working))
-        XCTAssertEqual(WorkingStatus.line(for: .working, step: "  "), WorkingStatus.phrase(for: .working))
+    func testWithoutAStepNoStateWordIsShown() {
+        // Between tool calls the row is face + clock only: no guessed "Analysing…"/"Thinking…" word
+        // that would flip in and out beside the live call line.
+        XCTAssertEqual(WorkingStatus.line(for: .working, step: nil), "")
+        XCTAssertEqual(WorkingStatus.line(for: .analysing, step: nil), "")
+        XCTAssertEqual(WorkingStatus.line(for: .thinking, step: "  "), "")
+        XCTAssertEqual(WorkingStatus.line(for: .reading, step: nil), "")
+        // A live call still names itself while the bot is in any working state.
+        XCTAssertEqual(WorkingStatus.line(for: .analysing, step: "running npm test"), "Running npm test…")
     }
 }

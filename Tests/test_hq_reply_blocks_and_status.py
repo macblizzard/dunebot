@@ -87,6 +87,10 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
         block = row[row.index("public static func line(for activity"):row.index("public init(bot: String?")]
         self.assertIn("case .waiting, .blocked, .done, .idle:", block)
         self.assertIn("return phrase(for: activity)", block)
+        # Between tool calls no guessed state word ("Analysing…", "Thinking…") is drawn: the row is
+        # face + clock only, so the live tool call is the only phrase a working turn ever shows.
+        self.assertIn('return ""', block)
+        self.assertIn("if text.isEmpty {", row)
 
     def test_the_phrase_masks_secrets(self) -> None:
         phrase = read("Sources/DuneKit/ToolPhrase.swift")

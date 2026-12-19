@@ -74,10 +74,11 @@ public struct WorkingStatus: View {
         }
     }
 
-    /// What the row says. During a turn in progress the step wins when there is one ("Running
-    /// npm test…"); between calls, and whenever the bot has stopped to wait for you, failed or
-    /// finished, the state word wins — so a tool that is still marked running while the bot is
-    /// asking a question can never overwrite "Waiting for you".
+    /// What the row says. During a turn only a live tool call speaks ("Running npm test…"): the
+    /// face and the clock are the status between calls. The guessed activity words ("Analysing…",
+    /// "Thinking…") are deliberately not drawn here — they flipped in and out between tool calls
+    /// and fought the concrete call line. A stopped, failed or finished bot still says its word
+    /// ("Waiting for you", "Blocked", "Done"), and those always win over a stale running tool.
     public static func line(for activity: BotAvatarActivity, step: String? = nil) -> String {
         switch activity {
         case .waiting, .blocked, .done, .idle:
@@ -89,7 +90,8 @@ public struct WorkingStatus: View {
             let words = step.prefix(1).uppercased() + step.dropFirst()
             return words.hasSuffix("\u{2026}") ? words : words + "\u{2026}"
         }
-        return phrase(for: activity)
+        // No live call to name: the face and the clock carry the line, no state word.
+        return ""
     }
 
     public init(bot: String? = nil,
@@ -150,7 +152,11 @@ public struct WorkingStatus: View {
     @ViewBuilder
     private var statusText: some View {
         let text = WorkingStatus.line(for: activity, step: step)
-        if reduceMotion {
+        if text.isEmpty {
+            // Between tool calls the state word is gone on purpose: the moving face and the clock
+            // are the status, so nothing flips in and out beside a live call.
+            EmptyView()
+        } else if reduceMotion {
             styledLine(text)
         } else {
             ZStack(alignment: .leading) {
