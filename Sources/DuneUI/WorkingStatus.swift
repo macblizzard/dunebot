@@ -74,9 +74,17 @@ public struct WorkingStatus: View {
         }
     }
 
-    /// What the row says: the current step when there is one ("Running npm test…"), else the
-    /// activity's own word ("Working…").
+    /// What the row says. During a turn in progress the step wins when there is one ("Running
+    /// npm test…"); between calls, and whenever the bot has stopped to wait for you, failed or
+    /// finished, the state word wins — so a tool that is still marked running while the bot is
+    /// asking a question can never overwrite "Waiting for you".
     public static func line(for activity: BotAvatarActivity, step: String? = nil) -> String {
+        switch activity {
+        case .waiting, .blocked, .done, .idle:
+            return phrase(for: activity)
+        default:
+            break
+        }
         if let step = step?.trimmingCharacters(in: .whitespacesAndNewlines), !step.isEmpty {
             let words = step.prefix(1).uppercased() + step.dropFirst()
             return words.hasSuffix("\u{2026}") ? words : words + "\u{2026}"

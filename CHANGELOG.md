@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.803
+
+- **One live status row, no fighting**: the turn keeps one WorkingStatus row from the first token to the last — the bot's moving face, the clock, and either the call in flight ("Running npm test…") or, between calls, the state word ("Thinking…"). The plain state line no longer swaps in when a step is absent, a waiting/failed/finished state always wins over a stale running step, and the folded tool-run header is a quiet count again instead of a second face-and-phrase row repeating the status line.
+
 ## 0.1.802
 
 - **The phone's category headers drop the ⋯ menu** — arranging a category is on its long press (Move Up / Move Down) only, and the empty gutter the menu reserved is gone, so the bot rows and headings run to their own trailing edge.

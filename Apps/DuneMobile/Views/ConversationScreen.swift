@@ -1067,10 +1067,7 @@ struct ConversationScreen: View {
                         }
                         .id(entry.id)
                 case .toolRun(let run):
-                    ToolRunGroup(run: run,
-                                 bot: bot.id,
-                                 color: app.botFaces[bot.id]?.raw,
-                                 activity: model.activity(forBot: bot.id)) { entry in
+                    ToolRunGroup(run: run) { entry in
                         MobileTranscriptRow(entry: entry, botTint: botTint,
                                             running: runningToolIDs, botID: bot.id,
                                             reaction: model.reaction(forRowID: entry.rowID,

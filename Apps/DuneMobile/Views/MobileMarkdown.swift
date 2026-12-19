@@ -370,14 +370,11 @@ struct MobileStreamingBubble: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if markdown.blocks.isEmpty {
-                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
-            } else {
-                if step != nil {
-                    WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
-                } else if let clock {
-                    TurnStatusLine(activity: activity, clock: clock)
-                }
+            // One status row for the whole turn: the face, the state or the call in flight, and
+            // the clock. It stays the same view from the first moment to the last so the state
+            // word and the live tool line never swap places or fight each other.
+            WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
+            if !markdown.blocks.isEmpty {
                 MobileMarkdownText(blocks: markdown.blocks)
                     .textSelection(.enabled)
                 caret

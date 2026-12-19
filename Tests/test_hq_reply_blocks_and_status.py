@@ -59,11 +59,30 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
         self.assertIn(".timingCurve(0.22, 1, 0.36, 1, duration: 0.24)", row)
         self.assertIn("accessibilityReduceMotion", row)
 
-    def test_a_tool_run_header_uses_the_bot_face_and_the_running_step(self) -> None:
+    def test_each_shell_has_one_live_status_row_that_never_swaps_views(self) -> None:
+        # One WorkingStatus row for the whole turn: with text and without, with a tool running or
+        # between calls. The plain TurnStatusLine no longer swaps in when no tool is running —
+        # that swap is what made the state word and the live tool line fight.
+        for path in ("Apps/DuneMobile/Views/MobileMarkdown.swift",
+                     "Apps/DuneMac/Conversation/TranscriptScroll.swift"):
+            source = read(path)
+            self.assertNotIn("TurnStatusLine(activity: activity", source, path)
+            self.assertEqual(source.count("WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)"),
+                             1, path)
+
+    def test_the_run_group_header_does_not_repeat_the_status_line(self) -> None:
+        # The folded run's header is a count, not a second status row: no face and no phrase there,
+        # so the bottom status row is the only place the live call is named.
         group = read("Sources/DuneUI/ToolRunGroup.swift")
-        self.assertIn("BotAvatarView(identity: bot,", group)
-        self.assertIn("ToolPhrase.phrase(name: tool.name, input: tool.args ?? tool.context ?? \"\")", group)
-        self.assertIn(".timingCurve(0.22, 1, 0.36, 1, duration: 0.24)", group)
+        self.assertNotIn("BotAvatarView", group)
+        self.assertNotIn("ToolPhrase", group)
+        self.assertIn("Circle()", group)
+
+    def test_a_stopped_or_paused_bot_state_wins_over_a_step(self) -> None:
+        row = read("Sources/DuneUI/WorkingStatus.swift")
+        block = row[row.index("public static func line(for activity"):row.index("public init(bot: String?")]
+        self.assertIn("case .waiting, .blocked, .done, .idle:", block)
+        self.assertIn("return phrase(for: activity)", block)
 
     def test_the_phrase_masks_secrets(self) -> None:
         phrase = read("Sources/DuneKit/ToolPhrase.swift")

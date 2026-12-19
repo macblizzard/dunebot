@@ -39,33 +39,13 @@ public enum ToolRunSummary {
 public struct ToolRunGroup<Row: View>: View {
     private let run: ToolRun
     private let row: (TranscriptEntry) -> Row
-    /// The bot whose face stands in for the run's running dot, and the colours it wears.
-    private let bot: String?
-    private let color: String?
-    private let activity: BotAvatarActivity
 
     @State private var expanded = false
     @State private var hovering = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init(run: ToolRun,
-                bot: String? = nil,
-                color: String? = nil,
-                activity: BotAvatarActivity = .working,
-                @ViewBuilder row: @escaping (TranscriptEntry) -> Row) {
+    public init(run: ToolRun, @ViewBuilder row: @escaping (TranscriptEntry) -> Row) {
         self.run = run
-        self.bot = bot
-        self.color = color
-        self.activity = activity
         self.row = row
-    }
-
-    /// What the call in flight is doing, in words: the newest call in the run, read the same way
-    /// a single tool's status row reads it ("running npm test", "reading package.json").
-    private var runningStep: String? {
-        guard run.isRunning, let tool = run.entries.last?.tool else { return nil }
-        let words = ToolPhrase.phrase(name: tool.name, input: tool.args ?? tool.context ?? "")
-        return words.isEmpty ? nil : words
     }
 
     public var body: some View {
@@ -85,12 +65,8 @@ public struct ToolRunGroup<Row: View>: View {
 
     private var header: some View {
         let failures = ToolRunSummary.failures(in: run)
-        let summary = ToolRunSummary.title(count: run.count, isRunning: run.isRunning,
-                                           failures: failures)
-        // While the run is going, the line says what the bot is doing this moment — the call in
-        // flight in words — instead of only counting the commands.
-        let step = runningStep
-        let title = step.map { ToolPhrase.capitalized($0) + "\u{2026}" } ?? summary
+        let title = ToolRunSummary.title(count: run.count, isRunning: run.isRunning,
+                                        failures: failures)
         return Button {
             withAnimation(.easeOut(duration: 0.16)) { expanded.toggle() }
         } label: {
@@ -99,22 +75,13 @@ public struct ToolRunGroup<Row: View>: View {
                     .font(.system(size: 9, weight: .bold))
                     .rotationEffect(.degrees(expanded ? 90 : 0))
                     .foregroundStyle(Tokens.textTertiary)
-                if run.isRunning, let bot, !bot.isEmpty {
-                    // The bot's own face, moving with the run's activity, is the indicator — the
-                    // same acting the roster and the status row use, never a spinner glyph.
-                    BotAvatarView(identity: bot,
-                                  color: color,
-                                  activity: activity,
-                                  size: WorkingStatus.avatarSide,
-                                  animates: true,
-                                  animatingFrom: 0)
-                }
-                runTitle(title)
+                Text(title)
                     .font(TypeScale.font(TypeScale.sm))
                     .foregroundStyle(failures > 0 ? Tokens.warning : Tokens.textSecondary)
                     .lineLimit(1)
-                if run.isRunning, bot == nil || bot?.isEmpty == true {
-                    // No identity to draw a face from: the quiet fallback dot stays.
+                if run.isRunning {
+                    // A dot rather than a spinner: the run is one line among many, and a spinner
+                    // per turn draws the eye to the least important thing on screen.
                     Circle()
                         .fill(Tokens.accent)
                         .frame(width: 5, height: 5)
@@ -133,27 +100,9 @@ public struct ToolRunGroup<Row: View>: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel(summary)
+        .accessibilityLabel(title)
         .accessibilityHint(expanded ? "Hides the calls" : "Shows the calls")
         .accessibilityAddTraits(.isButton)
         .duneFocusQuiet()
-    }
-
-    /// The run's title; while a step is showing, one step reels up and the next comes in from
-    /// below — 0.24 s, fast-out curve — the way the reference turns its activity line over.
-    @ViewBuilder
-    private func runTitle(_ title: String) -> some View {
-        if reduceMotion {
-            Text(title)
-        } else {
-            ZStack(alignment: .leading) {
-                Text(title)
-                    .id(title)
-                    .transition(.asymmetric(insertion: .move(edge: .bottom),
-                                            removal: .move(edge: .top)))
-            }
-            .clipped()
-            .animation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.24), value: title)
-        }
     }
 }

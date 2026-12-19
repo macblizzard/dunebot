@@ -414,10 +414,7 @@ struct TranscriptScroll: View {
                         .id(entry.id)
                         .background(fill([entry.id], among: matched, selected: selected))
                 case .toolRun(let run):
-                    ToolRunGroup(run: run,
-                                 bot: model.selectedBot?.id,
-                                 color: model.selectedBot.flatMap { faces[$0.id]?.raw },
-                                 activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working) { entry in
+                    ToolRunGroup(run: run) { entry in
                         messageRow(entry)
                             .background(fill([entry.id], among: matched, selected: selected))
                     }
@@ -809,14 +806,11 @@ struct StreamingAssistantBubble: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if !text.isEmpty, step != nil {
-                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
-            } else if !text.isEmpty, let clock {
-                TurnStatusLine(activity: activity, clock: clock)
-            }
-            if text.isEmpty {
-                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
-            } else {
+            // One status row for the whole turn: the face, the state or the call in flight, and
+            // the clock. It stays the same view from the first moment to the last so the state
+            // word and the live tool line never swap places or fight each other.
+            WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
+            if !text.isEmpty {
                 MarkdownTextView(text: text, isStreaming: true)
             }
         }
