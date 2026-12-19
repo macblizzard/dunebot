@@ -128,8 +128,8 @@ class ThePanesDrawTheVersionAndOneVerb(unittest.TestCase):
         for name, source in (("ProvidersSettingsTab", MAC_PANE), ("ProviderLoginsScreen", PHONE_PANE)):
             self.assertIn('Text("Update available")', source, name)
             self.assertIn('Text("Up to date")', source, name)
-            # The image's pin sits beside the marker, not somewhere in a tooltip.
-            self.assertIn('parts.append("image \\(built)")', source, name)
+            # Only the current runtime version is printed; the image's baked pin is not shown.
+            self.assertNotIn('image \\(built)', source, name)
 
     def test_the_update_button_is_drawn_only_where_the_host_says_updatable(self) -> None:
         mac = block(MAC_PANE, "private var draws: Bool", "\n    }")
@@ -176,9 +176,10 @@ class ThePanesDrawTheVersionAndOneVerb(unittest.TestCase):
         self.assertIn("upstreamVersion != builtVersion", VALUES)
         for name, source in (("ProvidersSettingsTab", MAC_PANE), ("ProviderLoginsScreen", PHONE_PANE)):
             self.assertNotIn("harness.newerUpstream", source, name)
-            self.assertIn('parts.append("image \\(built)")', source, name)
             line = block(source, "private func versionLine(", "\n    }")
-            self.assertIn('parts.joined(separator: " · ")', line, name)
+            self.assertIn("harness.installedVersion", line, name)
+            self.assertNotIn("built", line, f"{name} shows the baked image pin instead of the current version")
+            self.assertNotIn("image ", line, name)
             self.assertNotIn("→", line, f"{name} puts the vendor's number back on the row")
 
     def test_a_null_update_answer_is_unknown_and_never_up_to_date(self) -> None:

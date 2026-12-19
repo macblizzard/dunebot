@@ -895,9 +895,9 @@ private struct HarnessVersionCell: View {
     /// truncated to `2.4…`. The installed number and the pin are what the row is for; the job's own
     /// line keeps `from → to` once the update lands.
     private func versionLine(_ harness: HostHarness) -> String {
-        var parts: [String] = [harness.installedVersion]
-        if let built = harness.builtVersion { parts.append("image \(built)") }
-        return parts.joined(separator: " · ")
+        // Only the version the runtime is on now. The image's baked pin is a build-time
+        // constant that goes stale the moment an update lands on the volume, so it is not shown.
+        harness.installedVersion
     }
 
     @ViewBuilder

@@ -515,46 +515,6 @@ struct BotListScreen: View {
             .opacity(opening ? 0.6 : 1)
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .trailing) {
-            Menu {
-                Button { settingsBot = bot } label: {
-                    Label("Bot Settings", systemImage: "gearshape")
-                }
-                Button { showSessions(for: bot) } label: {
-                    Label("All sessions…", systemImage: "clock.arrow.circlepath")
-                }
-                Menu {
-                    Button { assign(bot.id, to: nil) } label: {
-                        Label("Uncategorized", systemImage: "tray")
-                    }
-                    ForEach(model.botCategories) { category in
-                        Button { assign(bot.id, to: category.id) } label: {
-                            Label(category.name, systemImage: "folder")
-                        }
-                    }
-                } label: {
-                    Label("Category", systemImage: "folder")
-                }
-                Menu { previousItems(for: bot) } label: {
-                    Label("Previous conversations", systemImage: "archivebox")
-                }
-                Button { model.togglePin(botID: bot.id) } label: {
-                    Label(model.isPinned(botID: bot.id) ? "Unpin" : "Pin to top",
-                          systemImage: model.isPinned(botID: bot.id) ? "pin.slash" : "pin")
-                }
-                Button(role: .destructive) { model.toggleHidden(botID: bot.id) } label: {
-                    Label("Hide bot", systemImage: "eye.slash")
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
-                    .contentShape(Rectangle())
-            }
-            .tint(Tokens.accent)
-            .accessibilityLabel("More actions for \(bot.displayName)")
-            .duneFocusQuiet()
-            .padding(.trailing, 4)
-        }
         .contextMenu {
             // The icon and the soul are not here any more: a long press is a gesture nobody
             // discovers, and both are things a person changes rarely and deliberately. They live in

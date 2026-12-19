@@ -299,9 +299,9 @@ struct ProviderLoginsScreen: View {
     /// vendor number on this line: it is one line at a narrow width and used to truncate there
     /// (`image 2.4.3 → 2.4…`); the job's line keeps `from → to` when it finishes.
     private func versionLine(_ harness: HostHarness) -> String {
-        var parts: [String] = [harness.installedVersion]
-        if let built = harness.builtVersion { parts.append("image \(built)") }
-        return parts.joined(separator: " · ")
+        // Only the version the runtime is on now. The image's baked pin is a build-time
+        // constant that goes stale the moment an update lands on the volume, so it is not shown.
+        harness.installedVersion
     }
 
     /// The install, in place of the button that started it: progress while it runs, `from → to`

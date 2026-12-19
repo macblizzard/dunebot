@@ -428,23 +428,20 @@ class TheBotRowHasNoOverflowButton(unittest.TestCase):
         self.assertIn("if model.hasUnread(bot.id) {\n                    UnreadBeacon(diameter: 7)\n                }",
                       row)
 
-    def test_the_phone_has_a_discoverable_overflow_menu(self) -> None:
-        # A visible, touch-sized overflow menu makes management actions discoverable without a
-        # long press; the old context menu and both swipe actions remain available too.
+    def test_the_phone_row_keeps_its_actions_on_a_long_press_and_no_ellipsis(self) -> None:
+        # The visible ⋯ menu beside every row was removed (owner, 2026-12-18): the bot list reads
+        # cleaner without one on each row, and a long press is where the phone keeps a row's verbs.
         phone_row = between(self.PHONE_SOURCE,
                             "private func row(for bot: Bot) -> some View {",
                             "/// A description written on the host is the useful line")
-        self.assertIn('Image(systemName: "ellipsis")', phone_row)
-        self.assertIn("Geometry.touchTarget", phone_row)
-        self.assertIn('accessibilityLabel("More actions for \\(bot.displayName)")', phone_row)
-        self.assertNotIn("overflowButton", phone_row)
-        self.assertIn(".overlay(alignment: .trailing)", phone_row)
+        self.assertNotIn("ellipsis", phone_row)
+        self.assertNotIn("More actions for", phone_row)
+        self.assertNotIn(".overlay(alignment: .trailing)", phone_row)
         # The trailing edge is still the beacon's, and the menus are still the row's own.
         self.assertIn("UnreadBeacon(diameter: 8)", phone_row)
         self.assertIn(".contextMenu {", phone_row)
         self.assertEqual(phone_row.count(".swipeActions("), 2)
         self.assertIn(".accessibilityHint(\"Opens the conversation with this bot\")", phone_row)
-
 
 class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
     """`DUNEBOT` and `Working · …` start at the same point, and the block is centred in the card."""

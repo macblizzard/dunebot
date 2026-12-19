@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.801
+
+- **The phone's bot list drops the ⋯ menu beside every row** — the rows read clean again; a long press (and the swipe actions) still open the row's menu: Bot Settings, sessions, category, previous conversations, pin and hide.
+- **Agent runtimes shows only the runtime's current version** — the stale baked image pin ("image 2.4.5") is gone from the phone and Mac rows; the line reads the version the runtime is on now (v2.6.4) with its update state beside it.
+
 ## 0.1.800
 
 - **Bot replies arrive as chat blocks in a rounded reply surface** — the whole answer sits in one 18 pt rounded block raised slightly off the canvas (14 × 8 pt padding on the phone, 12 × 7 on the Mac), with 11 pt between its blocks, so an answer reads as one object instead of loose lines.
