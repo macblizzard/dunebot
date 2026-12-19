@@ -1124,6 +1124,9 @@ struct TurnInput {
     zone: Option<String>,
     /// What this turn's surface can draw: the app (cards), a schedule (plain text), another bot.
     platform: crate::prompt::Platform,
+    /// The prompt is a routine's own instructions, not something the owner said: its `user` row is
+    /// written with `kind = "routine"` and the transcript route leaves it out of the chat.
+    routine: bool,
 }
 
 /// How often a running turn says "still working" on the event stream.
@@ -1270,13 +1273,19 @@ async fn run_turn(
     // fired from the queue skips this — its words were written when the owner sent them, and are
     // already the row this turn claims.
     if input.user_row.is_none() {
-        st.store.append_harness_message_to(
+        let kind = if input.routine {
+            crate::store::KIND_ROUTINE
+        } else {
+            crate::store::KIND_CHAT
+        };
+        st.store.append_harness_message_kind(
             &bot,
             &session,
             &session,
             &turn_id,
             "user",
             &input.text,
+            kind,
         );
     }
 
@@ -1967,6 +1976,7 @@ fn settle_or_drain(st: &Arc<AppState>, bot: &str, turn_id: &str) {
             zone: next.zone,
             platform: next.platform,
             user_row: Some(next.row),
+            routine: false,
         },
     ));
 }
@@ -2274,6 +2284,7 @@ pub async fn post_message(
                 user_row: None,
                 zone: zone.clone(),
                 platform: crate::prompt::Platform::App,
+                routine: false,
             },
         ));
 
@@ -2386,6 +2397,7 @@ pub(crate) async fn forward_bot_message(
                 user_row,
                 zone: None,
                 platform: crate::prompt::Platform::Bot,
+                routine: false,
             },
         ));
         let deadline = tokio::time::Instant::now() + wait;
@@ -2907,6 +2919,12 @@ pub(crate) fn message_json(row: &HarnessRow, queued: Option<&usize>) -> Value {
             "direction": row.bot_direction, "text": row.bot_text, "reply": row.bot_reply,
         });
     }
+    if row.kind == crate::store::KIND_ROUTINE {
+        // A routine's prompt is the bot's own instructions, not the owner's words: the transcript
+        // route leaves it out of `messages` (`prompt_hidden` says it was there), and a reader that
+        // still asks for the row gets the same marker.
+        out["prompt_hidden"] = json!(true);
+    }
     if let Some(position) = queued {
         // Additive: a reader that has never heard of `queued` draws an ordinary message.
         out["queued"] = json!(position);
@@ -2968,13 +2986,20 @@ pub async fn get_messages(
     // already a row here. The queue is what says it has not been said to the model yet, and where it
     // stands; the mark disappears the moment it fires, so it cannot outlive the wait it describes.
     let waiting = hub().queued_positions(&bot);
-    let messages: Vec<Value> = rows.into_iter().map(|r| message_json(&r, waiting.get(&r.id))).collect();
+    // `harness_page` already leaves a routine's prompt row out (`Store::KIND_ROUTINE`: it is the
+    // bot's own instructions, not words anyone in the chat said); `prompt_hidden` says one exists
+    // in this conversation, so a reader can tell a run that said nothing from one that never ran.
+    let messages: Vec<Value> = rows
+        .into_iter()
+        .map(|r| message_json(&r, waiting.get(&r.id)))
+        .collect();
     Ok(Json(json!({
         "bot": bot,
         "session_id": session_id,
         "total": st.store.harness_total(&bot),
         "cursor": cursor,
         "messages": messages,
+        "prompt_hidden": st.store.has_routine_prompt(&bot, &session_id),
     })))
 }
 
@@ -3279,10 +3304,11 @@ impl FireRefusal {
     }
 }
 
-/// Fire one turn at a bot's harness with the routine's prompt — exactly the turn
+/// Fire one turn at a bot's harness with the routine's prompt — the turn
 /// `POST /v1/bots/{bot}/messages` spawns, minus the HTTP surface: the same slot claim (so a
 /// routine never stacks a second turn on a bot that is answering), the same owner channel, the
-/// same conversation, the same transcript rows.
+/// same conversation. Its `user` row is tagged `routine` so the transcript shows the report and
+/// not the instructions the bot was handed.
 ///
 /// "The same conversation" is the bot's **chat** conversation, which is right for a routine (its
 /// work belongs in the thread the owner reads) and wrong for a room (a group chat's words belong to
@@ -3320,6 +3346,7 @@ pub(crate) fn fire_routine_turn(
         &conversation.id,
         format!("{bot} is already answering a turn"),
         crate::prompt::Platform::Routine,
+        true,
     )
 }
 
@@ -3362,6 +3389,7 @@ pub(crate) async fn fire_room_turn(
         &conversation.id,
         format!("{bot} is already answering a turn"),
         crate::prompt::Platform::App,
+        false,
     )
 }
 
@@ -3378,6 +3406,7 @@ fn claim_and_spawn(
     conversation_id: &str,
     busy: String,
     platform: crate::prompt::Platform,
+    routine: bool,
 ) -> Result<RoutineFire, FireRefusal> {
     // Before the claim and the spawn: see `RoutineFire` — a frame published before this receiver
     // exists is a frame this watcher will never see.
@@ -3405,6 +3434,7 @@ fn claim_and_spawn(
             user_row: None,
             zone: None,
             platform,
+            routine,
         },
     ));
     Ok(RoutineFire { turn_id, receiver })
@@ -4514,6 +4544,99 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A routine fires its prompt as a `user` row — the bot did not type it and the owner did not
+    /// say it. The row is tagged `routine` at write time and the transcript route leaves it out:
+    /// the chat shows the report, never the instructions the bot was handed. An ordinary owner send
+    /// in the same conversation stays where it was.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_routine_prompt_is_tagged_and_left_out_of_the_transcript() {
+        let dir = scratch("routine-prompt");
+        let st = state_on(&dir);
+        binding_for(&st.home, "routinebot", r#"{"harness":"opencode"}"#);
+        let conversation = st.store.conversation_ensure("routinebot");
+        let ordinary = st.store.append_harness_message_to(
+            "routinebot",
+            &conversation.id,
+            &conversation.id,
+            "turn-1",
+            "user",
+            "what changed overnight?",
+        );
+        let prompt = st.store.append_harness_message_kind(
+            "routinebot",
+            &conversation.id,
+            &conversation.id,
+            "turn-2",
+            "user",
+            "long private routine instructions",
+            crate::store::KIND_ROUTINE,
+        );
+        let answer = st.store.append_harness_message_to(
+            "routinebot",
+            &conversation.id,
+            &conversation.id,
+            "turn-2",
+            "assistant",
+            "the report",
+        );
+        st.store.finish_harness_message("routinebot", answer, "the report");
+
+        // The stored row still carries its kind, so context injection and compaction keep it.
+        let stored = st.store.harness_row("routinebot", prompt).expect("the prompt row is kept");
+        assert_eq!(stored.kind, crate::store::KIND_ROUTINE);
+        assert!(st.store.harness_recent_in("routinebot", &conversation.id, 10)
+            .iter()
+            .any(|row| row.id == prompt), "the agent still reads the prompt from context");
+
+        // The transcript the chat draws leaves the prompt out and says it did.
+        let page = get_messages(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("routinebot".to_string()),
+            Query(PageQuery { before: None, limit: None }),
+        )
+        .await
+        .expect("the transcript");
+        let messages = page.0["messages"].as_array().expect("messages");
+        let ids: Vec<i64> = messages.iter().filter_map(|row| row["id"].as_i64()).collect();
+        assert!(ids.contains(&ordinary), "the owner's own words stay: {messages:?}");
+        assert!(ids.contains(&answer), "the report stays: {messages:?}");
+        assert!(!ids.contains(&prompt), "the routine prompt is not drawn: {messages:?}");
+        assert!(
+            !messages.iter().any(|row| row["text"]
+                .as_str()
+                .map(|t| t.contains("long private routine instructions"))
+                .unwrap_or(false)),
+            "no row carries the instructions: {messages:?}"
+        );
+        assert_eq!(page.0["prompt_hidden"], true, "the page says a prompt was left out: {}", page.0);
+
+        // The marker is the conversation's, not the page's: an earlier page of the same bot still
+        // says a routine prompt exists in it, and a bot with none says false.
+        let earlier = get_messages(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("routinebot".to_string()),
+            Query(PageQuery { before: Some(prompt), limit: None }),
+        )
+        .await
+        .expect("the earlier page");
+        assert_eq!(earlier.0["prompt_hidden"], true, "{}", earlier.0);
+        st.store.conversation_ensure("plainbot");
+        binding_for(&st.home, "plainbot", r#"{"harness":"opencode"}"#);
+        let plain = get_messages(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("plainbot".to_string()),
+            Query(PageQuery { before: None, limit: None }),
+        )
+        .await
+        .expect("a bot with no routine rows");
+        assert_eq!(plain.0["prompt_hidden"], false, "{}", plain.0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// One queue per conversation, drained in order and exactly once: each turn that ends hands the
     /// slot to the message at the front, and the last hand-back frees the bot.
     #[tokio::test]
@@ -4603,6 +4726,7 @@ mod tests {
                 user_row: None,
                 zone: None,
                 platform: crate::prompt::Platform::App,
+                routine: false,
             },
         )
         .await;
