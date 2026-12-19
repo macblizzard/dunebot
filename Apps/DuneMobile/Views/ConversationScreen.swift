@@ -209,6 +209,19 @@ struct ConversationScreen: View {
         if #available(iOS 26.0, *) { 12 } else { 74 }
     }
 
+    /// A card button's notification: a native card option carries `silent` and goes out as a hidden
+    /// prompt (the bot acts on it, no "APPROVE …" bubble in the chat), while a genui composer button
+    /// stays an ordinary visible send through the draft. Kept out of the view chain for the compiler.
+    private func handleCardSend(_ note: Notification) {
+        guard let text = note.userInfo?["text"] as? String else { return }
+        if note.userInfo?["silent"] as? Bool == true {
+            Task { await model.sendCardAction(text) }
+            return
+        }
+        model.draft = text
+        Task { await model.send() }
+    }
+
     var body: some View {
         screenWithSheets
     }
@@ -325,16 +338,7 @@ struct ConversationScreen: View {
         // call, and a card's button comes back as a notification.
         .environment(\.genUICards, app.genUICards(for: bot.id))
         .onReceive(NotificationCenter.default.publisher(for: .genUICardSend)) { note in
-            guard let text = note.userInfo?["text"] as? String else { return }
-            // A card option is a control, not typed words: `silent` sends the action as a hidden
-            // prompt (the bot acts on it, no "APPROVE …" bubble in the chat), while the card itself
-            // shows the resolved tick. Genui composer buttons stay ordinary visible sends.
-            if note.userInfo?["silent"] as? Bool == true {
-                Task { await model.sendCardAction(text) }
-                return
-            }
-            model.draft = text
-            Task { await model.send() }
+            handleCardSend(note)
         }
         .onReceive(NotificationCenter.default.publisher(for: .genUICardFill)) { note in
             guard let text = note.userInfo?["text"] as? String else { return }

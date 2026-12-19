@@ -34,6 +34,19 @@ struct WorkspaceRoot: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
+    /// A card button's notification: a native card option carries `silent` and goes out as a hidden
+    /// prompt (the bot acts on it, no "APPROVE …" bubble), while a genui composer button stays an
+    /// ordinary visible send through the draft.
+    private func handleCardSend(_ note: Notification) {
+        guard let text = note.userInfo?["text"] as? String else { return }
+        if note.userInfo?["silent"] as? Bool == true {
+            Task { await store.model.sendCardAction(text) }
+            return
+        }
+        store.model.draft = text
+        Task { await store.model.send() }
+    }
+
     var body: some View {
         Group {
             // Before the shell: the connect screen on a fresh install, the signed-out host's one
@@ -122,20 +135,7 @@ struct WorkspaceRoot: View {
             DesktopPetController.shared.sync()
         }
         .onReceive(NotificationCenter.default.publisher(for: .genUICardSend)) { note in
-            // A card's button sends its text as the user's next message, the same contract the
-            // plugin's own composer actions have.
-            guard let text = note.userInfo?["text"] as? String else { return }
-            // A native card's option is a control, not typed words: `silent` sends the action as a
-            // hidden prompt (the bot acts on it, no "APPROVE …" bubble), while the card shows its
-            // resolved tick. Genui composer buttons stay ordinary visible sends.
-            if note.userInfo?["silent"] as? Bool == true {
-                Task { await store.model.sendCardAction(text) }
-                return
-            }
-            // Through the composer's own draft, so a card button takes the same path a typed
-            // message does: the same guards, the same optimistic row, the same delivery.
-            store.model.draft = text
-            Task { await store.model.send() }
+            handleCardSend(note)
         }
         .onReceive(NotificationCenter.default.publisher(for: .genUICardFill)) { note in
             guard let text = note.userInfo?["text"] as? String else { return }
