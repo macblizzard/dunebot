@@ -11,6 +11,12 @@ def read(rel: str) -> str:
 
 
 class RepliesAreChatBlocks(unittest.TestCase):
+    def test_code_fence_uses_opening_width_for_language_and_close(self):
+        source = read("Sources/DuneRender/IncrementalMarkdown.swift")
+        self.assertIn('line.dropFirst(fenceWidth)', source)
+        self.assertIn('closingWidth >= fenceWidth', source)
+        self.assertNotIn('if inner.hasPrefix("```")', source)
+
     """One rounded reply block per bot reply, rules as quiet space, GFM alerts as callouts."""
 
     def test_both_shells_wrap_the_assistant_reply(self) -> None:
