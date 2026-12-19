@@ -31,6 +31,10 @@ class RepliesAreChatBlocks(unittest.TestCase):
         for kind in ("note", "tip", "important", "warning", "caution"):
             self.assertIn(kind, source)
 
+    def test_alert_body_renders_inline_markdown(self) -> None:
+        alert = read("Sources/DuneUI/ReplyBlocks.swift").split("public struct ReplyAlertView:", 1)[1]
+        self.assertIn("Text(InlineMarkdown.attributedString(text))", alert)
+
     def test_every_renderer_draws_an_alert_and_spaces_a_rule(self) -> None:
         for path in ("Apps/DuneMobile/Views/MobileMarkdown.swift",
                      "Apps/DuneMac/Conversation/MacBlockView.swift",
