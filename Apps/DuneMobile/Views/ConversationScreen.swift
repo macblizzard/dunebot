@@ -758,9 +758,9 @@ struct ConversationScreen: View {
                                in: model.visibleTranscript,
                                id: \.id,
                                text: \.text,
-                               extra: model.streamingText.isEmpty
+                               extra: model.visibleStreamingText.isEmpty
                                    ? nil
-                                   : (id: Self.streamingSearchID, text: model.streamingText))
+                                   : (id: Self.streamingSearchID, text: model.visibleStreamingText))
     }
 
     private var selectedSearchID: String? {
