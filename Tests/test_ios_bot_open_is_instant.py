@@ -133,7 +133,8 @@ class OneOpenAtATime(unittest.TestCase):
 
     def test_the_row_paints_and_pushes_through_the_one_gate(self) -> None:
         body = member(LIST, "private func openBot(_ bot: Bot) {")
-        self.assertIn("guard model.beginOpen(bot.id) else { return }", body)
+        self.assertIn("let accepted = model.beginOpen(bot.id)", body)
+        self.assertIn("guard accepted || model.openingBotID == bot.id else { return }", body)
         self.assertLess(body.index("model.beginOpen(bot.id)"), body.index("onGraphite(bot)"),
                         "the cached paint has to happen before the screen is pushed")
         # And the row, the bell's waiting list and the banner all go through it.
@@ -144,12 +145,26 @@ class OneOpenAtATime(unittest.TestCase):
         self.assertIn("_ = model.beginOpen(bot.id)", APP)
 
     def test_one_screen_per_open(self) -> None:
-        body = member(APP, "private func openOnTheStack(_ bot: Bot) {")
+        body = member(APP, "private func openOnTheStack(_ bot: Bot, fromList: Bool = false) {")
         self.assertIn("if path.count > 0 { path.removeLast() }", body,
                       "a tap during the push animation must not stack a second screen")
-        self.assertEqual(body.count("path.append(bot)"), 1)
+        self.assertIn("onGraphite: { openOnTheStack($0, fromList: true) }", APP,
+                      "a row tap declares that the list is the visible root")
         self.assertNotIn("onGraphite: { path.append($0) }", APP,
                          "the tab must push through the one-open helper")
+
+    def test_a_list_tap_pushes_even_when_the_path_is_stale(self) -> None:
+        # A pop UIKit finished behind SwiftUI's back can leave the path naming the bot, and
+        # remove-and-append of the same value is no push: the row sat on Opening… with dead taps.
+        body = member(APP, "private func openOnTheStack(_ bot: Bot, fromList: Bool = false) {")
+        self.assertIn("if fromList, path.count > 0 {", body)
+        self.assertIn("path = NavigationPath()", body)
+        self.assertIn("DispatchQueue.main.async { path.append(bot) }", body)
+
+    def test_a_re_tap_on_the_opening_row_joins_instead_of_dying(self) -> None:
+        body = member(LIST, "private func openBot(_ bot: Bot) {")
+        self.assertIn("accepted || model.openingBotID == bot.id", body,
+                      "the list is visible, so an in-flight open still needs its screen pushed")
 
     def test_the_row_shows_that_its_tap_landed(self) -> None:
         row = member(LIST, "private func row(for bot: Bot) -> some View {")

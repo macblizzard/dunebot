@@ -97,7 +97,11 @@ struct BotListScreen: View {
     /// The push itself stays with the tab that owns the navigation stack: `onGraphite` is called
     /// once per accepted tap, and the tab keeps one screen for one open.
     private func openBot(_ bot: Bot) {
-        guard model.beginOpen(bot.id) else { return }
+        let accepted = model.beginOpen(bot.id)
+        // A re-tap while this bot's open is already in flight still pushes: the list is on screen,
+        // so its screen is the thing that went missing (a pop race), and the screen's own openNow
+        // joins the open in flight instead of starting a second one.
+        guard accepted || model.openingBotID == bot.id else { return }
         recordOpened(bot)
         onGraphite(bot)
     }

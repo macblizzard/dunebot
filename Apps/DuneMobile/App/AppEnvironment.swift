@@ -471,6 +471,18 @@ final class AppEnvironment: ObservableObject {
         await box.update(host: store.host, source: store.credentialSource)
     }
 
+    /// Ask for this device's access token now, in the background.
+    ///
+    /// The token lives five minutes. A phone that wakes after a sleep needs a fresh one, and
+    /// letting the first request the person makes (opening a chat) be the one that mints it puts
+    /// them behind any dead-socket timeout. Warming on foreground mints while the list is already
+    /// on screen and the tap is still a moment away.
+    func warmCredential() async {
+        guard let creds = await box.credentials() else { return }
+        let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
+        _ = try? await credential.bearer()
+    }
+
     // MARK: - Signing in
 
     /// Sign in with a username and password instead of a code.

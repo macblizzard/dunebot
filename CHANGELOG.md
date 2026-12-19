@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.804
+
+- **A chat no longer sits on "Opening…" after a swipe-back or a phone wake-up**: two causes fixed. A row tap during a pop, or on a stale path, now always pushes its screen (the path is emptied first when the list is the visible root) and a re-tap on a row whose open is in flight pushes and joins that open instead of dying. And the five-minute access-token mint is bounded to two 5 s attempts instead of one 20 s stall, while returning to the foreground pre-warms the token beside the face refresh — so one dead socket after sleep can no longer freeze every request and the opening screen behind it.
+- **The state line keeps one row; launch still opens on roster + session.**
+
 ## 0.1.803
 
 - **Faster launch — the splash lifts on the roster and session, not on a chain of enrichment reads**: the roster is read once instead of twice, the bot list's preview sweep no longer holds the roster's answer, and the categories, model label and host-update check now load in parallel after the gate has opened rather than one round trip after another ahead of it.

@@ -149,6 +149,9 @@ struct RootView: View {
                 // read on every return to the front is what makes the open conversation agree with
                 // the host again.
                 app.model.refreshReactions()
+                // A return from sleep can meet an expired five-minute token: mint it beside the
+                // face read so opening a chat is never the request that waits on the mint.
+                Task { await app.warmCredential() }
                 Task {
                     if app.model.connection.isLive { await app.loadBotFaces() }
                     else { await app.reconnect() }
@@ -257,7 +260,16 @@ struct BotsTab: View {
     /// force-quit. Now the bot that is already on top is never pushed a second time, and a
     /// *different* bot replaces the screen instead of stacking on it — so nothing can be pushed
     /// twice and going back is always one screen.
-    private func openOnTheStack(_ bot: Bot) {
+    private func openOnTheStack(_ bot: Bot, fromList: Bool = false) {
+        if fromList, path.count > 0 {
+            // A row tap comes from the list, which is the root: whatever the bound path still
+            // holds is left over from a pop UIKit finished behind SwiftUI's back. Empty it and
+            // push on the next hop so even a tap on the bot that is still named in the path pushes
+            // its screen instead of removing and re-adding the same value (no push, dead taps).
+            path = NavigationPath()
+            DispatchQueue.main.async { path.append(bot) }
+            return
+        }
         if path.count > 0 { path.removeLast() }
         path.append(bot)
     }
@@ -265,7 +277,7 @@ struct BotsTab: View {
     var body: some View {
         NavigationStack(path: $path) {
             BotListScreen(model: model,
-                          onGraphite: { openOnTheStack($0) },
+                          onGraphite: { openOnTheStack($0, fromList: true) },
                           onOpenRoom: { path.append($0) })
                 .navigationDestination(for: Bot.self) { bot in
                     ConversationScreen(model: model, bot: bot)

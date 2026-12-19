@@ -60,3 +60,23 @@ class TheSplashDoesNotWaitForEnrichment(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ATokenMintNeverFreezesTheOpen(unittest.TestCase):
+    """The 20-second Opening… was a dead socket on the five-minute token mint: every request
+    queued behind one unstoppable `POST /v1/token`."""
+
+    def test_the_mint_bounds_each_attempt_and_retries(self) -> None:
+        cred = (ROOT / "Sources/DuneKit/HostCredential.swift").read_text(encoding="utf-8")
+        self.assertIn("public static let mintTimeout: TimeInterval = 5", cred)
+        self.assertIn("public static let mintAttempts = 2", cred)
+        self.assertIn("request.timeoutInterval = Self.mintTimeout", cred)
+        self.assertIn("for attempt in 0..<Self.mintAttempts {", cred)
+        self.assertIn("try? await Task.sleep(nanoseconds: 250_000_000)", cred)
+
+    def test_the_foreground_mints_the_token_before_a_tap_can_need_it(self) -> None:
+        env = (ROOT / "Apps/DuneMobile/App/AppEnvironment.swift").read_text(encoding="utf-8")
+        self.assertIn("func warmCredential() async {", env)
+        self.assertIn("_ = try? await credential.bearer()", env)
+        app = (ROOT / "Apps/DuneMobile/DuneMobileApp.swift").read_text(encoding="utf-8")
+        self.assertIn("Task { await app.warmCredential() }", app)

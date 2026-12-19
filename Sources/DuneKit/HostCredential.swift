@@ -161,6 +161,15 @@ public actor HostCredential {
     /// thrown away while it is still usable — the app mints roughly once every 4½ minutes.
     public static let refreshLeeway: TimeInterval = 30
 
+    /// How long one `POST /v1/token` may take, and how many attempts share one refresh.
+    ///
+    /// A phone waking from sleep can hold a dead HTTP/2 connection for twenty seconds before the
+    /// system gives up on it; the token endpoint is then the first request on it, and every other
+    /// call on screen queues behind this one mint (the reported "Opening…" freeze). A short bound
+    /// abandons a dead socket quickly and a second attempt rides the fresh one.
+    public static let mintTimeout: TimeInterval = 5
+    public static let mintAttempts = 2
+
     /// The sentence a person reads when a credential from before the removal stops working. One
     /// wording, everywhere: the cure is a password, because no new code can be issued.
     public static let rePairMessage =
@@ -407,48 +416,59 @@ public actor HostCredential {
             markNeedsPairing(PairingMigration.legacyMessage)
             throw Failure.needsPairing(PairingMigration.legacyMessage)
         }
-        var request = URLRequest(url: origin.appendingPathComponent("v1/token"))
-        request.httpMethod = "POST"
-        request.timeoutInterval = 20
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.httpBody = try JSONEncoder().encode(TokenBody(deviceID: pair.deviceID,
-                                                              refreshToken: pair.refreshToken))
+        let body = try JSONEncoder().encode(TokenBody(deviceID: pair.deviceID,
+                                                      refreshToken: pair.refreshToken))
+        var lastTransport: String?
+        for attempt in 0..<Self.mintAttempts {
+            var request = URLRequest(url: origin.appendingPathComponent("v1/token"))
+            request.httpMethod = "POST"
+            request.timeoutInterval = Self.mintTimeout
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.httpBody = body
 
-        let data: Data
-        let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch {
-            throw Failure.unreachable(error.localizedDescription)
-        }
-        guard let http = response as? HTTPURLResponse else {
-            throw Failure.malformed("the answer was not HTTP")
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            let detail = Self.detail(from: data)
-            if http.statusCode == 401 || http.statusCode == 403 {
-                // The pair is dead. Say so once and stop: a device that keeps presenting a revoked
-                // refresh token is how a host's log fills with 401s from a window nobody is looking
-                // at.
-                markNeedsPairing()
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch {
+                // A transport failure says nothing about the pair: try once more on a fresh
+                // socket, then let the caller hear the real reason.
+                lastTransport = error.localizedDescription
+                if attempt + 1 < Self.mintAttempts {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                }
+                continue
+            }
+            guard let http = response as? HTTPURLResponse else {
+                throw Failure.malformed("the answer was not HTTP")
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                let detail = Self.detail(from: data)
+                if http.statusCode == 401 || http.statusCode == 403 {
+                    // The pair is dead. Say so once and stop: a device that keeps presenting a
+                    // revoked refresh token is how a host's log fills with 401s from a window
+                    // nobody is looking at.
+                    markNeedsPairing()
+                    throw Failure.refused(status: http.statusCode, detail: detail)
+                }
+                // 429/5xx/502 through a proxy: the host could not answer, which says nothing about
+                // the pair. The token stays cached and the next caller retries.
                 throw Failure.refused(status: http.statusCode, detail: detail)
             }
-            // 429/5xx/502 through a proxy: the host could not answer, which says nothing about the
-            // pair. The token stays cached and the next caller retries.
-            throw Failure.refused(status: http.statusCode, detail: detail)
+            guard let decoded = try? JSONDecoder().decode(TokenResponse.self, from: data),
+                  !decoded.accessToken.isEmpty else {
+                throw Failure.malformed("no access_token")
+            }
+            accessToken = decoded.accessToken
+            // `expires_in` is the host's own statement (300 today). A response without it is
+            // treated as already due for refresh, not as forever-valid: guessing longer is how a
+            // client ends up holding a dead token.
+            expiresAt = now().addingTimeInterval(decoded.expiresIn ?? 0)
+            mintCount += 1
+            return decoded.accessToken
         }
-        guard let decoded = try? JSONDecoder().decode(TokenResponse.self, from: data),
-              !decoded.accessToken.isEmpty else {
-            throw Failure.malformed("no access_token")
-        }
-        accessToken = decoded.accessToken
-        // `expires_in` is the host's own statement (300 today). A response without it is treated as
-        // already due for refresh, not as forever-valid: guessing longer is how a client ends up
-        // holding a dead token.
-        expiresAt = now().addingTimeInterval(decoded.expiresIn ?? 0)
-        mintCount += 1
-        return decoded.accessToken
+        throw Failure.unreachable(lastTransport ?? "the token request did not answer")
     }
 
     // MARK: Requests
