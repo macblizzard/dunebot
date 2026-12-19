@@ -165,11 +165,21 @@ public struct WorkingStatus: View {
     }
 
     private func styledLine(_ text: String) -> some View {
-        Text(text)
-            .font(TypeScale.font(Tokens.textMD))
-            .foregroundStyle(Tokens.textMuted)
-            // One line by contract: the phrases are short, and a single line is what lets the
-            // stack's centre be the *first* line's centre (see the comment above the `HStack`).
+        // The live shimmer runs across this text while the bot is working; a waiting, failed,
+        // finished or resting word holds still. One line by contract: the phrases are short, and
+        // a single line is what lets the stack's centre be the *first* line's centre.
+        StatusShimmerText(text: text,
+                          fontSize: Tokens.textMD,
+                          color: Tokens.textMuted,
+                          active: shimmering)
             .lineLimit(1)
+    }
+
+    /// Whether the row is in a working state (so the shimmer band sweeps the words).
+    private var shimmering: Bool {
+        switch activity {
+        case .waiting, .blocked, .done, .idle: return false
+        default: return true
+        }
     }
 }

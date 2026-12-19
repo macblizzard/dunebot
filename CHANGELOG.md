@@ -3,6 +3,7 @@
 ## 0.1.804
 
 - **A chat no longer sits on "Opening…" after a swipe-back or a phone wake-up**: two causes fixed. A row tap during a pop, or on a stale path, now always pushes its screen (the path is emptied first when the list is the visible root) and a re-tap on a row whose open is in flight pushes and joins that open instead of dying. And the five-minute access-token mint is bounded to two 5 s attempts instead of one 20 s stall, while returning to the foreground pre-warms the token beside the face refresh — so one dead socket after sleep can no longer freeze every request and the opening screen behind it.
+- **The live status text shimmers like HQ's** — while the bot is working, a band `4ch + 80` wide leaning 15° sweeps across the state line at 200 pt/s and rests inside its 2 s lap: dark mode lights the glyphs up, light mode dims them, with HQ's 17-stop sine falloff; every shimmer reads the same clock and Reduce Motion turns it off. A waiting, failed or finished state holds still.
 - **The state line keeps one row; launch still opens on roster + session.**
 
 ## 0.1.803

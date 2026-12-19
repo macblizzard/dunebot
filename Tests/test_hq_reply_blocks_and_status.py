@@ -92,3 +92,26 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheLiveStatusTextShimmers(unittest.TestCase):
+    """HQ's sweep across running text: timing, lean, falloff and the gates that stop it."""
+
+    def test_the_row_draws_its_line_through_the_shimmer(self) -> None:
+        row = read("Sources/DuneUI/WorkingStatus.swift")
+        self.assertIn("StatusShimmerText(text: text,", row)
+        self.assertIn("active: shimmering)", row)
+        self.assertIn("case .waiting, .blocked, .done, .idle: return false", row)
+        self.assertIn(".lineLimit(1)", row)
+
+    def test_the_shimmer_is_the_references_sweep(self) -> None:
+        shim = read("Sources/DuneUI/StatusShimmer.swift")
+        self.assertIn("public static let speed: CGFloat = 200", shim)
+        self.assertIn("public static let rest: Double = 0.1", shim)
+        self.assertIn("public static let period: Double = 2", shim)
+        self.assertIn("public static let leanDegrees: Double = 15", shim)
+        self.assertIn("4 * (fontSize * 0.6) + 80", shim)
+        self.assertIn("Gradient.Stop(color: glow.opacity(alpha * dim)", shim)
+        self.assertIn("TimelineView(.animation(minimumInterval: 1.0 / 30))", shim)
+        self.assertIn("if !active || reduceMotion {", shim)
+        self.assertIn("truncatingRemainder(dividingBy: Self.period)", shim)
