@@ -2272,14 +2272,12 @@ public final class AppModel: ObservableObject {
             // Already running: a second caller (a `.task` that fired again, a banner and a tap
             // landing together) waits for *that* open rather than starting a competing one.
             let result = await inFlight.value
-            // The owner clears the gate when its generation is still current; if it was superseded
-            // mid-open that cleanup was skipped and the row would keep saying "Opening…", so the
-            // joiner clears what still names this bot.
-            if openingBotID == botID {
+            // A retry can already be opening the same bot when this waiter resumes.
+            if openingBotID == botID, openTask == inFlight {
                 openingBotID = nil
                 isOpeningConversation = false
                 openStartedAt = nil
-                if openTask == inFlight { openTask = nil }
+                openTask = nil
             }
             return result
         }

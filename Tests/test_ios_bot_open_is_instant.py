@@ -128,8 +128,10 @@ class OneOpenAtATime(unittest.TestCase):
         self.assertIn("let result = await inFlight.value", body)
         self.assertIn("return result", body,
                       "one open, shared — not two competing ones")
-        # And the joiner clears a gate the owner could not (its generation was superseded).
-        self.assertIn("if openTask == inFlight { openTask = nil }", body)
+        # A late joiner must leave a newer retry of the same bot alone.
+        cleanup = body.split("let result = await inFlight.value", 1)[1].split("return result", 1)[0]
+        self.assertIn("if openingBotID == botID, openTask == inFlight {", cleanup.split("openingBotID = nil")[0])
+        self.assertIn("openTask = nil", cleanup)
 
     def test_the_row_paints_and_pushes_through_the_one_gate(self) -> None:
         body = member(LIST, "private func openBot(_ bot: Bot) {")
