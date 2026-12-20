@@ -11,6 +11,11 @@ def read(rel: str) -> str:
 
 
 class RepliesAreChatBlocks(unittest.TestCase):
+    def test_rule_allows_trailing_horizontal_whitespace(self):
+        source = read("Sources/DuneRender/IncrementalMarkdown.swift")
+        self.assertIn('line.hasPrefix("---") || line.hasPrefix("***")', source)
+        self.assertIn(r'line.dropFirst(3).allSatisfy({ $0 == " " || $0 == "\t" })', source)
+
     def test_code_fence_uses_opening_width_for_language_and_close(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
         self.assertIn('line.dropFirst(fenceWidth)', source)

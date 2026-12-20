@@ -12,6 +12,13 @@ final class IncrementalMarkdownTests: XCTestCase {
         ])
     }
 
+    func testRuleWithTrailingWhitespace() {
+        var md = IncrementalMarkdown()
+        md.append("---  \n***\t\nAfter")
+        XCTAssertEqual(md.blocks, [.rule, .rule, .paragraph("After")])
+        XCTAssertEqual(IncrementalMarkdown.parse("--- text"), [.paragraph("--- text")])
+    }
+
     func testHeadingAndRule() {
         let blocks = IncrementalMarkdown.parse("## Files\n---\ntext")
         XCTAssertEqual(blocks.first, .heading(level: 2, text: "Files"))

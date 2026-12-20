@@ -198,7 +198,8 @@ public struct IncrementalMarkdown: Sendable {
                 continue
             }
 
-            if line == "---" || line == "***" {
+            if line.hasPrefix("---") || line.hasPrefix("***"),
+               line.dropFirst(3).allSatisfy({ $0 == " " || $0 == "\t" }) {
                 flushParagraph()
                 append(.rule, at: lineOffset)
                 continue
