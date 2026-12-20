@@ -12,6 +12,11 @@ final class IncrementalMarkdownTests: XCTestCase {
         ])
     }
 
+    func testPlusBulletsInterruptParagraph() {
+        let blocks = IncrementalMarkdown.parse("Files\n+ a.md\n+ b.md\n+1")
+        XCTAssertEqual(blocks, [.paragraph("Files"), .bullet("a.md"), .bullet("b.md"), .paragraph("+1")])
+    }
+
     func testHeadingAndRule() {
         let blocks = IncrementalMarkdown.parse("## Files\n---\ntext")
         XCTAssertEqual(blocks.first, .heading(level: 2, text: "Files"))
