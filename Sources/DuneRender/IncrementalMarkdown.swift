@@ -248,11 +248,13 @@ public struct IncrementalMarkdown: Sendable {
         var offset = 0
         var start = text.startIndex
         while start < text.endIndex {
-            let end = text[start...].firstIndex(of: "\n") ?? text.endIndex
+            let end = text[start...].firstIndex(where: { $0.isNewline }) ?? text.endIndex
             let line = String(text[start..<end])
             lines.append((line, offset))
-            offset += line.utf8.count + (end == text.endIndex ? 0 : 1)
-            start = end == text.endIndex ? text.endIndex : text.index(after: end)
+            // Swift treats CRLF as one Character spanning two bytes.
+            let next = end == text.endIndex ? end : text.index(after: end)
+            offset += text[start..<next].utf8.count
+            start = next
         }
         return lines
     }

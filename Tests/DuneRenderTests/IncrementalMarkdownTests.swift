@@ -3,6 +3,16 @@ import XCTest
 
 final class IncrementalMarkdownTests: XCTestCase {
 
+    func testWindowsLineEndingsKeepStreamingOffsets() {
+        var md = IncrementalMarkdown()
+        md.append("## Café\r\n---\r\n- fir")
+        md.append("st\r\n- second")
+        XCTAssertEqual(md.blocks, [
+            .heading(level: 2, text: "Café"), .rule,
+            .bullet("first"), .bullet("second"),
+        ])
+    }
+
     func testParagraphAndBullets() {
         let blocks = IncrementalMarkdown.parse("Backup is good.\n\n- a.md\n- b.md")
         XCTAssertEqual(blocks, [

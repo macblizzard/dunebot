@@ -11,6 +11,12 @@ def read(rel: str) -> str:
 
 
 class RepliesAreChatBlocks(unittest.TestCase):
+    def test_native_markdown_counts_crlf_bytes_when_resuming(self):
+        source = read("Sources/DuneRender/IncrementalMarkdown.swift")
+        splitter = source.split("static func splitLines", 1)[1].split("return lines", 1)[0]
+        self.assertIn('firstIndex(where: { $0.isNewline })', splitter)
+        self.assertIn('text[start..<next].utf8.count', splitter)
+
     def test_code_fence_uses_opening_width_for_language_and_close(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
         self.assertIn('line.dropFirst(fenceWidth)', source)
