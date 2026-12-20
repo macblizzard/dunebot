@@ -130,9 +130,9 @@ public struct IncrementalMarkdown: Sendable {
 
             // Fenced code: everything until the closing fence, or to the end while it
             // is still streaming (that is why `closed` exists).
-            if line.hasPrefix("```") {
+            if let fenceMarker = line.first, line.hasPrefix("```") || line.hasPrefix("~~~") {
                 flushParagraph()
-                let fenceWidth = line.prefix { $0 == "`" }.count
+                let fenceWidth = line.prefix { $0 == fenceMarker }.count
                 let language = String(line.dropFirst(fenceWidth)).trimmingCharacters(in: .whitespaces)
                 let bodyStart = index
                 var body = ""
@@ -140,7 +140,7 @@ public struct IncrementalMarkdown: Sendable {
                 while index < lines.count {
                     let inner = lines[index].text
                     index += 1
-                    let closingWidth = inner.prefix { $0 == "`" }.count
+                    let closingWidth = inner.prefix { $0 == fenceMarker }.count
                     if closingWidth >= fenceWidth,
                        inner.dropFirst(closingWidth).allSatisfy({ $0 == " " || $0 == "\t" }) {
                         closed = true
