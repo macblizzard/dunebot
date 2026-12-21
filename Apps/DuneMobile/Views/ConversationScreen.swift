@@ -441,10 +441,6 @@ struct ConversationScreen: View {
                 Task { await startRequestedVoiceIfPossible() }
             }
         }
-        .onChange(of: model.replyTarget?.id) { _, target in
-            if target != nil { composerFocused = true }
-        }
-        .environment(\.quoteSelection, { text in model.quote(text) })
         .onChange(of: model.pendingRequests.count) { count in
             let arrived = hasLoaded && count > lastSeenRequestCount
             lastSeenRequestCount = count
@@ -454,6 +450,11 @@ struct ConversationScreen: View {
             // chat. It stays there until answered, and can be folded to one line.
             promptDockMinimized = false
         }
+        .modifier(ConversationAdditions(model: model,
+                                        showExport: $showExport,
+                                        title: title,
+                                        hostLabel: app.hostLabel,
+                                        focusComposer: { composerFocused = true }))
         // The screen gets the whole sheet: a 1440x900 desktop in a half-height cover is a
         // thumbnail with buttons, which is what the pane already offers before you open it.
         // A page, not a sheet: the desktop is dragged, tapped and pinched inside this view, and a
@@ -565,10 +566,6 @@ struct ConversationScreen: View {
         .sheet(isPresented: $showApprovalSheet) {
             MobileApprovalSheet(model: model, request: model.pendingRequests.first)
             .duneSheetChrome()
-        }
-        .sheet(isPresented: $showExport) {
-            ChatExportSheet(botName: title, hostName: app.hostLabel, entries: model.visibleTranscript)
-                .duneSheetChrome()
         }
         .sheet(isPresented: $showRename) {
             VStack(alignment: .leading, spacing: 12) {
@@ -2276,3 +2273,27 @@ private struct BottomDistanceKey: PreferenceKey {
 #endif
 
 
+
+
+/// The body's small extras kept in one modifier: a giant chain of `.sheet`/`.onChange`/`.environment`
+/// modifiers in one expression hit Swift's type-check budget; this is the same behaviour behind one
+/// named modifier.
+private struct ConversationAdditions: ViewModifier {
+    @ObservedObject var model: AppModel
+    @Binding var showExport: Bool
+    let title: String
+    let hostLabel: String
+    let focusComposer: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.replyTarget?.id) { _, target in
+                if target != nil { focusComposer() }
+            }
+            .environment(\.quoteSelection, { text in model.quote(text) })
+            .sheet(isPresented: $showExport) {
+                ChatExportSheet(botName: title, hostName: hostLabel, entries: model.visibleTranscript)
+                    .duneSheetChrome()
+            }
+    }
+}
