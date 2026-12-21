@@ -1321,6 +1321,40 @@ enum Failure: Error, Equatable, LocalizedError {
         return BotRoutine.decodeList(data)
     }
 
+    /// `POST /v1/routines` — create on the host's store.
+    public func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
+        let name = try Self.pathComponent(profile)
+        var hostBody = draft.payload()
+        hostBody["bot"] = name
+        let data = try await bridgePOST("v1/routines", body: hostBody, timeout: 60)
+        guard let routine = BotRoutine.decodeOne(data) else {
+            throw BotAdminUnavailable()
+        }
+        return routine
+    }
+
+    /// Pause or resume on the host's store — `PATCH /v1/routines/{id}`.
+    public func setRoutinePausedOnHost(_ profile: String, jobID: String, paused: Bool) async throws {
+        let job = try Self.pathComponent(jobID)
+        _ = try await bridgePATCH("v1/routines/\(job)",
+                                  body: ["enabled": !paused], timeout: 60)
+    }
+
+    /// `DELETE /v1/routines/{id}` — gone from the host's store.
+    public func deleteRoutine(_ profile: String, id: String) async throws {
+        let job = try Self.pathComponent(id)
+        _ = try await bridgeDELETE("v1/routines/\(job)", timeout: 60)
+    }
+
+    /// `POST /v1/routines/{id}/run` — fire the routine now, once, on the host's own scheduler.
+    /// The host answers `202` when the turn is running and `409` with its sentence when the bot or
+    /// the routine is already firing; the result lands in the routine's `last_result`, which the
+    /// list reads.
+    public func runRoutine(_ profile: String, id: String) async throws {
+        let job = try Self.pathComponent(id)
+        _ = try await bridgePOST("v1/routines/\(job)/run", body: [:], timeout: 60)
+    }
+
     public func hostUsageSummary() async throws -> HostUsageSummary {
         let data = try await bridgeGET("v1/usage", timeout: 20)
         guard let summary = HostUsageSummary.decode(data) else {
@@ -1379,39 +1413,6 @@ enum Failure: Error, Equatable, LocalizedError {
         _ = try await bridgePOST("v1/bots/\(name)/queue/\(row)/send-now", body: [:], timeout: 30)
     }
 
-    /// `POST /v1/routines` — create on the host's store.
-    public func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
-        let name = try Self.pathComponent(profile)
-        var hostBody = draft.payload()
-        hostBody["bot"] = name
-        let data = try await bridgePOST("v1/routines", body: hostBody, timeout: 60)
-        guard let routine = BotRoutine.decodeOne(data) else {
-            throw BotAdminUnavailable()
-        }
-        return routine
-    }
-
-    /// Pause or resume on the host's store — `PATCH /v1/routines/{id}`.
-    public func setRoutinePausedOnHost(_ profile: String, jobID: String, paused: Bool) async throws {
-        let job = try Self.pathComponent(jobID)
-        _ = try await bridgePATCH("v1/routines/\(job)",
-                                  body: ["enabled": !paused], timeout: 60)
-    }
-
-    /// `DELETE /v1/routines/{id}` — gone from the host's store.
-    public func deleteRoutine(_ profile: String, id: String) async throws {
-        let job = try Self.pathComponent(id)
-        _ = try await bridgeDELETE("v1/routines/\(job)", timeout: 60)
-    }
-
-    /// `POST /v1/routines/{id}/run` — fire the routine now, once, on the host's own scheduler.
-    /// The host answers `202` when the turn is running and `409` with its sentence when the bot or
-    /// the routine is already firing; the result lands in the routine's `last_result`, which the
-    /// list reads.
-    public func runRoutine(_ profile: String, id: String) async throws {
-        let job = try Self.pathComponent(id)
-        _ = try await bridgePOST("v1/routines/\(job)/run", body: [:], timeout: 60)
-    }
 
     /// `GET /v1/bots/{profile}/memory`.
     ///
