@@ -61,7 +61,7 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
     var onApprovalAction: ((ServerRequest, Bool) -> Void)?
 
     private struct ApprovalWire: Codable {
-        let id: String
+        let id: RPCID
         let method: String
         let params: JSONValue
     }
@@ -179,7 +179,7 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
         guard UIApplication.shared.applicationState != .active else { return }
         let presentation = PendingRequestPresentation(request)
         guard presentation.isApproval else { return }
-        let wire = ApprovalWire(id: "\(request.id)", method: request.method, params: request.params)
+        let wire = ApprovalWire(id: request.id, method: request.method, params: request.params)
         guard let data = try? JSONEncoder().encode(wire),
               let raw = String(data: data, encoding: .utf8) else { return }
         let content = UNMutableNotificationContent()
