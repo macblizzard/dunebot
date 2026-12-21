@@ -203,6 +203,8 @@ final class WorkspaceStore: ObservableObject {
     /// The client log, from the palette. Settings → About has the same view; this reaches it without
     /// leaving the keyboard.
     @Published var isLogsPresented = false
+    /// The More hub sheet (Jobs, Usage, Status, Tasks, Artifacts, Settings), opened from the sidebar floor.
+    @Published var isMoreHubPresented = false
     /// Sparkle's check, handed in by the app so the store knows nothing about the updater — the same
     /// closure the menu bar item and Settings → About use. Nil in a tree built without the package,
     /// which is why the palette row disables itself rather than lying.

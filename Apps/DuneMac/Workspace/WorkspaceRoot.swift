@@ -31,8 +31,6 @@ struct WorkspaceRoot: View {
     @StateObject private var credentials = CredentialCardCenter()
     /// The foreground reply capsule for another bot's reply while this window is active.
     @State private var macPeek: ReplyPeekNotice?
-    /// The visible More hub sheet, opened from the sidebar's More button.
-    @State private var showMoreHub = false
 
     /// Foreground is when another device's turn should appear in this list.
     @Environment(\.scenePhase) private var scenePhase
@@ -212,28 +210,7 @@ struct WorkspaceRoot: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .duneShowMoreHub)) { _ in
-            showMoreHub = true
-        }
-        .sheet(isPresented: $showMoreHub) {
-            MoreHubView(
-                loadRoutines: { try await store.model.allRoutines() },
-                botName: { id in store.model.bots.first(where: { $0.id == id })?.displayName ?? id.capitalized },
-                setPaused: { routine, paused in
-                    try await store.model.setRoutinePaused(routine.id, paused: paused, for: routine.bot)
-                },
-                runNow: { routine in try await store.model.runRoutineNow(routine.id, for: routine.bot) },
-                deleteRoutine: { routine in try await store.model.deleteRoutine(routine.id, for: routine.bot) },
-                loadUsage: { try await store.model.hostUsageSummary() },
-                loadStatus: { try await store.model.hostStatusReport() },
-                loadTasks: { try await store.model.tasksOnHost() },
-                addTask: { title, bot in try await store.model.addTask(title, bot: bot) },
-                setTaskDone: { id, done in try await store.model.setTaskDone(id, done: done) },
-                deleteTask: { id in try await store.model.deleteTask(id) },
-                loadArtifacts: { try await store.model.artifactsOnHost() },
-                openSettings: {
-                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-                })
-            .duneSheetChrome()
+            store.isMoreHubPresented = true
         }
         .onAppear {
             // A stored choice must be in place before the first frame is read.
@@ -324,6 +301,25 @@ struct WorkspaceRoot: View {
                                     store: store,
                                     bot: bot,
                                     conversationIsOpen: store.model.selectedBotID == bot.id)
+            case .moreHub:
+                MoreHubView(
+                    loadRoutines: { try await store.model.allRoutines() },
+                    botName: { id in store.model.bots.first(where: { $0.id == id })?.displayName ?? id.capitalized },
+                    setPaused: { routine, paused in
+                        try await store.model.setRoutinePaused(routine.id, paused: paused, for: routine.bot)
+                    },
+                    runNow: { routine in try await store.model.runRoutineNow(routine.id, for: routine.bot) },
+                    deleteRoutine: { routine in try await store.model.deleteRoutine(routine.id, for: routine.bot) },
+                    loadUsage: { try await store.model.hostUsageSummary() },
+                    loadStatus: { try await store.model.hostStatusReport() },
+                    loadTasks: { try await store.model.tasksOnHost() },
+                    addTask: { title, bot in try await store.model.addTask(title, bot: bot) },
+                    setTaskDone: { id, done in try await store.model.setTaskDone(id, done: done) },
+                    deleteTask: { id in try await store.model.deleteTask(id) },
+                    loadArtifacts: { try await store.model.artifactsOnHost() },
+                    openSettings: {
+                        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                    })
                 }
             }
             .duneSheetChrome()
@@ -363,6 +359,7 @@ struct WorkspaceRoot: View {
         case soul(Bot)
         case botSettings(Bot)
         case logs
+        case moreHub
 
         var id: String {
             switch self {
@@ -376,6 +373,7 @@ struct WorkspaceRoot: View {
             case .soul(let bot): return "soul:\(bot.id)"
             case .botSettings(let bot): return "bot-settings:\(bot.id)"
             case .logs: return "logs"
+            case .moreHub: return "more-hub"
             }
         }
     }
@@ -386,6 +384,7 @@ struct WorkspaceRoot: View {
         Binding(
             get: {
                 if store.isSignInSheetPresented { return .signIn }
+                if store.isMoreHubPresented { return .moreHub }
                 if store.isLogsPresented { return .logs }
                 if let bot = store.workspaceBot { return .workspace(bot) }
                 if let bot = store.skillsBot { return .skills(bot) }
@@ -400,6 +399,7 @@ struct WorkspaceRoot: View {
             set: { route in
                 guard route == nil else { return }
                 store.isSignInSheetPresented = false
+                store.isMoreHubPresented = false
                 store.isLogsPresented = false
                 store.workspaceBot = nil
                 store.skillsBot = nil
