@@ -11,6 +11,14 @@ def read(rel: str) -> str:
 
 
 class RepliesAreChatBlocks(unittest.TestCase):
+    def test_code_fence_limits_closing_indent_to_three_spaces(self):
+        source = read("Sources/DuneRender/IncrementalMarkdown.swift")
+        self.assertIn('let indent = inner.prefix(3).prefix { $0 == " " }.count', source)
+        self.assertIn('let candidate = inner.dropFirst(indent)', source)
+        self.assertIn('let closingWidth = candidate.prefix', source)
+        self.assertIn('candidate.dropFirst(closingWidth).allSatisfy', source)
+        self.assertIn('body += inner', source)
+
     def test_code_fence_uses_opening_width_for_language_and_close(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
         self.assertIn('line.dropFirst(fenceWidth)', source)
