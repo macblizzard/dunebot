@@ -46,6 +46,7 @@ public struct ChatStarterList: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .duneFocusQuiet()
                 .accessibilityLabel(starter.title)
                 .accessibilityHint("Fills the message box for you to edit.")
             }
