@@ -406,8 +406,7 @@ struct TranscriptScroll: View {
 
             // A fresh chat offers three first turns; picking one fills the composer draft, never
             // sends. Shown only once a session is open and there is nothing else in it yet.
-            if model.visibleTranscript.isEmpty, !model.isStreaming, model.selectedSessionID != nil,
-               let bot = model.selectedBot {
+            if model.visibleTranscript.isEmpty, !model.isStreaming, let bot = model.selectedBot {
                 ChatStarterList(starters: ChatStarter.suggestions(bot: bot.displayName,
                                                                   about: bot.description)) { starter in
                     model.draft = starter.draft
