@@ -66,8 +66,8 @@ class UsabilityBatchTests(unittest.TestCase):
         env = read("Apps/DuneMobile/App/AppEnvironment.swift")
         self.assertIn("model.pendingRequestRaised", env)
         self.assertIn("MobileReplyNotifier.shared.postApproval(", env)
-        self.assertIn("await model.approve(request)", env)
-        self.assertIn("await model.deny(request)", env)
+        self.assertIn("await self.model.approve(request)", env)
+        self.assertIn("await self.model.deny(request)", env)
 
     def test_selection_quote_reaches_the_reply_target(self) -> None:
         screen = read("Apps/DuneMobile/Views/ConversationScreen.swift")
