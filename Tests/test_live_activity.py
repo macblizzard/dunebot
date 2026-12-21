@@ -1126,6 +1126,8 @@ class TheIslandSaysOneWord(unittest.TestCase):
         # wide as Combine goes.
         attach = body("func attach(to model: AppModel", COORDINATOR)
         self.assertIn("model.$pendingRequests", attach)
+        pending = attach.split("model.$pendingRequests", 1)[1].split(".sink", 1)[0]
+        self.assertIn(".receive(on: DispatchQueue.main)", pending)
         self.assertIn("self.progress()", attach)
         # Not invented from the text: no trailing-question-mark test, no reply sniffing.
         rendered = code(COORDINATOR)
