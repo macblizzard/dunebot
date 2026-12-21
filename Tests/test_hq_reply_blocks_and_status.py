@@ -21,6 +21,9 @@ class RepliesAreChatBlocks(unittest.TestCase):
 
     def test_code_fence_uses_opening_width_for_language_and_close(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
+        self.assertIn('line.hasPrefix("~~~")', source)
+        self.assertIn('let fenceMarker = line.first', source)
+        self.assertEqual(source.count('prefix { $0 == fenceMarker }'), 2)
         self.assertIn('line.dropFirst(fenceWidth)', source)
         self.assertIn('closingWidth >= fenceWidth', source)
         self.assertNotIn('if inner.hasPrefix("```")', source)

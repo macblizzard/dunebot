@@ -42,6 +42,18 @@ final class IncrementalMarkdownTests: XCTestCase {
         ])
     }
 
+    func testTildeFenceKeepsBackticksAndShorterRunsLiteral() {
+        var md = IncrementalMarkdown()
+        let sample = "````\n~~~\nlast"
+        md.append("~~~~text\n" + sample + "\n")
+        XCTAssertEqual(md.blocks, [.code(language: "text", body: sample, closed: false)])
+        md.append("~~~~\nAfter")
+        XCTAssertEqual(md.blocks, [
+            .code(language: "text", body: sample, closed: true),
+            .paragraph("After"),
+        ])
+    }
+
     func testFencedCodeKeepsLeadingBlankLines() {
         var md = IncrementalMarkdown()
         md.append("```swift\n\n\nlet x = 1\n")
