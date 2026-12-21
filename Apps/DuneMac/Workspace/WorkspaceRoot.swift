@@ -174,7 +174,7 @@ struct WorkspaceRoot: View {
             store.model.replyNotificationSink = { note in
                 if NSApp.isActive, note.botID != store.model.selectedBotID {
                     withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
-                        macPeek = ReplyPeekNotice(id: note.identity, botID: note.botID,
+                        macPeek = ReplyPeekNotice(id: "\(note.botID)-\(note.at.timeIntervalSince1970)", botID: note.botID,
                                                   botName: note.botName, body: note.body, others: 0)
                     }
                     ReplyNotifier.shared.updateBadge(store.model.badgeCount)
