@@ -857,6 +857,37 @@ impl TurnHub {
         })
     }
 
+    /// Drop one waiting message from the queue (the row it already wrote is removed by the caller).
+    fn remove_queued(&self, bot: &str, row: i64) -> bool {
+        let mut running = match self.running.lock() {
+            Ok(r) => r,
+            Err(p) => p.into_inner(),
+        };
+        let Some(turn) = running.get_mut(bot) else { return false };
+        let Some(queue) = turn.queue.as_mut() else { return false };
+        let before = queue.len();
+        queue.retain(|q| q.row != row);
+        queue.len() != before
+    }
+
+    /// Put one waiting message at the front so the next settled turn answers it immediately.
+    fn promote_queued(&self, bot: &str, row: i64) -> bool {
+        let mut running = match self.running.lock() {
+            Ok(r) => r,
+            Err(p) => p.into_inner(),
+        };
+        let Some(turn) = running.get_mut(bot) else { return false };
+        let Some(queue) = turn.queue.as_mut() else { return false };
+        let Some(index) = queue.iter().position(|q| q.row == row) else { return false };
+        if index > 0 {
+            let mut items: Vec<Queued> = queue.drain(..).collect();
+            let picked = items.remove(index);
+            items.insert(0, picked);
+            queue.extend(items);
+        }
+        true
+    }
+
     /// Where each message waiting behind this bot's turn stands, by transcript row id (1-based).
     ///
     /// Read by the transcript route and by nothing else. The queue is live state — like the running
@@ -3260,6 +3291,45 @@ pub struct TurnStatus {
     /// runs: an idle bot's answer belongs to the transcript, not to this gauge.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+}
+
+/// `DELETE /v1/bots/{bot}/queue/{row}` — cancel a message that has not been sent to the model yet.
+pub async fn delete_queued(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((bot, row)): Path<(String, i64)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    if hub().remove_queued(&bot, row) {
+        st.store.delete_queued_message(&bot, row);
+        Ok(Json(json!({"bot": bot, "row": row, "removed": true})))
+    } else {
+        Err(bad(StatusCode::CONFLICT, "that message is no longer queued"))
+    }
+}
+
+/// `POST /v1/bots/{bot}/queue/{row}/send-now` — promote a waiting message and stop the current
+/// turn so it fires next. The turn loop answers the promoted row; the client sees the usual frames.
+pub async fn send_queued_now(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((bot, row)): Path<(String, i64)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    if !hub().promote_queued(&bot, row) {
+        return Err(bad(StatusCode::CONFLICT, "that message is no longer queued"));
+    }
+    let mut reply = stop_reply(&bot, None).await?.0;
+    if let Some(object) = reply.as_object_mut() {
+        object.insert("promoted".to_string(), json!(row));
+    }
+    Ok(Json(reply))
 }
 
 pub async fn turn_status(

@@ -169,10 +169,17 @@ pub async fn host_usage(
         };
         bots.push(json!({"bot": bot, "total": totals.to_json()}));
     }
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+        - 90.0 * 86_400.0;
     Ok(Json(json!({
         "host": host.to_json(),
         "bots": bots,
         "count": bots.len(),
+        "daily": st.store.usage_daily(since),
+        "models": st.store.usage_by_model(),
     })))
 }
 

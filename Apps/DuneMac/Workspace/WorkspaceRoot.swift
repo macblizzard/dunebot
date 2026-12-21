@@ -29,6 +29,10 @@ struct WorkspaceRoot: View {
 
     /// The login cards waiting for the owner: asked for by a bot, answered here, never shown to the bot.
     @StateObject private var credentials = CredentialCardCenter()
+    /// The foreground reply capsule for another bot's reply while this window is active.
+    @State private var macPeek: ReplyPeekNotice?
+    /// The visible More hub sheet, opened from the sidebar's More button.
+    @State private var showMoreHub = false
 
     /// Foreground is when another device's turn should appear in this list.
     @Environment(\.scenePhase) private var scenePhase
@@ -168,7 +172,15 @@ struct WorkspaceRoot: View {
             ReplyNotifier.shared.requestAuthorizationIfNeeded()
             ReplyNotifier.shared.updateBadge(store.model.badgeCount)
             store.model.replyNotificationSink = { note in
-                ReplyNotifier.shared.post(note)
+                if NSApp.isActive, note.botID != store.model.selectedBotID {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                        macPeek = ReplyPeekNotice(id: note.identity, botID: note.botID,
+                                                  botName: note.botName, body: note.body, others: 0)
+                    }
+                    ReplyNotifier.shared.updateBadge(store.model.badgeCount)
+                } else {
+                    ReplyNotifier.shared.post(note)
+                }
             }
         }
         // The Dock tile follows every change, not just new banners: opening a chat clears its
@@ -649,6 +661,53 @@ struct WorkspaceShell: View {
     .background(WindowFullScreenDriver(isFullScreen: store.isComputerFullScreen,
                                        onExit: { store.isComputerFullScreen = false })
                     .frame(width: 0, height: 0))
+        .overlay(alignment: .top) {
+            if let peek = macPeek {
+                ReplyPeekBanner(notice: peek,
+                                faceColor: store.botFaces[peek.botID]?.raw,
+                                onOpen: {
+                                    store.selectBot(peek.botID)
+                                    withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { macPeek = nil }
+                                },
+                                onDismiss: {
+                                    withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { macPeek = nil }
+                                })
+                    .frame(maxWidth: 420)
+                    .padding(.top, 8)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .task(id: macPeek?.id) {
+            guard let id = macPeek?.id else { return }
+            try? await Task.sleep(nanoseconds: 4_500_000_000)
+            if macPeek?.id == id {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { macPeek = nil }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .duneShowMoreHub)) { _ in
+            showMoreHub = true
+        }
+        .sheet(isPresented: $showMoreHub) {
+            MoreHubView(
+                loadRoutines: { try await store.model.allRoutines() },
+                botName: { id in store.model.bots.first(where: { $0.id == id })?.displayName ?? id.capitalized },
+                setPaused: { routine, paused in
+                    try await store.model.setRoutinePaused(routine.id, paused: paused, for: routine.bot)
+                },
+                runNow: { routine in try await store.model.runRoutineNow(routine.id, for: routine.bot) },
+                deleteRoutine: { routine in try await store.model.deleteRoutine(routine.id, for: routine.bot) },
+                loadUsage: { try await store.model.hostUsageSummary() },
+                loadStatus: { try await store.model.hostStatusReport() },
+                loadTasks: { try await store.model.tasksOnHost() },
+                addTask: { title, bot in try await store.model.addTask(title, bot: bot) },
+                setTaskDone: { id, done in try await store.model.setTaskDone(id, done: done) },
+                deleteTask: { id in try await store.model.deleteTask(id) },
+                loadArtifacts: { try await store.model.artifactsOnHost() },
+                openSettings: {
+                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                })
+            .duneSheetChrome()
+        }
         .confirmationDialog(
             pendingRoomDelete.map { "Delete \($0.name)?" } ?? "Delete this group chat?",
             isPresented: Binding(get: { pendingRoomDelete != nil },

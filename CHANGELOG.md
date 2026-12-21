@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.813
+
+- **A visible More hub** — the bot list has a More button opening a tile grid with search and pinning: Jobs, Usage, Status, Tasks, Artifacts and Settings. The Mac sidebar's floor has the same More button; pinned and latest artifacts appear as a shelf of live tiles at the top of the hub.
+- **Queue strip above the composer** — while a turn is running, messages waiting behind it are shown as numbered rows above the message box with Edit (puts the words back in the draft and removes the queued copy), Send now (promotes it and stops the current turn so it fires next) and Delete (cancels it before the model sees it). The host gained delete and send-now queue routes, and transcript rows now carry their queue position.
+- **Usage and Status pages** — Usage shows 7/30/90-day tokens, cost and turns with a daily bar chart plus per-model and per-bot totals from the host's own `turn_usage` table; Status shows host health, version, bot/routine/open-task counts and the newest audit records.
+- **Tasks and Artifacts** — a host-synced to-do list (add, tick, delete) and a gallery of files in every bot's workspace (up to 150, newest first), with per-device pins that drive the More hub shelf.
+- **Share chat** — the chat drawer has a Share chat row opening an export sheet for Markdown, HTML or JSON with a preview and the system share sheet.
+- **Mac parity** — the Mac gets the foreground reply capsule (click opens that bot, swipe up dismisses), a Quote action in the message menu that puts the message into the composer as a quote, and a Search earlier button in find. The composer-docked approval inbox was already on the Mac.
+
+
 ## 0.1.812
 
 - **Empty chats offer three starters** — on the phone and the Mac, a fresh chat with a bot now offers three suggestions (e.g. "Review recent changes" for a developer bot, "Compare my options" for a research bot). Tapping one fills the composer draft for editing; it never sends on its own.

@@ -218,6 +218,16 @@ public protocol HostClientProtocol: Sendable {
     func routinesOnHost(_ profile: String) async throws -> [BotRoutine]
     /// `GET /v1/routines` — every bot's routines for the cross-bot Jobs hub.
     func allRoutinesOnHost() async throws -> [BotRoutine]
+    /// Host insights for the More hub: usage, status, tasks and artifacts.
+    func hostUsageSummary() async throws -> HostUsageSummary
+    func hostStatusReport() async throws -> HostStatusReport
+    func tasksOnHost() async throws -> [HostTask]
+    func addTaskOnHost(title: String, bot: String?) async throws -> HostTask
+    func updateTaskOnHost(id: String, done: Bool) async throws
+    func deleteTaskOnHost(id: String) async throws
+    func artifactsOnHost() async throws -> [HostArtifact]
+    func deleteQueuedMessage(bot: String, row: Int64) async throws
+    func sendQueuedMessageNow(bot: String, row: Int64) async throws
 
     /// `POST /v1/routines` — create one on the host's scheduler.
     func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine
@@ -418,6 +428,15 @@ public extension HostClientProtocol {
     func disabledBots() async throws -> Set<String> { [] }
     func routinesOnHost(_ profile: String) async throws -> [BotRoutine] { throw BotAdminUnavailable() }
     func allRoutinesOnHost() async throws -> [BotRoutine] { throw BotAdminUnavailable() }
+    func hostUsageSummary() async throws -> HostUsageSummary { throw BotAdminUnavailable() }
+    func hostStatusReport() async throws -> HostStatusReport { throw BotAdminUnavailable() }
+    func tasksOnHost() async throws -> [HostTask] { throw BotAdminUnavailable() }
+    func addTaskOnHost(title: String, bot: String?) async throws -> HostTask { throw BotAdminUnavailable() }
+    func updateTaskOnHost(id: String, done: Bool) async throws { throw BotAdminUnavailable() }
+    func deleteTaskOnHost(id: String) async throws { throw BotAdminUnavailable() }
+    func artifactsOnHost() async throws -> [HostArtifact] { throw BotAdminUnavailable() }
+    func deleteQueuedMessage(bot: String, row: Int64) async throws { throw BotAdminUnavailable() }
+    func sendQueuedMessageNow(bot: String, row: Int64) async throws { throw BotAdminUnavailable() }
     func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
         throw BotAdminUnavailable()
     }
@@ -1300,6 +1319,64 @@ enum Failure: Error, Equatable, LocalizedError {
     public func allRoutinesOnHost() async throws -> [BotRoutine] {
         let data = try await bridgeGET("v1/routines", timeout: 20)
         return BotRoutine.decodeList(data)
+    }
+
+    public func hostUsageSummary() async throws -> HostUsageSummary {
+        let data = try await bridgeGET("v1/usage", timeout: 20)
+        guard let summary = HostUsageSummary.decode(data) else {
+            throw Failure.rejected(status: 502, detail: "the host sent no usage summary")
+        }
+        return summary
+    }
+
+    public func hostStatusReport() async throws -> HostStatusReport {
+        let data = try await bridgeGET("v1/insights/status", timeout: 20)
+        guard let report = HostStatusReport.decode(data) else {
+            throw Failure.rejected(status: 502, detail: "the host sent no status report")
+        }
+        return report
+    }
+
+    public func tasksOnHost() async throws -> [HostTask] {
+        HostTask.decodeList(try await bridgeGET("v1/insights/tasks", timeout: 20))
+    }
+
+    public func addTaskOnHost(title: String, bot: String?) async throws -> HostTask {
+        var body: [String: Any] = ["title": title]
+        if let bot, !bot.isEmpty { body["bot"] = bot }
+        let data = try await bridgePOST("v1/insights/tasks", body: body, timeout: 20)
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let row = object["task"] as? [String: Any], let id = row["id"] as? String else {
+            throw Failure.malformedResponse
+        }
+        return HostTask(id: id, title: row["title"] as? String ?? title,
+                        done: row["done"] as? Bool ?? false,
+                        bot: row["bot"] as? String,
+                        createdAt: (row["created_at"] as? NSNumber)?.doubleValue ?? 0)
+    }
+
+    public func updateTaskOnHost(id: String, done: Bool) async throws {
+        let task = try Self.pathComponent(id)
+        _ = try await bridgePATCH("v1/insights/tasks/\(task)", body: ["done": done], timeout: 20)
+    }
+
+    public func deleteTaskOnHost(id: String) async throws {
+        let task = try Self.pathComponent(id)
+        _ = try await bridgeDELETE("v1/insights/tasks/\(task)", timeout: 20)
+    }
+
+    public func artifactsOnHost() async throws -> [HostArtifact] {
+        HostArtifact.decodeList(try await bridgeGET("v1/insights/artifacts", timeout: 30))
+    }
+
+    public func deleteQueuedMessage(bot: String, row: Int64) async throws {
+        let name = try Self.pathComponent(bot)
+        _ = try await bridgeDELETE("v1/bots/\(name)/queue/\(row)", timeout: 20)
+    }
+
+    public func sendQueuedMessageNow(bot: String, row: Int64) async throws {
+        let name = try Self.pathComponent(bot)
+        _ = try await bridgePOST("v1/bots/\(name)/queue/\(row)/send-now", body: [:], timeout: 30)
     }
 
     /// `POST /v1/routines` — create on the host's store.

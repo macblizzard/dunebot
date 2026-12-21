@@ -428,6 +428,8 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
     /// Present when this row is one bot addressing another (`kind: "bot-message"`). The row's `text`
     /// is then the bare words; the header, the face and the direction come from here.
     public let botMessage: BotMessage?
+    /// 1-based position in the host queue while this message waits behind a running turn.
+    public let queued: Int?
     /// The message as the user wrote it: the host's `@image:` reference lines are bookkeeping, not
     /// part of the sentence, and a bubble that prints them shows an absolute path where the picture
     /// (or its name) belongs.
@@ -463,7 +465,8 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
                 at: Date? = nil,
                 tool: ToolDetail? = nil,
                 attachments: [SentAttachment] = [],
-                botMessage: BotMessage? = nil) {
+                botMessage: BotMessage? = nil,
+                queued: Int? = nil) {
         self.id = id
         self.rowID = rowID
         self.role = role
@@ -473,6 +476,7 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
         self.tool = tool
         self.attachments = attachments
         self.botMessage = botMessage
+        self.queued = queued
     }
 }
 

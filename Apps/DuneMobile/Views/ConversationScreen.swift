@@ -31,6 +31,8 @@ struct ConversationScreen: View {
     @State private var showApprovalSheet = false
     /// The composer-docked request bar collapses to one line; arriving requests reopen it.
     @State private var promptDockMinimized = false
+    /// Share Chat sheet: whole-conversation export.
+    @State private var showExport = false
     @State private var showResetConfirm = false
     /// The conversation's own name, edited in a sheet — the same field the Mac draws inline.
     @State private var showRename = false
@@ -288,6 +290,7 @@ struct ConversationScreen: View {
                         if enabled { lastSpokenEntryID = lastAssistantReply?.id }
                     },
                     onReset: { closeDrawer(); showResetConfirm = true },
+                    onShareChat: { closeDrawer(); showExport = true },
                     // Memberwise order: these sit between `onReset`/`canReset` and `onClose`.
                     canReset: model.isAvailable(.sessionCreate),
                     conversationTitle: model.hostConversationTitle,
@@ -562,6 +565,10 @@ struct ConversationScreen: View {
         .sheet(isPresented: $showApprovalSheet) {
             MobileApprovalSheet(model: model, request: model.pendingRequests.first)
             .duneSheetChrome()
+        }
+        .sheet(isPresented: $showExport) {
+            ChatExportSheet(botName: title, hostName: app.hostLabel, entries: model.visibleTranscript)
+                .duneSheetChrome()
         }
         .sheet(isPresented: $showRename) {
             VStack(alignment: .leading, spacing: 12) {
@@ -1435,6 +1442,17 @@ struct ConversationScreen: View {
                 openFailureBar(failure)
             } else if let error = model.lastSendError {
                 sendErrorBar(error)
+            }
+
+            if !model.queuedEntries.isEmpty {
+                QueuedStrip(entries: model.queuedEntries,
+                            onEdit: { entry in
+                                model.draft = entry.text
+                                composerFocused = true
+                                Task { await model.cancelQueued(entry) }
+                            },
+                            onSendNow: { entry in Task { await model.sendQueuedNow(entry) } },
+                            onDelete: { entry in Task { await model.cancelQueued(entry) } })
             }
 
             // Waiting approvals and questions live here, docked above the composer, instead of

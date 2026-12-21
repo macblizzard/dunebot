@@ -1972,6 +1972,66 @@ impl Store {
         self.usage_where("conversation_id = ?1", conversation_id)
     }
 
+    /// Daily token and cost totals since `since` (a unix timestamp), oldest day first. Days with
+    /// no turns are simply absent; the page draws zeros for them.
+    pub fn usage_daily(&self, since: f64) -> Vec<serde_json::Value> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = match conn.prepare(
+            "SELECT strftime('%Y-%m-%d', recorded_at, 'unixepoch') AS day,
+                    COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+                    COALESCE(SUM(total_tokens), 0), SUM(cost_usd), COUNT(cost_usd)
+             FROM turn_usage WHERE recorded_at >= ?1
+             GROUP BY day ORDER BY day ASC",
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        let rows = stmt.query_map(params![since], |r| {
+            Ok(serde_json::json!({
+                "day": r.get::<_, String>(0)?,
+                "turns": r.get::<_, i64>(1)?,
+                "input_tokens": r.get::<_, i64>(2)?,
+                "output_tokens": r.get::<_, i64>(3)?,
+                "total_tokens": r.get::<_, i64>(4)?,
+                "cost_usd": r.get::<_, Option<f64>>(5)?,
+                "priced_turns": r.get::<_, i64>(6)?,
+            }))
+        });
+        rows.map(|iter| iter.flatten().collect()).unwrap_or_default()
+    }
+
+    /// All-time totals split by model name (`unknown` when a turn named none), biggest first.
+    pub fn usage_by_model(&self) -> Vec<serde_json::Value> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = match conn.prepare(
+            "SELECT COALESCE(NULLIF(model, ''), 'unknown'), COUNT(*),
+                    COALESCE(SUM(total_tokens), 0), SUM(cost_usd), COUNT(cost_usd)
+             FROM turn_usage GROUP BY 1 ORDER BY 3 DESC, 1 ASC",
+        ) {
+            Ok(stmt) => stmt,
+            Err(_) => return Vec::new(),
+        };
+        let rows = stmt.query_map([], |r| {
+            Ok(serde_json::json!({
+                "model": r.get::<_, String>(0)?,
+                "turns": r.get::<_, i64>(1)?,
+                "total_tokens": r.get::<_, i64>(2)?,
+                "cost_usd": r.get::<_, Option<f64>>(3)?,
+                "priced_turns": r.get::<_, i64>(4)?,
+            }))
+        });
+        rows.map(|iter| iter.flatten().collect()).unwrap_or_default()
+    }
+
+    /// Remove a user row that was cancelled before it ever reached the model.
+    pub fn delete_queued_message(&self, bot: &str, id: i64) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "DELETE FROM harness_messages WHERE bot = ?1 AND id = ?2 AND role = 'user'",
+            params![bot, id],
+        );
+    }
+
     /// The whole host, split by bot, newest spend first. Ties break on the bot name so the order is
     /// stable across two reads of the same data.
     pub fn usage_by_bot(&self) -> Vec<(String, UsageTotals)> {

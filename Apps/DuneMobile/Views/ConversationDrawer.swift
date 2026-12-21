@@ -60,6 +60,7 @@ struct ConversationDrawer: View {
     let onRename: () -> Void
     let onArchive: () -> Void
     let onArchivedList: () -> Void
+    var onShareChat: () -> Void = {}
 
     let onClose: () -> Void
 
@@ -229,6 +230,8 @@ struct ConversationDrawer: View {
             // was put away. `PATCH`/`POST …/conversation`, so they are drawn for a bot the host
             // serves rather than gated on an engine.
             panel {
+                row("Share chat", systemImage: "square.and.arrow.up", run: onShareChat)
+                rowDivider
                 if canTitle {
                     row(conversationTitle.map { "Name: \($0)" } ?? "Name this conversation",
                         systemImage: "pencil", run: onRename)

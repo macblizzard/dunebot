@@ -352,6 +352,7 @@ struct TranscriptScroll: View {
                           faces: faces,
                           onSelectText: { selectionText = $0 },
                           onReply: { model.reply(to: $0) },
+                          onQuote: { model.quote($0.text) },
                           turnRunning: model.isStreaming,
                           onOpenPair: { peer in pairPeer = peer },
                           fetchCard: { id, session, message in
@@ -620,6 +621,14 @@ struct TranscriptScroll: View {
                 moveMatch(1)
             }
 
+            if model.hasEarlierHistory {
+                TextButton(model.loadingEarlier ? "Loading…" : "Search earlier",
+                           tone: Tokens.accentText) {
+                    Task { await model.loadEarlierHistory() }
+                }
+                .disabled(model.loadingEarlier)
+                .accessibilityIdentifier("searchEarlierMessages")
+            }
             TextButton("Done", tone: Tokens.textMuted) { closeSearch() }
         }
         .padding(.horizontal, 10)

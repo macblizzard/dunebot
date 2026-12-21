@@ -30,6 +30,8 @@ struct TranscriptRowView: View {
     /// Replying needs the model (it holds the reply target), and a row is torn down as it scrolls,
     /// so the transcript owns that decision and the row only asks.
     var onReply: ((TranscriptEntry) -> Void)? = nil
+    /// Quote this message into the composer (whole message; select-text has its own panel).
+    var onQuote: ((TranscriptEntry) -> Void)? = nil
     /// "Edit and resend" and "Delete", both run by the model — it holds the confirmation, the host
     /// call and the re-resume, and a row inside a `LazyVStack` is torn down as it scrolls, so it
     /// cannot own any of that. Same reason `onReply` is a closure.
@@ -193,6 +195,9 @@ struct TranscriptRowView: View {
             rows.append(.readAloud(isSpeaking: isSpeaking) {
                 speech.toggle(id: entry.id, text: entry.text)
             })
+            if let onQuote {
+                rows.append(.quote { onQuote(entry) })
+            }
             if reactionMessage != nil {
                 rows.append(.addReaction { showingReactions = true })
             }

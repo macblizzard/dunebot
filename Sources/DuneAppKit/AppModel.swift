@@ -3338,7 +3338,7 @@ public final class AppModel: ObservableObject {
         default: role = .system
         }
         return TranscriptEntry(id: "harness-\(row.id)", rowID: row.id, role: role,
-                               text: row.text, at: row.at)
+                               text: row.text, at: row.at, queued: row.queued)
     }
 
     /// One acknowledgement line in the composer, cleared on its own.
@@ -6165,6 +6165,54 @@ public final class AppModel: ObservableObject {
     public func allRoutines() async throws -> [BotRoutine] {
         try await client.allRoutinesOnHost()
     }
+
+    // MARK: More hub insights
+
+    /// Messages the host is holding behind a running turn for this bot, in queue order.
+    public var queuedEntries: [TranscriptEntry] {
+        visibleTranscript.filter { $0.queued != nil }
+            .sorted { ($0.queued ?? 0) < ($1.queued ?? 0) }
+    }
+
+    /// Drop a waiting message before the model ever sees it.
+    public func cancelQueued(_ entry: TranscriptEntry) async {
+        guard let bot = selectedBotID, let row = entry.rowID else { return }
+        do {
+            try await client.deleteQueuedMessage(bot: bot, row: row)
+            transcript.removeAll { $0.id == entry.id }
+        } catch {
+            lastSendError = "Could not remove that queued message: \(error.localizedDescription)"
+        }
+    }
+
+    /// Promote a waiting message and stop the running turn so it fires next.
+    public func sendQueuedNow(_ entry: TranscriptEntry) async {
+        guard let bot = selectedBotID, let row = entry.rowID else { return }
+        do {
+            try await client.sendQueuedMessageNow(bot: bot, row: row)
+            announceNote("Sending that message next…")
+        } catch {
+            lastSendError = "Could not send that message now: \(error.localizedDescription)"
+        }
+    }
+
+    public func hostUsageSummary() async throws -> HostUsageSummary {
+        try await client.hostUsageSummary()
+    }
+
+    public func hostStatusReport() async throws -> HostStatusReport {
+        try await client.hostStatusReport()
+    }
+
+    public func tasksOnHost() async throws -> [HostTask] { try await client.tasksOnHost() }
+    public func addTask(_ title: String, bot: String? = nil) async throws -> HostTask {
+        try await client.addTaskOnHost(title: title, bot: bot)
+    }
+    public func setTaskDone(_ id: String, done: Bool) async throws {
+        try await client.updateTaskOnHost(id: id, done: done)
+    }
+    public func deleteTask(_ id: String) async throws { try await client.deleteTaskOnHost(id: id) }
+    public func artifactsOnHost() async throws -> [HostArtifact] { try await client.artifactsOnHost() }
 
     /// Create a routine from the New Routine form.
     public func createRoutine(_ draft: RoutineDraft, for profile: String) async throws -> BotRoutine {

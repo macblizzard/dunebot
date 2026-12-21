@@ -378,6 +378,11 @@ struct BotSidebarView: View {
             .help("Settings")
             .accessibilityLabel("Settings")
 
+            DuneIconButton("square.grid.2x2", label: "More hub", size: .bar) {
+                NotificationCenter.default.post(name: .duneShowMoreHub, object: nil)
+            }
+            .help("More")
+
             Spacer(minLength: 0)
 
             // A waiting update, where the panel's own verbs are — immediately left of search.

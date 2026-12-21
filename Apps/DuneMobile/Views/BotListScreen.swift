@@ -46,6 +46,8 @@ struct BotListScreen: View {
     @State private var showWaiting = false
     /// What each provider has left, in a sheet: the Mac's header gauge, on the phone.
     @State private var showUsage = false
+    /// The visible More hub: Jobs, Usage, Status, Tasks, Artifacts and Settings in one tile grid.
+    @State private var showMoreHub = false
     @State private var showGroupChats = false
     @State private var openRoom: RoomSummary?
     @State private var pendingRoomDelete: RoomSummary?
@@ -323,6 +325,27 @@ struct BotListScreen: View {
                                                      harness: harness)
                 if let face { try? await app.saveBotFace(botID: created, face: face) }
             }
+            .duneSheetChrome()
+        }
+        .sheet(isPresented: $showMoreHub) {
+            MoreHubView(
+                loadRoutines: { try await model.allRoutines() },
+                botName: { id in model.bots.first(where: { $0.id == id })?.displayName ?? id.capitalized },
+                setPaused: { routine, paused in
+                    try await model.setRoutinePaused(routine.id, paused: paused, for: routine.bot)
+                },
+                runNow: { routine in try await model.runRoutineNow(routine.id, for: routine.bot) },
+                deleteRoutine: { routine in try await model.deleteRoutine(routine.id, for: routine.bot) },
+                loadUsage: { try await model.hostUsageSummary() },
+                loadStatus: { try await model.hostStatusReport() },
+                loadTasks: { try await model.tasksOnHost() },
+                addTask: { title, bot in try await model.addTask(title, bot: bot) },
+                setTaskDone: { id, done in try await model.setTaskDone(id, done: done) },
+                deleteTask: { id in try await model.deleteTask(id) },
+                loadArtifacts: { try await model.artifactsOnHost() },
+                openSettings: {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showAppSettings = true }
+                })
             .duneSheetChrome()
         }
         .sheet(isPresented: $showAppSettings) {
@@ -1252,6 +1275,21 @@ struct BotListScreen: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Settings")
                 .accessibilityIdentifier("botList.settings")
+                .duneFocusQuiet()
+
+                // The visible More hub: the front door to Jobs, Usage, Status, Tasks and Artifacts.
+                Button {
+                    showMoreHub = true
+                } label: {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("More")
+                .accessibilityIdentifier("botList.more")
                 .duneFocusQuiet()
 
                 // A plus, because that is what the menu is for: everything in it creates or

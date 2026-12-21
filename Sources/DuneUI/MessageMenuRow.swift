@@ -86,6 +86,11 @@ public extension MessageMenuItem {
         .action("Reply", symbol: "arrowshape.turn.up.left", perform: perform)
     }
 
+    /// Put the message's words in the composer as a quote, ready to answer.
+    static func quote(_ perform: @escaping () -> Void) -> MessageMenuItem {
+        .action("Quote", symbol: "quote.bubble", perform: perform)
+    }
+
     /// Copy only the message's first fenced block. The phone's menu has this row.
     static func copyCodeBlock(_ perform: @escaping () -> Void) -> MessageMenuItem {
         .action("Copy code block", symbol: "chevron.left.forwardslash.chevron.right",

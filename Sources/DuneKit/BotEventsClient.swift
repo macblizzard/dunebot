@@ -1266,11 +1266,15 @@ public struct HarnessTranscriptRow: Sendable, Equatable {
     public let kind: String
     /// The participants of a bot message, when this row is one.
     public let botMessage: TranscriptEntry.BotMessage?
+    /// Position in the host's waiting queue (1-based) when the owner sent this while a turn was
+    /// running and the driver cannot steer mid-turn; nil once it has been sent to the model.
+    public let queued: Int?
 
     public init(id: Int64, role: String, text: String, at: Date? = nil,
                 turnID: String? = nil, sessionID: String? = nil,
                 kind: String = "chat",
-                botMessage: TranscriptEntry.BotMessage? = nil) {
+                botMessage: TranscriptEntry.BotMessage? = nil,
+                queued: Int? = nil) {
         self.id = id
         self.role = role
         self.text = text
@@ -1279,6 +1283,7 @@ public struct HarnessTranscriptRow: Sendable, Equatable {
         self.sessionID = sessionID
         self.kind = kind
         self.botMessage = botMessage
+        self.queued = queued
     }
 }
 
@@ -1993,7 +1998,8 @@ extension BotEventsClient {
                                             turnID: row["turn_id"] as? String,
                                             sessionID: row["session_id"] as? String,
                                             kind: (row["kind"] as? String) ?? "chat",
-                                            botMessage: Self.botMessage(row["bot_message"]))
+                                            botMessage: Self.botMessage(row["bot_message"]),
+                                            queued: (row["queued"] as? NSNumber)?.intValue)
             }
             return HarnessTranscript(bot: name,
                                       sessionID: (object["session_id"] as? String)

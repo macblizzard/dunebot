@@ -66,6 +66,7 @@ mod files;
 mod model_catalogue;
 mod model_settings;
 mod usage;
+mod insights;
 mod pairing;
 mod parity_gaps;
 mod preflight;
@@ -604,6 +605,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             // ACP permission): the JSON-RPC response the apps already send the engine.
             post(harness_turn::answer_request),
         )
+        .route(
+            "/v1/bots/{profile}/queue/{row}",
+            axum::routing::delete(harness_turn::delete_queued),
+        )
+        .route(
+            "/v1/bots/{profile}/queue/{row}/send-now",
+            post(harness_turn::send_queued_now),
+        )
         .route("/v1/bots/{profile}/events", get(harness_turn::events))
         .route("/v1/bots/{profile}/turn", get(harness_turn::turn_status))
         // The bot's **desktop sidecar**: a real X session (Xvfb + openbox + Chromium) in its own
@@ -627,6 +636,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The host total, and each bot's part of it — `GET /v1/usage`, not `…/bots/usage`, so it
         // cannot be shadowed by the roster's `{profile}`.
         .route("/v1/usage", get(usage::host_usage))
+        .route("/v1/insights/tasks", get(insights::tasks_list).post(insights::task_add))
+        .route(
+            "/v1/insights/tasks/{id}",
+            axum::routing::patch(insights::task_update).delete(insights::task_delete),
+        )
+        .route("/v1/insights/artifacts", get(insights::artifacts_list))
+        .route("/v1/insights/status", get(insights::status_report))
         // The catalogue the model sheet draws: what this host's driver can actually run, and which
         // entry is the bot's pin. `?bot=` fills `current`; `?driver=` asks about another harness.
         // One route plus the per-driver sibling, both read from the driver's own cache/config with a

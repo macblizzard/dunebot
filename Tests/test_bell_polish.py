@@ -170,14 +170,14 @@ class EveryBarIconIsAQuarterBigger(unittest.TestCase):
                         'DuneIconButton("sidebar.left"'):
             start = self.floor.index(control)
             self.assertIn("size: .bar", self.floor[start:start + 260], control)
-        self.assertEqual(self.floor.count("size: .bar"), 3)
+        self.assertEqual(self.floor.count("size: .bar"), 4)
 
     def test_the_phone_toolbar_kept_its_size(self) -> None:
         # The icons retain their shipped glyph sizes; only the touch frame grows to the shared target.
-        self.assertEqual(self.toolbar.count(".frame(width: Geometry.touchTarget, height: Geometry.touchTarget)"), 5,
-                         "the search, bell, usage, gear and plus share the 44 pt hit frame")
+        self.assertEqual(self.toolbar.count(".frame(width: Geometry.touchTarget, height: Geometry.touchTarget)"), 6,
+                         "the search, bell, usage, gear, More and plus share the 44 pt hit frame")
         self.assertNotIn("BarIconScale", self.toolbar, "no scaling crept into the phone's toolbar")
-        self.assertEqual(self.toolbar.count(".font(.system(size: 16,"), 1)
+        self.assertEqual(self.toolbar.count(".font(.system(size: 16,"), 2)
         self.assertEqual(self.toolbar.count(".font(.system(size: 17,"), 4)
 
     def test_every_base_is_a_shipped_size(self) -> None:
