@@ -125,7 +125,7 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
     private func showPeek(_ note: ReplyNotification) {
         let others: Int
         if let current = peek {
-            others = current.botID == note.botID ? current.others : current.others + 1
+            others = current.id == note.identity ? current.others : current.others + 1
         } else {
             others = 0
         }

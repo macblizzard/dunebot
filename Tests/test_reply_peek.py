@@ -26,6 +26,8 @@ class ReplyPeekTests(unittest.TestCase):
         notifier = read("Apps/DuneMobile/App/ReplyNotifications.swift")
         show = notifier[notifier.index("private func showPeek"):notifier.index("func openPeek()")]
         self.assertIn("current.others + 1", show)
+        # Two replies from one bot have distinct identities and both count.
+        self.assertIn("current.id == note.identity ? current.others : current.others + 1", show)
         self.assertIn("ReplyPeekNotice(id: note.identity", show)
         self.assertIn("Task.sleep(nanoseconds:", show)
         self.assertIn("self.peek?.id == notice.id", show)
