@@ -262,7 +262,6 @@ struct ConversationScreen: View {
                                     if enabled { lastSpokenEntryID = lastAssistantReply?.id }
                                 },
                                 onReset: { closeDrawer(); showResetConfirm = true },
-                                onShareChat: { closeDrawer(); showExport = true },
                                 // Memberwise order: these sit between `onReset`/`canReset` and `onClose`.
                                 canReset: model.isAvailable(.sessionCreate),
                                 conversationTitle: model.hostConversationTitle,
@@ -283,6 +282,7 @@ struct ConversationScreen: View {
                                     Task { await model.loadArchivedConversations() }
                                     showArchive = true
                                 },
+                                onShareChat: { closeDrawer(); showExport = true },
                                 onClose: { closeDrawer() })
                                 // Rises from the bottom: the page belongs to this chat, and one that slid in
                                 // from the side read as a panel someone had pushed into it.
