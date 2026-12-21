@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.811
+
+- **Markdown edge cases fixed on Mac and iOS** — tilde-fenced and indented-fence examples stay inside code blocks and prose after an indented closing fence stays prose (#81, #82); Windows CRLF lines no longer merge into one line (#83); a divider followed by trailing whitespace still draws a rule (#84); plus-prefixed lists render as bullets (#85); and a leading `#` in an issue reference (`#123 resolved`) stays literal instead of becoming a heading (#86).
+- **The Live Activity refreshes when a bot waits on an approval** — the pending-request subscription hands its update to the next main-queue turn, so the card reads "Waiting for you" the moment the request is stored (#87).
+
 ## 0.1.810
 
 - **The Live Activity follows HQ: a ticking clock and the live tool-call trail** — a running turn's Lock Screen card and expanded Dynamic Island now tick live with a system timer (width-pinned by a hidden digits twin so it cannot widen the card or the pill) and a finished turn shows how long it took in words ("45 s", "2 min"). The card and expanded island name the running tool call in the same words the in-chat status line uses ("Running npm test…", "Reading package.json…"), list up to two calls behind it with ticks and the step count, and name "Done · N steps" at the end. The compact pill stays the status word only, with no timer.
