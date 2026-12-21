@@ -81,6 +81,22 @@ struct RootView: View {
 
     /// Login cards: a bot asks for a sign-in and the sheet appears here, whatever screen the owner is on.
     @StateObject private var credentialCards = MobileCredentialCenter()
+    /// Foreground replies from other chats: the capsule lives above every screen.
+    @ObservedObject private var replyNotifier = MobileReplyNotifier.shared
+
+    /// The foreground reply capsule, under the safe area's top edge.
+    @ViewBuilder
+    private var replyPeek: some View {
+        if let notice = replyNotifier.peek {
+            ReplyPeekBanner(notice: notice,
+                            faceColor: app.botFaces[notice.botID]?.raw,
+                            onOpen: { replyNotifier.openPeek() },
+                            onDismiss: { replyNotifier.dismissPeek() })
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
+                .transition(.move(edge: .top).combined(with: .opacity))
+        }
+    }
 
     var body: some View {
         // Before the list: a fresh install's two pages, a signed-out host's one page, or the picker
@@ -110,6 +126,8 @@ struct RootView: View {
                     }
             }
         }
+            .overlay(alignment: .top) { replyPeek }
+            .animation(.spring(response: 0.42, dampingFraction: 0.82), value: replyNotifier.peek)
             .tint(Tokens.accent)
             .sheet(isPresented: $app.isAddHostPresented) {
                 OnboardingScreen(flow: .anotherHost)

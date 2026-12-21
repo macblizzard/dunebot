@@ -102,16 +102,18 @@ class TheMacDelivers(unittest.TestCase):
 
 
 class ThePhoneDelivers(unittest.TestCase):
-    def test_the_phone_shows_a_banner_over_the_app(self) -> None:
+    def test_the_phone_shows_a_notice_over_the_app(self) -> None:
         # It used to drop the foreground case, on the theory that the row's badge was enough. It is
         # not: the model has already refused the bot whose transcript is on screen, so a notice for
-        # *another* bot is exactly what the feature is for — and with the drop, a phone sitting in
-        # one chat raised nothing at all (reported 2026-11-14).
+        # *another* bot is exactly what the feature is for. An active app now shows the in-app
+        # capsule (no system banner over the chat); a suspended app still gets the local banner.
         body = IOS_NOTIFIER.split("func post(_ note: ReplyNotification)", 1)[1].split("\n    }", 1)[0]
         self.assertNotIn("applicationState != .active", body,
                          "the policy decides; the shell only delivers")
+        self.assertIn("if UIApplication.shared.applicationState == .active {", body)
+        self.assertIn("showPeek(note)", body)
         self.assertIn("completionHandler([.banner, .list, .sound])", IOS_NOTIFIER,
-                      "without this iOS draws nothing over the app")
+                      "a suspended app still draws the system banner")
 
     def test_the_row_keeps_both_indicators(self) -> None:
         # The maintainer's instruction, twice: the breathing beacon at the row's trailing edge says

@@ -41,6 +41,14 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
     @Published private(set) var authorization: UNAuthorizationStatus = .notDetermined
     @Published private(set) var deliveryError: String?
 
+    /// The in-app reply capsule while the app is active. The system banner is only for a
+    /// suspended app; while the owner is in another chat a glass capsule under the top edge does
+    /// the job without covering the screen with a banner. A newer reply takes its place and counts
+    /// the others ("+N"); it leaves by itself after a few seconds unless VoiceOver is running.
+    @Published private(set) var peek: ReplyPeekNotice?
+    private var peekTask: Task<Void, Never>?
+    private let peekDuration: TimeInterval = 4.5
+
     private var askedOnce = false
     private let center = UNUserNotificationCenter.current()
 
@@ -85,6 +93,14 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
         // This device has just learned about a reply it has not drawn: wake the wire before the
         // banner is even added, so the chat can catch up in the same second.
         onWake?()
+        // Active app: the in-app capsule takes over from the system banner. The policy has already
+        // refused the bot whose transcript is on screen and any bot the owner quieted, so every
+        // note here is one for another chat and deserves this quiet notice.
+        if UIApplication.shared.applicationState == .active {
+            showPeek(note)
+            updateBadge(note.badge)
+            return
+        }
         let content = UNMutableNotificationContent()
         content.title = note.botName
         content.body = note.body
@@ -103,6 +119,43 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
             }
         }
         updateBadge(note.badge)
+    }
+
+    /// Replace the capsule with this reply, counting any earlier one that is still on screen.
+    private func showPeek(_ note: ReplyNotification) {
+        let others: Int
+        if let current = peek {
+            others = current.botID == note.botID ? current.others : current.others + 1
+        } else {
+            others = 0
+        }
+        let notice = ReplyPeekNotice(id: note.identity, botID: note.botID,
+                                     botName: note.botName, body: note.body, others: others)
+        peek = notice
+        peekTask?.cancel()
+        let hold = UIAccessibility.isVoiceOverRunning ? peekDuration * 2 : peekDuration
+        peekTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(hold * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            guard let self, self.peek?.id == notice.id else { return }
+            self.peek = nil
+        }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    /// A tap on the capsule opens that bot's chat and wakes the wire first, the same path a
+    /// tapped system banner takes.
+    func openPeek() {
+        guard let notice = peek else { return }
+        onWake?()
+        onGraphite?(notice.botID)
+        dismissPeek()
+    }
+
+    func dismissPeek() {
+        peekTask?.cancel()
+        peekTask = nil
+        peek = nil
     }
 
     /// The app icon's number. Zero clears it; the policy has already clamped the ceiling.

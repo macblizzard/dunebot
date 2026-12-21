@@ -1203,6 +1203,13 @@ struct ConversationScreen: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
+            ChatStarterList(starters: starters) { starter in
+                model.draft = starter.draft
+                composerFocused = true
+            }
+            .padding(.top, 8)
+            .frame(maxWidth: 460)
+
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
@@ -1212,6 +1219,11 @@ struct ConversationScreen: View {
             max(0, height - 74 - composerHeight)
         }
         .padding(.horizontal, 32)
+    }
+
+    /// Three first-turn suggestions for this bot, matched from its name and description.
+    private var starters: [ChatStarter] {
+        ChatStarter.suggestions(bot: title, about: bot.description)
     }
 
     /// What the empty chat says. The bot's own description when the host has one — it is the only
