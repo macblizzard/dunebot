@@ -226,6 +226,75 @@ struct ConversationScreen: View {
         Task { await model.send() }
     }
 
+
+    /// The drawer layer, kept out of `body` so the main view expression stays inside Swift's
+    /// type-check budget.
+    private var drawerLayer: some View {
+        ZStack {
+                        if showDrawer {
+                            ConversationDrawer(
+                                title: title,
+                                subtitle: bot.description,
+                                face: app.botFaces[bot.id],
+                                botID: bot.id,
+                                activity: model.activity(forBot: bot.id),
+                                isCompressing: model.isCompressing,
+                                hasAnyUnread: model.hasAnyUnread,
+                                canSpeak: lastAssistantReply != nil,
+                                speakReplies: speakReplies,
+                                onComputer: { closeDrawer(); showComputer = true },
+                                onWorkspace: { closeDrawer(); showWorkspace = true },
+                                onModel: { closeDrawer(); showModel = true },
+                                onSkills: { closeDrawer(); showSkills = true },
+                                onMCP: { closeDrawer(); showMCP = true },
+                                onRoutines: { closeDrawer(); showRoutines = true },
+                                onNotes: { closeDrawer(); showNotes = true },
+                                onSoul: { closeDrawer(); showSoul = true },
+                                onMemory: { closeDrawer(); showMemory = true },
+                                onSearch: { closeDrawer(); isSearching = true; searchFocused = true },
+                                onSettings: { closeDrawer(); showBotSettings = true },
+                                onCompact: { closeDrawer(); Task { await model.compressNow() } },
+                                onMarkAllRead: { closeDrawer(); model.markAllRead() },
+                                onSpeakChange: { enabled in
+                                    speakReplies = enabled
+                                    if !enabled { voice.stopSpeaking() }
+                                    // History is not replayed: mark what exists now.
+                                    if enabled { lastSpokenEntryID = lastAssistantReply?.id }
+                                },
+                                onReset: { closeDrawer(); showResetConfirm = true },
+                                onShareChat: { closeDrawer(); showExport = true },
+                                // Memberwise order: these sit between `onReset`/`canReset` and `onClose`.
+                                canReset: model.isAvailable(.sessionCreate),
+                                conversationTitle: model.hostConversationTitle,
+                                canTitle: model.isAvailable(.sessionTitle),
+                                canArchive: model.isAvailable(.sessionArchive),
+                                archivedCount: model.archivedConversations.count,
+                                onRename: {
+                                    closeDrawer()
+                                    renameDraft = model.hostConversationTitle ?? ""
+                                    showRename = true
+                                },
+                                onArchive: {
+                                    closeDrawer()
+                                    Task { await model.archiveConversation() }
+                                },
+                                onArchivedList: {
+                                    closeDrawer()
+                                    Task { await model.loadArchivedConversations() }
+                                    showArchive = true
+                                },
+                                onClose: { closeDrawer() })
+                                // Rises from the bottom: the page belongs to this chat, and one that slid in
+                                // from the side read as a panel someone had pushed into it.
+                                .transition(.move(edge: .bottom))
+                                .zIndex(2)
+                                // The archive count on the page is the host's, read when the page opens: a
+                                // reset on another device must show up here without the page being rebuilt.
+                                .onAppear { Task { await model.loadArchivedConversations() } }
+                        }
+        }
+    }
+
     var body: some View {
         screenWithSheets
     }
@@ -258,69 +327,7 @@ struct ConversationScreen: View {
             if state == .idle { readAloudEntryID = nil }
         }
         // The verbs, over the whole screen (composer included): a page, not a card.
-        .overlay {
-            if showDrawer {
-                ConversationDrawer(
-                    title: title,
-                    subtitle: bot.description,
-                    face: app.botFaces[bot.id],
-                    botID: bot.id,
-                    activity: model.activity(forBot: bot.id),
-                    isCompressing: model.isCompressing,
-                    hasAnyUnread: model.hasAnyUnread,
-                    canSpeak: lastAssistantReply != nil,
-                    speakReplies: speakReplies,
-                    onComputer: { closeDrawer(); showComputer = true },
-                    onWorkspace: { closeDrawer(); showWorkspace = true },
-                    onModel: { closeDrawer(); showModel = true },
-                    onSkills: { closeDrawer(); showSkills = true },
-                    onMCP: { closeDrawer(); showMCP = true },
-                    onRoutines: { closeDrawer(); showRoutines = true },
-                    onNotes: { closeDrawer(); showNotes = true },
-                    onSoul: { closeDrawer(); showSoul = true },
-                    onMemory: { closeDrawer(); showMemory = true },
-                    onSearch: { closeDrawer(); isSearching = true; searchFocused = true },
-                    onSettings: { closeDrawer(); showBotSettings = true },
-                    onCompact: { closeDrawer(); Task { await model.compressNow() } },
-                    onMarkAllRead: { closeDrawer(); model.markAllRead() },
-                    onSpeakChange: { enabled in
-                        speakReplies = enabled
-                        if !enabled { voice.stopSpeaking() }
-                        // History is not replayed: mark what exists now.
-                        if enabled { lastSpokenEntryID = lastAssistantReply?.id }
-                    },
-                    onReset: { closeDrawer(); showResetConfirm = true },
-                    onShareChat: { closeDrawer(); showExport = true },
-                    // Memberwise order: these sit between `onReset`/`canReset` and `onClose`.
-                    canReset: model.isAvailable(.sessionCreate),
-                    conversationTitle: model.hostConversationTitle,
-                    canTitle: model.isAvailable(.sessionTitle),
-                    canArchive: model.isAvailable(.sessionArchive),
-                    archivedCount: model.archivedConversations.count,
-                    onRename: {
-                        closeDrawer()
-                        renameDraft = model.hostConversationTitle ?? ""
-                        showRename = true
-                    },
-                    onArchive: {
-                        closeDrawer()
-                        Task { await model.archiveConversation() }
-                    },
-                    onArchivedList: {
-                        closeDrawer()
-                        Task { await model.loadArchivedConversations() }
-                        showArchive = true
-                    },
-                    onClose: { closeDrawer() })
-                    // Rises from the bottom: the page belongs to this chat, and one that slid in
-                    // from the side read as a panel someone had pushed into it.
-                    .transition(.move(edge: .bottom))
-                    .zIndex(2)
-                    // The archive count on the page is the host's, read when the page opens: a
-                    // reset on another device must show up here without the page being rebuilt.
-                    .onAppear { Task { await model.loadArchivedConversations() } }
-            }
-        }
+        .overlay { drawerLayer }
         // The pill and the composer, floating over the transcript rather than framing it.
 
         .animation(Motion.messageIn, value: showDrawer)
