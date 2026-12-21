@@ -169,11 +169,14 @@ public struct IncrementalMarkdown: Sendable {
             }
 
             if line.hasPrefix("#") {
-                flushParagraph()
                 let level = line.prefix(while: { $0 == "#" }).count
-                let title = line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
-                append(.heading(level: min(level, 6), text: title), at: lineOffset)
-                continue
+                let rest = line.dropFirst(level)
+                if level <= 6, rest.isEmpty || rest.first == " " || rest.first == "\t" {
+                    flushParagraph()
+                    let title = rest.trimmingCharacters(in: .whitespaces)
+                    append(.heading(level: level, text: title), at: lineOffset)
+                    continue
+                }
             }
 
             if line.hasPrefix("> ") || line == ">" {
