@@ -198,6 +198,8 @@ final class LiveActivityCoordinator: ObservableObject {
         model.$pendingRequests
             .map(\.count)
             .removeDuplicates()
+            // @Published emits before storage changes. Let progress() read the new request list.
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 guard let self else { return }
                 self.progress()
