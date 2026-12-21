@@ -169,8 +169,9 @@ class EveryTargetIsCalledDunebot(unittest.TestCase):
         # `PRODUCT_NAME` is the bundle's *file* name — and the executable's. It is what Finder, the
         # Dock, Force Quit, the packaging scripts and the login item's path lookup all see.
         for target in APP_TARGETS:
-            self.assertEqual(settings(target).get("PRODUCT_NAME"), "Dunebot",
-                             f"{target}.PRODUCT_NAME is not Dunebot: the app would install "
+            expected = "DunebotShare" if target == "DuneShareExtension" else "Dunebot"
+            self.assertEqual(settings(target).get("PRODUCT_NAME"), expected,
+                             f"{target}.PRODUCT_NAME is not {expected}: the app would install "
                              f"under another name")
 
     def test_any_per_platform_product_name_is_dunebot_too(self) -> None:

@@ -300,7 +300,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mobile.share
-        PRODUCT_NAME: Dunebot
+        PRODUCT_NAME: DunebotShare
         PRODUCT_MODULE_NAME: DuneShareExtension
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: "YES"

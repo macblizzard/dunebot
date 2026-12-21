@@ -381,7 +381,8 @@ async fn a_one_shot_fires_once_records_and_reads_completed() {
         .iter()
         .find(|r| r["id"] == serde_json::json!(id))
         .expect("the row is still there");
-    assert_eq!(row["runs"], serde_json::json!(1), "{row}");
+    assert_eq!(row["run_count"], serde_json::json!(1), "{row}");
+    assert_eq!(row["runs"].as_array().map(|runs| runs.len()), Some(1), "{row}");
 
     // The turn is a real transcript row — the bot's report — but the routine's prompt is the
     // bot's own instructions and is left out of the transcript the chat draws.
@@ -512,7 +513,8 @@ async fn a_window_missed_while_the_host_was_off_runs_once_on_boot_and_late() {
         .iter()
         .find(|r| r["id"] == serde_json::json!("rtn-missed01"))
         .expect("row");
-    assert_eq!(row["runs"], serde_json::json!(1), "{row}");
+    assert_eq!(row["run_count"], serde_json::json!(1), "{row}");
+    assert_eq!(row["runs"].as_array().map(|runs| runs.len()), Some(1), "{row}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
