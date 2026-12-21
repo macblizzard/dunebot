@@ -433,19 +433,21 @@ final class AppEnvironment: ObservableObject {
         model.replyNotificationSink = { note in
             MobileReplyNotifier.shared.post(note)
         }
-        model.pendingRequestRaised = { request, botID in
-            let name = model.bots.first(where: { $0.id == botID })?.displayName ?? botID.capitalized
+        model.pendingRequestRaised = { [weak self] request, botID in
+            guard let self else { return }
+            let name = self.model.bots.first(where: { $0.id == botID })?.displayName ?? botID.capitalized
             MobileReplyNotifier.shared.postApproval(botID: botID, botName: name, request: request)
         }
         model.pendingRequestCleared = { id in
             MobileReplyNotifier.shared.clearApproval(id: "\(id)")
         }
-        MobileReplyNotifier.shared.onApprovalAction = { request, approve in
+        MobileReplyNotifier.shared.onApprovalAction = { [weak self] request, approve in
+            guard let self else { return }
             Task { @MainActor in
                 if approve {
-                    await model.approve(request)
+                    await self.model.approve(request)
                 } else {
-                    await model.deny(request)
+                    await self.model.deny(request)
                 }
             }
         }
