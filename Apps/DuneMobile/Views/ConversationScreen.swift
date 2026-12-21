@@ -450,11 +450,6 @@ struct ConversationScreen: View {
             // chat. It stays there until answered, and can be folded to one line.
             promptDockMinimized = false
         }
-        .modifier(ConversationAdditions(model: model,
-                                        showExport: $showExport,
-                                        title: title,
-                                        hostLabel: app.hostLabel,
-                                        focusComposer: { composerFocused = true }))
         // The screen gets the whole sheet: a 1440x900 desktop in a half-height cover is a
         // thumbnail with buttons, which is what the pane already offers before you open it.
         // A page, not a sheet: the desktop is dragged, tapped and pinched inside this view, and a
@@ -903,6 +898,10 @@ struct ConversationScreen: View {
     /// conditionals in one expression exceeded the type-checker's budget
     /// ("unable to type-check this expression in reasonable time").
     private var transcriptScroll: some View {
+        transcriptScrollContent.environment(\.quoteSelection, { text in model.quote(text) })
+    }
+
+    private var transcriptScrollContent: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 Group {
@@ -1421,6 +1420,17 @@ struct ConversationScreen: View {
     }
 
     private var composerArea: some View {
+        composerAreaContent
+            .onChange(of: model.replyTarget?.id) { _, target in
+                if target != nil { composerFocused = true }
+            }
+            .sheet(isPresented: $showExport) {
+                ChatExportSheet(botName: title, hostName: app.hostLabel, entries: model.visibleTranscript)
+                    .duneSheetChrome()
+            }
+    }
+
+    private var composerAreaContent: some View {
         VStack(spacing: 0) {
             // The conversation's own line, above everything else in the composer: what the loop is
             // doing, what it just heard, and the way out. It is the only place the phone says the
@@ -2274,26 +2284,3 @@ private struct BottomDistanceKey: PreferenceKey {
 
 
 
-
-/// The body's small extras kept in one modifier: a giant chain of `.sheet`/`.onChange`/`.environment`
-/// modifiers in one expression hit Swift's type-check budget; this is the same behaviour behind one
-/// named modifier.
-private struct ConversationAdditions: ViewModifier {
-    @ObservedObject var model: AppModel
-    @Binding var showExport: Bool
-    let title: String
-    let hostLabel: String
-    let focusComposer: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: model.replyTarget?.id) { _, target in
-                if target != nil { focusComposer() }
-            }
-            .environment(\.quoteSelection, { text in model.quote(text) })
-            .sheet(isPresented: $showExport) {
-                ChatExportSheet(botName: title, hostName: hostLabel, entries: model.visibleTranscript)
-                    .duneSheetChrome()
-            }
-    }
-}
