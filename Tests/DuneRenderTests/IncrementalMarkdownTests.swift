@@ -34,6 +34,13 @@ final class IncrementalMarkdownTests: XCTestCase {
         XCTAssertEqual(blocks, [.paragraph("Files"), .bullet("a.md"), .bullet("b.md"), .paragraph("+1")])
     }
 
+    func testIssueReferencesStayLiteral() {
+        for literal in ["#123 resolved", "#release", "####### text"] {
+            XCTAssertEqual(IncrementalMarkdown.parse(literal), [.paragraph(literal)])
+        }
+        XCTAssertEqual(IncrementalMarkdown.parse("##\tDetails"), [.heading(level: 2, text: "Details")])
+    }
+
     func testHeadingAndRule() {
         let blocks = IncrementalMarkdown.parse("## Files\n---\ntext")
         XCTAssertEqual(blocks.first, .heading(level: 2, text: "Files"))
