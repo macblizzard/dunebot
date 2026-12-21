@@ -101,6 +101,12 @@ final class LiveActivityCoordinator: ObservableObject {
     private var lastTaskStep: Int?
     private var lastTaskTotal: Int?
 
+    /// The live tool-call trail: the call running now, the two before it and how many have run.
+    /// Followed on every progress beat; the card stores recent and count on every update.
+    private var trail = DuneStepTrail()
+    private var lastRecent: [String] = []
+    private var lastSteps: Int = 0
+
     /// Reasons already written to the log, so a per-turn path cannot flood a 400-line ring.
     private var logged: Set<String> = []
 
@@ -246,6 +252,9 @@ final class LiveActivityCoordinator: ObservableObject {
         lastRequest = ""
         lastTaskStep = nil
         lastTaskTotal = nil
+        trail = DuneStepTrail()
+        lastRecent = []
+        lastSteps = 0
         activity = nil
         let leftovers = Activity<DuneTurnAttributes>.activities
         let now = Date()
@@ -299,6 +308,8 @@ final class LiveActivityCoordinator: ObservableObject {
         // and the first frame iOS draws is this state. A start with no step is a card with no words
         // until the next publish, which for a slow first token is the whole turn.
         let startPhase = currentPhase()
+        trail = DuneStepTrail()
+        if startPhase == .working { trail.follow(runningStepWords()) }
         let startStep = normalisedStep(for: startPhase)
         let request = requestPreview()
         let progress = taskProgress()
@@ -323,6 +334,8 @@ final class LiveActivityCoordinator: ObservableObject {
                                                       taskStep: progress?.step,
                                                       taskTotal: progress?.total,
                                                       step: startStep,
+                                                      recent: trail.recent,
+                                                      steps: trail.steps,
                                                       botState: botStateLine(),
                                                       face: faceForSelectedBot())
         let content = ActivityContent(state: state,
@@ -336,6 +349,8 @@ final class LiveActivityCoordinator: ObservableObject {
         lastRequest = state.requestSnippet
         lastTaskStep = progress?.step
         lastTaskTotal = progress?.total
+        lastRecent = trail.recent
+        lastSteps = trail.steps
 
         if let current = activity,
            current.activityState == .active || current.activityState == .stale {
@@ -389,6 +404,8 @@ final class LiveActivityCoordinator: ObservableObject {
         guard let activity, let startedAt else { return }
 
         let progress = taskProgress()
+        trail.follow(nil)
+        let settled = trail.settled()
         let state = DuneTurnAttributes.ContentState(
             phase: .done,
             startedAt: startedAt,
@@ -398,6 +415,8 @@ final class LiveActivityCoordinator: ObservableObject {
             taskStep: progress?.step,
             taskTotal: progress?.total,
             step: Self.doneWords,
+            recent: settled.recent,
+            steps: settled.steps,
             botState: BotAvatarActivity.done.rawValue,
             face: faceForSelectedBot()
         )
@@ -407,6 +426,9 @@ final class LiveActivityCoordinator: ObservableObject {
         lastRequest = ""
         lastTaskStep = nil
         lastTaskTotal = nil
+        trail = DuneStepTrail()
+        lastRecent = []
+        lastSteps = 0
         lastState = state.botState
         // `staleDate: nil` — a finished card is not going to produce anything else, so there is
         // nothing for the system to grey out.
@@ -439,8 +461,7 @@ final class LiveActivityCoordinator: ObservableObject {
         // "Running read_file", it is waiting for him.
         if model.hasPendingRequests { return BotAvatarActivity.waiting.label }
         if let tool = model.liveTools.last(where: { $0.isRunning }) {
-            let name = tool.name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return "Running \(name.isEmpty ? "a tool" : name)"
+            return DuneStepTrail.running(tool.phrase)
         }
         switch activity {
         case .thinking, .reading, .writing, .running, .searching, .analysing,
@@ -451,6 +472,14 @@ final class LiveActivityCoordinator: ObservableObject {
         }
         if !model.streamingText.isEmpty { return "Streaming the reply" }
         return BotAvatarActivity.working.label
+    }
+
+    /// The running call's own phrase ("running npm test"), the same words the in-chat status
+    /// line shows, or nil when no call is running or the bot is waiting on the owner.
+    private func runningStepWords() -> String? {
+        guard let model, currentPhase() == .working else { return nil }
+        guard let tool = model.liveTools.last(where: { $0.isRunning }) else { return nil }
+        return tool.phrase
     }
 
     /// The step as the card will store it, so a line that clips to the same 48 characters is not
@@ -548,6 +577,11 @@ final class LiveActivityCoordinator: ObservableObject {
     private func progress() {
         guard let activity, let startedAt else { return }
         let phase = currentPhase()
+        if phase == .working {
+            trail.follow(runningStepWords())
+        } else {
+            trail.follow(nil)
+        }
         let step = normalisedStep(for: phase)
         let state = botStateLine()
         let request = requestPreview()
@@ -555,13 +589,17 @@ final class LiveActivityCoordinator: ObservableObject {
         guard step != lastStep || phase != lastPhase || state != lastState
                 || request != lastRequest
                 || progress?.step != lastTaskStep
-                || progress?.total != lastTaskTotal else { return }
+                || progress?.total != lastTaskTotal
+                || trail.recent != lastRecent
+                || trail.steps != lastSteps else { return }
         lastStep = step
         lastPhase = phase
         lastState = state
         lastRequest = request
         lastTaskStep = progress?.step
         lastTaskTotal = progress?.total
+        lastRecent = trail.recent
+        lastSteps = trail.steps
         let now = Date()
         let content = ActivityContent(state: DuneTurnAttributes.ContentState(phase: phase,
                                                                               startedAt: startedAt,
@@ -569,6 +607,8 @@ final class LiveActivityCoordinator: ObservableObject {
                                                                               taskStep: progress?.step,
                                                                               taskTotal: progress?.total,
                                                                               step: step,
+                                                                              recent: trail.recent,
+                                                                              steps: trail.steps,
                                                                               botState: state,
                                                                               face: faceForSelectedBot()),
                                       staleDate: now.addingTimeInterval(Self.staleAfter))

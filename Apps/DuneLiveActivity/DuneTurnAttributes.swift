@@ -12,6 +12,72 @@ import ActivityKit
 import DuneKit
 #endif
 
+/// The step trail a turn's card shows: the running call and the two before it, plus the count.
+///
+/// A card is drawn in a second process with no model, so the app carries this trail in the
+/// activity state. The strings are the app's own tool phrases (lower-case "running npm test");
+/// the views capitalise and ellipsise them so the card owns the sentence, not the coordinator.
+public struct DuneStepTrail: Equatable, Sendable {
+    public static let recentLimit = 2
+    public static let wordsLimit = 60
+
+    public private(set) var step: String?
+    public private(set) var recent: [String]
+    public private(set) var steps: Int
+
+    public init(step: String? = nil, recent: [String] = [], steps: Int = 0) {
+        self.step = step.flatMap(Self.clean)
+        self.recent = Array(recent.compactMap(Self.clean).prefix(Self.recentLimit))
+        self.steps = max(0, steps)
+    }
+
+    /// The bot's step is now `words` (nil: between steps or writing). The call it was on moves
+    /// into `recent`, and a new non-nil step counts once.
+    public mutating func follow(_ words: String?) {
+        let next = words.flatMap(Self.clean)
+        guard next != step else { return }
+        if let old = step {
+            recent.insert(old, at: 0)
+            if recent.count > Self.recentLimit {
+                recent.removeLast(recent.count - Self.recentLimit)
+            }
+        }
+        step = next
+        if next != nil { steps += 1 }
+    }
+
+    /// The turn is over: the call it was on is a finished one too, and no call is running.
+    public func settled() -> DuneStepTrail {
+        var out = self
+        if let old = out.step {
+            out.recent = Array(([old] + out.recent).prefix(Self.recentLimit))
+            out.step = nil
+        }
+        return out
+    }
+
+    /// One safe line for a card: newlines folded, trimmed, capped.
+    public static func clean(_ words: String) -> String? {
+        let line = words.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty else { return nil }
+        return line.count > wordsLimit ? String(line.prefix(wordsLimit - 1)) + "\u{2026}" : line
+    }
+
+    /// "Running npm test…": the running call as the card's line.
+    public static func running(_ words: String) -> String { capitalized(words) + "\u{2026}" }
+
+    /// "Reading package.json": a finished call.
+    public static func finished(_ words: String) -> String { capitalized(words) }
+
+    private static func capitalized(_ words: String) -> String {
+        words.prefix(1).uppercased() + words.dropFirst()
+    }
+
+    /// "1 step", "7 steps".
+    public static func count(_ steps: Int) -> String { steps == 1 ? "1 step" : "\(steps) steps" }
+}
+
 /// One turn of the owner's message: a bot picks it up, works on it, and lands a reply.
 ///
 /// This is the *only* file shared by the app and the extension, and it is deliberately the only
@@ -126,6 +192,15 @@ public struct DuneTurnAttributes: ActivityAttributes {
         /// read_file" without the coordinator having to compose a sentence.
         public var step: String
 
+        /// Earlier finished tool-call phrases, newest first (at most `DuneStepTrail.recentLimit`).
+        ///
+        /// The running call is `step`; this is the trail behind it, so the Lock Screen and the
+        /// expanded island can show the two calls before the one running and how many have run.
+        public var recent: [String]
+
+        /// How many tool calls this turn has started so far.
+        public var steps: Int
+
         /// What the bot is *doing*, in the eight words every surface prints.
         ///
         /// `phase` is a transport fact — a turn runs, waits on him, or is over — and three values
@@ -161,6 +236,8 @@ public struct DuneTurnAttributes: ActivityAttributes {
                     taskStep: Int? = nil,
                     taskTotal: Int? = nil,
                     step: String = "",
+                    recent: [String] = [],
+                    steps: Int = 0,
                     botState: String = "",
                     face: Face? = nil) {
             self.phase = phase
@@ -171,6 +248,8 @@ public struct DuneTurnAttributes: ActivityAttributes {
             self.taskStep = taskStep
             self.taskTotal = taskTotal
             self.step = Self.stepLine(step, phase: phase)
+            self.recent = Self.trimmedRecent(recent)
+            self.steps = max(0, steps)
             self.botState = Self.state(from: botState, phase: phase)
             self.face = face
         }
@@ -196,6 +275,16 @@ public struct DuneTurnAttributes: ActivityAttributes {
             guard !flat.isEmpty else { return Self.neutral(phase) }
             guard flat.count > stepLimit else { return flat }
             return String(flat.prefix(stepLimit))
+        }
+
+        /// The earlier steps, made safe for a redraw: one line each, capped, newest two.
+        public static func trimmedRecent(_ recent: [String]) -> [String] {
+            Array(recent.compactMap(DuneStepTrail.clean).prefix(DuneStepTrail.recentLimit))
+        }
+
+        /// How many steps, in words: "1 step", "7 steps".
+        public var stepsText: String? {
+            steps > 0 ? DuneStepTrail.count(steps) : nil
         }
 
         /// The word for a phase, from `BotStateWord` — the one table of words the whole app uses.
@@ -273,7 +362,7 @@ public struct DuneTurnAttributes: ActivityAttributes {
         // synthesises.
         private enum CodingKeys: String, CodingKey {
             case phase, startedAt, finishedAt, replySnippet, requestSnippet, taskStep, taskTotal,
-                 step, botState, face
+                 step, recent, steps, botState, face
         }
 
         // Decoded by hand for one reason: an activity requested by the previous build has no
@@ -298,6 +387,9 @@ public struct DuneTurnAttributes: ActivityAttributes {
             self.taskTotal = try container.decodeIfPresent(Int.self, forKey: .taskTotal)
             self.step = Self.stepLine(try container.decodeIfPresent(String.self, forKey: .step) ?? "",
                                       phase: phase)
+            // Older cards have no trail keys: an empty trail and zero steps, drawn as nothing.
+            self.recent = Self.trimmedRecent(try container.decodeIfPresent([String].self, forKey: .recent) ?? [])
+            self.steps = max(0, try container.decodeIfPresent(Int.self, forKey: .steps) ?? 0)
             // …and an old card has no `botState` either: the phase's own state is the floor, so the
             // face is the bot's (a drawn avatar in `working`/`waiting`/`done`) rather than nothing.
             self.botState = Self.state(from: try container.decodeIfPresent(String.self, forKey: .botState),

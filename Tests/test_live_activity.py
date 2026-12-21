@@ -176,12 +176,18 @@ class TheCardIsOneTypeInTwoProcesses(unittest.TestCase):
 
     def test_elapsed_time_is_a_date_not_a_measured_number(self) -> None:
         # A stored duration freezes at whatever the app last sent, so the state carries the date the
-        # turn began and the view formats the difference.
+        # turn began; a running card ticks itself with the system timer, and a finished one shows
+        # the total in words ("45 s", "2 min") from the two dates.
         self.assertIn("public var startedAt: Date", ATTRIBUTES)
         label = piece("private struct DuneTurnElapsedLabel: View")
+        self.assertIn("DuneTurnElapsed.total(from: state.startedAt, to: finishedAt)", label)
+        self.assertIn("DuneTurnLiveTimer(startedAt: state.startedAt, tone: tone)", label)
         self.assertIn("DuneTurnElapsed.short(from: state.startedAt", label)
-        # …and not with `Text(_, style: .timer)`, which is the width bug: a live timer is offered
-        # the proposal and reports it back, pinning nothing.
+        timer = piece("private struct DuneTurnLiveTimer: View")
+        self.assertIn("Text(timerInterval: startedAt...DuneTurnTimerSpan.end(", timer)
+        self.assertIn("DuneTurnTimerSpan.widest(startedAt: startedAt, now: now)", timer)
+        self.assertIn(".hidden()", timer)
+        self.assertIn("Text(timerInterval: startedAt...DuneTurnTimerSpan.end(", WIDGET)
         self.assertNotIn(".timer", code(WIDGET))
 
     def test_the_bot_name_travels_in_the_attributes(self) -> None:
@@ -289,7 +295,7 @@ class ThePaletteIsTheAccentOnABlackCard(unittest.TestCase):
         # The expanded trailing number and the bottom snippet are the two pieces in that slice that
         # take an ink of their own; the centre's status line and the compact word are asserted in
         # `TheIslandSaysOneWord`, where what they *say* is the subject.
-        self.assertEqual(island.count("tone: .island"), 2)
+        self.assertEqual(island.count("tone: .island"), 3)
         self.assertIn("DuneTurnElapsedLabel(state: context.state, tone: .island)", island)
 
     def test_no_asset_catalogue_or_remote_image_is_involved(self) -> None:
@@ -471,17 +477,24 @@ class TheIslandStaysSmall(unittest.TestCase):
                               "frame(width:", "frame(minWidth:", "frame(idealWidth:"):
                 self.assertNotIn(forbidden, content, f"{name} proposes a width: {forbidden}")
 
-    def test_no_presentation_draws_a_live_timer(self) -> None:
-        # The finding behind the 323 pt pill: `Text(_, style: .timer)` cannot be pinned, because it
-        # must be able to render any elapsed value — it takes the proposal it is offered, and the
-        # island (and the Lock Screen row) obey. `.fixedSize(horizontal:)` does not help a view that
-        # has no fixed size to pin. The elapsed number is a formatted string here instead.
-        self.assertNotIn(".timer", code(WIDGET))
-        self.assertIn("DuneTurnElapsed.short(from: state.startedAt", WIDGET)
-        # …and the formatter is the same one the finished card freezes with.
+    def test_no_compact_slot_draws_a_live_timer(self) -> None:
+        # The finding behind the 323 pt pill: a bare live timer cannot be pinned, because it must be
+        # able to render any elapsed value. The island and the Lock Screen use one again (HQ's
+        # ticking clock) only with a hidden widest-digits twin setting the width; the compact
+        # slots stay words and sizes with no timer at all.
+        for name in ("compactLeading", "compactTrailing", "minimal"):
+            content = compact(name)
+            self.assertNotIn("DuneTurnLiveTimer", content, f"{name} grew a live timer")
+            self.assertNotIn("timerInterval", content, f"{name} grew a live timer")
+        timer = piece("private struct DuneTurnLiveTimer: View")
+        self.assertIn("Text(timerInterval: startedAt...DuneTurnTimerSpan.end(", timer)
+        self.assertIn(".hidden()", timer)
+        self.assertNotIn("Spacer", timer)
+        # The finished duration is words, the formatter shared with the running card's fallback.
         elapsed = piece("private enum DuneTurnElapsed")
         self.assertIn("String(format:", elapsed)
-        self.assertIn("finishedAt ?? Date()", piece("private struct DuneTurnElapsedLabel: View"))
+        self.assertIn("static func total(from start: Date, to end: Date)", elapsed)
+        self.assertIn('return "\(whole) s"', elapsed)
 
     def test_every_compact_view_pins_its_intrinsic_size(self) -> None:
         # `.fixedSize()` is the modifier that stops a `Text` filling the island's proposal — and it
@@ -551,7 +564,7 @@ class TheIslandStaysSmall(unittest.TestCase):
         self.assertIn("public var face: Face?", ATTRIBUTES)
         self.assertRegex(ATTRIBUTES,
                          r"case phase, startedAt, finishedAt, replySnippet, requestSnippet, "
-                         r"taskStep, taskTotal,\s+step, botState, face")
+                         r"taskStep, taskTotal,\s+step, recent, steps, botState, face")
         self.assertIn("context.state.face ?? context.attributes.face", WIDGET)
 
     def test_the_coordinator_restates_the_face_on_updates(self) -> None:
@@ -568,6 +581,77 @@ class TheIslandStaysSmall(unittest.TestCase):
         for name in ("leading", "center", "trailing"):
             self.assertNotIn("Spacer", region(name))
             self.assertNotIn("maxWidth", region(name))
+
+
+class TheLiveTrailShowsTheToolCalls(unittest.TestCase):
+    """HQ's shape for a working card: the call running now, the two before it and how many ran."""
+
+    def test_the_state_carries_the_trail_tolerantly(self) -> None:
+        self.assertIn("public var recent: [String]", ATTRIBUTES)
+        self.assertIn("public var steps: Int", ATTRIBUTES)
+        self.assertIn("public static let recentLimit = 2", ATTRIBUTES)
+        init = ATTRIBUTES[ATTRIBUTES.index("public init(phase: Phase"):ATTRIBUTES.index("// Decoded by hand")]
+        self.assertIn("recent: [String] = []", init)
+        self.assertIn("steps: Int = 0", init)
+        self.assertIn("self.recent = Self.trimmedRecent(recent)", init)
+        self.assertIn("self.steps = max(0, steps)", init)
+        decoder = ATTRIBUTES[ATTRIBUTES.index("public init(from decoder: Decoder) throws"):]
+        decoder = decoder[:decoder.index("/// What the card calls a bot")]
+        self.assertIn("forKey: .recent", decoder)
+        self.assertIn("forKey: .steps", decoder)
+
+    def test_the_trail_moves_the_running_call_into_recent(self) -> None:
+        trail = ATTRIBUTES[ATTRIBUTES.index("public struct DuneStepTrail"):ATTRIBUTES.index("public struct DuneTurnAttributes")]
+        self.assertIn("public mutating func follow(_ words: String?)", trail)
+        self.assertIn("recent.insert(old, at: 0)", trail)
+        self.assertIn("if next != nil { steps += 1 }", trail)
+        self.assertIn("public func settled() -> DuneStepTrail", trail)
+        self.assertIn("String(line.prefix(wordsLimit - 1))", trail)
+        self.assertIn("public static func running(_ words: String) -> String", trail)
+
+    def test_the_coordinator_follows_the_real_tool_phrases(self) -> None:
+        step = body("private func stepLine()", COORDINATOR)
+        self.assertIn("DuneStepTrail.running(tool.phrase)", step)
+        helper = body("private func runningStepWords()", COORDINATOR)
+        self.assertIn("tool.phrase", helper)
+        begin = body("private func begin()")
+        self.assertIn("trail = DuneStepTrail()", begin)
+        self.assertIn("trail.follow(runningStepWords())", begin)
+        self.assertIn("recent: trail.recent,", begin)
+        self.assertIn("steps: trail.steps,", begin)
+        progress = body("private func progress()")
+        self.assertIn("trail.follow(runningStepWords())", progress)
+        self.assertIn("trail.follow(nil)", progress)
+        finish = body("private func finish()")
+        self.assertIn("let settled = trail.settled()", finish)
+        self.assertIn("recent: settled.recent,", finish)
+        self.assertIn("steps: settled.steps,", finish)
+
+    def test_both_card_and_expanded_island_draw_the_trail_and_count(self) -> None:
+        card = piece("private struct DuneTurnLockScreen: View")
+        self.assertIn("DuneTurnTrail(state: state, tone: .card)", card)
+        self.assertIn("DuneTurnTrail(state: context.state, tone: .island)", region("bottom"))
+        trail = piece("private struct DuneTurnTrail: View")
+        self.assertIn("DuneStepTrail.finished(words)", trail)
+        self.assertIn("DuneStepTrail.count(state.steps)", trail)
+        self.assertIn('Image(systemName: "checkmark")', trail)
+        status = piece("private struct DuneTurnCardStatus: View")
+        self.assertIn("state.stepsText", status)
+        self.assertIn('Text("· \\(count)")', status)
+
+    def test_the_running_timer_ticks_but_never_in_a_compact_slot(self) -> None:
+        label = piece("private struct DuneTurnElapsedLabel: View")
+        self.assertIn("DuneTurnLiveTimer(startedAt: state.startedAt, tone: tone)", label)
+        timer = piece("private struct DuneTurnLiveTimer: View")
+        self.assertIn("DuneTurnTimerSpan.widest(startedAt: startedAt, now: now)", timer)
+        self.assertIn("Text(timerInterval: startedAt...DuneTurnTimerSpan.end(", timer)
+        self.assertIn(".hidden()", timer)
+        for name in ("compactLeading", "compactTrailing", "minimal"):
+            self.assertNotIn("timerInterval", compact(name))
+            self.assertNotIn("DuneTurnLiveTimer", compact(name))
+        elapsed = piece("private enum DuneTurnElapsed")
+        self.assertIn("static func total(from start: Date, to end: Date)", elapsed)
+        self.assertIn('return "\\(minutes) min"', elapsed)
 
 
 class TheReplyHasItsOwnField(unittest.TestCase):
@@ -788,6 +872,7 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
         self.assertIn("phase: phase", decoder)
         self.assertIn("case phase, startedAt, finishedAt, replySnippet, requestSnippet, taskStep, taskTotal,",
                       ATTRIBUTES)
+        self.assertIn("step, recent, steps, botState, face", ATTRIBUTES)
 
     def test_the_name_line_can_never_be_blank(self) -> None:
         # The name is the other half of "which bot": `Bot.displayName` always resolves, but the card
@@ -843,7 +928,9 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
         self.assertIn("guard step != lastStep || phase != lastPhase || state != lastState", progress)
         self.assertIn("|| request != lastRequest", progress)
         self.assertIn("|| progress?.step != lastTaskStep", progress)
-        self.assertIn("|| progress?.total != lastTaskTotal else { return }", progress)
+        self.assertIn("|| progress?.total != lastTaskTotal", progress)
+        self.assertIn("|| trail.recent != lastRecent", progress)
+        self.assertIn("|| trail.steps != lastSteps else { return }", progress)
 
     def test_the_step_is_the_apps_own_vocabulary(self) -> None:
         # Same words every surface reads: the tracker's activity word, and the tool that is out.

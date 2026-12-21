@@ -113,12 +113,16 @@ struct DuneTurnLiveActivity: Widget {
                     DuneTurnElapsedLabel(state: context.state, tone: .island)
                         .padding(.trailing, DuneTurnSpacing.islandInset)
                 }
-                // Bottom: the reply's first lines, and only once there is a reply to quote.
+                // Bottom: the reply's first lines once there is one, and the earlier tool calls
+                // behind the running one — the same trail the Lock Screen card carries.
                 DynamicIslandExpandedRegion(.bottom) {
-                    if context.state.phase == .done {
-                        DuneTurnSnippet(state: context.state, tone: .island)
-                            .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        if context.state.phase == .done {
+                            DuneTurnSnippet(state: context.state, tone: .island)
+                        }
+                        DuneTurnTrail(state: context.state, tone: .island)
                     }
+                    .padding(.top, 2)
                 }
             } compactLeading: {
                 // The bot's own face and a handful of letters: enough to answer "which bot" at a
@@ -228,6 +232,12 @@ private struct DuneTurnCardStatus: View {
                 .fontWeight(.semibold)
                 .foregroundStyle(tint)
                 .lineLimit(1)
+            if !isStale, state.phase == .done, let count = state.stepsText {
+                Text("· \(count)")
+                    .font(.caption2)
+                    .foregroundStyle(DuneTurnTone.card.secondary)
+                    .lineLimit(1)
+            }
             if !isStale, state.step != word {
                 Text("· \(state.step)")
                     .font(.caption2)
@@ -371,20 +381,78 @@ private struct DuneTurnElapsedLabel: View {
     var tone: DuneTurnTone = .card
 
     var body: some View {
-        let elapsed = DuneTurnElapsed.short(from: state.startedAt,
-                                             to: state.finishedAt ?? Date())
-        Text(elapsed)
-            .monospacedDigit()
-            .font(.caption2)
-            .fontWeight(.medium)
-            .foregroundStyle(tone.primary)
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            .accessibilityLabel("Elapsed \(elapsed)")
+        if let finishedAt = state.finishedAt {
+            // A finished card freezes at the honest total in words ("45 s", "2 min"), the HQ
+            // shape, instead of a bare clock that looks stopped.
+            Text(DuneTurnElapsed.total(from: state.startedAt, to: finishedAt))
+                .monospacedDigit()
+                .font(.caption2)
+                .fontWeight(.medium)
+                .foregroundStyle(tone.primary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Took \(DuneTurnElapsed.short(from: state.startedAt, to: finishedAt))")
+        } else {
+            // Running: a real ticking timer. Its width is a hidden all-digits twin, so it ticks
+            // without asking the card or the expanded island for more room than the digits need.
+            DuneTurnLiveTimer(startedAt: state.startedAt, tone: tone)
+                .monospacedDigit()
+                .font(.caption2)
+                .fontWeight(.medium)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel("Elapsed \(DuneTurnElapsed.short(from: state.startedAt, to: Date()))")
+        }
     }
 }
 
-/// A duration as the timer style would have written it: `1:06`, or `1:02:03` past the hour.
+/// A ticking elapsed timer for the Lock Screen card and the expanded island.
+///
+/// A bare `Text(timerInterval:)` reports the whole proposal it is offered, which is what widened
+/// the island and the card in the earlier builds. Here a hidden twin with the widest digits the
+/// range can ever produce sets the width; the live timer is an overlay and cannot change layout.
+/// Never used in a compact slot — compact trailing stays the status word.
+private struct DuneTurnLiveTimer: View {
+    let startedAt: Date
+    var tone: DuneTurnTone = .card
+
+    var body: some View {
+        let now = Date()
+        Text(DuneTurnTimerSpan.widest(startedAt: startedAt, now: now))
+            .monospacedDigit()
+            .fixedSize(horizontal: true, vertical: false)
+            .hidden()
+            .overlay(alignment: .trailing) {
+                Text(timerInterval: startedAt...DuneTurnTimerSpan.end(startedAt: startedAt, now: now),
+                     countsDown: false)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .foregroundStyle(tone.primary)
+    }
+}
+
+/// The widest digits a running timer can show, so its hidden twin sets a stable width.
+private enum DuneTurnTimerSpan {
+    /// The activity's own stale ceiling: a timer never runs past it on a card that is still live.
+    static let reach: TimeInterval = 8 * 60 * 60
+    static let limits: [TimeInterval] = [3_599, 35_999, 359_999, 3_599_999]
+
+    static func end(startedAt: Date, now: Date, reach: TimeInterval = DuneTurnTimerSpan.reach) -> Date {
+        let farthest = max(0, now.timeIntervalSince(startedAt)) + reach
+        return startedAt.addingTimeInterval(limits.first { farthest < $0 } ?? 3_599_999)
+    }
+
+    static func widest(startedAt: Date, now: Date, reach: TimeInterval = DuneTurnTimerSpan.reach) -> String {
+        switch end(startedAt: startedAt, now: now, reach: reach).timeIntervalSince(startedAt) {
+        case ..<3_600: return "00:00"
+        case ..<36_000: return "0:00:00"
+        case ..<360_000: return "00:00:00"
+        default: return "000:00:00"
+        }
+    }
+}
+
+/// A duration as a clock: `1:06`, or `1:02:03` past the hour (used for accessibility labels).
 private enum DuneTurnElapsed {
     static func short(from start: Date, to end: Date) -> String {
         let seconds = max(0, Int(end.timeIntervalSince(start).rounded(.down)))
@@ -392,6 +460,17 @@ private enum DuneTurnElapsed {
             return String(format: "%d:%02d:%02d", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
         }
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    /// How long the turn took in words, the HQ shape: "45 s", "2 min", "1 h 5 min".
+    static func total(from start: Date, to end: Date) -> String {
+        let whole = max(0, Int(end.timeIntervalSince(start).rounded()))
+        if whole < 60 { return "\(whole) s" }
+        let minutes = whole / 60
+        if minutes < 60 { return "\(minutes) min" }
+        let hours = minutes / 60
+        let rest = minutes % 60
+        return rest == 0 ? "\(hours) h" : "\(hours) h \(rest) min"
     }
 }
 
@@ -514,6 +593,39 @@ private struct DuneTurnStatusLine: View {
     }
 }
 
+/// The calls that ran before the one running now: a small tick, the call's own phrase, and the
+/// count while the turn is still working. Same white ink as every other island piece.
+private struct DuneTurnTrail: View {
+    let state: DuneTurnAttributes.ContentState
+    var tone: DuneTurnTone = .card
+
+    var body: some View {
+        let recent = state.recent
+        if !recent.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(recent.enumerated()), id: \.offset) { _, words in
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 8, weight: .semibold))
+                        Text(DuneStepTrail.finished(words))
+                            .font(.caption2)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .foregroundStyle(tone.secondary)
+                }
+                if state.phase == .working, state.steps > 0 {
+                    Text(DuneStepTrail.count(state.steps))
+                        .font(.caption2)
+                        .fontWeight(.medium)
+                        .foregroundStyle(tone.secondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
 /// The first line or two of the reply, when there is one.
 ///
 /// It draws *nothing* while the turn runs or when the coordinator had no text: an empty snippet is
@@ -572,6 +684,7 @@ private struct DuneTurnLockScreen: View {
                         .truncationMode(.tail)
                         .foregroundStyle(DuneTurnTone.card.primary)
                     DuneTurnCardStatus(state: state, botName: botName, isStale: isStale)
+                    DuneTurnTrail(state: state, tone: .card)
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .layoutPriority(1)

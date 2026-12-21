@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.809
+## 0.1.810
 
+- **The Live Activity follows HQ: a ticking clock and the live tool-call trail** — a running turn's Lock Screen card and expanded Dynamic Island now tick live with a system timer (width-pinned by a hidden digits twin so it cannot widen the card or the pill) and a finished turn shows how long it took in words ("45 s", "2 min"). The card and expanded island name the running tool call in the same words the in-chat status line uses ("Running npm test…", "Reading package.json…"), list up to two calls behind it with ticks and the step count, and name "Done · N steps" at the end. The compact pill stays the status word only, with no timer.
 - **Opening a bot chat lands straight on the newest message** — the phone transcript is bottom-anchored from its first layout instead of painting the top of the session and jumping down once the open settles.
 
 ## 0.1.808
