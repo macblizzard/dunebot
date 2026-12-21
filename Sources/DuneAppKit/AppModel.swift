@@ -860,6 +860,10 @@ public final class AppModel: ObservableObject {
     /// Delivery, not decision: whether a reply is worth a banner is `ReplyNotificationPolicy`'s
     /// call, made here, so the Mac and the phone cannot disagree about it.
     public var replyNotificationSink: ((ReplyNotification) -> Void)?
+    /// A request just landed for a bot (the phone posts an actionable notification when inactive).
+    public var pendingRequestRaised: ((ServerRequest, BotID) -> Void)?
+    /// A request was answered, declined or withdrawn on any surface (the phone clears its notice).
+    public var pendingRequestCleared: ((ServerRequestID) -> Void)?
 
     /// Identities already handed to the sink, newest last and bounded. A reply reported twice —
     /// by the previews sweep and again by a later refresh — must not buzz twice.
@@ -3371,6 +3375,15 @@ public final class AppModel: ObservableObject {
         let body = entry.displayText.trimmingCharacters(in: .whitespacesAndNewlines)
         let snippet = body.count > 240 ? String(body.prefix(240)) + "…" : body
         replyTarget = ReplyTarget(id: entry.id, author: author, snippet: snippet)
+    }
+
+    /// Quote just the selected words — a fragment of a longer reply, not the whole message.
+    public func quote(_ selectedText: String) {
+        let body = selectedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else { return }
+        let snippet = body.count > 240 ? String(body.prefix(240)) + "…" : body
+        let author = bots.first { $0.id == selectedBotID }?.displayName ?? "Dunebot"
+        replyTarget = ReplyTarget(id: "quote-\(UUID().uuidString)", author: author, snippet: snippet)
     }
 
     public func clearReply() { replyTarget = nil }
@@ -6148,6 +6161,11 @@ public final class AppModel: ObservableObject {
         try await client.routinesOnHost(profile)
     }
 
+    /// Every bot's routines on this host, for the cross-bot Jobs hub.
+    public func allRoutines() async throws -> [BotRoutine] {
+        try await client.allRoutinesOnHost()
+    }
+
     /// Create a routine from the New Routine form.
     public func createRoutine(_ draft: RoutineDraft, for profile: String) async throws -> BotRoutine {
         try await client.createRoutineOnHost(profile, draft: draft)
@@ -6666,6 +6684,7 @@ public final class AppModel: ObservableObject {
             try await events.answer(bot: bot, request: request.id, result: result)
             pendingRequests.removeAll { $0.id == request.id }
             harnessPending[bot]?.removeAll { $0.id == request.id }
+            pendingRequestCleared?(request.id)
         } catch BotEventsError.notWaiting {
             // Answered on the other device, or withdrawn after its timeout, or never this turn's.
             // That is a stale card, not a failure to fix: say so and drop it, no error banner.
@@ -6673,6 +6692,7 @@ public final class AppModel: ObservableObject {
                            level: .info, category: "approvals")
             pendingRequests.removeAll { $0.id == request.id }
             harnessPending[bot]?.removeAll { $0.id == request.id }
+            pendingRequestCleared?(request.id)
             announceNote(BotEventsError.notWaiting.message)
         } catch {
             lastSendError = "\(failure): \(error.localizedDescription)"
@@ -6978,11 +6998,13 @@ public final class AppModel: ObservableObject {
             if let bot = botFor(request) {
                 harnessPending[bot, default: []].removeAll { $0.id == request.id }
                 harnessPending[bot, default: []].append(request)
+                pendingRequestRaised?(request, bot)
             }
         case .requestCancelled(let id, _):
             // A withdrawal is a dismissal on every surface at once — the card, and the copy kept
             // for a bot switch. It is never turned into a deny.
             pendingRequests.removeAll { $0.id == id }
+            pendingRequestCleared?(id)
             for bot in Array(harnessPending.keys) {
                 guard let kept = harnessPending[bot] else { continue }
                 let remaining = kept.filter { $0.id != id }

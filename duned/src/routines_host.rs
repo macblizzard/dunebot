@@ -244,7 +244,10 @@ pub(crate) fn routine_row(routine: &Routine) -> Value {
         "last_error": last_result.get("detail").cloned().unwrap_or(Value::Null),
         "paused": !routine.enabled,
         "completed": completed,
-        "runs": routine.runs.len(),
+        // The last twenty runs, oldest first: the phone and Mac jobs hub read the history from
+        // here, not from the dashboard. The prompt stays out of the row, as before.
+        "runs": routine.runs,
+        "run_count": routine.runs.len(),
     })
 }
 

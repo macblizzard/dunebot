@@ -17,6 +17,27 @@ import DuneUI
 struct MobileSelectableText: UIViewRepresentable {
     let attributed: NSAttributedString
     var allowsSelection = false
+    @Environment(\.quoteSelection) private var quoteSelection
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var quote: ((String) -> Void)?
+
+        /// iOS's own copy/look-up menu plus **Quote** for the selected words, so a reply can
+        /// answer one sentence of a long message without quoting the whole thing.
+        func textView(_ textView: UITextView,
+                      editMenuForTextIn range: NSRange,
+                      suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard range.length > 0, let quote else { return UIMenu(children: suggestedActions) }
+            let selected = (textView.text as NSString).substring(with: range)
+            let action = UIAction(title: "Quote",
+                                  image: UIImage(systemName: "arrowshape.turn.up.left")) { _ in
+                quote(selected)
+            }
+            return UIMenu(children: [action] + suggestedActions)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UITextView {
         // TextKit 1: `layoutManager.usedRect` is what makes the height exact, and
@@ -47,10 +68,13 @@ struct MobileSelectableText: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.required, for: .vertical)
         view.setContentHuggingPriority(.required, for: .vertical)
         view.attributedText = attributed
+        view.delegate = context.coordinator
+        context.coordinator.quote = quoteSelection
         return view
     }
 
     func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.quote = quoteSelection
         (view as? MessageTextView)?.allowsSelection = allowsSelection
         // Streaming re-renders this view several times a second; assigning an equal
         // string would collapse a selection the reader is dragging.

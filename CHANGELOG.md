@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.812
+
+- **Empty chats offer three starters** — on the phone and the Mac, a fresh chat with a bot now offers three suggestions (e.g. "Review recent changes" for a developer bot, "Compare my options" for a research bot). Tapping one fills the composer draft for editing; it never sends on its own.
+- **Foreground replies stay out of the way** — while the app is open, a reply from another bot arrives as a glass capsule under the top edge with the bot's own face, its name, two lines and a "+N" count for others behind it. Tap opens that chat; swipe up dismisses; it leaves by itself after a few seconds.
+- **Every bot's jobs in one hub** — Settings now has a Scheduled jobs screen (phone and Mac) grouping all bots' routines into Needs attention, Scheduled, Paused and Completed, with each job's last 20 runs, last error, and Run now / Pause / Resume / Delete. The host now returns run history with the routines list.
+- **Waiting approvals and questions dock over the composer** — a pending request no longer throws a modal over the chat on arrival: it sits just above the message box, folds to one line, counts extras behind it ("+1"), and keeps the same Allow / Deny / answer buttons.
+- **Approval notifications can be answered from the banner** — an approval arriving while the app is not active now carries Approve Once and Deny actions (also on Apple Watch); answering removes the notice and sends the decision.
+- **Quote just the words you selected** — selecting part of a reply in the iOS selection view adds a Quote action to the edit menu; it puts only that fragment in the reply target and focuses the composer.
+- **Search finds older messages** — when an in-chat search only covers the loaded stretch, a "Search earlier messages" control under the field loads the next older page and keeps searching.
+- **Share to Dunebot from any app** — a Share extension accepts text or a link and opens Dunebot with it staged in the composer of the last chat (no App Group or credentials involved).
+
 ## 0.1.811
 
 - **Markdown edge cases fixed on Mac and iOS** — tilde-fenced and indented-fence examples stay inside code blocks and prose after an indented closing fence stays prose (#81, #82); Windows CRLF lines no longer merge into one line (#83); a divider followed by trailing whitespace still draws a rule (#84); plus-prefixed lists render as bullets (#85); and a leading `#` in an issue reference (`#123 resolved`) stays literal instead of becoming a heading (#86).

@@ -15,9 +15,25 @@ import FoundationNetworking
 /// than one: `paused` is "switched off on purpose", `completed` is "a one-shot that already ran".
 /// Drawing the second as the first would offer a switch that re-arms something the owner finished
 /// with.
+public struct BotRoutineRun: Hashable, Sendable {
+    public let at: String?
+    public let status: String?
+    public let detail: String?
+    public let late: Bool
+
+    public init(at: String?, status: String?, detail: String?, late: Bool = false) {
+        self.at = at
+        self.status = status
+        self.detail = detail
+        self.late = late
+    }
+}
+
 public struct BotRoutine: Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
+    /// The bot this routine fires at (the list route includes it, so one hub can show every bot).
+    public let bot: String
     /// The host's own words for the schedule ("every day at 3am"), so the app never re-derives a
     /// cron expression into a sentence of its own and gets it subtly wrong.
     public let schedule: String
@@ -30,13 +46,17 @@ public struct BotRoutine: Identifiable, Hashable, Sendable {
     public let lastError: String?
     public let paused: Bool
     public let completed: Bool
+    /// The last runs the host remembers, oldest first (at most twenty).
+    public let runs: [BotRoutineRun]
 
     public init(id: String, name: String, schedule: String,
                 nextRunAt: String? = nil, lastRunAt: String? = nil,
                 lastStatus: String? = nil, lastError: String? = nil,
-                paused: Bool = false, completed: Bool = false) {
+                paused: Bool = false, completed: Bool = false,
+                bot: String = "", runs: [BotRoutineRun] = []) {
         self.id = id
         self.name = name
+        self.bot = bot
         self.schedule = schedule
         self.nextRunAt = nextRunAt
         self.lastRunAt = lastRunAt
@@ -44,7 +64,19 @@ public struct BotRoutine: Identifiable, Hashable, Sendable {
         self.lastError = lastError
         self.paused = paused
         self.completed = completed
+        self.runs = runs
     }
+
+    /// True when the newest run failed (or left an error), so the hub can put it in Needs attention.
+    public var failedLastRun: Bool {
+        if let error = lastError?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty { return true }
+        switch (lastStatus ?? "").lowercased() {
+        case "error", "failed", "failure": return true
+        default: return false
+        }
+    }
+
+    public var isRunningLastRun: Bool { (lastStatus ?? "").lowercased() == "running" }
 
     /// What the row says under the name: when it next runs, or why it will not.
     public func timingText(now: Date = Date()) -> String {
@@ -85,7 +117,7 @@ public struct BotRoutine: Identifiable, Hashable, Sendable {
     /// swift-corelibs Foundation, so a formatter-based row would fail to build (and read
     /// differently) away from Apple's platforms — and a row with no reason to change per platform is
     /// a row that should not.
-    static func whenText(_ stamp: String?, now: Date) -> String? {
+    public static func whenText(_ stamp: String?, now: Date) -> String? {
         guard let date = date(from: stamp) else { return nil }
         return relativeText(from: date, now: now)
     }
@@ -121,6 +153,17 @@ public struct BotRoutine: Identifiable, Hashable, Sendable {
     /// work without.
     static func decode(_ object: [String: Any]) -> BotRoutine? {
         guard let id = object["id"] as? String, !id.isEmpty else { return nil }
+        let runs: [BotRoutineRun]
+        if let raw = object["runs"] as? [[String: Any]] {
+            runs = raw.map {
+                BotRoutineRun(at: $0["at"] as? String,
+                              status: $0["status"] as? String,
+                              detail: $0["detail"] as? String,
+                              late: $0["late"] as? Bool ?? false)
+            }
+        } else {
+            runs = []
+        }
         return BotRoutine(
             id: id,
             name: (object["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id,
@@ -130,7 +173,9 @@ public struct BotRoutine: Identifiable, Hashable, Sendable {
             lastStatus: object["last_status"] as? String,
             lastError: object["last_error"] as? String,
             paused: object["paused"] as? Bool ?? false,
-            completed: object["completed"] as? Bool ?? false
+            completed: object["completed"] as? Bool ?? false,
+            bot: object["bot"] as? String ?? "",
+            runs: runs
         )
     }
 

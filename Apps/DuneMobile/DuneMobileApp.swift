@@ -247,7 +247,22 @@ struct BotsTab: View {
     /// The relay app (Bark) cannot deep-link into a view it knows nothing about, so the URL is the
     /// whole contract. An unknown or stale bot is ignored rather than pushed as an empty thread.
     private func openBannerURL(_ url: URL) {
-        guard url.scheme == "dunebot", url.host == "bot" else { return }
+        guard url.scheme == "dunebot" else { return }
+        if url.host == "share" {
+            // Shared text or link from another app: park it in the composer of the chat that was
+            // last open (or the first bot) so the owner can add a line and send.
+            let text = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "text" })?.value ?? ""
+            guard !text.isEmpty,
+                  let bot = model.bots.first(where: { $0.id == model.selectedBotID }) ?? model.bots.first
+            else { return }
+            model.draft = text
+            _ = model.beginOpen(bot.id)
+            path = NavigationPath()
+            path.append(bot)
+            return
+        }
+        guard url.host == "bot" else { return }
         let id = url.lastPathComponent
         guard !id.isEmpty, let bot = model.bots.first(where: { $0.id == id }) else { return }
         // A banner is a tap on that bot's row: the same one-open gate and the same cached paint.

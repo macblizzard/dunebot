@@ -433,6 +433,22 @@ final class AppEnvironment: ObservableObject {
         model.replyNotificationSink = { note in
             MobileReplyNotifier.shared.post(note)
         }
+        model.pendingRequestRaised = { request, botID in
+            let name = model.bots.first(where: { $0.id == botID })?.displayName ?? botID.capitalized
+            MobileReplyNotifier.shared.postApproval(botID: botID, botName: name, request: request)
+        }
+        model.pendingRequestCleared = { id in
+            MobileReplyNotifier.shared.clearApproval(id: "\(id)")
+        }
+        MobileReplyNotifier.shared.onApprovalAction = { request, approve in
+            Task { @MainActor in
+                if approve {
+                    await model.approve(request)
+                } else {
+                    await model.deny(request)
+                }
+            }
+        }
         // A banner is this device's own early warning that a reply exists: the sweep sees it over
         // HTTP, the transcript needs the socket, so the wire is woken rather than left to its backoff.
         MobileReplyNotifier.shared.onWake = { [weak self] in

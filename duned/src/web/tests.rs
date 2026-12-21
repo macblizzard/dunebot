@@ -2094,7 +2094,7 @@ async fn the_settings_page_lists_every_pane_the_mac_has_and_no_dead_link() {
 
     // `SettingsSection` in `Apps/DuneMac/Views/MacSettingsView.swift`, title for title.
     for pane in ["Chat", "Bots", "Approvals", "Agent runtimes", "Integrations", "Computer",
-                 "Connection", "Desktop", "Vault", "Appearance", "Notifications", "Caching",
+                 "Connection", "Desktop", "Vault", "Appearance", "Notifications", "Caching", "Jobs",
                  "Shortcuts", "About"] {
         assert!(body.contains(&format!("class=\"settings-label\">{pane}<")),
                 "Settings has no row for the Mac's `{pane}` pane: {body}");

@@ -291,6 +291,7 @@ struct SettingsScreen: View {
             voiceSection
             rosterSection
             approvalsSection
+            jobsSection
 
             groupHeader("Account")
             vaultSection
@@ -372,6 +373,29 @@ struct SettingsScreen: View {
     /// so the row cannot show a made-up "off" on a screen that is still reading.
     @State private var reasoningOff = false
     @State private var reasoningLoaded = false
+
+    /// Every bot's scheduled jobs in one place, with history and run-now/pause/delete.
+    private var jobsSection: some View {
+        Section {
+            NavigationLink {
+                JobsHubSheet(
+                    load: { try await model.allRoutines() },
+                    botName: { id in model.bots.first(where: { $0.id == id })?.displayName ?? id.capitalized },
+                    setPaused: { routine, paused in
+                        try await model.setRoutinePaused(routine.id, paused: paused, for: routine.bot)
+                    },
+                    runNow: { routine in try await model.runRoutineNow(routine.id, for: routine.bot) },
+                    delete: { routine in try await model.deleteRoutine(routine.id, for: routine.bot) },
+                    embedded: true)
+                    .navigationTitle("Jobs")
+            } label: {
+                Label("Scheduled jobs", systemImage: "clock.arrow.circlepath")
+            }
+            .duneFocusQuiet()
+        } footer: {
+            Text("All bots' jobs: what needs attention, what's scheduled, paused or done.")
+        }
+    }
 
     private var approvalsSection: some View {
         Section {

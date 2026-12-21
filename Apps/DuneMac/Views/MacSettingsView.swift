@@ -82,7 +82,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     // The host's panes, Connection first: it is the pane a person opens to change where the app
     // points, and it is the one the sidebar's Host group starts on.
     case connection, providers, integrations, computer, desktop
-    case vault, appearance, notifications, caching
+    case vault, appearance, notifications, caching, jobs
     case shortcuts, about
 
     var id: String { rawValue }
@@ -92,6 +92,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .chat: return "Chat"
         case .bots: return "Bots"
         case .approvals: return "Approvals"
+        case .jobs: return "Jobs"
         case .providers: return "Agent runtimes"
         case .integrations: return "Integrations"
         case .computer: return "Computer"
@@ -111,6 +112,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .chat: return "bubble.left.and.bubble.right"
         case .bots: return "person.2"
         case .approvals: return "checkmark.shield"
+        case .jobs: return "clock.arrow.circlepath"
         case .providers: return "key.horizontal"
         case .integrations: return "link.badge.plus"
         case .computer: return "desktopcomputer"
@@ -129,7 +131,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .chat, .bots, .approvals: return .conversations
         case .connection, .providers, .integrations, .computer, .desktop: return .host
-        case .vault, .appearance, .notifications, .caching: return .account
+        case .vault, .appearance, .notifications, .caching, .jobs: return .account
         case .shortcuts, .about: return .thisMac
         }
     }
@@ -240,6 +242,8 @@ extension MacSettingsView {
         case .approvals:
             // One switch for every bot's approval policy: about what the bots may *do*.
             ApprovalSettingsTab(store: store)
+        case .jobs:
+            JobsSettingsTab(store: store)
         case .providers:
             // Agent runtime sign-ins: one per driver for the whole host.
             ProvidersSettingsTab(store: store)
@@ -1087,3 +1091,23 @@ private struct MacSettingsPreview: View {
     MacSettingsPreview()
 }
 #endif
+
+
+// MARK: - Jobs
+
+private struct JobsSettingsTab: View {
+    @ObservedObject var store: WorkspaceStore
+
+    var body: some View {
+        JobsHubSheet(
+            load: { try await store.model.allRoutines() },
+            botName: { id in store.model.bots.first(where: { $0.id == id })?.displayName ?? id.capitalized },
+            setPaused: { routine, paused in
+                try await store.model.setRoutinePaused(routine.id, paused: paused, for: routine.bot)
+            },
+            runNow: { routine in try await store.model.runRoutineNow(routine.id, for: routine.bot) },
+            delete: { routine in try await store.model.deleteRoutine(routine.id, for: routine.bot) },
+            embedded: true)
+            .background(Tokens.canvas)
+    }
+}

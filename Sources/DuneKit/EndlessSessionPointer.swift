@@ -216,6 +216,8 @@ public protocol HostClientProtocol: Sendable {
 
     /// `GET /v1/routines?bot=` — the host's own scheduler.
     func routinesOnHost(_ profile: String) async throws -> [BotRoutine]
+    /// `GET /v1/routines` — every bot's routines for the cross-bot Jobs hub.
+    func allRoutinesOnHost() async throws -> [BotRoutine]
 
     /// `POST /v1/routines` — create one on the host's scheduler.
     func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine
@@ -415,6 +417,7 @@ public extension HostClientProtocol {
     func setBotEnabled(_ profile: String, enabled: Bool) async throws { throw BotAdminUnavailable() }
     func disabledBots() async throws -> Set<String> { [] }
     func routinesOnHost(_ profile: String) async throws -> [BotRoutine] { throw BotAdminUnavailable() }
+    func allRoutinesOnHost() async throws -> [BotRoutine] { throw BotAdminUnavailable() }
     func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
         throw BotAdminUnavailable()
     }
@@ -1290,6 +1293,12 @@ enum Failure: Error, Equatable, LocalizedError {
     public func routinesOnHost(_ profile: String) async throws -> [BotRoutine] {
         let name = try Self.pathComponent(profile)
         let data = try await bridgeGET("v1/routines?bot=\(name)", timeout: 20)
+        return BotRoutine.decodeList(data)
+    }
+
+    /// `GET /v1/routines` — every bot's routines, for the cross-bot Jobs hub.
+    public func allRoutinesOnHost() async throws -> [BotRoutine] {
+        let data = try await bridgeGET("v1/routines", timeout: 20)
         return BotRoutine.decodeList(data)
     }
 

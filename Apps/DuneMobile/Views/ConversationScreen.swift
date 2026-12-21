@@ -29,6 +29,8 @@ struct ConversationScreen: View {
     @State private var sessionID: SessionID?
     @State private var isOpening = true
     @State private var showApprovalSheet = false
+    /// The composer-docked request bar collapses to one line; arriving requests reopen it.
+    @State private var promptDockMinimized = false
     @State private var showResetConfirm = false
     /// The conversation's own name, edited in a sheet — the same field the Mac draws inline.
     @State private var showRename = false
@@ -436,12 +438,18 @@ struct ConversationScreen: View {
                 Task { await startRequestedVoiceIfPossible() }
             }
         }
+        .onChange(of: model.replyTarget?.id) { _, target in
+            if target != nil { composerFocused = true }
+        }
+        .environment(\.quoteSelection, { text in model.quote(text) })
         .onChange(of: model.pendingRequests.count) { count in
             let arrived = hasLoaded && count > lastSeenRequestCount
             lastSeenRequestCount = count
             guard arrived, model.pendingRequests.first != nil else { return }
             Haptics.approvalArrived()
-            showApprovalSheet = true
+            // A waiting request docks above the composer instead of throwing a sheet over the
+            // chat. It stays there until answered, and can be folded to one line.
+            promptDockMinimized = false
         }
         // The screen gets the whole sheet: a 1440x900 desktop in a half-height cover is a
         // thumbnail with buttons, which is what the pane already offers before you open it.
@@ -662,6 +670,7 @@ struct ConversationScreen: View {
 
             if isSearching {
                 searchBar
+                searchEarlierControl
             }
 
             // Only the two facts that are asking to be acted on. The model, the context count and
@@ -778,6 +787,43 @@ struct ConversationScreen: View {
         let matches = searchMatches
         guard isSearching, matches.indices.contains(searchIndex) else { return nil }
         return matches[searchIndex]
+    }
+
+    /// When a search only saw the loaded stretch, offer the next older page right under the
+    /// field instead of pretending the conversation has no match.
+    @ViewBuilder
+    private var searchEarlierControl: some View {
+        if ConversationSearch.isActive(searchText), model.hasEarlierHistory {
+            Button {
+                Task { await model.loadEarlierHistory() }
+            } label: {
+                HStack(spacing: 6) {
+                    if model.loadingEarlier {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                    Text(searchMatches.isEmpty
+                         ? "Search earlier messages"
+                         : "Load earlier messages to search further")
+                        .font(TypeScale.font(TypeScale.sm, weight: .medium))
+                    if let total = model.historyTotal, total > 0 {
+                        Text("\(model.visibleTranscript.count) of \(total)")
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textTertiary)
+                    }
+                }
+                .foregroundStyle(Tokens.accentText)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .duneGlass(Capsule(), interactive: true)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.loadingEarlier)
+            .duneFocusQuiet()
+            .accessibilityIdentifier("searchEarlierMessages")
+            .accessibilityLabel("Search earlier messages")
+        }
     }
 
     private var searchBar: some View {
@@ -1311,6 +1357,65 @@ struct ConversationScreen: View {
 
     // MARK: Composer
 
+    /// A pending request docked over the composer: folded to one line, or open with the same
+    /// controls as its transcript card. Extra waiting requests are counted, so a stack stays one
+    /// bar wide.
+    private func promptDock(_ request: ServerRequest) -> some View {
+        let presentation = PendingRequestPresentation(request)
+        let waiting = model.pendingRequests.count
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: presentation.isApproval ? "checkmark.shield" : "questionmark.bubble")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Tokens.accentText)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(presentation.isApproval ? "Approval waiting" : "Question waiting")
+                        .font(TypeScale.font(TypeScale.sm, weight: .semibold))
+                        .foregroundStyle(Tokens.textPrimary)
+                    if promptDockMinimized || waiting > 1 {
+                        Text(presentation.headline)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                if waiting > 1 {
+                    Text("+\(waiting - 1)")
+                        .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                        .foregroundStyle(Tokens.warning)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Tokens.warning.opacity(0.14), in: Capsule())
+                        .accessibilityLabel("\(waiting - 1) more waiting")
+                }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { promptDockMinimized.toggle() }
+                } label: {
+                    Image(systemName: promptDockMinimized ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Tokens.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .duneFocusQuiet()
+                .accessibilityLabel(promptDockMinimized ? "Expand waiting request" : "Minimise waiting request")
+            }
+            if !promptDockMinimized {
+                MobilePendingRequestCard(model: model, request: request)
+                    .frame(maxHeight: 300, alignment: .top)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Tokens.surface.opacity(0.96))
+        .overlay(alignment: .top) {
+            Rectangle().fill(Tokens.border.opacity(0.6)).frame(height: 0.5)
+        }
+        .accessibilityIdentifier("pendingPromptDock")
+    }
+
     private var composerArea: some View {
         VStack(spacing: 0) {
             // The conversation's own line, above everything else in the composer: what the loop is
@@ -1330,6 +1435,12 @@ struct ConversationScreen: View {
                 openFailureBar(failure)
             } else if let error = model.lastSendError {
                 sendErrorBar(error)
+            }
+
+            // Waiting approvals and questions live here, docked above the composer, instead of
+            // covering the chat with a sheet or hiding at the end of the transcript.
+            if let request = model.pendingRequests.first {
+                promptDock(request)
             }
 
             // A message sent into a turn that is still running is a **correction**, and on a driver

@@ -52,11 +52,41 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
     private var askedOnce = false
     private let center = UNUserNotificationCenter.current()
 
+    /// Approval notices carry Approve Once / Deny right on the banner (and Apple Watch), so a
+    /// blocked turn can be answered without opening the app. The request itself rides in
+    /// `userInfo` as JSON so the action knows exactly what it is answering.
+    private static let approvalCategory = "DUNEBOT_APPROVAL"
+    private static let approveAction = "DUNEBOT_APPROVE"
+    private static let denyAction = "DUNEBOT_DENY"
+    var onApprovalAction: ((ServerRequest, Bool) -> Void)?
+
+    private struct ApprovalWire: Codable {
+        let id: String
+        let method: String
+        let params: JSONValue
+    }
+
+    private static func approvalCategoryObject() -> UNNotificationCategory {
+        let approve = UNNotificationAction(identifier: approveAction, title: "Approve Once", options: [])
+        let deny = UNNotificationAction(identifier: denyAction, title: "Deny", options: [.destructive])
+        return UNNotificationCategory(identifier: approvalCategory,
+                                      actions: [approve, deny],
+                                      intentIdentifiers: [],
+                                      options: [])
+    }
+
+    private static func decodeApproval(_ raw: String) -> ServerRequest? {
+        guard let data = raw.data(using: .utf8),
+              let wire = try? JSONDecoder().decode(ApprovalWire.self, from: data) else { return nil }
+        return ServerRequest(id: wire.id, method: wire.method, params: wire.params)
+    }
+
     var isAllowed: Bool {
         authorization == .authorized || authorization == .provisional || authorization == .ephemeral
     }
 
     func requestAuthorizationIfNeeded() {
+        center.setNotificationCategories([Self.approvalCategoryObject()])
         guard !askedOnce else { return }
         askedOnce = true
         center.delegate = self
@@ -143,6 +173,38 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
         UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
+    /// An approval arrived while the app is not active: post a local notice carrying Approve
+    /// Once / Deny. Active app uses the composer dock instead, so no banner is posted here.
+    func postApproval(botID: String, botName: String, request: ServerRequest) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let presentation = PendingRequestPresentation(request)
+        guard presentation.isApproval else { return }
+        let wire = ApprovalWire(id: "\(request.id)", method: request.method, params: request.params)
+        guard let data = try? JSONEncoder().encode(wire),
+              let raw = String(data: data, encoding: .utf8) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "\(botName) · Approval needed"
+        content.body = presentation.command
+        content.sound = .default
+        content.categoryIdentifier = Self.approvalCategory
+        content.threadIdentifier = "approval-\(botID)"
+        content.userInfo = ["botID": botID, "requestID": "\(request.id)", "request": raw]
+        let id = "approval-\(request.id)"
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { [weak self] error in
+            guard let error else { return }
+            Task { @MainActor in
+                self?.deliveryError = error.localizedDescription
+            }
+        }
+    }
+
+    /// The request was answered, declined or withdrawn elsewhere: take its notice down.
+    func clearApproval(id: String) {
+        let ids = ["approval-\(id)"]
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
     /// A tap on the capsule opens that bot's chat and wakes the wire first, the same path a
     /// tapped system banner takes.
     func openPeek() {
@@ -185,12 +247,22 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        let botID = response.notification.request.content.userInfo["botID"] as? String
+        let userInfo = response.notification.request.content.userInfo
+        let botID = userInfo["botID"] as? String
+        let action = response.actionIdentifier
+        let approvalRequest = (userInfo["request"] as? String).flatMap(Self.decodeApproval)
         Task { @MainActor in
             // A tapped banner is the strongest evidence there is that the user wants this bot's
             // message now: wake the wire before the screen even opens.
             self.onWake?()
             if let botID { self.onGraphite?(botID) }
+            if let approvalRequest {
+                if action == Self.approveAction {
+                    self.onApprovalAction?(approvalRequest, true)
+                } else if action == Self.denyAction {
+                    self.onApprovalAction?(approvalRequest, false)
+                }
+            }
         }
         completionHandler()
     }

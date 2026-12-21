@@ -820,6 +820,11 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                 "",
                                 "Cache settings live in the bot's harness configuration, which the browser does not edit.",
                             ))
+                            (settings_disabled(
+                                "Jobs",
+                                "",
+                                "Scheduled jobs live in the native apps' Jobs hub; the browser lists bots and chats but does not run or pause jobs.",
+                            ))
                             div class="settings-row" {
                                 div class="settings-text" {
                                     span class="settings-label" { "Sign out" }

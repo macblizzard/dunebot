@@ -28,7 +28,7 @@ PHONE_SRC = PHONE.read_text(encoding="utf-8")
 #: Every pane the window had before the sidebar, and still has after it.
 PANES = [
     "Chat", "Bots", "Approvals", "Agent runtimes", "Integrations", "Computer", "Connection",
-    "Desktop", "Vault", "Appearance", "Notifications", "Caching", "Shortcuts", "About",
+    "Desktop", "Vault", "Appearance", "Notifications", "Caching", "Jobs", "Shortcuts", "About",
 ]
 
 GROUPS = ["Conversations", "Host", "Account", "This Mac"]
@@ -104,14 +104,14 @@ class EveryPaneIsReachable(unittest.TestCase):
         self.assertIn("case .chat, .bots, .approvals: return .conversations", mapping)
         # Connection leads the Host group (owner, 2026-12-07): the enum's order is the sidebar's.
         self.assertIn("case .connection, .providers, .integrations, .computer, .desktop: return .host", mapping)
-        self.assertIn("case .vault, .appearance, .notifications, .caching: return .account", mapping)
+        self.assertIn("case .vault, .appearance, .notifications, .caching, .jobs: return .account", mapping)
 
     def test_every_settings_view_is_still_constructed(self):
         for view in ("ChatSettingsTab", "BotsSettingsTab", "ApprovalSettingsTab",
                      "ProvidersSettingsTab", "IntegrationsTab", "LocalComputerSettingsView",
                      "ConnectionSettingsTab", "DesktopSettingsPane", "VaultSettingsTab",
                      "AppearanceSettingsTab", "NotificationsSettingsTab", "CachingSettingsTab",
-                     "ShortcutsSettingsTab", "AboutSettingsTab"):
+                     "ShortcutsSettingsTab", "AboutSettingsTab", "JobsSettingsTab"):
             self.assertIn(view + "(", MAC_SRC, f"{view} is no longer reachable")
 
 

@@ -198,6 +198,9 @@ targets:
       # `Activity.request` fail at runtime while the build stays perfectly green.
       - target: DuneLiveActivity
         embed: true
+      # Share text or a link from any app into a Dunebot chat.
+      - target: DuneShareExtension
+        embed: true
     info:
       path: Apps/DuneMobile/Info.plist
       properties:
@@ -275,6 +278,33 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
+
+  # Share text or a link from any app into a Dunebot chat. It carries no credentials: it opens
+  # Dunebot with the shared words staged as the composer draft, and the app does the rest.
+  DuneShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Apps/DuneShareExtension
+    info:
+      path: Apps/DuneShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Dunebot
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mobile.share
+        PRODUCT_NAME: Dunebot
+        PRODUCT_MODULE_NAME: DuneShareExtension
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+        SKIP_INSTALL: "YES"
 
   # The widget extension that draws the bot-is-working card and the Dynamic Island.
   DuneLiveActivity:

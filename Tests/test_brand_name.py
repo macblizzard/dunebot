@@ -45,7 +45,7 @@ PROJECT = yaml.safe_load(PROJECT_TEXT)
 SHARED = ROOT / "Apps" / "Shared" / "BrandAssets.xcassets"
 
 # The three targets that produce something a user installs and sees.
-APP_TARGETS = ("DuneMac", "DuneMobile", "DuneLiveActivity")
+APP_TARGETS = ("DuneMac", "DuneMobile", "DuneLiveActivity", "DuneShareExtension")
 
 # The new product's own identifiers. A fresh product, not a rename in place: these are what iOS, the
 # pairing records, the Keychain items, the sideloading sources and the Sparkle feed key off, so they
@@ -55,6 +55,7 @@ BUNDLE_IDS = {
     "DuneMacUITests": "dev.dunebot.app.mac.uitests",
     "DuneMobile": "dev.dunebot.app.mobile",
     "DuneLiveActivity": "dev.dunebot.app.mobile.liveActivity",
+    "DuneShareExtension": "dev.dunebot.app.mobile.share",
 }
 
 IDENTIFIER_PREFIX = "dev.dunebot.app"
