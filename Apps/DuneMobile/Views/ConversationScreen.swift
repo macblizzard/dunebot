@@ -807,8 +807,8 @@ struct ConversationScreen: View {
                          ? "Search earlier messages"
                          : "Load earlier messages to search further")
                         .font(TypeScale.font(TypeScale.sm, weight: .medium))
-                    if let total = model.historyTotal, total > 0 {
-                        Text("\(model.visibleTranscript.count) of \(total)")
+                    if model.historyTotal > 0 {
+                        Text("\(model.visibleTranscript.count) of \(model.historyTotal)")
                             .font(TypeScale.font(TypeScale.caption))
                             .foregroundStyle(Tokens.textTertiary)
                     }

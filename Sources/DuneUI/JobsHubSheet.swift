@@ -175,7 +175,7 @@ public struct JobsHubSheet: View {
                             .lineLimit(2)
                     }
                     if routine.paused, let when = routine.nextRunAt {
-                        Text("Last scheduled for \(BotRoutine.whenText(when) ?? when)")
+                        Text("Last scheduled for \(BotRoutine.whenText(when, now: Date()) ?? when)")
                             .font(TypeScale.font(TypeScale.caption))
                             .foregroundStyle(Tokens.textTertiary)
                     }
@@ -204,7 +204,8 @@ public struct JobsHubSheet: View {
                             .font(TypeScale.font(TypeScale.caption))
                             .foregroundStyle(Tokens.textTertiary)
                     } else {
-                        ForEach(Array(routine.runs.enumerated().reversed()), id: \.offset) { _, run in
+                        ForEach(Array(routine.runs.enumerated()).reversed(), id: \.offset) { entry in
+                            let run = entry.element
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 Circle()
                                     .fill(runFailed(run) ? Tokens.danger : Tokens.success)
