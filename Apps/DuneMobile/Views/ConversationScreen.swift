@@ -873,6 +873,10 @@ struct ConversationScreen: View {
                     // view's end 20 pt past everything that can be anchored, and `scrollTo` then
                     // stops short of it. The 20 pt live inside the footer below.
             }
+            // The newest message is the opening position: the scroll view lays out at its bottom
+            // from the first frame, instead of painting the top of the session and then jumping
+            // down when the open finishes (`settleAtBottom` still re-checks as lazy rows measure).
+            .defaultScrollAnchor(.bottom)
             // The sentinel reports its position in this space; without a name there is nothing to
             // measure against and the bottom has to be inferred from `onAppear`, which lies during
             // streaming.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.809
+
+- **Opening a bot chat lands straight on the newest message** — the phone transcript is bottom-anchored from its first layout instead of painting the top of the session and jumping down once the open settles.
+
 ## 0.1.808
 
 - **A live tool call stays readable and never leaves a blank gap** — the status line holds a call for at least 1 second (a fast read or glob can no longer flash past), keeps the last call visible between calls instead of falling back to a bare timer, and only replaces it when the next call has had its turn; ending the turn clears the hold.
