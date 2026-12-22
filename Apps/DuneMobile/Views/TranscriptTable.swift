@@ -74,7 +74,8 @@ struct TranscriptTableHost: UIViewRepresentable {
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.prefetchDataSource = context.coordinator
-        container.install(table: table, topInset: topInset)
+        container.install(table: table, topInset: topInset, bottomInset: bottomInset)
+        context.coordinator.container = container
         context.coordinator.attach(to: table)
         return container
     }
@@ -129,7 +130,7 @@ final class TranscriptEdgeStandIn: UIView {
         let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
         wash.colors = solid
             ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
-            : [page.withAlphaComponent(0.5).cgColor, page.withAlphaComponent(0.25).cgColor,
+            : [page.withAlphaComponent(0.24).cgColor, page.withAlphaComponent(0.11).cgColor,
                page.withAlphaComponent(0).cgColor]
         setNeedsLayout()
     }
@@ -164,7 +165,7 @@ final class TranscriptEdgeStandIn: UIView {
         let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
         wash.colors = solid
             ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
-            : [page.withAlphaComponent(0.5).cgColor, page.withAlphaComponent(0.25).cgColor,
+            : [page.withAlphaComponent(0.24).cgColor, page.withAlphaComponent(0.11).cgColor,
                page.withAlphaComponent(0).cgColor]
     }
 
@@ -184,12 +185,14 @@ final class TranscriptContainerView: UIView {
     let topEdgeElement = UIView()
     private let standIn = TranscriptEdgeStandIn()
     private(set) var table: TranscriptTableView?
-    private let topEdgeHeight: CGFloat = 78
+    private let topEdgeHeight: CGFloat = 66
     private var topContentInset: CGFloat = 0
+    private var bottomContentInset: CGFloat = 0
 
-    func install(table: TranscriptTableView, topInset: CGFloat) {
+    func install(table: TranscriptTableView, topInset: CGFloat, bottomInset: CGFloat) {
         self.table = table
         topContentInset = topInset
+        bottomContentInset = bottomInset
         backgroundColor = .clear
         edgeHost.backgroundColor = .clear
         edgeHost.isScrollEnabled = false
@@ -213,8 +216,9 @@ final class TranscriptContainerView: UIView {
             table.bottomEdgeEffect.isHidden = true
             edgeHost.topEdgeEffect.style = .soft
             edgeHost.topEdgeEffect.isHidden = true
+            // HQ leaves the bottom edge on for phones: that soft fade at the screen's foot is
+            // the composer's fade; only the Mac hides it.
             edgeHost.bottomEdgeEffect.style = .soft
-            edgeHost.bottomEdgeEffect.isHidden = true
             let topEdge = UIScrollEdgeElementContainerInteraction()
             topEdge.scrollView = edgeHost
             topEdge.edge = .top
@@ -230,11 +234,14 @@ final class TranscriptContainerView: UIView {
         // The host now extends up behind the status bar, so both the fade and the visual top
         // content inset take the safe-area height the container itself sees.
         let safeTop = safeAreaInsets.top
+        let safeBottom = safeAreaInsets.bottom
         if let table {
             var inset = table.contentInset
-            let wanted = topContentInset + safeTop
-            if abs(inset.bottom - wanted) > 0.5 {
-                inset.bottom = wanted
+            let wantedTop = topContentInset + safeTop
+            let wantedBottom = bottomContentInset + safeBottom
+            if abs(inset.bottom - wantedTop) > 0.5 || abs(inset.top - wantedBottom) > 0.5 {
+                inset.bottom = wantedTop
+                inset.top = wantedBottom
                 table.contentInset = inset
             }
         }
@@ -278,6 +285,7 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     UITableViewDataSourcePrefetching, UIGestureRecognizerDelegate {
     var parent: TranscriptTableHost
     private weak var tableView: TranscriptTableView?
+    weak var container: TranscriptContainerView?
     private var rows: [TranscriptTableRow] = []
     private(set) var isAtBottomNow = true
     private var dragging = false
@@ -324,9 +332,12 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     func apply(rows newRows: [TranscriptTableRow]) {
         guard let table = tableView else { return }
         attachWindowGestureIfNeeded()
-        let newBottomInset = parent.bottomInset
-        let newTopInset = parent.topInset
-        let insetsChanged = table.contentInset.top != newBottomInset || table.contentInset.bottom != newTopInset
+        let safeTop = container?.safeAreaInsets.top ?? table.safeAreaInsets.top
+        let safeBottom = container?.safeAreaInsets.bottom ?? table.safeAreaInsets.bottom
+        let newBottomInset = parent.bottomInset + safeBottom
+        let newTopInset = parent.topInset + safeTop
+        let insetsChanged = abs(table.contentInset.top - newBottomInset) > 0.5
+            || abs(table.contentInset.bottom - newTopInset) > 0.5
         if insetsChanged {
             let wasAtBottom = isAtBottomNow || parent.followsStream
             table.contentInset = UIEdgeInsets(top: newBottomInset, left: 0, bottom: newTopInset, right: 0)
@@ -439,7 +450,7 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
         }
         let rect = table.rectForRow(at: IndexPath(row: index, section: 0))
         let minOffset = -table.contentInset.top
-        let maxOffset = max(minOffset, table.contentSize.height + parent.topInset - table.bounds.height)
+        let maxOffset = max(minOffset, table.contentSize.height + table.contentInset.bottom - table.bounds.height)
         table.contentOffset.y = min(maxOffset, max(minOffset, rect.maxY - heldTop))
         if parent.followsStream && !isAtBottomNow { parent.followsStream = false }
         syncAtBottom()
@@ -477,7 +488,7 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
         table.layoutIfNeeded()
         let rect = table.rectForRow(at: indexPath)
         let minOffset = -table.contentInset.top
-        let maxOffset = max(minOffset, table.contentSize.height + parent.topInset - table.bounds.height)
+        let maxOffset = max(minOffset, table.contentSize.height + table.contentInset.bottom - table.bounds.height)
         let desired: CGFloat
         switch anchor {
         case .top: desired = rect.maxY - parent.topInset - 8

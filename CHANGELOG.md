@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.823
+
+- **More see-through top fade, and the bottom reaches the screen edge** — the top stand-in's page wash is lightened to HQ's see-through look (0.24 → 0.11 → 0) so scrolled rows show through the blur; the fade ends at the header foot + 10 pt like HQ. The transcript and edge host now extend to the bottom edge behind the home indicator; HQ's soft bottom edge effect is left on for phones and the visual bottom inset adds the container's safe-area bottom so the last row clears the composer.
+
+
 ## 0.1.822
 
 - **Top fade now reaches the screen edge** — the transcript table and its HQ-style stand-in fade extend under the status bar (`ignoresSafeArea(.container, edges: .top)`); the fade height and visual top inset add the container's safe-area top, so the blur starts at the very top of the display and the header overlay stays below the status bar.
