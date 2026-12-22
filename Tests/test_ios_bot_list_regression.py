@@ -26,9 +26,9 @@ class BotListRegressionTests(unittest.TestCase):
         # the app. The old guard asserted an inline title that the design deliberately dropped.
         source = SOURCE.read_text()
         self.assertIn('ToolbarItem(placement: .topBarLeading)', source)
-        self.assertIn('ToolbarItem(placement: .topBarTrailing)', source)
+        self.assertIn('ToolbarItemGroup(placement: .topBarTrailing)', source)
         self.assertIn('.accessibilityLabel("Add or manage")', source)
-        self.assertIn('.accessibilityLabel("Settings")', source)
+        self.assertIn('identifier: "botList.settings"', source)
         self.assertNotIn('.navigationBarTitleDisplayMode', source)
 
     def test_the_chats_label_is_gone_and_the_list_sits_closer(self):
@@ -93,18 +93,18 @@ class TheBarHasSettingsAndACreateMenu(unittest.TestCase):
         self.menu = self.menu.split('Image(systemName: "plus")', 1)[0]
         self.menu = self.menu.rsplit("} label: {", 1)[0]
 
-    def test_the_settings_button_comes_before_the_menu(self) -> None:
-        settings = self.trailing.index("showAppSettings = true")
-        menu = self.trailing.index("Menu {")
-        self.assertLess(settings, menu,
-                        "in a ToolbarItemGroup the declaration order is the left-to-right order")
+    def test_the_bottom_pill_holds_usage_settings_and_more(self) -> None:
+        pill = self.source.split("private var bottomPill: some View {", 1)[1].split("    private func pillButton", 1)[0]
+        for symbol, identifier in (("gauge.with.dots.needle.50percent", "botList.usage"),
+                                   ("gearshape", "botList.settings"),
+                                   ("square.grid.2x2", "botList.more")):
+            self.assertIn(f'pillButton("{symbol}"', pill)
+            self.assertIn(f'identifier: "{identifier}"', pill)
+        self.assertIn(".duneGlass(Capsule(), interactive: true)", pill)
+        self.assertNotIn("showAppSettings = true", self.trailing)
+        self.assertNotIn("gearshape", self.trailing)
 
-    def test_settings_is_a_gear_with_its_own_label(self) -> None:
-        block = self.trailing.split("Menu {", 1)[0]
-        self.assertIn('Image(systemName: "gearshape")', block)
-        self.assertIn('.accessibilityLabel("Settings")', block)
-
-    def test_settings_is_no_longer_a_row_in_the_menu(self) -> None:
+    def test_settings_is_not_a_row_in_the_menu(self) -> None:
         self.assertNotIn("showAppSettings", self.menu)
         self.assertNotIn('Label("Settings"', self.menu)
 

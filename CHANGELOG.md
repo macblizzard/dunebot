@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.1.816
+## 0.1.817
 
+- **Floating liquid-glass bottom pill on the iOS home screen** — the usage dial, Settings gear and More grid moved out of the top bar into a centered floating glass capsule near the thumb, matching the chat composer. The top bar keeps search on the left and the bell plus the + menu on the right; the pill shows only on the bot list/home screen (not inside chats) and hides while searching.
 - **Your own messages no longer trigger reply notifications or unread badges** — only an assistant row can raise a banner or badge; a user message used as the newest preview now just updates the bot row ordering/preview. Fixed in the live roster, the bridge previews feed and the iOS background refresh. The iPhone Live Activity also stops showing your own request text on the lock screen; it shows the bot's status and reply only.
 
 

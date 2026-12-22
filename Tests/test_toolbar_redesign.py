@@ -194,13 +194,18 @@ class ThePhoneBellSitsLeftOfSettings(unittest.TestCase):
     def setUp(self) -> None:
         self.group = block(IOS_LIST, "ToolbarItemGroup(placement: .topBarTrailing)", "// A plus, because")
 
-    def test_the_bell_is_between_search_and_settings(self) -> None:
-        bell = self.group.index('Image(systemName: "bell")')
-        usage = self.group.index('Image(systemName: "gauge.with.dots.needle.50percent")')
-        gear = self.group.index('Image(systemName: "gearshape")')
-        self.assertLess(bell, usage, "the bell must precede provider usage")
-        self.assertLess(usage, gear, "provider usage must remain left of Settings")
-        self.assertEqual(self.group[bell:gear].count("Image(systemName:"), 2)
+    def test_the_top_bar_keeps_only_bell_and_add(self) -> None:
+        self.assertIn('Image(systemName: "bell")', self.group)
+        self.assertNotIn('Image(systemName: "gauge.with.dots.needle.50percent")', self.group)
+        self.assertNotIn('Image(systemName: "gearshape")', self.group)
+        self.assertNotIn('Image(systemName: "square.grid.2x2")', self.group)
+        pill = block(IOS_LIST, "private var bottomPill: some View {", "    private func pillButton")
+        for symbol in ("gauge.with.dots.needle.50percent", "gearshape", "square.grid.2x2"):
+            self.assertIn(f'pillButton("{symbol}"', pill)
+        self.assertIn(".duneGlass(Capsule(), interactive: true)", pill)
+        self.assertIn('identifier: "botList.usage"', pill)
+        self.assertIn('identifier: "botList.settings"', pill)
+        self.assertIn('identifier: "botList.more"', pill)
 
     def test_the_bell_wears_a_dot_only_when_something_waits(self) -> None:
         self.assertIn(".waitingDot(!waitingBots.isEmpty", self.group)

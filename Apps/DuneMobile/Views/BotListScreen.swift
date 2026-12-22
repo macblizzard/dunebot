@@ -205,6 +205,16 @@ struct BotListScreen: View {
         .scrollContentBackground(.hidden)
         // The rows start under the bar's own buttons, not a section header below them.
         .contentMargins(.top, 2, for: .scrollContent)
+        // The floating bottom pill (usage, settings, More) sits over the list; the last row keeps
+        // enough runway to scroll clear of it.
+        .contentMargins(.bottom, 92, for: .scrollContent)
+        .overlay(alignment: .bottom) {
+            if app.isPaired && !searchOpen {
+                bottomPill
+                    .padding(.bottom, 10)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         // Nothing masks the rows. A mask measured inside the scroll view inherits that view's own
         // safe-area inset, which reached two rows down and hid a bot completely; the dissolve
         // belongs to the bar and is drawn over it (see `topDissolve`), so the list below the
@@ -1191,6 +1201,42 @@ struct BotListScreen: View {
         .padding(.top, 56)
     }
 
+    // MARK: Floating bottom pill
+
+    /// Usage, Settings and More: the three utility buttons that moved out of the top bar, floating
+    /// near the thumb in the same liquid-glass capsule language as the chat's composer. Home list
+    /// only; the Mac keeps its sidebar floor.
+    private var bottomPill: some View {
+        HStack(spacing: 2) {
+            pillButton("gauge.with.dots.needle.50percent", label: "Provider usage",
+                       identifier: "botList.usage", size: 17) { showUsage = true }
+            pillButton("gearshape", label: "Settings",
+                       identifier: "botList.settings", size: 17) { showAppSettings = true }
+            pillButton("square.grid.2x2", label: "More",
+                       identifier: "botList.more", size: 16) { showMoreHub = true }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .duneGlass(Capsule(), interactive: true)
+        .accessibilityIdentifier("botList.bottomPill")
+        .duneFocusQuiet()
+    }
+
+    private func pillButton(_ symbol: String, label: String, identifier: String,
+                            size: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: size, weight: .medium))
+                .foregroundStyle(Tokens.textPrimary)
+                .frame(width: 48, height: 42)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+        .duneFocusQuiet()
+    }
+
     // MARK: Toolbar
 
     @ToolbarContentBuilder
@@ -1218,9 +1264,8 @@ struct BotListScreen: View {
                 .accessibilityLabel(searchOpen ? "Close search" : "Search bots")
                 .duneFocusQuiet()
             }
-            // One group, because the order inside it is the order on screen: the bell, Settings,
-            // then the create menu. Two separate trailing items would leave the pairing to
-            // SwiftUI's own preference, and the gear could land on either side of the plus.
+            // One group: the bell and the create menu. Usage, Settings and More moved to the
+            // floating bottom pill (see `bottomPill`), which is where the thumb already rests.
             ToolbarItemGroup(placement: .topBarTrailing) {
                 // Everything waiting, immediately left of Settings: the owner's one mobile change,
                 // and the same behaviour as the Mac's bell — the same rows, the same tap, the same
@@ -1240,56 +1285,6 @@ struct BotListScreen: View {
                                     ? "Nothing waiting"
                                     : "Waiting: \(waitingBots.count) \(waitingBots.count == 1 ? "bot" : "bots")")
                 .accessibilityIdentifier("botList.notifications")
-                .duneFocusQuiet()
-
-                // What each provider has left, beside the bell: the Mac's gauge, and the same host
-                // route. A gauge because the answer is a fraction, and it sits with the bell
-                // because both answer "what do I have to work with right now".
-                Button {
-                    showUsage = true
-                } label: {
-                    Image(systemName: "gauge.with.dots.needle.50percent")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Tokens.textPrimary)
-                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Provider usage")
-                .accessibilityIdentifier("botList.usage")
-                .duneFocusQuiet()
-
-                // Settings used to be the last row of the menu, which is where an app-level
-                // destination goes to be missed: a person looking for theme, pairing or update
-                // checks opens the ⋯ and reads a list of things that add or change bots. It is a
-                // control of its own now, in the corner the thumb already reaches.
-                Button {
-                    showAppSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Tokens.textPrimary)
-                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("botList.settings")
-                .duneFocusQuiet()
-
-                // The visible More hub: the front door to Jobs, Usage, Status, Tasks and Artifacts.
-                Button {
-                    showMoreHub = true
-                } label: {
-                    Image(systemName: "square.grid.2x2")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Tokens.textPrimary)
-                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("More")
-                .accessibilityIdentifier("botList.more")
                 .duneFocusQuiet()
 
                 // A plus, because that is what the menu is for: everything in it creates or
