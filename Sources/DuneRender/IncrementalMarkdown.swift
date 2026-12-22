@@ -210,9 +210,11 @@ public struct IncrementalMarkdown: Sendable {
                 continue
             }
 
-            if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
+            let bulletIndent = line.prefix(3).prefix { $0 == " " }.count
+            let bulletLine = line.dropFirst(bulletIndent)
+            if bulletLine.hasPrefix("- ") || bulletLine.hasPrefix("* ") || bulletLine.hasPrefix("+ ") {
                 flushParagraph()
-                append(.bullet(String(line.dropFirst(2))), at: lineOffset)
+                append(.bullet(String(bulletLine.dropFirst(2))), at: lineOffset)
                 continue
             }
 
