@@ -74,7 +74,7 @@ struct TranscriptTableHost: UIViewRepresentable {
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.prefetchDataSource = context.coordinator
-        container.install(table: table)
+        container.install(table: table, topInset: topInset)
         context.coordinator.attach(to: table)
         return container
     }
@@ -185,9 +185,11 @@ final class TranscriptContainerView: UIView {
     private let standIn = TranscriptEdgeStandIn()
     private(set) var table: TranscriptTableView?
     private let topEdgeHeight: CGFloat = 78
+    private var topContentInset: CGFloat = 0
 
-    func install(table: TranscriptTableView) {
+    func install(table: TranscriptTableView, topInset: CGFloat) {
         self.table = table
+        topContentInset = topInset
         backgroundColor = .clear
         edgeHost.backgroundColor = .clear
         edgeHost.isScrollEnabled = false
@@ -225,8 +227,19 @@ final class TranscriptContainerView: UIView {
         edgeHost.frame = bounds
         table?.frame = edgeHost.bounds
         edgeHost.contentSize = bounds.size
+        // The host now extends up behind the status bar, so both the fade and the visual top
+        // content inset take the safe-area height the container itself sees.
+        let safeTop = safeAreaInsets.top
+        if let table {
+            var inset = table.contentInset
+            let wanted = topContentInset + safeTop
+            if abs(inset.bottom - wanted) > 0.5 {
+                inset.bottom = wanted
+                table.contentInset = inset
+            }
+        }
         topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
-                                      height: min(topEdgeHeight, bounds.height))
+                                      height: min(topEdgeHeight + safeTop, bounds.height))
         standIn.frame = topEdgeElement.frame
     }
 }

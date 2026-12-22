@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.822
+
+- **Top fade now reaches the screen edge** — the transcript table and its HQ-style stand-in fade extend under the status bar (`ignoresSafeArea(.container, edges: .top)`); the fade height and visual top inset add the container's safe-area top, so the blur starts at the very top of the display and the header overlay stays below the status bar.
+
+
 ## 0.1.821
 
 - **Chat top fade matches HQ's iOS implementation** — adds HQ's `ChatEdgeStandIn` equivalent: an ultra-thin material blur held whole behind the header and masked through the glass controls to nothing at its foot, under a light page-colour wash, above the still edge host. The system top edge effect is hidden in the Native look exactly as HQ does it.

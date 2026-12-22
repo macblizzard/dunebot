@@ -914,6 +914,10 @@ struct ConversationScreen: View {
                                         guard !surfaceFrames.contains(where: { $0.contains(point) }) else { return }
                                         dismissKeyboard()
                                     })
+                // The table, its edge host and HQ's stand-in fade run to the very top of the
+                // display behind the status bar; the SwiftUI header overlay stays below the
+                // status bar because it is attached to the safe-area parent, not this child.
+                .ignoresSafeArea(.container, edges: .top)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
