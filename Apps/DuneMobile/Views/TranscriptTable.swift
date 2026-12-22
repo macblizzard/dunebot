@@ -252,6 +252,15 @@ final class TranscriptTableView: UITableView {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
 }
 
+/// Reports the row's real laid-out height from inside its own SwiftUI context, so cards that load
+/// asynchronously, attachments that arrive, or a row the reader expands can grow its cell.
+private struct TranscriptRowHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// Self-sizing cell: one host for any SwiftUI row view. The table is flipped, so the content
 /// view is flipped back upright; the hosting configuration gives UIKit the height it reports.
 final class TranscriptHostingCell: UITableViewCell {
@@ -266,12 +275,21 @@ final class TranscriptHostingCell: UITableViewCell {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(_ row: TranscriptTableRow) {
+    func configure(_ row: TranscriptTableRow, onMeasuredHeight: @escaping (CGFloat) -> Void) {
         // The table is flipped; the hosted SwiftUI row carries the counter-flip. Flipping the
         // cell's contentView is not enough with UIHostingConfiguration (its host ignores that
         // transform), which left every glyph upside down.
         contentConfiguration = UIHostingConfiguration {
-            row.view.scaleEffect(x: 1, y: -1)
+            row.view
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: TranscriptRowHeightKey.self, value: proxy.size.height)
+                    }
+                )
+                .onPreferenceChange(TranscriptRowHeightKey.self) { height in
+                    onMeasuredHeight(height)
+                }
+                .scaleEffect(x: 1, y: -1)
         }
         .margins(.all, 0)
     }
@@ -352,6 +370,28 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
             fresh[key] = max(1, ceil(size.height) + 16)
         }
         heightCache = fresh
+    }
+
+    /// A row whose real rendered height differs from its precomputed cell height (a card that
+    /// finished loading, an attachment that arrived, an expanded block) corrects its cell height
+    /// while holding the reading anchor. Fixed precomputed heights stay for every stable row, so
+    /// scrolling does not bounce.
+    private func noteRenderedHeight(_ height: CGFloat, rowID: String, fingerprint: String) {
+        let measured = max(1, ceil(height) + 16)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let table = self.tableView,
+                  let index = self.rows.firstIndex(where: { $0.id == rowID && $0.fingerprint == fingerprint })
+            else { return }
+            let key = self.heightKey(self.rows[index])
+            guard abs((self.heightCache[key] ?? 0) - measured) > 1.5 else { return }
+            let anchor = self.captureAnchor()
+            self.heightCache[key] = measured
+            UIView.performWithoutAnimation {
+                table.performBatchUpdates({
+                    table.reloadRows(at: [IndexPath(row: index, section: 0)], with: .none)
+                }, completion: { _ in self.restore(anchor) })
+            }
+        }
     }
 
     func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
@@ -537,7 +577,10 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: TranscriptHostingCell.reuse, for: indexPath)
         guard let hosting = cell as? TranscriptHostingCell, indexPath.row < rows.count else { return cell }
-        hosting.configure(rows[indexPath.row])
+        let row = rows[indexPath.row]
+        hosting.configure(row) { [weak self] height in
+            self?.noteRenderedHeight(height, rowID: row.id, fingerprint: row.fingerprint)
+        }
         return hosting
     }
 

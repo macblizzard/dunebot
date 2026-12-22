@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.827
+
+- **Cards and messages stop overlapping** — every hosted row now reports its real laid-out SwiftUI height through a geometry preference; when a card finishes loading, an attachment arrives, or a row expands, the coordinator updates that row's cached height and reloads it while holding the reading anchor. Stable rows keep their precomputed fixed heights, so scrolling stays smooth without bounce.
+
+
 ## 0.1.826
 
 - **Restore the gap between transcript message blocks** — measured row heights now include the 16 pt outer vertical padding (`ceil(size.height) + 16`) that the hosting controller's size omits but the self-sizing cells used to carry, so adjacent cards no longer touch and their timestamps have their padding back.
