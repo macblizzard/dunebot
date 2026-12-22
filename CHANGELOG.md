@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.826
+
+- **Restore the gap between transcript message blocks** — measured row heights now include the 16 pt outer vertical padding (`ceil(size.height) + 16`) that the hosting controller's size omits but the self-sizing cells used to carry, so adjacent cards no longer touch and their timestamps have their padding back.
+
+
 ## 0.1.825
 
 - **Transcript rows no longer bounce while scrolling; top blur actually renders** — row heights are now measured and cached before the table sees a row (`estimatedRowHeight = 0`, fixed `heightForRowAt`), matching HQ's precomputed layouts so cells never self-size mid-scroll. The fade's blur is now masked through a plain wrapper view instead of masking the `UIVisualEffectView` itself, keeping the live backdrop under the gradient so the frost shows.

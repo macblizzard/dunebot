@@ -54,6 +54,7 @@ struct TranscriptTableHost: UIViewRepresentable {
         let table = TranscriptTableView(frame: .zero, style: .plain)
         table.transform = CGAffineTransform(scaleX: 1, y: -1)
         table.backgroundColor = .clear
+        table.layoutMargins = .zero
         table.separatorStyle = .none
         table.estimatedRowHeight = 0
         table.estimatedSectionHeaderHeight = 0
@@ -346,7 +347,9 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
             }
             let host = UIHostingController(rootView: row.view)
             let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-            fresh[key] = max(1, ceil(size.height))
+            // The hosting controller reports the row's content height without the 16 pt outer
+            // padding the cell layout used to add around it; keep that gap explicitly.
+            fresh[key] = max(1, ceil(size.height) + 16)
         }
         heightCache = fresh
     }
