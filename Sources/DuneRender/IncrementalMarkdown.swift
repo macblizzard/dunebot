@@ -266,9 +266,11 @@ public struct IncrementalMarkdown: Sendable {
     }
 
     static func numberedLine(_ line: String) -> (Int, String)? {
-        let digits = line.prefix(while: { $0.isNumber })
+        let indent = line.prefix(3).prefix { $0 == " " }.count
+        let content = line.dropFirst(indent)
+        let digits = content.prefix(while: { $0.isNumber })
         guard !digits.isEmpty, let number = Int(digits) else { return nil }
-        let rest = line.dropFirst(digits.count)
+        let rest = content.dropFirst(digits.count)
         guard rest.hasPrefix(". ") else { return nil }
         return (number, String(rest.dropFirst(2)))
     }

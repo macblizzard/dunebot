@@ -13,6 +13,15 @@ final class IncrementalMarkdownTests: XCTestCase {
         ])
     }
 
+    func testIndentedNumberedStepsInterruptParagraph() {
+        let blocks = IncrementalMarkdown.parse("Steps\n 1. One\n  2. Two\n   10. Ten\n    11. Text")
+        XCTAssertEqual(blocks, [
+            .paragraph("Steps"), .numbered(index: 1, text: "One"),
+            .numbered(index: 2, text: "Two"), .numbered(index: 10, text: "Ten"),
+            .paragraph("11. Text"),
+        ])
+    }
+
     func testParagraphAndBullets() {
         let blocks = IncrementalMarkdown.parse("Backup is good.\n\n- a.md\n- b.md")
         XCTAssertEqual(blocks, [
