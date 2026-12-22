@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.816
+
+- **Your own messages no longer trigger reply notifications or unread badges** — only an assistant row can raise a banner or badge; a user message used as the newest preview now just updates the bot row ordering/preview. Fixed in the live roster, the bridge previews feed and the iOS background refresh. The iPhone Live Activity also stops showing your own request text on the lock screen; it shows the bot's status and reply only.
+
+
 ## 0.1.815
 
 - **Thought blocks now sit inline between tool calls** — during a turn, each reasoning stretch becomes its own flat Thought block in the order it happened, with the tool rows between them, instead of one reasoning block collected after all the tools. Completed Thought segments and tool rows are written to the transcript in that same order on both iPhone and Mac.

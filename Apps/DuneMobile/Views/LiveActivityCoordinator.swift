@@ -490,13 +490,11 @@ final class LiveActivityCoordinator: ObservableObject {
         DuneTurnAttributes.ContentState.stepLine(stepLine(), phase: phase)
     }
 
-    /// The owner's message for this turn, as the card stores it.
-    ///
-    /// Read from `AppModel.currentTurnRequest`, which is the transcript's own user row for the turn
-    /// in flight. Capping with `ContentState.clipped` before it reaches `lastRequest` means a reply
-    /// past the card's limit cannot cause an update on every token that only changes the tail.
+    /// The owner's message is deliberately not shown on the card: seeing your own text on the lock
+    /// screen reads as a new message arriving. The card shows the bot's status and its reply only.
+    /// The field stays in the content state for compatibility with an older card.
     private func requestPreview() -> String {
-        DuneTurnAttributes.ContentState.clipped(model?.currentTurnRequest ?? "")
+        ""
     }
 
     /// The real board's position, or nil when the turn has no board (or nothing to count yet).

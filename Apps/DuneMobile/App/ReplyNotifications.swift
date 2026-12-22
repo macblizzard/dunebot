@@ -374,6 +374,9 @@ enum ReplyBackgroundRefresh {
             var advanced: [String: Double] = [:]
             for (bot, preview) in feed.previews {
                 guard !muted.contains(bot) else { continue }
+                // The host preview can be the owner's own newest message. Only a bot answer is a
+                // reply worth a banner; a message sent from another device is not news here.
+                guard preview.role == "assistant" else { continue }
                 guard let timestamp = preview.timestamp, timestamp > 0 else { continue }
                 guard let mark = readMarks[bot], timestamp > mark else { continue }
                 guard timestamp > (announced[bot] ?? 0) else { continue }

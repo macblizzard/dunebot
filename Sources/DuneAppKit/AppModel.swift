@@ -1789,7 +1789,14 @@ public final class AppModel: ObservableObject {
             if let line = row.previewLine { botPreviews[row.id] = line }
             if let at = row.lastAt {
                 recordActivity(for: row.id, at: at)
-                noteRemoteActivity(for: row.id, at: at)
+                // Only the bot's own answer is an incoming reply. The newest row may be the
+                // owner's message (sent here or on another device); it may order the list and
+                // fill the third line, but it must never badge or banner as a new message.
+                if row.lastRole == "assistant" {
+                    noteRemoteActivity(for: row.id, at: at)
+                } else if row.id == visibleBotID {
+                    markRead(row.id, at: at)
+                }
                 botPreviewTimes[row.id] = at
             }
             // The bot on screen has been read by definition: the answer was counted against a mark
@@ -1963,7 +1970,14 @@ public final class AppModel: ObservableObject {
                 // moved that bot up on the Mac.
                 if let at = Self.seconds(preview.timestamp) {
                     recordActivity(for: bot, at: at)
-                    noteRemoteActivity(for: bot, at: at)
+                    // The feed preview is the newest message whatever role wrote it. Only an
+                    // assistant row is news and may raise a badge or banner; the owner's own
+                    // message only orders the row and updates the preview/clock.
+                    if preview.role == "assistant" {
+                        noteRemoteActivity(for: bot, at: at)
+                    } else if bot == visibleBotID {
+                        markRead(bot, at: at)
+                    }
                     botPreviewTimes[bot] = at
                     // The message this stamp belongs to is the one this device already holds
                     // (`line` is the last row of the thread on screen or of its snapshot): that is
