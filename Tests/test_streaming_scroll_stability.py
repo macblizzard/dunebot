@@ -41,7 +41,8 @@ class TheTableMatchesHQsScrollPath(unittest.TestCase):
         self.assertIn("table.prefetchDataSource = context.coordinator", TABLE)
         self.assertIn("dequeueReusableCell(withIdentifier: TranscriptHostingCell.reuse", TABLE)
         self.assertIn("UIHostingConfiguration {", TABLE)
-        self.assertIn("contentView.transform = CGAffineTransform(scaleX: 1, y: -1)", TABLE)
+        self.assertIn("row.view.scaleEffect(x: 1, y: -1)", TABLE)
+        self.assertNotIn("contentView.transform = CGAffineTransform", TABLE)
         self.assertIn("func touchesShouldCancel(in view: UIView) -> Bool { true }", TABLE)
 
     def test_table_diffs_rows_and_holds_the_reading_anchor(self) -> None:

@@ -204,9 +204,7 @@ struct ConversationScreen: View {
     /// On iOS 26 the header is a real `safeAreaBar`: it already insets the scroll view, so the
     /// transcript only wants a small gap under it. Below 26 the header is an overlay and the
     /// transcript keeps the clearance it always had.
-    private var transcriptTopPadding: CGFloat {
-        if #available(iOS 26.0, *) { 12 } else { 74 }
-    }
+    private var transcriptTopPadding: CGFloat { 74 }
 
     /// A card button's notification: a native card option carries `silent` and goes out as a hidden
     /// prompt (the bot acts on it, no "APPROVE …" bubble in the chat), while a genui composer button
@@ -299,18 +297,12 @@ struct ConversationScreen: View {
     /// iOS 26: the header is a custom `safeAreaBar`, which is what makes the system extend its
     /// scroll-edge effect under it — rows passing beneath the glass pill blur and fade at the top
     /// edge like a system bar. Below 26 the header stays a plain overlay (no edge effect exists).
-    @ViewBuilder
+    /// The header floats over the transcript so rows scroll underneath its glass controls and the
+    /// Liquid Glass material has something to refract. The UIKit table cannot take part in
+    /// `.safeAreaBar`'s scroll-edge effect, so the overlay is used on every iOS version.
     private var transcriptAndHeader: some View {
-        if #available(iOS 26.0, *) {
-            transcriptScroll
-                .safeAreaBar(edge: .top, spacing: 0) { floatingTop }
-                .duneScrollEdge(.top)
-        } else {
-            // The header floats over the transcript; only its own controls take touches, so a drag
-            // that starts on a message still selects and scrolls that message.
-            transcriptScroll
-                .overlay(alignment: .top) { floatingTop }
-        }
+        transcriptScroll
+            .overlay(alignment: .top) { floatingTop }
     }
 
     /// The screen's own chrome, up to but not including the sheets.

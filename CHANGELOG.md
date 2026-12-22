@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.819
+
+- **Fix upside-down transcript text and the flat chat header after the table port** — the flipped transcript table now counter-flips the hosted SwiftUI rows with a scale effect (cell content-view transforms are ignored by `UIHostingConfiguration`), so glyphs and line order read upright. The chat header is an overlay on the table on every iOS version so rows scroll beneath its Liquid Glass controls again and the glass has content to refract, restoring the top-bar transparency.
+
+
 ## 0.1.818
 
 - **Chat scrolling now uses HQ's native table architecture** — the iOS transcript is a flipped `UITableView` with cell reuse, prefetching, native pan/momentum, exact row height updates, bottom pinning while following, and a reading anchor held while browsing history when rows arrive. The SwiftUI `ScrollViewReader`/`LazyVStack` and the competing SwiftUI drag/tap gestures are gone; the right-edge drawer swipe is its own `UIScreenEdgePanGestureRecognizer`.

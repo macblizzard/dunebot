@@ -101,13 +101,18 @@ final class TranscriptHostingCell: UITableViewCell {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
         selectionStyle = .none
-        contentView.transform = CGAffineTransform(scaleX: 1, y: -1)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func configure(_ row: TranscriptTableRow) {
-        contentConfiguration = UIHostingConfiguration { row.view }.margins(.all, 0)
+        // The table is flipped; the hosted SwiftUI row carries the counter-flip. Flipping the
+        // cell's contentView is not enough with UIHostingConfiguration (its host ignores that
+        // transform), which left every glyph upside down.
+        contentConfiguration = UIHostingConfiguration {
+            row.view.scaleEffect(x: 1, y: -1)
+        }
+        .margins(.all, 0)
     }
 }
 
