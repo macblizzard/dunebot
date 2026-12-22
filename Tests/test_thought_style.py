@@ -1,4 +1,4 @@
-"""Hermes-style Thought rows on phone and Mac: flat, italic, expanded, inline chevron."""
+"""Flat Thought disclosure rows on phone and Mac: italic, expanded, inline chevron."""
 
 import pathlib
 import unittest
