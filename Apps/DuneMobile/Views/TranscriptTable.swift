@@ -1,0 +1,390 @@
+import SwiftUI
+import UIKit
+
+/// One row of the transcript table: its identity, a fingerprint of everything that changes its
+/// look, the ids a search/load anchor can name inside it, and the SwiftUI view the cell hosts.
+struct TranscriptTableRow: Identifiable {
+    let id: String
+    let fingerprint: String
+    let anchorIDs: [String]
+    let view: AnyView
+
+    func contains(_ anchor: String) -> Bool { id == anchor || anchorIDs.contains(anchor) }
+}
+
+enum TranscriptTableAnchor: Equatable { case top, center, bottom }
+
+/// Commands from the conversation screen into the live table (scroll to bottom, scroll to a row).
+final class TranscriptTableController {
+    weak var coordinator: TranscriptTableCoordinator?
+
+    var isAtBottomNow: Bool { coordinator?.isAtBottomNow ?? true }
+
+    func scrollToBottom(animated: Bool) { coordinator?.scrollToBottom(animated: animated) }
+
+    func scrollTo(id: String, anchor: TranscriptTableAnchor, animated: Bool) {
+        coordinator?.scrollTo(id: id, anchor: anchor, animated: animated)
+    }
+}
+
+/// The conversation transcript as a native, flipped `UITableView` — the same scrolling architecture
+/// as HQ's chat: cell reuse and native pan/momentum, exact height updates through
+/// `UIHostingConfiguration`, bottom pinning while following, and an anchor held while reading
+/// history when new rows arrive. No SwiftUI `ScrollView`/`LazyVStack` and no SwiftUI drag gestures
+/// sit in the scroll path.
+struct TranscriptTableHost: UIViewRepresentable {
+    let rows: [TranscriptTableRow]
+    let controller: TranscriptTableController
+    @Binding var followsStream: Bool
+    @Binding var atBottom: Bool
+    let bottomInset: CGFloat
+    let topInset: CGFloat
+    let onEdgeSwipe: () -> Void
+    let onTap: (CGPoint) -> Void
+
+    func makeCoordinator() -> TranscriptTableCoordinator {
+        let coordinator = TranscriptTableCoordinator(parent: self)
+        controller.coordinator = coordinator
+        return coordinator
+    }
+
+    func makeUIView(context: Context) -> TranscriptTableView {
+        let table = TranscriptTableView(frame: .zero, style: .plain)
+        table.transform = CGAffineTransform(scaleX: 1, y: -1)
+        table.backgroundColor = .clear
+        table.separatorStyle = .none
+        table.estimatedRowHeight = 0
+        table.estimatedSectionHeaderHeight = 0
+        table.estimatedSectionFooterHeight = 0
+        table.sectionHeaderTopPadding = 0
+        table.rowHeight = UITableView.automaticDimension
+        table.estimatedRowHeight = 90
+        table.contentInsetAdjustmentBehavior = .never
+        table.keyboardDismissMode = .interactive
+        table.showsVerticalScrollIndicator = false
+        table.showsHorizontalScrollIndicator = false
+        table.automaticallyAdjustsScrollIndicatorInsets = false
+        table.allowsSelection = false
+        table.delaysContentTouches = false
+        table.scrollsToTop = false
+        table.contentInset = UIEdgeInsets(top: bottomInset, left: 0, bottom: topInset, right: 0)
+        table.register(TranscriptHostingCell.self, forCellReuseIdentifier: TranscriptHostingCell.reuse)
+        table.dataSource = context.coordinator
+        table.delegate = context.coordinator
+        table.prefetchDataSource = context.coordinator
+        context.coordinator.attach(to: table)
+        return table
+    }
+
+    func updateUIView(_ uiView: TranscriptTableView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.apply(rows: rows)
+    }
+
+    static func dismantleUIView(_ uiView: TranscriptTableView, coordinator: TranscriptTableCoordinator) {
+        coordinator.detach()
+    }
+}
+
+/// UITableView subclass with HQ's one touch rule: a drag starting on a control scrolls the chat.
+final class TranscriptTableView: UITableView {
+    override func touchesShouldCancel(in view: UIView) -> Bool { true }
+}
+
+/// Self-sizing cell: one host for any SwiftUI row view. The table is flipped, so the content
+/// view is flipped back upright; the hosting configuration gives UIKit the height it reports.
+final class TranscriptHostingCell: UITableViewCell {
+    static let reuse = "TranscriptHostingCell"
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+        selectionStyle = .none
+        contentView.transform = CGAffineTransform(scaleX: 1, y: -1)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func configure(_ row: TranscriptTableRow) {
+        contentConfiguration = UIHostingConfiguration { row.view }.margins(.all, 0)
+    }
+}
+
+final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITableViewDelegate,
+    UITableViewDataSourcePrefetching, UIGestureRecognizerDelegate {
+    var parent: TranscriptTableHost
+    private weak var tableView: TranscriptTableView?
+    private var rows: [TranscriptTableRow] = []
+    private(set) var isAtBottomNow = true
+    private var dragging = false
+    private var wasFollowing = true
+    private var edgeAttached = false
+    private let edge = UIScreenEdgePanGestureRecognizer()
+    private let tap = UITapGestureRecognizer()
+    private weak var hostWindow: UIWindow?
+
+    init(parent: TranscriptTableHost) {
+        self.parent = parent
+        super.init()
+        edge.edges = .right
+        edge.delegate = self
+        edge.addTarget(self, action: #selector(edgeChanged(_:)))
+        tap.cancelsTouchesInView = false
+        tap.delaysTouchesBegan = false
+        tap.delaysTouchesEnded = false
+        tap.delegate = self
+        tap.addTarget(self, action: #selector(handleTap(_:)))
+    }
+
+    func attach(to table: TranscriptTableView) {
+        tableView = table
+        table.addGestureRecognizer(tap)
+        attachWindowGestureIfNeeded()
+    }
+
+    private func attachWindowGestureIfNeeded() {
+        guard !edgeAttached, let window = tableView?.window else { return }
+        edgeAttached = true
+        hostWindow = window
+        window.addGestureRecognizer(edge)
+    }
+
+    func detach() {
+        if let table = tableView { table.removeGestureRecognizer(tap) }
+        if edgeAttached { hostWindow?.removeGestureRecognizer(edge) }
+        edgeAttached = false
+    }
+
+    // MARK: Rows & updates
+
+    func apply(rows newRows: [TranscriptTableRow]) {
+        guard let table = tableView else { return }
+        attachWindowGestureIfNeeded()
+        let newBottomInset = parent.bottomInset
+        let newTopInset = parent.topInset
+        let insetsChanged = table.contentInset.top != newBottomInset || table.contentInset.bottom != newTopInset
+        if insetsChanged {
+            let wasAtBottom = isAtBottomNow || parent.followsStream
+            table.contentInset = UIEdgeInsets(top: newBottomInset, left: 0, bottom: newTopInset, right: 0)
+            table.verticalScrollIndicatorInsets = UIEdgeInsets(top: newBottomInset, left: 0, bottom: newTopInset, right: 0)
+            if wasAtBottom { scrollToBottom(animated: false) }
+        }
+        let old = rows
+        let oldIDs = old.map(\.id)
+        let newIDs = newRows.map(\.id)
+        if oldIDs == newIDs {
+            let changed = zip(old, newRows).enumerated().compactMap { index, pair in
+                pair.0.fingerprint == pair.1.fingerprint ? nil : IndexPath(row: index, section: 0)
+            }
+            rows = newRows
+            guard !changed.isEmpty else { return }
+            let anchor = captureAnchor()
+            UIView.performWithoutAnimation {
+                table.reloadRows(at: changed, with: .none)
+                table.layoutIfNeeded()
+            }
+            restore(anchor)
+            return
+        }
+        if old.isEmpty {
+            rows = newRows
+            table.reloadData()
+            table.layoutIfNeeded()
+            scrollToBottom(animated: false)
+            syncAtBottom()
+            return
+        }
+        let anchor = captureAnchor()
+        let oldSet = Set(oldIDs)
+        let newSet = Set(newIDs)
+        let oldCommon = oldIDs.filter { newSet.contains($0) }
+        let newCommon = newIDs.filter { oldSet.contains($0) }
+        rows = newRows
+        guard oldCommon == newCommon else {
+            UIView.performWithoutAnimation {
+                table.reloadData()
+                table.layoutIfNeeded()
+            }
+            restore(anchor)
+            return
+        }
+        let deletes = oldIDs.enumerated().filter { !newSet.contains($0.element) }
+            .map { IndexPath(row: $0.offset, section: 0) }
+        let inserts = newIDs.enumerated().filter { !oldSet.contains($0.element) }
+            .map { IndexPath(row: $0.offset, section: 0) }
+        var oldIndexByID: [String: Int] = [:]
+        for (index, id) in oldIDs.enumerated() { oldIndexByID[id] = index }
+        let reloads = newRows.enumerated().compactMap { index, row -> IndexPath? in
+            guard let oldIndex = oldIndexByID[row.id], oldIndex < old.count,
+                  old[oldIndex].fingerprint != row.fingerprint else { return nil }
+            return IndexPath(row: index, section: 0)
+        }
+        UIView.performWithoutAnimation {
+            table.performBatchUpdates({
+                if !deletes.isEmpty { table.deleteRows(at: deletes, with: .none) }
+                if !inserts.isEmpty { table.insertRows(at: inserts, with: .none) }
+                if !reloads.isEmpty { table.reloadRows(at: reloads, with: .none) }
+            }, completion: { _ in
+                table.layoutIfNeeded()
+                self.restore(anchor)
+            })
+        }
+    }
+
+    private enum Anchor {
+        case bottom
+        case row(id: String, index: Int, top: CGFloat, fallbacks: [(String, Int, CGFloat)])
+    }
+
+    private func captureAnchor() -> Anchor {
+        guard let table = tableView else { return .bottom }
+        if parent.followsStream || rows.isEmpty { return .bottom }
+        var visible = table.indexPathsForVisibleRows ?? []
+        if visible.isEmpty {
+            table.layoutIfNeeded()
+            visible = table.indexPathsForVisibleRows ?? []
+        }
+        guard let topIndex = visible.map(\.row).max(), topIndex < rows.count else { return .bottom }
+        let rect = table.rectForRow(at: IndexPath(row: topIndex, section: 0))
+        let fallbacks = visible.filter { $0.row != topIndex && $0.row < rows.count }
+            .sorted { $0.row > $1.row }.prefix(8).map { ip -> (String, Int, CGFloat) in
+                (rows[ip.row].id, ip.row, table.rectForRow(at: ip).maxY - table.contentOffset.y)
+            }
+        return .row(id: rows[topIndex].id, index: topIndex,
+                    top: rect.maxY - table.contentOffset.y, fallbacks: Array(fallbacks))
+    }
+
+    private func restore(_ anchor: Anchor) {
+        guard let table = tableView else { return }
+        if case .bottom = anchor {
+            if parent.followsStream { scrollToBottom(animated: false) }
+            return
+        }
+        guard case .row(let id, let guess, let top, let fallbacks) = anchor else { return }
+        var found: (Int, CGFloat)?
+        for ref in [(id, guess, top)] + fallbacks {
+            if let index = findRow(ref.0, near: ref.1) {
+                found = (index, ref.2)
+                break
+            }
+        }
+        guard let (index, heldTop) = found else {
+            if parent.followsStream { scrollToBottom(animated: false) }
+            syncAtBottom()
+            return
+        }
+        let rect = table.rectForRow(at: IndexPath(row: index, section: 0))
+        let minOffset = -table.contentInset.top
+        let maxOffset = max(minOffset, table.contentSize.height + parent.topInset - table.bounds.height)
+        table.contentOffset.y = min(maxOffset, max(minOffset, rect.maxY - heldTop))
+        if parent.followsStream && !isAtBottomNow { parent.followsStream = false }
+        syncAtBottom()
+    }
+
+    private func findRow(_ id: String, near guess: Int) -> Int? {
+        guard !rows.isEmpty else { return nil }
+        let start = min(max(0, guess), rows.count - 1)
+        for delta in 0..<rows.count {
+            let a = start + delta
+            let b = start - delta
+            if a < rows.count, rows[a].id == id { return a }
+            if b >= 0, rows[b].id == id { return b }
+            if a >= rows.count && b < 0 { break }
+        }
+        return nil
+    }
+
+    private func rowIndex(containing id: String) -> Int? {
+        if let exact = rows.firstIndex(where: { $0.id == id }) { return exact }
+        return rows.firstIndex(where: { $0.anchorIDs.contains(id) })
+    }
+
+    func scrollToBottom(animated: Bool) {
+        guard let table = tableView else { return }
+        let target = CGPoint(x: 0, y: -table.contentInset.top)
+        if animated { table.setContentOffset(target, animated: true) }
+        else { table.setContentOffset(target, animated: false) }
+        syncAtBottom()
+    }
+
+    func scrollTo(id: String, anchor: TranscriptTableAnchor, animated: Bool) {
+        guard let table = tableView, let index = rowIndex(containing: id) else { return }
+        let indexPath = IndexPath(row: index, section: 0)
+        table.layoutIfNeeded()
+        let rect = table.rectForRow(at: indexPath)
+        let minOffset = -table.contentInset.top
+        let maxOffset = max(minOffset, table.contentSize.height + parent.topInset - table.bounds.height)
+        let desired: CGFloat
+        switch anchor {
+        case .top: desired = rect.maxY - parent.topInset - 8
+        case .center: desired = rect.midY - table.bounds.height / 2
+        case .bottom: desired = rect.minY - table.bounds.height + parent.bottomInset + 8
+        }
+        let offset = CGPoint(x: 0, y: min(maxOffset, max(minOffset, desired)))
+        table.setContentOffset(offset, animated: animated)
+    }
+
+    // MARK: Table data source
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let cell = tableView.dequeueReusableCell(withIdentifier: TranscriptHostingCell.reuse, for: indexPath)
+        guard let hosting = cell as? TranscriptHostingCell, indexPath.row < rows.count else { return cell }
+        hosting.configure(rows[indexPath.row])
+        return hosting
+    }
+
+    func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {}
+
+    // MARK: Scrolling
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        dragging = true
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let nowBottom = scrollView.contentOffset.y <= -scrollView.contentInset.top + 2
+        if nowBottom != isAtBottomNow { isAtBottomNow = nowBottom }
+        if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
+            let following = nowBottom
+            if following != parent.followsStream { parent.followsStream = following }
+            if nowBottom != parent.atBottom { parent.atBottom = nowBottom }
+        }
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        dragging = false
+        if !decelerate { syncAtBottom() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        syncAtBottom()
+    }
+
+    private func syncAtBottom() {
+        guard let table = tableView else { return }
+        let nowBottom = table.contentOffset.y <= -table.contentInset.top + 2
+        if nowBottom != isAtBottomNow { isAtBottomNow = nowBottom }
+        if nowBottom != parent.atBottom { parent.atBottom = nowBottom }
+        if !dragging, nowBottom != parent.followsStream { parent.followsStream = nowBottom }
+    }
+
+    // MARK: Edge swipe + tap outside the composer
+
+    @objc private func edgeChanged(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard gesture.state == .ended else { return }
+        parent.onEdgeSwipe()
+    }
+
+    @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended else { return }
+        parent.onTap(gesture.location(in: nil))
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
+}

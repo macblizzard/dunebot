@@ -107,7 +107,7 @@ class ThePaneLandsOnWhatArrived(unittest.TestCase):
         # A re-read keeps the reading position, and only a reader already at the end follows.
         self.assertIn(".onChange(of: model.transcriptReloads)", self.ios)
         ios_body = self.ios.split(".onChange(of: model.transcriptReloads)", 1)[1].split(".onChange(", 1)[0]
-        self.assertIn("if followsStream { settleAtBottom(proxy) }", ios_body)
+        self.assertIn("if followsStream { settleAtBottom() }", ios_body)
         self.assertNotIn("followsStream = true", ios_body)
 
         self.assertIn(".onChange(of: model.transcriptReloads)", self.mac)

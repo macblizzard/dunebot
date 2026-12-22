@@ -415,7 +415,7 @@ class TheEmptyChatIsAnInvitation(unittest.TestCase):
         self.assertIn("private var blankState: some View", self.CHAT)
         self.assertIn(".containerRelativeFrame(.vertical) { height, _ in", self.CHAT)
         self.assertIn("max(0, height - 74 - composerHeight)", self.CHAT)
-        self.assertIn("if isBlank, !isOpening {\n                        blankState", self.CHAT)
+        self.assertIn("if isBlank, !isOpening {\n                blankState", self.CHAT)
 
     def test_it_shows_the_bots_own_face_and_words(self) -> None:
         self.assertIn("BotAvatarView(identity: bot.id,", self.CHAT)

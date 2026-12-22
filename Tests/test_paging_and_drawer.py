@@ -56,8 +56,8 @@ class DrawerFooterTests(unittest.TestCase):
         self.assertNotIn("ToolbarItem(placement: .topBarTrailing)", CHAT)
         # The same target closes it: a drawer opened by a tap must answer a second tap.
         self.assertIn("showDrawer.toggle()", CHAT)
-        # The swipe is untouched: both doors lead to the same state.
-        self.assertIn("isDrawerSwipe", CHAT)
+        # The edge swipe is untouched: both doors lead to the same state.
+        self.assertIn("onEdgeSwipe:", CHAT)
 
     def test_the_whole_panel_is_one_scroll_view(self) -> None:
         # Nothing may sit outside the scroll view: a line left out there stays put while the rows

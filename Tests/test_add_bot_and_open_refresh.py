@@ -296,7 +296,7 @@ class ARepaintDoesNotJumpTheTranscript(unittest.TestCase):
         handler = block(IOS_SCREEN, ".onChange(of: model.transcriptReloads) {",
                         ".onChange(of: model.transcript.count)")
         body = flat(handler)
-        self.assertIn("if followsStream { settleAtBottom(proxy) }", body)
+        self.assertIn("if followsStream { settleAtBottom() }", body)
         self.assertNotIn("followsStream = true", body)
 
 

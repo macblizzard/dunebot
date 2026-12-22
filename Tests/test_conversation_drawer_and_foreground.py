@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MOBILE = ROOT / "Apps" / "DuneMobile" / "Views"
 SCREEN = (MOBILE / "ConversationScreen.swift").read_text(encoding="utf-8")
 DRAWER = (MOBILE / "ConversationDrawer.swift").read_text(encoding="utf-8")
+TABLE = (MOBILE / "TranscriptTable.swift").read_text(encoding="utf-8")
 LIST = (MOBILE / "BotListScreen.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
@@ -92,27 +93,20 @@ class TheChatHasOneDoor(unittest.TestCase):
 
 
 class AnEdgeSwipeOpensIt(unittest.TestCase):
-    def test_the_gesture_is_measured_from_the_trailing_edge(self) -> None:
-        self.assertIn("private static let drawerEdge: CGFloat = 28", SCREEN)
-        body = SCREEN.split("private func isDrawerSwipe", 1)[1].split("\n    }", 1)[0]
-        self.assertIn("value.startLocation.x > transcriptWidth - Self.drawerEdge", body)
-        self.assertIn("value.translation.width < -24", body)
-        self.assertIn("abs(value.translation.width) > abs(value.translation.height)", body,
-                      "a diagonal scroll must not open a panel")
+    def test_the_gesture_is_a_right_screen_edge_recognizer(self) -> None:
+        self.assertIn("UIScreenEdgePanGestureRecognizer", TABLE)
+        self.assertIn("edge.edges = .right", TABLE)
+        self.assertIn("window.addGestureRecognizer(edge)", TABLE)
 
-    def test_the_transcript_width_is_measured_not_guessed(self) -> None:
-        self.assertIn("@State private var transcriptWidth: CGFloat = 0", SCREEN)
-        self.assertIn("transcriptWidth = geo.size.width", SCREEN,
-                      "the edge is a geometry fact, never `UIScreen`")
+    def test_the_transcript_table_adds_no_competing_drag_gesture(self) -> None:
+        self.assertNotIn(".simultaneousGesture(DragGesture", SCREEN)
+        body = SCREEN.split("onEdgeSwipe: {", 1)[1].split("},", 1)[0]
+        self.assertIn("showDrawer = true", body)
+        self.assertIn("Haptics.impact()", body)
 
     def test_an_edge_swipe_does_not_read_as_the_reader_parking_the_scroll(self) -> None:
-        self.assertIn("guard !isDrawerSwipe(value) else { return }", SCREEN,
-                      "the transcript's own drag handler must skip the drawer's gesture")
-
-    def test_the_swipe_opens_the_drawer(self) -> None:
-        body = SCREEN.split(".simultaneousGesture(DragGesture(minimumDistance: 14)", 1)[1].split("})", 1)[0]
-        self.assertIn("isDrawerSwipe(value)", body)
-        self.assertIn("showDrawer = true", body)
+        self.assertIn("parent.followsStream = following", TABLE)
+        self.assertNotIn("guard !isDrawerSwipe(value)", SCREEN)
 
 
 class AForegroundDoesNotBlankTheChat(unittest.TestCase):
@@ -141,9 +135,7 @@ class AForegroundDoesNotBlankTheChat(unittest.TestCase):
     def test_the_shell_lands_at_the_end_when_the_rows_are_replaced(self) -> None:
         self.assertIn(".onChange(of: model.transcriptReloads)", SCREEN)
         block = SCREEN.split(".onChange(of: model.transcriptReloads)", 1)[1].split("})", 1)[0]
-        self.assertIn("settleAtBottom(proxy)", block)
-        self.assertIn("followsStream = true", block,
-                      "coming back to the app is not the reader parking mid-history")
+        self.assertIn("if followsStream { settleAtBottom() }", block)
 
 
 if __name__ == "__main__":

@@ -77,10 +77,6 @@ struct ConversationScreen: View {
 
     /// The conversation's verbs, as a page rather than the bar's ⋯ (see `ConversationDrawer`).
     @State private var showDrawer = false
-    /// The transcript's own width, so "the trailing edge" is a measurement and not a guess.
-    @State private var transcriptWidth: CGFloat = 0
-    /// How far in from the right edge a drag counts as the drawer's rather than the transcript's.
-    private static let drawerEdge: CGFloat = 28
 
     /// Whether the transcript's own end is on screen, and whether the reader still wants it there.
     ///
@@ -89,7 +85,9 @@ struct ConversationScreen: View {
     /// is intent: a reader who drags upward stops being followed until they come back to the end,
     /// which is why the transcript no longer yanks itself down while a bot is still writing.
     @State private var followsStream = true
-    @State private var bottomDistance: CGFloat = 0
+    @State private var atBottom = true
+    /// Commands into the UIKit transcript table (native cell reuse and momentum, as HQ does it).
+    @State private var scrollController = TranscriptTableController()
     /// The in-flight settle ladder, so a second tap replaces it instead of stacking on it.
     @State private var settleTask: Task<Void, Never>?
 
@@ -99,13 +97,10 @@ struct ConversationScreen: View {
     /// The old version kept a bool and only wrote it on a *change*, so a drag that ended on a value
     /// the flag had already recorded left it wrong — the control stayed hidden with the last line
     /// off screen, or stayed up over a chat sitting at the bottom. A measurement cannot go stale.
-    private var isAtBottom: Bool { bottomDistance.isFinite && bottomDistance <= Self.bottomSlack }
-    /// The scroll view's own height, needed to turn the sentinel's position into a distance.
-    @State private var transcriptHeight: CGFloat = 0
+    private var isAtBottom: Bool { atBottom }
     /// At most one coalesced scroll in flight: a token arriving while one is queued must not queue
     /// a second. That, not the scrolling itself, is what made the screen flicker.
     @State private var followTask: Task<Void, Never>?
-    private static let scrollSpace = "conversation-scroll"
 
     /// Bumped when a conversation finishes opening. The jump runs a few times because a lazy
     /// transcript lays its rows out over several frames, and a single scroll taken on the first
@@ -896,336 +891,215 @@ struct ConversationScreen: View {
                                                  by: direction)
     }
 
-    private func scrollToSearchResult(_ proxy: ScrollViewProxy) {
+    private func scrollToSearchResult() {
         guard let id = selectedSearchID else { return }
-        withAnimation(Motion.messageIn) { proxy.scrollTo(id, anchor: .center) }
+        scrollController.scrollTo(id: id, anchor: .center, animated: true)
     }
 
-    /// Split out of `body` on purpose: a ScrollViewReader + ScrollView + LazyVStack + six
-    /// conditionals in one expression exceeded the type-checker's budget
-    /// ("unable to type-check this expression in reasonable time").
+    /// The transcript, hosted in a native flipped `UITableView` (see `TranscriptTable.swift`):
+    /// cell reuse, prefetching and native momentum exactly as HQ's chat does it. Kept out of
+    /// `body` so the main view expression stays inside Swift's type-check budget.
     private var transcriptScroll: some View {
-        transcriptScrollContent.environment(\.quoteSelection, { text in model.quote(text) })
-    }
-
-    private var transcriptScrollContent: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                Group {
-                    if isBlank, !isOpening {
-                        blankState
-                    } else {
-                        transcriptList
-                    }
-                }
-                    // The one gutter a conversation uses, shared with the composer and with a
-                    // group chat: `Geometry.chatGutter`, never a number typed here.
+        Group {
+            if isBlank, !isOpening {
+                blankState
                     .padding(.horizontal, Geometry.chatGutter)
-                    // The pill sits over this: a fresh transcript starts below it, and a long one
-                    // scrolls behind it (iOS 26: the header is a safe-area bar and this is only
-                    // the small gap below it).
-                    .padding(.top, transcriptTopPadding)
-                    // No bottom padding here: 20 pt of padding below the last row puts the scroll
-                    // view's end 20 pt past everything that can be anchored, and `scrollTo` then
-                    // stops short of it. The 20 pt live inside the footer below.
+            } else {
+                TranscriptTableHost(rows: transcriptTableRows,
+                                    controller: scrollController,
+                                    followsStream: $followsStream,
+                                    atBottom: $atBottom,
+                                    bottomInset: max(1, composerHeight + 17),
+                                    topInset: transcriptTopPadding,
+                                    onEdgeSwipe: {
+                                        Haptics.impact()
+                                        showDrawer = true
+                                    },
+                                    onTap: { point in
+                                        // A tap on the transcript puts the keyboard away, unless
+                                        // it landed on a drawn A2UI surface: a text field inside one
+                                        // has to take focus.
+                                        guard !surfaceFrames.contains(where: { $0.contains(point) }) else { return }
+                                        dismissKeyboard()
+                                    })
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            // The newest message is the opening position: the scroll view lays out at its bottom
-            // from the first frame, instead of painting the top of the session and then jumping
-            // down when the open finishes (`settleAtBottom` still re-checks as lazy rows measure).
-            .defaultScrollAnchor(.bottom)
-            // The sentinel reports its position in this space; without a name there is nothing to
-            // measure against and the bottom has to be inferred from `onAppear`, which lies during
-            // streaming.
-            .coordinateSpace(name: Self.scrollSpace)
-            .background(GeometryReader { geo in
-                Color.clear
-                    // Width as well as height: the drawer's gesture is defined as "a drag that
-                    // starts within 28 pt of the trailing edge", which needs the edge measured.
-                    .onAppear {
-                        transcriptHeight = geo.size.height
-                        transcriptWidth = geo.size.width
-                    }
-                    .onChange(of: geo.size.height) { _, height in transcriptHeight = height }
-                    .onChange(of: geo.size.width) { _, width in transcriptWidth = width }
-            })
-            .scrollDismissesKeyboard(.interactively)
-            // Nothing is painted over the transcript; the floating header controls sit above it.
-            // The way back to the newest message, on the same rule as the desktop's: it appears
-            // only while the transcript's end is off screen.
-            // Only the jump control animates. Animating the scroll view is what made a
-            // streaming reply shimmer: every token's layout pass went through the animation.
-            // The paperclip's dismiss scrim lives *below* the jump control: it exists to catch a
-            // tap on the thread, not on a control the reader is aiming at. Applied to `body`, it sat
-            // on top of the control and ate the first tap — which is one of the ways the jump felt
-            // like it needed two.
-            .overlay {
-                if showAttachmentMenu {
-                    Color.black.opacity(0.001)
-                        .contentShape(Rectangle())
-                        .onTapGesture { closeAttachmentMenu() }
-                        .accessibilityHidden(true)
+        }
+        .environment(\.quoteSelection, { text in model.quote(text) })
+        .overlay(alignment: .bottom) {
+            scrollToBottomControl
+                .animation(Motion.sandEase(Motion.Duration.fade), value: isAtBottom)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+            keyboardFrameChanged(notification)
+        }
+        .onDisappear {
+            keyboardScrollTask?.cancel()
+            keyboardHeight = 0
+            isDraggingTranscript = false
+        }
+        .onChange(of: openScrollSignal) {
+            settleAtBottom()
+        }
+        .onChange(of: model.transcriptReloads) {
+            if followsStream { settleAtBottom() }
+        }
+        .onChange(of: model.transcript.count) {
+            if model.earlierLoads != lastSeenEarlierLoads {
+                lastSeenEarlierLoads = model.earlierLoads
+                if let anchor = model.earlierAnchor {
+                    scrollController.scrollTo(id: anchor, anchor: .top, animated: false)
                 }
+                return
             }
-            .overlay(alignment: .bottom) {
-                scrollToBottomControl(proxy)
-                    .animation(Motion.sandEase(Motion.Duration.fade), value: isAtBottom)
+            if model.transcript.last?.role == .user {
+                scroll(animated: true)
+            } else {
+                follow(animated: true)
             }
-
-            // A tap on the transcript is a tap outside the box: put the keyboard away. UIKit owns the
-            // first responder here, so this asks for resignation rather than chasing a focus flag
-            // that lives inside the composer.
-            //
-            // Unless the tap landed on a drawn A2UI surface: a text field inside one has to take
-            // focus, and resigning first responder in the same gesture closed the keyboard before
-            // it could open. The surface publishes its frame; a tap inside it belongs to the surface.
-            .simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { value in
-                guard !surfaceFrames.contains(where: { $0.contains(value.location) }) else { return }
-                dismissKeyboard()
-            })
-            // A swipe in from the trailing edge belongs to the drawer. It is a *second* gesture on
-            // the same view, so vertical scrolling is untouched: only a mostly-horizontal drag that
-            // started inside the edge band is taken.
-            .simultaneousGesture(DragGesture(minimumDistance: 14)
-                .onEnded { value in
-                    guard isDrawerSwipe(value) else { return }
-                    Haptics.impact()
-                    showDrawer = true
-                })
-            .simultaneousGesture(DragGesture(minimumDistance: 5)
-                .onChanged { value in
-                    // The edge swipe must not be read as the reader parking the transcript.
-                    guard !isDrawerSwipe(value) else { return }
-                    isDraggingTranscript = true
-                    keyboardScrollTask?.cancel()
-                    // Dragging is the reader saying where they want to look. A finger on the
-                    // transcript outranks a bot that is still writing.
-                    followTask?.cancel()
-                    followsStream = false
-                }
-                .onEnded { _ in isDraggingTranscript = false })
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
-                keyboardFrameChanged(notification, proxy: proxy)
-            }
-            .onDisappear {
-                keyboardScrollTask?.cancel()
-                keyboardHeight = 0
-                isDraggingTranscript = false
-            }
-            .onChange(of: openScrollSignal) {
-                // Open lands at the newest message, however tall the transcript turns out to be.
-                settleAtBottom(proxy)
-            }
-            .onChange(of: model.transcriptReloads) {
-                // A re-read replaced the rows in place: a turn ending, a foreground, a re-read after
-                // an event this app could not place. It is not a navigation — the reader keeps their
-                // place. This used to jump to the newest message every time, so a catch-up moved the
-                // transcript under someone reading history; a view already at the end still follows
-                // the rows that arrived, which is what `follow` is for.
-                if followsStream { settleAtBottom(proxy) }
-            }
-            .onChange(of: model.transcript.count) {
-                // Older rows arriving is the one change that is *above* the reading position:
-                // follow to the bottom and the user loses the page they just asked for.
-                if model.earlierLoads != lastSeenEarlierLoads {
-                    lastSeenEarlierLoads = model.earlierLoads
-                    if let anchor = model.earlierAnchor { proxy.scrollTo(anchor, anchor: .top) }
-                    return
-                }
-                // A message the user just sent is a reason to go down even from mid-history;
-                // anything else follows only when the view was already at the end.
-                if model.transcript.last?.role == .user {
-                    scroll(proxy, animated: true)
-                } else {
-                    follow(proxy, animated: true)
-                }
-            }
-            // Streaming changes faster than the screen refreshes. Each of these used to call
-            // `scrollTo` directly, so a reply arriving at 40 tokens a second asked the transcript to
-            // re-lay itself out 40 times a second — the flicker — and any drag was overridden by the
-            // next token. `followStreaming` queues one scroll at a time instead.
-            .onChange(of: model.streamingText) {
-                followStreaming(proxy)
-            }
-            .onChange(of: model.liveTools.count) {
-                followStreaming(proxy)
-            }
-            .onChange(of: model.reasoningText) {
-                followStreaming(proxy)
-            }
-            .onPreferenceChange(A2UISurfaceFrameKey.self) { frames in
-                surfaceFrames = frames
-            }
-            .onPreferenceChange(BottomDistanceKey.self) { distance in
-                // Before the first layout pass the key holds its default; a sentinel nobody has
-                // measured is not evidence that the reader is somewhere else.
-                guard let distance, distance.isFinite else { return }
-                bottomDistance = distance
-                // One direction each way. The measured end re-arms following — the reader is at the
-                // bottom, so they want what comes next — while only a finger that leaves the end
-                // clears it. The old code assigned both from a single change-gated branch, so one
-                // refused measurement could disable following for the rest of the session.
-                if distance <= Self.bottomSlack {
-                    followsStream = true
-                } else if isDraggingTranscript {
-                    followsStream = false
-                }
-            }
-            .onChange(of: searchText) {
-                searchIndex = 0
-                scrollToSearchResult(proxy)
-            }
-            .onChange(of: searchIndex) {
-                scrollToSearchResult(proxy)
-            }
-            .onChange(of: searchMatches) { _, found in
-                guard isSearching else { return }
-                // Clamped, not assumed: the answer shrank while the index was earned under a
-                // longer list, and pointing past the end is how a search "loses" its last match.
-                searchIndex = ConversationSearch.clamped(searchIndex, count: found.count)
-                scrollToSearchResult(proxy)
-            }
+        }
+        .onChange(of: model.streamingText) { followStreaming() }
+        .onChange(of: model.liveTools.count) { followStreaming() }
+        .onChange(of: model.reasoningText) { followStreaming() }
+        .onPreferenceChange(A2UISurfaceFrameKey.self) { frames in
+            surfaceFrames = frames
+        }
+        .onChange(of: searchText) {
+            searchIndex = 0
+            scrollToSearchResult()
+        }
+        .onChange(of: searchIndex) {
+            scrollToSearchResult()
+        }
+        .onChange(of: searchMatches) { _, found in
+            guard isSearching else { return }
+            searchIndex = ConversationSearch.clamped(searchIndex, count: found.count)
+            scrollToSearchResult()
         }
     }
 
-    private var transcriptList: some View {
-        VStack(spacing: 0) {
-        LazyVStack(alignment: .leading, spacing: 16) {
-            if isBlank, isOpening {
-                openingState
-            }
-
-            if model.hasEarlierHistory {
-                EarlierHistoryRow(isLoading: model.loadingEarlier, total: model.historyTotal) {
-                    Task { await model.loadEarlierHistory() }
-                }
-            }
-
-            // Consecutive tool calls fold into one line, the same way they do on the Mac: a turn
-            // that makes thirty calls should not fill the screen with thirty cards.
-            //
-            // `appending:` rather than `visibleTranscript + liveToolEntries`: that `+` built a
-            // fresh six-thousand-element array on every body pass, and the cache already knows what
-            // changed. `id: \.id` states the identity the reader's position depends on — the
-            // message's own id, never its index — so a page landing above the reader cannot
-            // re-key a row and throw away its parsed markdown.
-            // `generation` carries the model's transcript rewrite counter: an attachment pass
-            // rewrites rows in place, keeping every id, and only the generation tells the cache to
-            // regroup rather than serve the undecorated rows it already holds.
-            ForEach(rowCache.rows(model.visibleTranscript,
-                                  generation: model.transcriptGeneration,
-                                  appending: model.visibleLiveTurnEntries,
-                                  running: runningToolIDs), id: \.id) { row in
-                switch row {
-                case .entry(let entry):
-                    MobileTranscriptRow(entry: entry, botTint: botTint, botID: bot.id,
-                                        reaction: model.reaction(forRowID: entry.rowID,
-                                                                 entryID: entry.id),
-                                        onReact: { emoji in
-                                            Task { await model.react(emoji, rowID: entry.rowID,
-                                                                     entryID: entry.id) }
-                                        },
-                                        canReact: model.selectedSessionID != nil,
-                                        turnRunning: model.isStreaming,
-                                        readAloudIsActive: readAloudEntryID == entry.id,
-                                        onReadAloud: { text in readAloud(text, for: entry) },
-                                        onStopReadAloud: { stopReadingAloud() })
-                        .overlay {
-                            if selectedSearchID == entry.id {
-                                RoundedRectangle(cornerRadius: 8)
-                                    .strokeBorder(Tokens.accentText, lineWidth: 2)
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                        .id(entry.id)
-                case .toolRun(let run):
-                    ToolRunGroup(run: run) { entry in
-                        MobileTranscriptRow(entry: entry, botTint: botTint,
-                                            running: runningToolIDs, botID: bot.id,
-                                            reaction: model.reaction(forRowID: entry.rowID,
-                                                                     entryID: entry.id),
-                                            onReact: { emoji in
-                                                Task { await model.react(emoji, rowID: entry.rowID,
-                                                                         entryID: entry.id) }
-                                            },
-                                            canReact: model.selectedSessionID != nil,
-                                            turnRunning: model.isStreaming,
-                                            readAloudIsActive: readAloudEntryID == entry.id,
-                                            onReadAloud: { text in readAloud(text, for: entry) },
-                                            onStopReadAloud: { stopReadingAloud() })
+    /// One row of the native transcript table. Newest first: the table is flipped the way HQ's
+    /// chat table is, so index 0 is the visual bottom and inserts at the newest end are free.
+    private var transcriptTableRows: [TranscriptTableRow] {
+        var rows: [TranscriptTableRow] = []
+        if model.isStreaming || !model.visibleStreamingText.isEmpty {
+            let highlighted = selectedSearchID == Self.streamingSearchID
+            let view = AnyView(MobileStreamingBubble(text: model.visibleStreamingText,
+                bot: model.selectedBot?.id,
+                color: model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
+                activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working,
+                clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) },
+                step: model.currentLiveTool?.phrase)
+                .overlay {
+                    if highlighted {
+                        RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(Tokens.accentText, lineWidth: 2)
+                            .allowsHitTesting(false)
                     }
-                    .id(run.id)
                 }
-            }
-
-            if !model.pendingRequests.isEmpty {
-                pendingSection
-            }
-
-            if let notice = model.compactionNotice {
-                // A compaction rewrites the stored transcript; without a line the conversation
-                // would just get shorter with no explanation.
+                .padding(.horizontal, Geometry.chatGutter)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading))
+            rows.append(TranscriptTableRow(id: Self.streamingSearchID,
+                                           fingerprint: "\(model.visibleStreamingText.hashValue)|\(highlighted)|\(model.currentLiveTool?.phrase ?? "")|\(model.selectedBot?.id ?? "")",
+                                           anchorIDs: [Self.streamingSearchID], view: view))
+        }
+        if let notice = model.compactionNotice {
+            let view = AnyView(
                 Label(notice, systemImage: "arrow.triangle.2.circlepath")
                     .font(TypeScale.font(TypeScale.sm))
                     .foregroundStyle(Tokens.textSecondary)
                     .accessibilityIdentifier("compactionNotice")
-            }
-
-            // The running calls are already in the grouped rows above (`visibleLiveToolEntries`), so
-            // a second list of them here would draw every card twice.
-
-            if model.isStreaming || !model.visibleStreamingText.isEmpty {
-                MobileStreamingBubble(text: model.visibleStreamingText,
-                                      bot: model.selectedBot?.id,
-                                      color: model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
-                                      activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working,
-                                      clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) },
-                                      step: model.currentLiveTool?.phrase)
-                    .overlay {
-                        if selectedSearchID == Self.streamingSearchID {
-                            RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(Tokens.accentText, lineWidth: 2)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .id(Self.streamingSearchID)
-            }
-
+                    .padding(.horizontal, Geometry.chatGutter)
+                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, alignment: .leading))
+            rows.append(TranscriptTableRow(id: "compaction-notice", fingerprint: notice,
+                                           anchorIDs: [], view: view))
         }
-        transcriptFoot
-            // The stack's own spacing, which this block no longer gets for free.
-            .padding(.top, 16)
+        if !model.pendingRequests.isEmpty {
+            rows.append(TranscriptTableRow(id: "pending-requests",
+                                           fingerprint: "\(model.pendingRequests.count)|\(selectedSearchID ?? "")",
+                                           anchorIDs: [], view: AnyView(pendingSection)))
         }
+        let grouped = rowCache.rows(model.visibleTranscript,
+                                    generation: model.transcriptGeneration,
+                                    appending: model.visibleLiveTurnEntries,
+                                    running: runningToolIDs)
+        for row in grouped.reversed() {
+            switch row {
+            case .entry(let entry):
+                rows.append(TranscriptTableRow(id: entry.id,
+                                               fingerprint: entryFingerprint(entry),
+                                               anchorIDs: [entry.id],
+                                               view: AnyView(entryRow(entry))))
+            case .toolRun(let run):
+                let fp = run.entries.map(entryFingerprint).joined(separator: "~")
+                rows.append(TranscriptTableRow(id: run.id, fingerprint: fp,
+                                               anchorIDs: run.entries.map(\.id),
+                                               view: AnyView(toolRunRow(run))))
+            }
+        }
+        if model.hasEarlierHistory {
+            rows.append(TranscriptTableRow(
+                id: "earlier-history",
+                fingerprint: "\(model.loadingEarlier)|\(model.historyTotal)",
+                anchorIDs: [],
+                view: AnyView(EarlierHistoryRow(isLoading: model.loadingEarlier,
+                                                total: model.historyTotal) {
+                    Task { await model.loadEarlierHistory() }
+                }
+                .padding(.horizontal, Geometry.chatGutter)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading))))
+        }
+        return rows
     }
 
-    /// The end of the transcript, outside the lazy stack on purpose.
-    ///
-    /// It used to be the last child of the `LazyVStack`, which only instantiates what is near the
-    /// viewport: `scrollTo` on a view that has not been created does nothing at all, so the first
-    /// tap of the jump control landed, the second one moved and the third one arrived — the
-    /// "sometimes it takes 2-3 taps" report. As a sibling of the stack it always exists.
-    private var transcriptFoot: some View {
-        Group {
-            // The end, the room the floating composer needs and the transcript's old bottom
-            // padding as one block, whose *bottom edge* is the content's bottom edge.
-            //
-            // It used to be a 1 pt sentinel with a spacer after it, and `scrollTo(sentinel,
-            // anchor: .bottom)` therefore stopped one composer-height short of the end — the jump
-            // landed with the last line under the glass, which reads as "it does not go all the
-            // way down". Nothing may follow this block.
-            //
-            // 16 (stack spacing) + composerHeight + 1 leaves the last row exactly where it was.
-            Color.clear
-                .frame(height: max(1, composerHeight + 1))
-                .id(ConversationScreen.bottomID)
-                // `maxY`, not `minY`: zero is the end, anything positive is how much is still to
-                // scroll. The old metric measured the spacer's top, so its zero sat 16 pt above the
-                // floor and it called the chat "at the bottom" with ~38 pt of it under the capsule.
-                .background(GeometryReader { geo in
-                    Color.clear.preference(
-                        key: BottomDistanceKey.self,
-                        value: geo.frame(in: .named(ConversationScreen.scrollSpace)).maxY - transcriptHeight)
-                })
+    private func entryFingerprint(_ entry: TranscriptEntry) -> String {
+        let reaction = model.reaction(forRowID: entry.rowID, entryID: entry.id) ?? ""
+        return "\(entry.hashValue)|\(reaction)|\(selectedSearchID == entry.id)|\(readAloudEntryID == entry.id)|\(model.isStreaming)|\(runningToolIDs.contains(entry.id))|\(model.transcriptGeneration)"
+    }
+
+    private func entryRow(_ entry: TranscriptEntry) -> some View {
+        MobileTranscriptRow(entry: entry, botTint: botTint, botID: bot.id,
+                            reaction: model.reaction(forRowID: entry.rowID, entryID: entry.id),
+                            onReact: { emoji in
+                                Task { await model.react(emoji, rowID: entry.rowID, entryID: entry.id) }
+                            },
+                            canReact: model.selectedSessionID != nil,
+                            turnRunning: model.isStreaming,
+                            readAloudIsActive: readAloudEntryID == entry.id,
+                            onReadAloud: { text in readAloud(text, for: entry) },
+                            onStopReadAloud: { stopReadingAloud() })
+            .overlay {
+                if selectedSearchID == entry.id {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Tokens.accentText, lineWidth: 2)
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.horizontal, Geometry.chatGutter)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func toolRunRow(_ run: ToolRun) -> some View {
+        ToolRunGroup(run: run) { entry in
+            MobileTranscriptRow(entry: entry, botTint: botTint,
+                                running: runningToolIDs, botID: bot.id,
+                                reaction: model.reaction(forRowID: entry.rowID, entryID: entry.id),
+                                onReact: { emoji in
+                                    Task { await model.react(emoji, rowID: entry.rowID, entryID: entry.id) }
+                                },
+                                canReact: model.selectedSessionID != nil,
+                                turnRunning: model.isStreaming,
+                                readAloudIsActive: readAloudEntryID == entry.id,
+                                onReadAloud: { text in readAloud(text, for: entry) },
+                                onStopReadAloud: { stopReadingAloud() })
         }
+        .padding(.horizontal, Geometry.chatGutter)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The empty chat.
@@ -1813,44 +1687,24 @@ struct ConversationScreen: View {
         showDrawer = false
     }
 
-    /// The drawer's gesture: in from the trailing edge, leftwards, and more horizontal than vertical
-    /// (a diagonal scroll toward the bot list must not open a panel).
-    private func isDrawerSwipe(_ value: DragGesture.Value) -> Bool {
-        guard transcriptWidth > 0 else { return false }
-        return value.translation.width < -24
-            && abs(value.translation.width) > abs(value.translation.height)
-            && value.startLocation.x > transcriptWidth - Self.drawerEdge
+    /// The table owns the scroll position; one call pins it to the newest end.
+    private func settleAtBottom() {
+        jumpToBottom(animated: false)
     }
 
-    /// Scroll to the newest message over the next few frames.
-    ///
-    /// `ScrollViewProxy.scrollTo` is only as good as the layout it is called from: on the first
-    /// frame after `resume`, a lazy transcript has built its first screenful, so the proxy scrolls
-    /// to a bottom that then moves as the rest lays out — which is why opening a conversation
-    /// started somewhere in the middle of its history.
-    private func settleAtBottom(_ proxy: ScrollViewProxy) {
-        jumpToBottom(proxy, animated: false)
-    }
-
-    /// One tap, one arrival.
-    ///
-    /// A single `scrollTo` was the "2-3 taps" bug: a lazy transcript's end keeps moving as the rows
-    /// below it realise, so the first scroll is computed against a height nobody has reached yet and
-    /// lands short. The open path already re-ran four times for exactly that reason; this is one
-    /// ladder for both, it re-targets a block whose bottom *is* the content's bottom, and a repeat
-    /// tap cancels the ladder and lands immediately without animation — which is what "I already
-    /// tapped this" means.
-    private func jumpToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
+    /// One tap, one arrival. The table scrolls natively; the short re-checks cover cells whose
+    /// hosted SwiftUI row reports its final height a frame after insertion.
+    private func jumpToBottom(animated: Bool = true) {
         let wasSettling = settleTask != nil
         settleTask?.cancel()
         followsStream = true
-        scroll(proxy, animated: animated && !wasSettling, force: true)
+        scrollController.scrollToBottom(animated: animated && !wasSettling)
         settleTask = Task { @MainActor in
             defer { settleTask = nil }
-            for delay in [UInt64(90_000_000), 240_000_000, 520_000_000] {
+            for delay in [UInt64(90_000_000), 240_000_000] {
                 try? await Task.sleep(nanoseconds: delay)
                 guard !Task.isCancelled, !isDraggingTranscript else { return }
-                scroll(proxy, animated: false, force: true)
+                scrollController.scrollToBottom(animated: false)
             }
         }
     }
@@ -2132,7 +1986,7 @@ struct ConversationScreen: View {
     /// Scroll after the keyboard's safe-area animation has settled, not when focus first
     /// changes (at that point the scroll view still has its old height). Frame changes also
     /// cover keyboard size changes and rotation; dismissal never pulls history to the bottom.
-    private func keyboardFrameChanged(_ notification: Notification, proxy: ScrollViewProxy) {
+    private func keyboardFrameChanged(_ notification: Notification) {
         guard let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
         let screen = UIScreen.main.bounds
         let intersection = screen.intersection(frame)
@@ -2165,48 +2019,39 @@ struct ConversationScreen: View {
     /// `force` is for an explicit tap. The guards below exist to keep *automatic* scrolling polite —
     /// no yanking while a search is open, nothing to do on an empty thread — but applied to the
     /// jump control they made a visible button that did nothing.
-    private func scroll(_ proxy: ScrollViewProxy, animated: Bool, force: Bool = false) {
+    private func scroll(animated: Bool, force: Bool = false) {
         guard force || !isSearching else { return }
         guard force || !model.transcript.isEmpty || model.isStreaming else { return }
-        if animated {
-            withAnimation(Motion.messageIn) {
-                proxy.scrollTo(ConversationScreen.bottomID, anchor: .bottom)
-            }
-        } else {
-            proxy.scrollTo(ConversationScreen.bottomID, anchor: .bottom)
-        }
+        scrollController.scrollToBottom(animated: animated)
     }
 
     /// Pull down only while the end was already on screen: a reader mid-history keeps their place
     /// and gets the button instead of being dragged back by every token.
-    private func follow(_ proxy: ScrollViewProxy, animated: Bool) {
+    private func follow(animated: Bool) {
         guard followsStream, !isDraggingTranscript else { return }
-        scroll(proxy, animated: animated)
+        scroll(animated: animated)
     }
 
-    /// One queued scroll at a time for a stream that changes hundreds of times a second.
-    ///
-    /// Coalescing matters twice over: it stops the transcript re-laying itself out per token (the
-    /// flicker), and it means a drag started mid-token wins, because the queued scroll re-checks
-    /// intent when it runs rather than when it was asked for.
-    private func followStreaming(_ proxy: ScrollViewProxy) {
+    /// One coalesced follow at a time for a stream that changes hundreds of times a second. The
+    /// table re-checks the reader's intent when it runs, so a drag started mid-token wins.
+    private func followStreaming() {
         guard followsStream, !isDraggingTranscript, followTask == nil else { return }
         followTask = Task { @MainActor in
             defer { followTask = nil }
             try? await Task.sleep(nanoseconds: 60_000_000)
             guard !Task.isCancelled, followsStream, !isDraggingTranscript else { return }
             // Already there: a scroll that lands where the view sits is not free, it is a layout.
-            guard bottomDistance > 2 else { return }
-            scroll(proxy, animated: false)
+            guard !scrollController.isAtBottomNow else { return }
+            scroll(animated: false)
         }
     }
 
     @ViewBuilder
-    private func scrollToBottomControl(_ proxy: ScrollViewProxy) -> some View {
+    private var scrollToBottomControl: some View {
         if !isAtBottom {
             Button {
                 Haptics.impact()
-                jumpToBottom(proxy)
+                jumpToBottom()
             } label: {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 14, weight: .semibold))
@@ -2227,22 +2072,6 @@ struct ConversationScreen: View {
             .accessibilityLabel("Scroll to latest message")
             .duneFocusQuiet()
         }
-    }
-}
-
-/// How far the end of the transcript sits below the bottom of the viewport. Negative means it is on
-/// screen; the smallest reported value wins, because a `LazyVStack` can report several.
-/// How far the end of the transcript sits below the bottom of the viewport.
-///
-/// Optional on purpose. It used to default to `.greatestFiniteMagnitude`, which *is* finite — so a
-/// layout pass where the measurer reported nothing delivered that number as a real distance, which
-/// hid the jump control and switched streaming follow off. "No measurement" and "a long way down"
-/// are different facts and the type now says so.
-private struct BottomDistanceKey: PreferenceKey {
-    static let defaultValue: CGFloat? = nil
-    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
-        guard let next = nextValue(), next.isFinite else { return }
-        value = min(value ?? next, next)
     }
 }
 
@@ -2283,6 +2112,7 @@ private struct BottomDistanceKey: PreferenceKey {
     .task { await environment.start() }
 }
 #endif
+
 
 
 

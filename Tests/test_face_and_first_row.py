@@ -199,11 +199,9 @@ class ThePhoneFloatsLikeTheWindow(unittest.TestCase):
         # No safe-area insets: those are what clipped the transcript short of the chrome.
         self.assertNotIn(".safeAreaInset(edge: .top", self.CHAT)
         self.assertNotIn(".safeAreaInset(edge: .bottom", self.CHAT)
-        # Room for half the composer at the foot of the transcript, so the last message's tail runs
-        # under the capsule and the glass has something to refract.
-        self.assertIn("frame(height: max(1, composerHeight + 1))", self.CHAT)
-        # Nothing may follow the bottom id, or scrollTo stops short of the end.
-        self.assertIn(".id(ConversationScreen.bottomID)\n                // `maxY`", self.CHAT)
+        # The table's bottom content inset leaves room for the floating composer.
+        self.assertIn("TranscriptTableHost(rows: transcriptTableRows", self.CHAT)
+        self.assertIn("bottomInset: max(1, composerHeight + 17)", self.CHAT)
 
     def test_the_composer_no_longer_draws_a_rule(self) -> None:
         composer = self.CHAT.split("private var composerArea: some View", 1)[1]
@@ -349,7 +347,7 @@ class TheChromeIsGlass(unittest.TestCase):
         self.assertIn(".fill(Tokens.control)", self.COMPOSER)
 
     def test_the_way_back_to_the_newest_message_clears_the_composer(self) -> None:
-        control = self.CHAT.split("private func scrollToBottomControl(", 1)[1]
+        control = self.CHAT.split("private var scrollToBottomControl: some View", 1)[1]
         self.assertIn(".padding(.bottom, composerHeight + 12)", control)
 
 

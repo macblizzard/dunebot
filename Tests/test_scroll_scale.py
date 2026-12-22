@@ -128,8 +128,9 @@ class RowIdentityIsTheMessageId(unittest.TestCase):
         self.assertIn("case .toolRun(let run): return run.id", GROUPING)
 
     def test_both_lists_key_on_that_id(self) -> None:
-        self.assertIn("ForEach(rowCache.rows(model.visibleTranscript,", IOS_SCREEN)
-        self.assertIn("id: \\.id) { row in", IOS_SCREEN)
+        self.assertIn("rowCache.rows(model.visibleTranscript,", IOS_SCREEN)
+        self.assertIn("TranscriptTableRow(id: entry.id,", IOS_SCREEN)
+        self.assertIn("TranscriptTableRow(id: run.id,", IOS_SCREEN)
         self.assertIn("ForEach(groupedRows, id: \\.id) { row in", MAC_SCROLL)
         # An index is not an identity: a prepend renumbers every row.
         self.assertNotIn("enumerated()) { index, row in", IOS_SCREEN)

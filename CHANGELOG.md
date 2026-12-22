@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.818
+
+- **Chat scrolling now uses HQ's native table architecture** — the iOS transcript is a flipped `UITableView` with cell reuse, prefetching, native pan/momentum, exact row height updates, bottom pinning while following, and a reading anchor held while browsing history when rows arrive. The SwiftUI `ScrollViewReader`/`LazyVStack` and the competing SwiftUI drag/tap gestures are gone; the right-edge drawer swipe is its own `UIScreenEdgePanGestureRecognizer`.
+
+
 ## 0.1.817
 
 - **Floating liquid-glass bottom pill on the iOS home screen** — the usage dial, Settings gear and More grid moved out of the top bar into a centered floating glass capsule near the thumb, matching the chat composer. The top bar keeps search on the left and the bell plus the + menu on the right; the pill shows only on the bot list/home screen (not inside chats) and hides while searching.

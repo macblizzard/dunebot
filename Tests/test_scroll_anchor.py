@@ -241,29 +241,23 @@ class TheMacHoldsTheReadingPosition(unittest.TestCase):
 
 
 class ThePhoneAlreadyAnchors(unittest.TestCase):
-    """The phone got this when paging landed; the Mac never did. Held still, not rewritten."""
+    """The phone anchors older pages with the table's row scroll before any follow."""
 
-    # The screen has more than one `transcript.count` observer (one speaks a new reply aloud), so
-    # the block is taken from the paging comment and not from the modifier name.
-    PHONE_MERGE = IOS_SCREEN.split("// Older rows arriving", 1)[1].split(".onChange(of: model.streamingText)", 1)[0]
+    PHONE_MERGE = ("if model.earlierLoads" + IOS_SCREEN.split(".onChange(of: model.transcript.count) {\n            if model.earlierLoads", 1)[1].split(".onChange(of: model.streamingText)", 1)[0])
 
     def test_the_phone_re_anchors_on_the_model_counter(self) -> None:
         body = self.PHONE_MERGE
         self.assertIn("model.earlierLoads != lastSeenEarlierLoads", body)
-        self.assertIn("proxy.scrollTo(anchor, anchor: .top)", body)
+        self.assertIn("scrollController.scrollTo(id: anchor, anchor: .top, animated: false)", body)
 
     def test_the_prepend_returns_before_the_follow(self) -> None:
         body = self.PHONE_MERGE
-        self.assertLess(body.index("proxy.scrollTo(anchor, anchor: .top)"), body.index("return"),
+        self.assertLess(body.index("scrollController.scrollTo(id: anchor, anchor: .top"), body.index("return"),
                         "the anchor and the follow-to-bottom are alternatives, not both")
-        self.assertLess(body.index("return"), body.index("follow(proxy"),
+        self.assertLess(body.index("return"), body.index("follow(animated: true)"),
                         "older rows arriving must never drag the phone to the newest message")
-        self.assertNotIn("withAnimation", body)
 
     def test_the_fold_the_phone_anchors_to_is_the_row_the_reader_knew(self) -> None:
-        # `earlierAnchor` is set by `loadEarlierHistory` to the transcript's first row *before* the
-        # insert, which is what fixes the merge in place. Pinned as a contract on the model side of
-        # a file this test does not own: if that changes, the phone's anchor is silently wrong.
         model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
         self.assertIn("let fold = transcript.first?.id", model)
         self.assertIn("earlierAnchor = fold", model)
