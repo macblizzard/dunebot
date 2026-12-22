@@ -88,6 +88,14 @@ public struct IncrementalMarkdown: Sendable {
         return changed
     }
 
+    private static func quoteBody(_ line: String) -> String? {
+        let indent = line.prefix(3).prefix { $0 == " " }.count
+        let content = line.dropFirst(indent)
+        if content == ">" { return "" }
+        guard content.hasPrefix("> ") else { return nil }
+        return String(content.dropFirst(2))
+    }
+
     public static func parse(_ text: String) -> [Block] {
         parseDetail(text).blocks
     }
@@ -181,9 +189,8 @@ public struct IncrementalMarkdown: Sendable {
                 }
             }
 
-            if line.hasPrefix("> ") || line == ">" {
+            if let first = quoteBody(line) {
                 flushParagraph()
-                let first = String(line.dropFirst(line.hasPrefix("> ") ? 2 : 1))
                 let marker = first.trimmingCharacters(in: .whitespaces)
                 if marker.hasPrefix("[!"), marker.hasSuffix("]"),
                    let kind = MarkdownAlertKind(rawValue: String(marker.dropFirst(2).dropLast()).lowercased()) {
@@ -191,9 +198,8 @@ public struct IncrementalMarkdown: Sendable {
                     // line that is not a quote. Joined as written, so paragraphs inside keep breaks.
                     var body: [String] = []
                     while index < lines.count {
-                        let next = lines[index].text
-                        guard next.hasPrefix("> ") || next == ">" else { break }
-                        body.append(String(next.dropFirst(next.hasPrefix("> ") ? 2 : 1)))
+                        guard let next = quoteBody(lines[index].text) else { break }
+                        body.append(next)
                         index += 1
                     }
                     append(.alert(kind: kind, text: body.joined(separator: "\n")), at: lineOffset)
