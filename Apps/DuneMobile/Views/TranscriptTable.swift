@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import DuneUI
 
 /// One row of the transcript table: its identity, a fingerprint of everything that changes its
 /// look, the ids a search/load anchor can name inside it, and the SwiftUI view the cell hosts.
@@ -88,12 +89,100 @@ struct TranscriptTableHost: UIViewRepresentable {
     }
 }
 
+/// HQ's `ChatEdgeStandIn` for the iOS chat top: an ultra-thin material blur, whole behind the
+/// status/header and masked to nothing at the foot, under a light page-colour veil. It paints the
+/// soft Liquid Glass fade over scrolled rows without waiting for a system edge effect.
+final class TranscriptEdgeStandIn: UIView {
+    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    private let blurMask = CAGradientLayer()
+    private let wash = CAGradientLayer()
+    private var reduceToken: NSObjectProtocol?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        addSubview(blur)
+        blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        blurMask.locations = [0, 0.55, 1]
+        blur.layer.mask = blurMask
+        layer.addSublayer(wash)
+        wash.locations = [0, 0.45, 1]
+        updateColors()
+        reduceToken = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.updateColors() }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        if let reduceToken { NotificationCenter.default.removeObserver(reduceToken) }
+    }
+
+    private func updateColors() {
+        let solid = UIAccessibility.isReduceTransparencyEnabled
+        blur.isHidden = solid
+        blur.layer.mask = solid ? nil : blurMask
+        let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
+        wash.colors = solid
+            ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
+            : [page.withAlphaComponent(0.5).cgColor, page.withAlphaComponent(0.25).cgColor,
+               page.withAlphaComponent(0).cgColor]
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        updateColorsSilently()
+        blur.frame = bounds
+        blurMask.frame = bounds
+        wash.frame = bounds
+        let solid = UIAccessibility.isReduceTransparencyEnabled
+        if bounds.height > 0 {
+            let run = max(0, (bounds.height - 26) / bounds.height)
+            if solid {
+                blurMask.locations = [0, NSNumber(value: Double(run)), 1]
+                wash.locations = [0, NSNumber(value: Double(run)), 1]
+            } else {
+                let whole = min((window?.safeAreaInsets.top ?? 0) * 0.75, bounds.height * 0.5)
+                blurMask.locations = [0, NSNumber(value: Double(whole / bounds.height)), 1]
+                wash.locations = [0, 0.5, 1]
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func updateColorsSilently() {
+        let solid = UIAccessibility.isReduceTransparencyEnabled
+        blur.isHidden = solid
+        blur.layer.mask = solid ? nil : blurMask
+        let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
+        wash.colors = solid
+            ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
+            : [page.withAlphaComponent(0.5).cgColor, page.withAlphaComponent(0.25).cgColor,
+               page.withAlphaComponent(0).cgColor]
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.userInterfaceStyle != previousTraitCollection?.userInterfaceStyle {
+            updateColors()
+        }
+    }
+}
+
 /// The host around the flipped table, mirroring HQ's `edgeHost`: a still, unflipped scroll view
 /// owns the table so the iOS 26 soft top edge effect can draw the glass fade behind the floating
 /// header — a flipped table's own top edge sits at the screen's bottom, the wrong end.
 final class TranscriptContainerView: UIView {
     let edgeHost = UIScrollView()
     let topEdgeElement = UIView()
+    private let standIn = TranscriptEdgeStandIn()
     private(set) var table: TranscriptTableView?
     private let topEdgeHeight: CGFloat = 78
 
@@ -113,10 +202,15 @@ final class TranscriptContainerView: UIView {
         topEdgeElement.isUserInteractionEnabled = false
         topEdgeElement.backgroundColor = .clear
         addSubview(topEdgeElement)
+        // HQ's iOS chat top: a soft blurred fade that stays whole behind the header and thins
+        // through the glass controls to nothing at its foot. On iOS 26 the system's own top edge
+        // is hidden in HQ's Native look (`updateMobileTopEdgeLook`) and this stand-in is the fade.
+        addSubview(standIn)
         if #available(iOS 26.0, *) {
             table.topEdgeEffect.isHidden = true
             table.bottomEdgeEffect.isHidden = true
             edgeHost.topEdgeEffect.style = .soft
+            edgeHost.topEdgeEffect.isHidden = true
             edgeHost.bottomEdgeEffect.style = .soft
             edgeHost.bottomEdgeEffect.isHidden = true
             let topEdge = UIScrollEdgeElementContainerInteraction()
@@ -133,6 +227,7 @@ final class TranscriptContainerView: UIView {
         edgeHost.contentSize = bounds.size
         topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
                                       height: min(topEdgeHeight, bounds.height))
+        standIn.frame = topEdgeElement.frame
     }
 }
 

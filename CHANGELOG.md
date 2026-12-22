@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.821
+
+- **Chat top fade matches HQ's iOS implementation** — adds HQ's `ChatEdgeStandIn` equivalent: an ultra-thin material blur held whole behind the header and masked through the glass controls to nothing at its foot, under a light page-colour wash, above the still edge host. The system top edge effect is hidden in the Native look exactly as HQ does it.
+- **Reply banner is compact again** — the blue accent capsule is pinned to the two-line text height (34 pt) and the banner refuses vertical expansion, so it stays a slim well inside the composer instead of ballooning to half the screen.
+
+
 ## 0.1.820
 
 - **Top-bar liquid-glass fade restored on iOS** — the transcript table now sits inside a still, unflipped `UIScrollView` edge host with a soft `UIScrollEdgeEffect` and a `UIScrollEdgeElementContainerInteraction` over the floating header, the same technique HQ uses. Rows passing under the chat header blur and fade again instead of cutting off cleanly beneath the glass controls.

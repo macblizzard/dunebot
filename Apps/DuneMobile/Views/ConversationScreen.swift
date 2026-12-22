@@ -1304,8 +1304,7 @@ struct ConversationScreen: View {
         HStack(alignment: .center, spacing: 10) {
             Capsule()
                 .fill(Tokens.accent)
-                .frame(width: 3)
-                .padding(.vertical, 2)
+                .frame(width: 3, height: 34)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Replying to \(reply.author)")
                     .font(TypeScale.font(TypeScale.sm, weight: .semibold))
@@ -1339,6 +1338,7 @@ struct ConversationScreen: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Tokens.surfaceRaised.opacity(0.92))
         )
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("composerReplyBanner")
     }

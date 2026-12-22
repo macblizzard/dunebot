@@ -20,6 +20,8 @@ class ReplyBannerStyleTests(unittest.TestCase):
         self.assertNotIn('Text("Replying to \\(reply.author): ', SCREEN)
         banner = SCREEN.split("private func replyBanner(for reply: AppModel.ReplyTarget)", 1)[1].split("private var composerAreaContent", 1)[0]
         self.assertIn(".fill(Tokens.accent)", banner)
+        self.assertIn(".frame(width: 3, height: 34)", banner)
+        self.assertIn(".fixedSize(horizontal: false, vertical: true)", banner)
         self.assertIn('Text("Replying to \\(reply.author)")', banner)
         self.assertIn(".foregroundStyle(Tokens.accentText)", banner)
         self.assertIn("reply.snippet.replacingOccurrences(of: \"\\n\", with: \" \")", banner)
@@ -40,11 +42,17 @@ class TopBarGlassEdgeTests(unittest.TestCase):
         for text in ("final class TranscriptContainerView: UIView", "let edgeHost = UIScrollView()",
                      "edgeHost.isScrollEnabled = false", "edgeHost.contentInsetAdjustmentBehavior = .never",
                      "table.topEdgeEffect.isHidden = true", "table.bottomEdgeEffect.isHidden = true",
-                     "edgeHost.topEdgeEffect.style = .soft", "UIScrollEdgeElementContainerInteraction()",
-                     "topEdge.scrollView = edgeHost", "topEdge.edge = .top",
-                     "topEdgeElement.addInteraction(topEdge)"):
+                     "edgeHost.topEdgeEffect.style = .soft", "edgeHost.topEdgeEffect.isHidden = true",
+                     "UIScrollEdgeElementContainerInteraction()", "topEdge.scrollView = edgeHost",
+                     "topEdge.edge = .top", "topEdgeElement.addInteraction(topEdge)"):
             self.assertIn(text, table)
         self.assertIn("func makeUIView(context: Context) -> TranscriptContainerView", table)
         self.assertIn("edgeHost.addSubview(table)", table)
         self.assertIn("addSubview(topEdgeElement)", table)
         self.assertIn("topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width", table)
+        self.assertIn("final class TranscriptEdgeStandIn: UIView", table)
+        self.assertIn("UIBlurEffect(style: .systemUltraThinMaterial)", table)
+        self.assertIn("addSubview(standIn)", table)
+        self.assertIn("standIn.frame = topEdgeElement.frame", table)
+        self.assertIn("page.withAlphaComponent(0.5)", table)
+        self.assertIn("UIAccessibility.isReduceTransparencyEnabled", table)
