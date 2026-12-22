@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.820
+
+- **Reply-to banner restyled like the reference** — when replying to a specific message on the phone, the strip now lives inside the composer card above the field: a lifted rounded well with a blue vertical accent, a bold blue "Replying to <name>" label, one muted truncated line of the quoted message, and a bare × on the right. The old thin inline arrow row above the composer is gone.
+
+
 ## 0.1.819
 
 - **Fix upside-down transcript text and the flat chat header after the table port** — the flipped transcript table now counter-flips the hosted SwiftUI rows with a scale effect (cell content-view transforms are ignored by `UIHostingConfiguration`), so glyphs and line order read upright. The chat header is an overlay on the table on every iOS version so rows scroll beneath its Liquid Glass controls again and the glass has content to refract, restoring the top-bar transparency.

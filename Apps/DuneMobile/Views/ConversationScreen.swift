@@ -1298,6 +1298,51 @@ struct ConversationScreen: View {
             }
     }
 
+    /// The reply strip inside the composer card: a lifted rounded well with a blue accent bar,
+    /// a bold blue "Replying to …" label, one muted line of the quoted message and a bare ×.
+    private func replyBanner(for reply: AppModel.ReplyTarget) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Capsule()
+                .fill(Tokens.accent)
+                .frame(width: 3)
+                .padding(.vertical, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Replying to \(reply.author)")
+                    .font(TypeScale.font(TypeScale.sm, weight: .semibold))
+                    .foregroundStyle(Tokens.accentText)
+                    .lineLimit(1)
+                Text(reply.snippet.replacingOccurrences(of: "\n", with: " "))
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Button {
+                Haptics.selection()
+                model.clearReply()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Tokens.textMuted)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel reply")
+            .accessibilityIdentifier("composerReplyCancel")
+            .duneFocusQuiet()
+        }
+        .padding(.leading, 11)
+        .padding(.trailing, 7)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Tokens.surfaceRaised.opacity(0.92))
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("composerReplyBanner")
+    }
+
     private var composerAreaContent: some View {
         VStack(spacing: 0) {
             // The conversation's own line, above everything else in the composer: what the loop is
@@ -1381,27 +1426,6 @@ struct ConversationScreen: View {
             // Nothing sits above the field, and no hairline either: the composer floats, and a
             // full-width rule under a floating capsule re-draws the bar it was meant to replace.
 
-            if let reply = model.replyTarget {
-                HStack(spacing: 6) {
-                    Image(systemName: "arrowshape.turn.up.left")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("Replying to \(reply.author): \(reply.snippet.replacingOccurrences(of: "\n", with: " "))")
-                        .font(TypeScale.font(TypeScale.caption))
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    Button { model.clearReply() } label: {
-                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Cancel reply")
-                    .duneFocusQuiet()
-                }
-                .foregroundStyle(Tokens.textMuted)
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
             // What the host did with a message sent while the turn was running.
             if let notice = model.deliveryNotice {
                 Text(notice)
@@ -1475,7 +1499,8 @@ struct ConversationScreen: View {
                                                             presentation: model.presentation),
                      // The caret belongs to this screen, so the tap that arrives before the
                      // conversation has opened can be honoured the moment it has.
-                     focus: $composerFocused)
+                     focus: $composerFocused,
+                     replyHeader: model.replyTarget.map { AnyView(replyBanner(for: $0)) })
                 // The same gutter the bubbles stop at: a composer 4 pt wider on each side is what
                 // made a chat look tilted against its own text.
                 .padding(.horizontal, Geometry.chatGutter)

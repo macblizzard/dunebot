@@ -1,0 +1,34 @@
+"""The phone's reply-to strip is a lifted well inside the composer card, per the reference."""
+
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+COMPOSER = (ROOT / "Sources/DuneUI/Composer.swift").read_text(encoding="utf-8")
+SCREEN = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
+
+
+class ReplyBannerStyleTests(unittest.TestCase):
+    def test_composer_renders_the_reply_header_inside_its_card(self) -> None:
+        self.assertIn("private let replyHeader: AnyView?", COMPOSER)
+        self.assertIn("replyHeader: AnyView? = nil", COMPOSER)
+        self.assertIn("if let replyHeader {", COMPOSER)
+        self.assertLess(COMPOSER.index("if let replyHeader {"), COMPOSER.index("if queuedCount > 0"))
+
+    def test_phone_passes_the_styled_reply_banner_into_the_composer(self) -> None:
+        self.assertIn("replyHeader: model.replyTarget.map { AnyView(replyBanner(for: $0)) }", SCREEN)
+        self.assertNotIn('Text("Replying to \\(reply.author): ', SCREEN)
+        banner = SCREEN.split("private func replyBanner(for reply: AppModel.ReplyTarget)", 1)[1].split("private var composerAreaContent", 1)[0]
+        self.assertIn(".fill(Tokens.accent)", banner)
+        self.assertIn('Text("Replying to \\(reply.author)")', banner)
+        self.assertIn(".foregroundStyle(Tokens.accentText)", banner)
+        self.assertIn("reply.snippet.replacingOccurrences(of: \"\\n\", with: \" \")", banner)
+        self.assertIn('Image(systemName: "xmark")', banner)
+        self.assertIn("Tokens.surfaceRaised.opacity(0.92)", banner)
+        self.assertIn('accessibilityIdentifier("composerReplyBanner")', banner)
+        self.assertIn('accessibilityIdentifier("composerReplyCancel")', banner)
+        self.assertIn(".duneFocusQuiet()", banner)
+
+
+if __name__ == "__main__":
+    unittest.main()
