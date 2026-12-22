@@ -32,3 +32,19 @@ class ReplyBannerStyleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TopBarGlassEdgeTests(unittest.TestCase):
+    def test_table_sits_in_hq_style_edge_host_with_soft_top_effect(self) -> None:
+        table = (ROOT / "Apps/DuneMobile/Views/TranscriptTable.swift").read_text(encoding="utf-8")
+        for text in ("final class TranscriptContainerView: UIView", "let edgeHost = UIScrollView()",
+                     "edgeHost.isScrollEnabled = false", "edgeHost.contentInsetAdjustmentBehavior = .never",
+                     "table.topEdgeEffect.isHidden = true", "table.bottomEdgeEffect.isHidden = true",
+                     "edgeHost.topEdgeEffect.style = .soft", "UIScrollEdgeElementContainerInteraction()",
+                     "topEdge.scrollView = edgeHost", "topEdge.edge = .top",
+                     "topEdgeElement.addInteraction(topEdge)"):
+            self.assertIn(text, table)
+        self.assertIn("func makeUIView(context: Context) -> TranscriptContainerView", table)
+        self.assertIn("edgeHost.addSubview(table)", table)
+        self.assertIn("addSubview(topEdgeElement)", table)
+        self.assertIn("topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width", table)

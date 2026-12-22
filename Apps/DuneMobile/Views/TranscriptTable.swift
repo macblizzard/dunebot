@@ -48,7 +48,8 @@ struct TranscriptTableHost: UIViewRepresentable {
         return coordinator
     }
 
-    func makeUIView(context: Context) -> TranscriptTableView {
+    func makeUIView(context: Context) -> TranscriptContainerView {
+        let container = TranscriptContainerView()
         let table = TranscriptTableView(frame: .zero, style: .plain)
         table.transform = CGAffineTransform(scaleX: 1, y: -1)
         table.backgroundColor = .clear
@@ -72,17 +73,66 @@ struct TranscriptTableHost: UIViewRepresentable {
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.prefetchDataSource = context.coordinator
+        container.install(table: table)
         context.coordinator.attach(to: table)
-        return table
+        return container
     }
 
-    func updateUIView(_ uiView: TranscriptTableView, context: Context) {
+    func updateUIView(_ uiView: TranscriptContainerView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.apply(rows: rows)
     }
 
-    static func dismantleUIView(_ uiView: TranscriptTableView, coordinator: TranscriptTableCoordinator) {
+    static func dismantleUIView(_ uiView: TranscriptContainerView, coordinator: TranscriptTableCoordinator) {
         coordinator.detach()
+    }
+}
+
+/// The host around the flipped table, mirroring HQ's `edgeHost`: a still, unflipped scroll view
+/// owns the table so the iOS 26 soft top edge effect can draw the glass fade behind the floating
+/// header — a flipped table's own top edge sits at the screen's bottom, the wrong end.
+final class TranscriptContainerView: UIView {
+    let edgeHost = UIScrollView()
+    let topEdgeElement = UIView()
+    private(set) var table: TranscriptTableView?
+    private let topEdgeHeight: CGFloat = 78
+
+    func install(table: TranscriptTableView) {
+        self.table = table
+        backgroundColor = .clear
+        edgeHost.backgroundColor = .clear
+        edgeHost.isScrollEnabled = false
+        edgeHost.contentInsetAdjustmentBehavior = .never
+        edgeHost.showsVerticalScrollIndicator = false
+        edgeHost.showsHorizontalScrollIndicator = false
+        edgeHost.scrollsToTop = false
+        edgeHost.clipsToBounds = false
+        addSubview(edgeHost)
+        edgeHost.addSubview(table)
+
+        topEdgeElement.isUserInteractionEnabled = false
+        topEdgeElement.backgroundColor = .clear
+        addSubview(topEdgeElement)
+        if #available(iOS 26.0, *) {
+            table.topEdgeEffect.isHidden = true
+            table.bottomEdgeEffect.isHidden = true
+            edgeHost.topEdgeEffect.style = .soft
+            edgeHost.bottomEdgeEffect.style = .soft
+            edgeHost.bottomEdgeEffect.isHidden = true
+            let topEdge = UIScrollEdgeElementContainerInteraction()
+            topEdge.scrollView = edgeHost
+            topEdge.edge = .top
+            topEdgeElement.addInteraction(topEdge)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        edgeHost.frame = bounds
+        table?.frame = edgeHost.bounds
+        edgeHost.contentSize = bounds.size
+        topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
+                                      height: min(topEdgeHeight, bounds.height))
     }
 }
 

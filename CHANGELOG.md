@@ -2,6 +2,7 @@
 
 ## 0.1.820
 
+- **Top-bar liquid-glass fade restored on iOS** — the transcript table now sits inside a still, unflipped `UIScrollView` edge host with a soft `UIScrollEdgeEffect` and a `UIScrollEdgeElementContainerInteraction` over the floating header, the same technique HQ uses. Rows passing under the chat header blur and fade again instead of cutting off cleanly beneath the glass controls.
 - **Reply-to banner restyled like the reference** — when replying to a specific message on the phone, the strip now lives inside the composer card above the field: a lifted rounded well with a blue vertical accent, a bold blue "Replying to <name>" label, one muted truncated line of the quoted message, and a bare × on the right. The old thin inline arrow row above the composer is gone.
 
 
