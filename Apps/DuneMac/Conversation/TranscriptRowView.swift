@@ -44,6 +44,8 @@ struct TranscriptRowView: View {
     /// is not worth showing. It is also why Delete can never appear on the streaming bubble: that
     /// bubble is not a row at all, so it has no menu to carry it.
     var turnRunning: Bool = false
+    /// The reader's preference for Thought blocks: open on arrival unless they collapsed it.
+    var reasoningExpanded: Bool = true
     /// The attribution line on a bot-to-bot message asks the transcript to open the pair's exchange
     /// (the sheet lives there: a row is torn down as it scrolls and a sheet it owns goes with it).
     var onOpenPair: ((String) -> Void)? = nil
@@ -70,6 +72,7 @@ struct TranscriptRowView: View {
     var reaction: (String) -> String? = { _ in nil }
     var onReact: (String, String?) -> Void = { _, _ in }
     @State private var showingReactions = false
+    @State private var reasoningOpen = true
     /// The row's handle on the AppKit view that owns this message's menu.
     ///
     /// The menu itself is raised by a right-click (or ctrl-click) anywhere in the row — the row has
@@ -1070,38 +1073,58 @@ struct TranscriptRowView: View {
     /// Recessed and quiet: it explains the answer rather than competing with it, which is why it
     /// is dim text and not a bubble.
     private var reasoningRow: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Tokens.textTertiary)
-                .padding(.top, 3)
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeOut(duration: 0.14)) { reasoningOpen.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Text("Thought")
+                        .font(TypeScale.font(TypeScale.label))
+                        .foregroundStyle(Tokens.textMuted)
+                    Image(systemName: reasoningOpen ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(Tokens.textTertiary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Thought")
+            .accessibilityHint(reasoningOpen ? "Collapse thought" : "Expand thought")
+            .duneFocusQuiet()
 
-            // Reasoning can be as long as the answer: a body like any other, clamped past fifty
-            // lines, and plain text either way so opening it needs no parse.
-            ClampedBody(TranscriptClamp.Body(text: entry.text),
-                        messageID: entry.id,
-                        font: TypeScale.font(TypeScale.label),
-                        color: Tokens.textMuted,
-                        lineSpacing: 3,
-                        whole: {
-                            Text(entry.text)
-                                .font(TypeScale.font(TypeScale.label))
-                                .foregroundStyle(Tokens.textMuted)
-                                .lineSpacing(3)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                        },
-                        expanded: {
-                            Text(entry.text)
-                                .font(TypeScale.font(TypeScale.label))
-                                .foregroundStyle(Tokens.textMuted)
-                                .lineSpacing(3)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                        })
+            if reasoningOpen {
+                ClampedBody(TranscriptClamp.Body(text: entry.text),
+                            messageID: entry.id,
+                            font: TypeScale.font(TypeScale.sm),
+                            color: Tokens.textMuted,
+                            lineSpacing: 3,
+                            whole: {
+                                Text(entry.text)
+                                    .font(TypeScale.font(TypeScale.sm))
+                                    .italic()
+                                    .foregroundStyle(Tokens.textMuted)
+                                    .lineSpacing(3)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            },
+                            expanded: {
+                                Text(entry.text)
+                                    .font(TypeScale.font(TypeScale.sm))
+                                    .italic()
+                                    .foregroundStyle(Tokens.textMuted)
+                                    .lineSpacing(3)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            })
+                    .padding(.bottom, 8)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityLabel("Reasoning: \(entry.text)")
+        .accessibilityLabel("Thought: \(entry.text)")
     }
 
     // MARK: System

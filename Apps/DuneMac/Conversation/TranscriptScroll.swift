@@ -354,6 +354,7 @@ struct TranscriptScroll: View {
                           onReply: { model.reply(to: $0) },
                           onQuote: { model.quote($0.text) },
                           turnRunning: model.isStreaming,
+                          reasoningExpanded: model.reasoningExpandedByDefault,
                           onOpenPair: { peer in pairPeer = peer },
                           fetchCard: { id, session, message in
                               try await model.fetchCard(id: id, session: session, message: message)
@@ -752,7 +753,7 @@ struct MacReasoningBlock: View {
 
     @State private var expanded: Bool
 
-    init(text: String, startsExpanded: Bool = false) {
+    init(text: String, startsExpanded: Bool = true) {
         self.text = text
         self.startsExpanded = startsExpanded
         _expanded = State(initialValue: startsExpanded)
@@ -763,43 +764,52 @@ struct MacReasoningBlock: View {
             Button {
                 withAnimation(.easeOut(duration: 0.14)) { expanded.toggle() }
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Tokens.textTertiary)
-                    Text("Reasoning")
-                        .font(TypeScale.font(TypeScale.label, weight: .semibold))
+                HStack(spacing: 5) {
+                    Text("Thought")
+                        .font(TypeScale.font(TypeScale.label))
                         .foregroundStyle(Tokens.textMuted)
-                    Spacer(minLength: 8)
-                    DisclosureGlyph(expanded: expanded)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(Tokens.textTertiary)
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
+                .padding(.vertical, 4)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Reasoning")
-            .accessibilityHint(expanded ? "Collapse reasoning" : "Expand reasoning")
+            .accessibilityLabel("Thought")
+            .accessibilityHint(expanded ? "Collapse thought" : "Expand thought")
             .duneFocusQuiet()
 
             if expanded {
-                Text(text)
-                    .font(TypeScale.font(TypeScale.md))
-                    .foregroundStyle(Tokens.textMuted)
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 11)
-                    .padding(.bottom, 10)
+                ClampedBody(TranscriptClamp.Body(text: text),
+                            messageID: "mac:thought:\(text.prefix(24))",
+                            font: TypeScale.font(TypeScale.sm),
+                            color: Tokens.textMuted,
+                            lineSpacing: 3,
+                            whole: {
+                                Text(text)
+                                    .font(TypeScale.font(TypeScale.sm))
+                                    .italic()
+                                    .foregroundStyle(Tokens.textMuted)
+                                    .lineSpacing(3)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            },
+                            expanded: {
+                                Text(text)
+                                    .font(TypeScale.font(TypeScale.sm))
+                                    .italic()
+                                    .foregroundStyle(Tokens.textMuted)
+                                    .lineSpacing(3)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            })
+                    .padding(.bottom, 8)
             }
         }
-        .background(Tokens.surface.opacity(0.7),
-                    in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous)
-                .strokeBorder(Tokens.border, lineWidth: 1)
-        )
     }
 }
 

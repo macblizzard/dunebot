@@ -1390,7 +1390,7 @@ struct MobileReasoningBlock: View {
 
     @State private var expanded: Bool
 
-    init(text: String, standaloneMenu: Bool = true, startsExpanded: Bool = false, messageID: String = "") {
+    init(text: String, standaloneMenu: Bool = true, startsExpanded: Bool = true, messageID: String = "") {
         self.text = text
         self.standaloneMenu = standaloneMenu
         self.startsExpanded = startsExpanded
@@ -1404,26 +1404,23 @@ struct MobileReasoningBlock: View {
                 Haptics.selection()
                 withAnimation(Motion.toolCard) { expanded.toggle() }
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Tokens.textTertiary)
-
-                    Text("Reasoning")
-                        .font(TypeScale.font(TypeScale.label, weight: .semibold))
+                HStack(spacing: 5) {
+                    Text("Thought")
+                        .font(TypeScale.font(TypeScale.label))
                         .foregroundStyle(Tokens.textMuted)
 
-                    Spacer(minLength: 8)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(Tokens.textTertiary)
 
-                    DisclosureGlyph(expanded: expanded)
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
+                .padding(.vertical, 4)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Reasoning")
-            .accessibilityHint(expanded ? "Collapse reasoning" : "Expand reasoning")
+            .accessibilityLabel("Thought")
+            .accessibilityHint(expanded ? "Collapse thought" : "Expand thought")
             .duneFocusQuiet()
 
             if expanded {
@@ -1431,12 +1428,13 @@ struct MobileReasoningBlock: View {
                 // fifty lines the tail waits behind the same button.
                 ClampedBody(TranscriptClamp.Body(text: text),
                             messageID: messageID.isEmpty ? "reasoning" : messageID + ":reasoning",
-                            font: TypeScale.font(TypeScale.md),
+                            font: TypeScale.font(TypeScale.sm),
                             color: Tokens.textMuted,
                             lineSpacing: 3,
                             whole: {
                                 Text(text)
-                                    .font(TypeScale.font(TypeScale.md))
+                                    .font(TypeScale.font(TypeScale.sm))
+                                    .italic()
                                     .foregroundStyle(Tokens.textMuted)
                                     .lineSpacing(3)
                                     .textSelection(.enabled)
@@ -1445,23 +1443,18 @@ struct MobileReasoningBlock: View {
                             },
                             expanded: {
                                 Text(text)
-                                    .font(TypeScale.font(TypeScale.md))
+                                    .font(TypeScale.font(TypeScale.sm))
+                                    .italic()
                                     .foregroundStyle(Tokens.textMuted)
                                     .lineSpacing(3)
                                     .textSelection(.enabled)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             })
-                    .padding(.horizontal, 11)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 8)
                     .transition(.opacity)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
-                .fill(Tokens.sheetInset)
-        )
-        .hairlineBorder()
         .animation(Motion.toolCard, value: expanded)
         .modifier(MobileStandaloneShareMenu(enabled: standaloneMenu, text: text))
     }

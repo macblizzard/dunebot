@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.814
+
+- **Thought rows match Hermes** — reasoning appears inline as a flat "Thought" label with an inline chevron and italic muted body, expanded by default, on both iPhone and Mac. Tap "Thought" to collapse it. Finished reasoning rows on the Mac are now collapsible too, and the boxed "Reasoning" card with the sparkle icon is gone.
+
+
 ## 0.1.813
 
 - **A visible More hub** — the bot list has a More button opening a tile grid with search and pinning: Jobs, Usage, Status, Tasks, Artifacts and Settings. The Mac sidebar's floor has the same More button; pinned and latest artifacts appear as a shelf of live tiles at the top of the hub.

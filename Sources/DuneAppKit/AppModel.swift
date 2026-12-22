@@ -953,7 +953,7 @@ public final class AppModel: ObservableObject {
         // for an unset key, which would ship reasoning and tool output hidden on first launch.
         let defaults = Self.defaults
         showReasoning = defaults.object(forKey: Keys.showReasoning) as? Bool ?? true
-        reasoningExpandedByDefault = defaults.object(forKey: Keys.reasoningExpanded) as? Bool ?? false
+        reasoningExpandedByDefault = defaults.object(forKey: Keys.reasoningExpanded) as? Bool ?? true
         showToolCalls = defaults.object(forKey: Keys.showToolCalls) as? Bool ?? true
         // "Start a new chat after". Read as the raw choice and sanitised: an unset key means the
         // shipped default (2,000), and a value no picker can show falls back to it rather than
