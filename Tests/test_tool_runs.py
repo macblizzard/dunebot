@@ -63,7 +63,7 @@ class AppTests(unittest.TestCase):
     def test_the_running_calls_are_folded_in_not_drawn_twice(self) -> None:
         # The phone used to draw its live tools in a section of their own; inside the grouped rows
         # they would appear twice.
-        self.assertIn("model.visibleLiveToolEntries", IOS_CHAT)
+        self.assertIn("model.visibleLiveTurnEntries", IOS_CHAT)
         self.assertNotIn("liveToolsSection", IOS_CHAT)
         self.assertIn("running: runningToolIDs", IOS_CHAT)
 

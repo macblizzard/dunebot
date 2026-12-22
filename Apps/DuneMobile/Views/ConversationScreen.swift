@@ -1113,7 +1113,7 @@ struct ConversationScreen: View {
             // regroup rather than serve the undecorated rows it already holds.
             ForEach(rowCache.rows(model.visibleTranscript,
                                   generation: model.transcriptGeneration,
-                                  appending: model.visibleLiveToolEntries,
+                                  appending: model.visibleLiveTurnEntries,
                                   running: runningToolIDs), id: \.id) { row in
                 switch row {
                 case .entry(let entry):
@@ -1168,11 +1168,6 @@ struct ConversationScreen: View {
                     .font(TypeScale.font(TypeScale.sm))
                     .foregroundStyle(Tokens.textSecondary)
                     .accessibilityIdentifier("compactionNotice")
-            }
-
-            if model.showReasoning, !model.reasoningText.isEmpty {
-                MobileReasoningBlock(text: model.reasoningText,
-                                     startsExpanded: model.reasoningExpandedByDefault)
             }
 
             // The running calls are already in the grouped rows above (`visibleLiveToolEntries`), so

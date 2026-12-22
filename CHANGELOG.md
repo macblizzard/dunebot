@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.815
+
+- **Thought blocks now sit inline between tool calls** — during a turn, each reasoning stretch becomes its own flat Thought block in the order it happened, with the tool rows between them, instead of one reasoning block collected after all the tools. Completed Thought segments and tool rows are written to the transcript in that same order on both iPhone and Mac.
+
+
 ## 0.1.814
 
 - **Thought rows match Hermes** — reasoning appears inline as a flat "Thought" label with an inline chevron and italic muted body, expanded by default, on both iPhone and Mac. Tap "Thought" to collapse it. Finished reasoning rows on the Mac are now collapsible too, and the boxed "Reasoning" card with the sparkle icon is gone.

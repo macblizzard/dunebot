@@ -312,6 +312,37 @@ public final class AppModel: ObservableObject {
     /// the answer instead of under it.
     @Published public private(set) var liveTools: [LiveTool] = []
 
+    /// One step of the running turn in the order it actually happened: a reasoning stretch, or a
+    /// tool call. The transcript draws these inline (Thought blocks between tool rows) instead of
+    /// parking all reasoning in one block after every tool.
+    public enum LiveTurnStep: Identifiable, Equatable {
+        case thought(ThoughtSegment)
+        case tool(String)
+
+        public var id: String {
+            switch self {
+            case .thought(let segment): return segment.id
+            case .tool(let id): return "tool-\(id)"
+            }
+        }
+    }
+
+    public struct ThoughtSegment: Identifiable, Equatable {
+        public let id: String
+        public var text: String
+        public init(id: String, text: String) {
+            self.id = id
+            self.text = text
+        }
+    }
+
+    @Published public private(set) var liveTurnSteps: [LiveTurnStep] = []
+
+    private func noteActivityTool(_ callID: String) {
+        guard !liveTurnSteps.contains(where: { if case .tool(let id) = $0 { return id == callID } else { return false } }) else { return }
+        liveTurnSteps.append(.tool(callID))
+    }
+
     public struct LiveTool: Identifiable, Equatable {
         /// `tool_id` from the wire — the identity `tool.complete` matches against.
         public let id: String
@@ -2092,6 +2123,7 @@ public final class AppModel: ObservableObject {
         flushLiveTools()
         setStreamed("")
         reasoningText = ""
+        liveTurnSteps = []
         sealedInterimKeys.removeAll()
         sealedCommentary.removeAll()
         isStreaming = false
@@ -2643,6 +2675,7 @@ public final class AppModel: ObservableObject {
         earlierAnchor = nil
         setStreamed("")
         reasoningText = ""
+        liveTurnSteps = []
         liveTools = []
         isStreaming = false
         runningSessions = []
@@ -2738,6 +2771,7 @@ public final class AppModel: ObservableObject {
         turnRowStart = 0
         setStreamed("")
         reasoningText = ""
+        liveTurnSteps = []
         liveTools = []
         isStreaming = false
         runningSessions = []
@@ -2927,6 +2961,7 @@ public final class AppModel: ObservableObject {
         turnRowStart = 0
         setStreamed("")
         reasoningText = ""
+        liveTurnSteps = []
         liveTools = []
         isStreaming = false
         restoreContextUsage(for: selectedBotID, session: id)
@@ -3097,6 +3132,7 @@ public final class AppModel: ObservableObject {
         if !isMidTurn {
             setStreamed("")
             reasoningText = ""
+            liveTurnSteps = []
             compactionNotice = nil
             isStreaming = true
             runningSessions.insert(sid)
@@ -3544,6 +3580,7 @@ public final class AppModel: ObservableObject {
         pendingRequests = []
         setStreamed("")
         reasoningText = ""
+        liveTurnSteps = []
         liveTools = []
         isStreaming = false
         // The conversation this number was measured on is being forgotten, so the stored copy goes
@@ -6891,6 +6928,12 @@ public final class AppModel: ObservableObject {
             isStreaming = true
             runningSessions.insert(session)
             reasoningText += text
+            if case .thought(var segment)? = liveTurnSteps.last {
+                segment.text += text
+                liveTurnSteps[liveTurnSteps.count - 1] = .thought(segment)
+            } else {
+                liveTurnSteps.append(.thought(ThoughtSegment(id: "reasoning-\(UUID().uuidString)", text: text)))
+            }
         case .botMessage(_, let entry):
             // The host has already stored it — writing the row into the transcript this window draws
             // is the whole event. A row that a re-read landed first replaces itself by id, so the
@@ -6917,18 +6960,10 @@ public final class AppModel: ObservableObject {
             // A completion with no text would otherwise leave a blank bubble beside the streamed
             // one; the deltas already hold the reply.
             let finalText = text.isEmpty ? streamedText : text
-            // Reasoning is a separate stream and used to be wiped here, so a turn's thinking was
-            // visible while it ran and gone the moment the answer landed.
-            if !reasoningText.isEmpty {
-                transcript.append(TranscriptEntry(id: "reasoning-\(UUID().uuidString)",
-                                                  role: .reasoning,
-                                                  text: reasoningText))
-            }
-            // The turn's tool cards become transcript rows *before* the answer: appending the
-            // assistant message first would push every card underneath the reply it produced,
-            // and leaving them in `liveTools` meant the next resume — which answers with the
-            // host's messages only — wiped them from the thread.
-            flushLiveTools()
+            // The turn's thoughts and tool cards become transcript rows in the order they
+            // happened, *before* the answer: appending the assistant message first would push
+            // every step underneath the reply it produced.
+            flushLiveTurnStep()
             appendAssistantRow(id: UUID().uuidString, text: finalText, at: Date())
             // The list's third line follows the conversation without waiting for a re-list.
             if let bot = selectedBotID, let line = Self.previewLine(finalText) {
@@ -6942,6 +6977,7 @@ public final class AppModel: ObservableObject {
             // carries no body still speaks what the streamed deltas built.
             lastCompletion = TurnCompletion(session: session, text: finalText)
             reasoningText = ""
+            liveTurnSteps = []
             sealedInterimKeys.removeAll()
             sealedCommentary.removeAll()
             runningSessions.remove(session)
@@ -7010,6 +7046,7 @@ public final class AppModel: ObservableObject {
             } else {
                 liveTools.append(LiveTool(id: callID, name: resolved, input: input))
             }
+            noteActivityTool(callID)
         case .toolProgress(let session, let callID, let text):
             guard session == selectedSessionID else { return }
             if let index = liveTools.firstIndex(where: { $0.id == callID }) {
@@ -7032,6 +7069,7 @@ public final class AppModel: ObservableObject {
                                           isRunning: false,
                                           durationMS: durationMS))
             }
+            noteActivityTool(callID)
         case .request(let request):
             // A question about a session the user is not looking at would sit under the wrong
             // conversation. Only filtered when we can tell: a request that names no session (or
@@ -7106,6 +7144,7 @@ public final class AppModel: ObservableObject {
             isStreaming = false
             runningSessions.remove(named)
             reasoningText = ""
+            liveTurnSteps = []
             ClientLog.note("host reported an error: \(message)", level: .error, category: "gateway")
         case .unknown:
             // `replay.gap`: the daemon's ring rolled past frames this client was owed, and the one
@@ -7435,6 +7474,46 @@ public final class AppModel: ObservableObject {
     public var visibleLiveToolEntries: [TranscriptEntry] {
         TranscriptVisibility.showsLiveCards(showToolCalls: showToolCalls, hasLiveTools: !liveTools.isEmpty)
             ? liveToolEntries : []
+    }
+
+    /// The running turn's timeline in order: Thought blocks broken by the tool calls that came
+    /// between them. This is what the transcript appends below the stored rows while streaming.
+    public var visibleLiveTurnEntries: [TranscriptEntry] {
+        liveTurnSteps.compactMap { item in
+            switch item {
+            case .thought(let segment):
+                guard showReasoning else { return nil }
+                return TranscriptEntry(id: segment.id, role: .reasoning, text: segment.text)
+            case .tool(let id):
+                guard showToolCalls, let tool = liveTools.first(where: { $0.id == id }) else { return nil }
+                return Self.toolEntry(for: tool)
+            }
+        }
+    }
+
+    /// Move the running turn's timeline (thought segments and tool cards) into the transcript in
+    /// order. Any tool that arrived without a timeline entry still lands at the end.
+    private func flushLiveTurnStep() {
+        var entries: [TranscriptEntry] = []
+        var seenTools = Set<String>()
+        for item in liveTurnSteps {
+            switch item {
+            case .thought(let segment):
+                guard !segment.text.isEmpty else { continue }
+                entries.append(TranscriptEntry(id: segment.id, role: .reasoning, text: segment.text))
+            case .tool(let id):
+                guard let tool = liveTools.first(where: { $0.id == id }) else { continue }
+                seenTools.insert(id)
+                entries.append(Self.toolEntry(for: tool))
+            }
+        }
+        for tool in liveTools where !seenTools.contains(tool.id) {
+            entries.append(Self.toolEntry(for: tool))
+        }
+        if !entries.isEmpty { transcript.append(contentsOf: entries) }
+        liveTools = []
+        liveTurnSteps = []
+        reasoningText = ""
     }
 
     /// The agent's task board for the conversation on screen.

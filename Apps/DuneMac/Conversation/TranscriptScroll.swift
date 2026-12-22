@@ -303,7 +303,7 @@ struct TranscriptScroll: View {
     private var groupedRows: [TranscriptRow] {
         rowCache.rows(model.visibleTranscript,
                       generation: model.transcriptGeneration,
-                      appending: model.visibleLiveToolEntries,
+                      appending: model.visibleLiveTurnEntries,
                       running: Set(model.visibleLiveToolEntries.map(\.id)))
     }
 
@@ -440,14 +440,6 @@ struct TranscriptScroll: View {
                                           lineWidth: 1.5)
                     )
                 }
-            }
-
-            // The model's thinking, while it is thinking. The phone has drawn this since reasoning
-            // landed; the Mac never did, so a reasoning model looked mute until the answer came.
-            if model.showReasoning, !model.reasoningText.isEmpty {
-                MacReasoningBlock(text: model.reasoningText,
-                                  startsExpanded: model.reasoningExpandedByDefault)
-                    .frame(maxWidth: Geometry.conversationMeasure, alignment: .leading)
             }
 
             if model.isStreaming {

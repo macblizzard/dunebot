@@ -119,7 +119,7 @@ class NothingOnTheMainActorWalksTheWholeTranscriptPerPage(unittest.TestCase):
     def test_the_whole_array_copy_is_gone_from_both_transcripts(self) -> None:
         for name, source in (("ios", IOS_SCREEN), ("mac", MAC_SCROLL)):
             self.assertNotIn("model.visibleTranscript + model.visibleLiveToolEntries", source, name)
-            self.assertIn("appending: model.visibleLiveToolEntries", source, name)
+            self.assertIn("appending: model.visibleLiveTurnEntries", source, name)
 
 
 class RowIdentityIsTheMessageId(unittest.TestCase):
