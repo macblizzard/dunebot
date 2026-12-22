@@ -175,7 +175,13 @@ public struct IncrementalMarkdown: Sendable {
                 let rest = line.dropFirst(level)
                 if level <= 6, rest.isEmpty || rest.first == " " || rest.first == "\t" {
                     flushParagraph()
-                    let title = rest.trimmingCharacters(in: .whitespaces)
+                    var title = rest.trimmingCharacters(in: .whitespaces)
+                    // Closing hashes require separation from the title (keep C#).
+                    let hashes = title.reversed().prefix(while: { $0 == "#" }).count
+                    let prefix = title.dropLast(hashes)
+                    if hashes > 0, prefix.isEmpty || prefix.last == " " || prefix.last == "\t" {
+                        title = prefix.trimmingCharacters(in: .whitespaces)
+                    }
                     append(.heading(level: level, text: title), at: lineOffset)
                     continue
                 }
