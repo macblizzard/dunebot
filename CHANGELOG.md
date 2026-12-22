@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.825
+
+- **Transcript rows no longer bounce while scrolling; top blur actually renders** — row heights are now measured and cached before the table sees a row (`estimatedRowHeight = 0`, fixed `heightForRowAt`), matching HQ's precomputed layouts so cells never self-size mid-scroll. The fade's blur is now masked through a plain wrapper view instead of masking the `UIVisualEffectView` itself, keeping the live backdrop under the gradient so the frost shows.
+
+
 ## 0.1.824
 
 - **Top fade gets its glass blur back and stops stuttering** — the stand-in no longer reassigns its blur mask and wash colours on every layout (which invalidated the live backdrop and made scrolling through the fade stutter); colours and mask are set only when appearance or accessibility changes, like HQ. The blur now stays whole through the header foot (`chromeTop * 0.75`) before fading out, so text passing beneath the header frosts like HQ instead of only dimming.

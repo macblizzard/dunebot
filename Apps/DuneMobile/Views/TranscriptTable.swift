@@ -59,8 +59,8 @@ struct TranscriptTableHost: UIViewRepresentable {
         table.estimatedSectionHeaderHeight = 0
         table.estimatedSectionFooterHeight = 0
         table.sectionHeaderTopPadding = 0
-        table.rowHeight = UITableView.automaticDimension
-        table.estimatedRowHeight = 90
+        table.rowHeight = 0
+        table.estimatedRowHeight = 0
         table.contentInsetAdjustmentBehavior = .never
         table.keyboardDismissMode = .interactive
         table.showsVerticalScrollIndicator = false
@@ -95,6 +95,7 @@ struct TranscriptTableHost: UIViewRepresentable {
 /// soft Liquid Glass fade over scrolled rows without waiting for a system edge effect.
 final class TranscriptEdgeStandIn: UIView {
     private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    private let blurHost = UIView()
     private let blurMask = CAGradientLayer()
     private let wash = CAGradientLayer()
     private var reduceToken: NSObjectProtocol?
@@ -102,10 +103,12 @@ final class TranscriptEdgeStandIn: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        addSubview(blur)
+        blurHost.isUserInteractionEnabled = false
+        addSubview(blurHost)
+        blurHost.addSubview(blur)
         blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
         blurMask.locations = [0, 0.55, 1]
-        blur.layer.mask = blurMask
+        blurHost.layer.mask = blurMask
         layer.addSublayer(wash)
         wash.locations = [0, 0.45, 1]
         updateColors()
@@ -126,7 +129,7 @@ final class TranscriptEdgeStandIn: UIView {
     private func updateColors() {
         let solid = UIAccessibility.isReduceTransparencyEnabled
         blur.isHidden = solid
-        blur.layer.mask = solid ? nil : blurMask
+        blurHost.layer.mask = solid ? nil : blurMask
         let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
         wash.colors = solid
             ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
@@ -139,6 +142,7 @@ final class TranscriptEdgeStandIn: UIView {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        blurHost.frame = bounds
         blur.frame = bounds
         blurMask.frame = bounds
         wash.frame = bounds
@@ -277,6 +281,8 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     var parent: TranscriptTableHost
     private weak var tableView: TranscriptTableView?
     weak var container: TranscriptContainerView?
+    private var heightCache: [String: CGFloat] = [:]
+    private var heightWidth: CGFloat = 0
     private var rows: [TranscriptTableRow] = []
     private(set) var isAtBottomNow = true
     private var dragging = false
@@ -320,8 +326,39 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
 
     // MARK: Rows & updates
 
+    private func heightKey(_ row: TranscriptTableRow) -> String { "\(row.id)|\(row.fingerprint)" }
+
+    /// Measure every new or changed row before the table sees it, so no cell ever resizes while
+    /// it scrolls on screen (HQ's precomputed layouts; `estimatedRowHeight = 0`).
+    private func measureHeights(_ list: [TranscriptTableRow], in table: UITableView) {
+        let width = table.bounds.width > 10 ? table.bounds.width : UIScreen.main.bounds.width
+        if abs(heightWidth - width) > 0.5 {
+            heightCache.removeAll(keepingCapacity: true)
+            heightWidth = width
+        }
+        var fresh: [String: CGFloat] = [:]
+        fresh.reserveCapacity(list.count)
+        for row in list {
+            let key = heightKey(row)
+            if let hit = heightCache[key] {
+                fresh[key] = hit
+                continue
+            }
+            let host = UIHostingController(rootView: row.view)
+            let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+            fresh[key] = max(1, ceil(size.height))
+        }
+        heightCache = fresh
+    }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard indexPath.row < rows.count else { return 0 }
+        return heightCache[heightKey(rows[indexPath.row])] ?? 0
+    }
+
     func apply(rows newRows: [TranscriptTableRow]) {
         guard let table = tableView else { return }
+        measureHeights(newRows, in: table)
         attachWindowGestureIfNeeded()
         let safeTop = container?.safeAreaInsets.top ?? table.safeAreaInsets.top
         let safeBottom = container?.safeAreaInsets.bottom ?? table.safeAreaInsets.bottom

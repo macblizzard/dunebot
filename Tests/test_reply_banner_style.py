@@ -64,6 +64,8 @@ class TopBarGlassEdgeTests(unittest.TestCase):
         self.assertIn("addSubview(standIn)", table)
         self.assertIn("standIn.frame = topEdgeElement.frame", table)
         self.assertIn("page.withAlphaComponent(0.24)", table)
+        self.assertIn("blurHost.addSubview(blur)", table)
+        self.assertIn("blurHost.layer.mask = solid ? nil : blurMask", table)
         self.assertIn("UIAccessibility.isReduceTransparencyEnabled", table)
         self.assertNotIn("updateColorsSilently", table)
         self.assertIn("chromeTop * 0.75", table)
