@@ -65,3 +65,5 @@ class TopBarGlassEdgeTests(unittest.TestCase):
         self.assertIn("standIn.frame = topEdgeElement.frame", table)
         self.assertIn("page.withAlphaComponent(0.24)", table)
         self.assertIn("UIAccessibility.isReduceTransparencyEnabled", table)
+        self.assertNotIn("updateColorsSilently", table)
+        self.assertIn("chromeTop * 0.75", table)

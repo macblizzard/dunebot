@@ -139,7 +139,6 @@ final class TranscriptEdgeStandIn: UIView {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        updateColorsSilently()
         blur.frame = bounds
         blurMask.frame = bounds
         wash.frame = bounds
@@ -150,23 +149,15 @@ final class TranscriptEdgeStandIn: UIView {
                 blurMask.locations = [0, NSNumber(value: Double(run)), 1]
                 wash.locations = [0, NSNumber(value: Double(run)), 1]
             } else {
-                let whole = min((window?.safeAreaInsets.top ?? 0) * 0.75, bounds.height * 0.5)
+                // HQ's hold is safeArea.top * 0.75, where its safe area reaches the bar's foot.
+                // This chat has no navigation bar: its header foot is the safe-area top + 56.
+                let chromeTop = (window?.safeAreaInsets.top ?? safeAreaInsets.top) + 56
+                let whole = min(chromeTop * 0.75, bounds.height * 0.5)
                 blurMask.locations = [0, NSNumber(value: Double(whole / bounds.height)), 1]
                 wash.locations = [0, 0.5, 1]
             }
         }
         CATransaction.commit()
-    }
-
-    private func updateColorsSilently() {
-        let solid = UIAccessibility.isReduceTransparencyEnabled
-        blur.isHidden = solid
-        blur.layer.mask = solid ? nil : blurMask
-        let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
-        wash.colors = solid
-            ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
-            : [page.withAlphaComponent(0.24).cgColor, page.withAlphaComponent(0.11).cgColor,
-               page.withAlphaComponent(0).cgColor]
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.824
+
+- **Top fade gets its glass blur back and stops stuttering** — the stand-in no longer reassigns its blur mask and wash colours on every layout (which invalidated the live backdrop and made scrolling through the fade stutter); colours and mask are set only when appearance or accessibility changes, like HQ. The blur now stays whole through the header foot (`chromeTop * 0.75`) before fading out, so text passing beneath the header frosts like HQ instead of only dimming.
+
+
 ## 0.1.823
 
 - **More see-through top fade, and the bottom reaches the screen edge** — the top stand-in's page wash is lightened to HQ's see-through look (0.24 → 0.11 → 0) so scrolled rows show through the blur; the fade ends at the header foot + 10 pt like HQ. The transcript and edge host now extend to the bottom edge behind the home indicator; HQ's soft bottom edge effect is left on for phones and the visual bottom inset adds the container's safe-area bottom so the last row clears the composer.
