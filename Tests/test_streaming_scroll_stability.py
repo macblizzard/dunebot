@@ -32,7 +32,6 @@ class TheTableMatchesHQsScrollPath(unittest.TestCase):
     def test_native_flipped_table_with_cell_reuse_and_prefetch(self) -> None:
         self.assertIn("struct TranscriptTableHost: UIViewRepresentable", TABLE)
         self.assertIn("table.transform = CGAffineTransform(scaleX: 1, y: -1)", TABLE)
-        self.assertIn("table.estimatedRowHeight = 0", TABLE)
         self.assertIn("table.rowHeight = 0", TABLE)
         self.assertIn("func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat", TABLE)
         self.assertIn("measureHeights(newRows, in: table)", TABLE)

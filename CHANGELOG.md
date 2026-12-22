@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.828
+
+- **Fix the card overlap crash and restore exact card heights** — removes the geometry-preference height feedback loop that reloaded rows during layout and crashed the app. Cells self-size again (`rowHeight = automaticDimension`, with HQ-style `UIHostingConfiguration`), while the measured heights feed UIKit's `estimatedHeightForRowAt` only, so scroll geometry stays close without ever locking a card to a stale height.
+
+
 ## 0.1.827
 
 - **Cards and messages stop overlapping** — every hosted row now reports its real laid-out SwiftUI height through a geometry preference; when a card finishes loading, an attachment arrives, or a row expands, the coordinator updates that row's cached height and reloads it while holding the reading anchor. Stable rows keep their precomputed fixed heights, so scrolling stays smooth without bounce.
