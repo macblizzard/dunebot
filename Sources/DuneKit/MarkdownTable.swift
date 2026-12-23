@@ -200,6 +200,7 @@ public enum MarkdownTableParser {
         guard !trimmed.hasPrefix("#"),
               !trimmed.hasPrefix(">"),
               !trimmed.hasPrefix("```"),
+              !trimmed.hasPrefix("~~~"),
               !trimmed.hasPrefix("- "),
               !trimmed.hasPrefix("* "),
               !trimmed.hasPrefix("+ ") else { return false }
