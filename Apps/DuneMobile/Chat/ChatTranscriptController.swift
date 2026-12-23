@@ -250,9 +250,6 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
     func containerDidLayout() {
         guard let table = tableView else { return }
         applyInsetsIfNeeded()
-        if rows.isEmpty, !pendingRows.isEmpty {
-            // A pending batch arrived before the table had a real width.
-        }
         table.layoutIfNeeded()
     }
 
