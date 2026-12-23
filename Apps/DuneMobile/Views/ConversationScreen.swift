@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import DuneKit
 import DuneAppKit
 import DuneA2UI
+import DuneCards
 import DuneUI
 import DuneVoice
 
@@ -1024,10 +1025,7 @@ struct ConversationScreen: View {
         for row in grouped.reversed() {
             switch row {
             case .entry(let entry):
-                rows.append(TranscriptTableRow(id: entry.id,
-                                               fingerprint: entryFingerprint(entry),
-                                               anchorIDs: [entry.id],
-                                               view: AnyView(entryRow(entry))))
+                rows.append(contentsOf: transcriptRows(for: entry))
             case .toolRun(let run):
                 let fp = run.entries.map(entryFingerprint).joined(separator: "~")
                 rows.append(TranscriptTableRow(id: run.id, fingerprint: fp,
@@ -1051,13 +1049,85 @@ struct ConversationScreen: View {
         return rows
     }
 
+    /// Expand a conversational entry into independent table rows: body, one row per native card,
+    /// then timestamp/reaction metadata. The table is flipped, so rows are returned bottom-to-top.
+    private func transcriptRows(for entry: TranscriptEntry) -> [TranscriptTableRow] {
+        guard entry.role == .user || entry.role == .assistant else {
+            return [TranscriptTableRow(id: entry.id,
+                                       fingerprint: entryFingerprint(entry),
+                                       anchorIDs: [entry.id],
+                                       view: AnyView(entryRow(entry)))]
+        }
+
+        let fingerprint = entryFingerprint(entry)
+        let metadataReaction = model.reaction(forRowID: entry.rowID, entryID: entry.id)
+        let hasTimestamp = entry.at != nil && TranscriptVisibility.hasContent(entry)
+        var result: [TranscriptTableRow] = []
+
+        if hasTimestamp || metadataReaction != nil {
+            let metadata = MobileTranscriptRow(
+                entry: entry,
+                transcriptPart: .metadata,
+                botID: bot.id,
+                reaction: metadataReaction,
+                onReact: { emoji in
+                    Task { await model.react(emoji, rowID: entry.rowID, entryID: entry.id) }
+                },
+                canReact: model.selectedSessionID != nil)
+            result.append(TranscriptTableRow(
+                id: "metadata::\(entry.id)",
+                fingerprint: "\(entry.at?.timeIntervalSince1970 ?? 0)|\(metadataReaction ?? "")",
+                layoutFingerprint: "metadata",
+                anchorIDs: [],
+                view: AnyView(metadata.environmentObject(app))))
+        }
+
+        if let refs = separateCardRefs(for: entry) {
+            for (index, ref) in refs.enumerated().reversed() {
+                let card = MobileTranscriptRow(entry: entry,
+                                               transcriptPart: .card(ref, index: index),
+                                               botID: bot.id)
+                result.append(TranscriptTableRow(
+                    id: "card::\(entry.id)::\(index)::\(ref.id)",
+                    fingerprint: "\(fingerprint)|card|\(ref.id)|\(index)",
+                    layoutFingerprint: "\(entry.hashValue)|card|\(ref.kind)|\(ref.file)|\(index)",
+                    anchorIDs: [],
+                    view: AnyView(card.environmentObject(app))))
+            }
+        }
+
+        result.append(TranscriptTableRow(id: entry.id,
+                                         fingerprint: "\(fingerprint)|message",
+                                         layoutFingerprint: "\(entry.hashValue)|message",
+                                         anchorIDs: [entry.id],
+                                         view: AnyView(entryRow(entry, transcriptPart: .message))))
+        return result
+    }
+
+    /// Only native card markers are split: A2UI and GenUI keep their own composed presentation.
+    private func separateCardRefs(for entry: TranscriptEntry) -> [CardRef]? {
+        guard entry.role == .assistant,
+              entry.botMessage == nil,
+              CardsSettings.isEnabled,
+              model.selectedSessionID != nil else { return nil }
+        let prose = WorkspaceLinkScan.scan(entry.text).prose
+        let scan = CardMarker.scan(prose)
+        guard !scan.refs.isEmpty else { return nil }
+        if A2UISurfaceSettings.isEnabled && !A2UIMarker.surfaces(in: entry.text).isEmpty { return nil }
+        guard GenUITag.boardID(in: prose) == nil else { return nil }
+        return scan.refs
+    }
+
     private func entryFingerprint(_ entry: TranscriptEntry) -> String {
         let reaction = model.reaction(forRowID: entry.rowID, entryID: entry.id) ?? ""
         return "\(entry.hashValue)|\(reaction)|\(selectedSearchID == entry.id)|\(readAloudEntryID == entry.id)|\(model.isStreaming)|\(runningToolIDs.contains(entry.id))|\(model.transcriptGeneration)"
     }
 
-    private func entryRow(_ entry: TranscriptEntry) -> some View {
-        MobileTranscriptRow(entry: entry, botTint: botTint, botID: bot.id,
+    private func entryRow(_ entry: TranscriptEntry,
+                         transcriptPart: MobileTranscriptRowPart = .complete) -> some View {
+        MobileTranscriptRow(entry: entry,
+                            transcriptPart: transcriptPart,
+                            botTint: botTint, botID: bot.id,
                             reaction: model.reaction(forRowID: entry.rowID, entryID: entry.id),
                             onReact: { emoji in
                                 Task { await model.react(emoji, rowID: entry.rowID, entryID: entry.id) }
@@ -1067,6 +1137,7 @@ struct ConversationScreen: View {
                             readAloudIsActive: readAloudEntryID == entry.id,
                             onReadAloud: { text in readAloud(text, for: entry) },
                             onStopReadAloud: { stopReadingAloud() })
+            .environmentObject(app)
             .overlay {
                 if selectedSearchID == entry.id {
                     RoundedRectangle(cornerRadius: 8)
@@ -1092,6 +1163,7 @@ struct ConversationScreen: View {
                                 readAloudIsActive: readAloudEntryID == entry.id,
                                 onReadAloud: { text in readAloud(text, for: entry) },
                                 onStopReadAloud: { stopReadingAloud() })
+                .environmentObject(app)
         }
         .padding(.horizontal, Geometry.chatGutter)
         .padding(.vertical, 8)

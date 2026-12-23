@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.833
+
+- **Clean transcript layout rebuild** — heights are premeasured with the same `UIHostingConfiguration` cell and UIKit fitting pass used on screen (not a detached `UIHostingController`), with margins/minimum size zero and an exact width + Dynamic Type cache. Message body, each native card, and timestamp/reaction metadata are separate stable table rows. Async card growth now remeasures only its own cell, waits until scrolling ends, and restores the reading anchor; visual-only state no longer invalidates all row heights.
+
 ## 0.1.832
 
 - **Gap fixed at its real source** — `UIHostingConfiguration` insets content by the cell's layout margins (8 pt top + 8 pt bottom) and enforces a default 44 pt minimum height; row cells now zero their layout margins and set `minSize(width: nil, height: 0)`, so a precomputed fixed row height is exactly the SwiftUI row's intrinsic height and the row's own 16 pt vertical padding is the gap. No magic padding constant.

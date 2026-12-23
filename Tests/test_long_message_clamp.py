@@ -54,11 +54,10 @@ class EveryBodyTakesTheClamp(unittest.TestCase):
     """No row kind draws a body of its own: the decision and the view are shared."""
 
     def test_both_shells_route_every_body_through_the_shared_view(self) -> None:
-        # Eight doors each, and the count is the assertion: the reply's prose (plain, A2UI, board
-        # and card variants), the owner's bubble, a bot-to-bot message, reasoning, a system row —
-        # and the tool body, which both shells draw through their own card.
-        for name, source in (("iOS", MOBILE), ("macOS", MAC)):
-            self.assertEqual(source.count("ClampedBody("), 8, name)
+        # Nine phone-only body doors: the eighth was already the prose-only card path; it is now
+        # a distinct body so async card sizing cannot change the message cell. Mac remains at eight.
+        for name, source, expected_count in (("iOS", MOBILE, 9), ("macOS", MAC, 8)):
+            self.assertEqual(source.count("ClampedBody("), expected_count, name)
             self.assertNotIn("TranscriptClamp.plan(", source,
                              f"{name}: the decision belongs to the shared view, not to a row")
             self.assertNotIn("TranscriptClamp.Preview", source,
