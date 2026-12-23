@@ -17,7 +17,7 @@ class RepliesAreChatBlocks(unittest.TestCase):
         self.assertIn('let candidate = inner.dropFirst(indent)', source)
         self.assertIn('let closingWidth = candidate.prefix', source)
         self.assertIn('candidate.dropFirst(closingWidth).allSatisfy', source)
-        self.assertIn('body += inner', source)
+        self.assertIn('body.append(contentsOf: inner.dropFirst(remove))', source)
 
     def test_native_markdown_counts_crlf_bytes_when_resuming(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
@@ -32,10 +32,12 @@ class RepliesAreChatBlocks(unittest.TestCase):
 
     def test_code_fence_uses_opening_width_for_language_and_close(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
-        self.assertIn('line.hasPrefix("~~~")', source)
-        self.assertIn('let fenceMarker = line.first', source)
+        self.assertIn("let opener = line.dropFirst(openingIndent)", source)
+        self.assertIn("inner.prefix(openingIndent)", source)
+        self.assertIn('opener.hasPrefix("~~~")', source)
+        self.assertIn('let fenceMarker = opener.first', source)
         self.assertEqual(source.count('prefix { $0 == fenceMarker }'), 2)
-        self.assertIn('line.dropFirst(fenceWidth)', source)
+        self.assertIn('opener.dropFirst(fenceWidth)', source)
         self.assertIn('closingWidth >= fenceWidth', source)
         self.assertNotIn('if inner.hasPrefix("```")', source)
 
