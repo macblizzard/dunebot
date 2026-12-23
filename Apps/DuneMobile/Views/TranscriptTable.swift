@@ -368,9 +368,9 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
             }
             let host = UIHostingController(rootView: row.view.fixedSize(horizontal: false, vertical: true))
             let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-            // The row view carries its own padding; the fixed cell height is exactly its
-            // intrinsic height, so the gap stays and the table never self-sizes while scrolling.
-            fresh[key] = max(1, ceil(size.height))
+            // UIHostingConfiguration reports the row's content height without the 16 pt outer
+            // vertical padding the cell lays it out with; fixed cells need that gap explicitly.
+            fresh[key] = max(1, ceil(size.height) + 16)
         }
         heightCache = fresh
     }
@@ -379,7 +379,7 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     /// While a drag or deceleration is running the update is queued so the scroll is never touched
     /// mid-flight; afterwards the fixed cell height changes in place, holding the reading anchor.
     private func noteRenderedHeight(_ height: CGFloat, rowID: String, fingerprint: String) {
-        let measured = max(1, ceil(height))
+        let measured = max(1, ceil(height) + 16)
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             guard let index = self.rows.firstIndex(where: { $0.id == rowID && $0.fingerprint == fingerprint })

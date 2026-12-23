@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.831
+
+- **Restore the 16 pt cell padding on fixed heights** — both the initial measured height and the live intrinsic-height update add the outer vertical padding the hosting configuration leaves out, so fixed-height cells no longer sit shorter than their message blocks and overlap them.
+
+
 ## 0.1.830
 
 - **Scrolling stops self-sizing: HQ-style fixed row heights with live card growth** — cells use measured fixed heights again (`rowHeight = 0`, `estimatedRowHeight = 0`), so UIKit never re-sizes rows while scrolling. Each hosted row is vertically fixed-size and reports its true intrinsic height through a geometry preference; when a card loads or a block expands, the height is updated in place (queued behind a drag/deceleration) while holding the reading anchor, with no layout feedback loop.
