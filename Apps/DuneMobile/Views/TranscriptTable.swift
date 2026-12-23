@@ -385,6 +385,8 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
             guard let index = self.rows.firstIndex(where: { $0.id == rowID && $0.fingerprint == fingerprint })
             else { return }
             let key = self.heightKey(self.rows[index])
+            // The latest measurement supersedes a queued resize even when it matches the cache.
+            self.pendingHeights.removeValue(forKey: key)
             guard abs((self.heightCache[key] ?? 0) - measured) > 1 else { return }
             if let table = self.tableView, table.isTracking || table.isDragging || table.isDecelerating {
                 self.pendingHeights[key] = measured
