@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.834
+
+- **Fresh iPhone chat presentation** — the active conversation is rebuilt from header through composer around a new fixed-height row model and a new flipped table controller. Rows are measured ahead of time with the same TextKit metrics used to draw them; the table has `estimatedRowHeight = 0` and never self-sizes or feeds a proposed height back.
+- **Bubble rhythm and in-bubble timestamps** — consecutive same-speaker bubbles join corners with a 4 pt run gap, speaker changes use 14 pt, ordinary turn gaps use 6 pt, and a run breaks after 300 s, on a reaction, or on card/chrome switches. The timestamp now sits inside the bubble bottom-trailing (12 pt trailing, 7 pt bottom) with its band reserved so it cannot overlap text.
+- **Reader position and streaming** — row identity stays stable, prepends retain the visible row through anchors, card growth updates only its own fixed height and holds the anchor, and live-end growth is carried without restarting a glide. The jump control appears only away from the bottom in its own clear band above the composer, and the composer and header each carry a soft screen-edge material fade.
+
 ## 0.1.833
 
 - **Clean transcript layout rebuild** — heights are premeasured with the same `UIHostingConfiguration` cell and UIKit fitting pass used on screen (not a detached `UIHostingController`), with margins/minimum size zero and an exact width + Dynamic Type cache. Message body, each native card, and timestamp/reaction metadata are separate stable table rows. Async card growth now remeasures only its own cell, waits until scrolling ends, and restores the reading anchor; visual-only state no longer invalidates all row heights.

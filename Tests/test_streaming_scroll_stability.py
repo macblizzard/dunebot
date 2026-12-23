@@ -64,7 +64,7 @@ class TheTableMatchesHQsScrollPath(unittest.TestCase):
         self.assertNotIn("LazyVStack", SCREEN)
         self.assertNotIn(".simultaneousGesture(DragGesture", SCREEN)
         self.assertNotIn("BottomDistanceKey", SCREEN)
-        self.assertIn("TranscriptTableHost(rows: transcriptTableRows", SCREEN)
+        self.assertIn("ChatTranscriptHost(rows: chatTableRows", SCREEN)
         self.assertIn("scrollController.scrollToBottom(animated:", SCREEN)
         self.assertIn("UIScreenEdgePanGestureRecognizer", TABLE)
         self.assertIn("cancelsTouchesInView = false", TABLE)

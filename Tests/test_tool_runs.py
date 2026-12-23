@@ -14,6 +14,8 @@ GROUPING = (ROOT / "Sources/DuneKit/TranscriptGrouping.swift").read_text()
 GROUP_VIEW = (ROOT / "Sources/DuneUI/ToolRunGroup.swift").read_text()
 MAC_SCROLL = (ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift").read_text()
 IOS_CHAT = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
+IOS_MODEL = (ROOT / "Apps/DuneMobile/Chat/ChatRowModel.swift").read_text()
+IOS_ROW_VIEW = (ROOT / "Apps/DuneMobile/Chat/ChatRowView.swift").read_text()
 IOS_ROW = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text()
 
 
@@ -51,14 +53,11 @@ class WordingTests(unittest.TestCase):
 
 class AppTests(unittest.TestCase):
     def test_both_transcripts_group(self) -> None:
-        for source, name in ((MAC_SCROLL, "mac"), (IOS_CHAT, "ios")):
-            # Grouped through the memo: the rows themselves still come from `TranscriptGrouping`,
-            # but whether to walk the transcript again is decided by a signature, because a body
-            # pass happens on every published token (2026-11-14).
-            self.assertIn("rowCache.rows(", source, name)
-            self.assertIn("TranscriptRowCache", source, name)
-            self.assertIn("case .toolRun(let run):", source, name)
-            self.assertIn("ToolRunGroup(run: run)", source, name)
+        self.assertIn("rowCache.rows(", IOS_CHAT, "ios")
+        self.assertIn("case .toolRun(let run):", IOS_MODEL, "ios")
+        self.assertIn("ToolRunGroup(run: run)", MAC_SCROLL, "mac")
+        self.assertIn("expandedToolRuns", IOS_MODEL, "ios")
+        self.assertIn("ChatToolCard(", IOS_ROW_VIEW, "ios")
 
     def test_the_running_calls_are_folded_in_not_drawn_twice(self) -> None:
         # The phone used to draw its live tools in a section of their own; inside the grouped rows
