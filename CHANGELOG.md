@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.832
+
+- **Gap fixed at its real source** — `UIHostingConfiguration` insets content by the cell's layout margins (8 pt top + 8 pt bottom) and enforces a default 44 pt minimum height; row cells now zero their layout margins and set `minSize(width: nil, height: 0)`, so a precomputed fixed row height is exactly the SwiftUI row's intrinsic height and the row's own 16 pt vertical padding is the gap. No magic padding constant.
+- **Chat-header glass like a standard chat bar** — the top fade now uses a `systemThinMaterial` blur held fully opaque from the screen's top edge through the header and feathered out over the last 34 pt, under a light 0.18 page veil; rows passing beneath the header frost like Swiftgram/Messages.
+
+
 ## 0.1.831
 
 - **Restore the 16 pt cell padding on fixed heights** — both the initial measured height and the live intrinsic-height update add the outer vertical padding the hosting configuration leaves out, so fixed-height cells no longer sit shorter than their message blocks and overlap them.

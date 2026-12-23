@@ -94,7 +94,7 @@ struct TranscriptTableHost: UIViewRepresentable {
 /// status/header and masked to nothing at the foot, under a light page-colour veil. It paints the
 /// soft Liquid Glass fade over scrolled rows without waiting for a system edge effect.
 final class TranscriptEdgeStandIn: UIView {
-    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
     private let blurHost = UIView()
     private let blurMask = CAGradientLayer()
     private let wash = CAGradientLayer()
@@ -133,7 +133,7 @@ final class TranscriptEdgeStandIn: UIView {
         let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
         wash.colors = solid
             ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
-            : [page.withAlphaComponent(0.24).cgColor, page.withAlphaComponent(0.11).cgColor,
+            : [page.withAlphaComponent(0.18).cgColor, page.withAlphaComponent(0.08).cgColor,
                page.withAlphaComponent(0).cgColor]
         setNeedsLayout()
     }
@@ -153,12 +153,12 @@ final class TranscriptEdgeStandIn: UIView {
                 blurMask.locations = [0, NSNumber(value: Double(run)), 1]
                 wash.locations = [0, NSNumber(value: Double(run)), 1]
             } else {
-                // HQ's hold is safeArea.top * 0.75, where its safe area reaches the bar's foot.
-                // This chat has no navigation bar: its header foot is the safe-area top + 56.
-                let chromeTop = (window?.safeAreaInsets.top ?? safeAreaInsets.top) + 56
-                let whole = min(chromeTop * 0.75, bounds.height * 0.5)
-                blurMask.locations = [0, NSNumber(value: Double(whole / bounds.height)), 1]
-                wash.locations = [0, 0.5, 1]
+                // Standard chat-bar glass: full frost from the screen edge through the header,
+                // then a short 34 pt feather to clear so rows emerge softly beneath it.
+                let feather: CGFloat = 34
+                let hold = max(0, bounds.height - feather) / bounds.height
+                blurMask.locations = [0, NSNumber(value: Double(hold)), 1]
+                wash.locations = [0, NSNumber(value: Double(hold)), 1]
             }
         }
         CATransaction.commit()
@@ -271,6 +271,14 @@ final class TranscriptHostingCell: UITableViewCell {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
         selectionStyle = .none
+        // UIHostingConfiguration insets its content by the cell's layout margins (8 pt top +
+        // 8 pt bottom on a table cell) and defaults to a 44 pt minimum height; both made a
+        // precomputed height disagree with the rendered content. Zero them so the cell height is
+        // exactly the SwiftUI row's own intrinsic height (the row carries its .padding(.vertical, 8)).
+        layoutMargins = .zero
+        insetsLayoutMarginsFromSafeArea = false
+        contentView.layoutMargins = .zero
+        contentView.insetsLayoutMarginsFromSafeArea = false
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -293,6 +301,7 @@ final class TranscriptHostingCell: UITableViewCell {
                 .scaleEffect(x: 1, y: -1)
         }
         .margins(.all, 0)
+        .minSize(width: nil, height: 0)
         setNeedsLayout()
     }
 }
@@ -368,9 +377,9 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
             }
             let host = UIHostingController(rootView: row.view.fixedSize(horizontal: false, vertical: true))
             let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-            // UIHostingConfiguration reports the row's content height without the 16 pt outer
-            // vertical padding the cell lays it out with; fixed cells need that gap explicitly.
-            fresh[key] = max(1, ceil(size.height) + 16)
+            // Cell layout margins and minSize are zeroed, so the intrinsic content height is
+            // exactly the fixed cell height; the row view's own vertical padding makes the gap.
+            fresh[key] = max(1, ceil(size.height))
         }
         heightCache = fresh
     }
@@ -379,7 +388,7 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     /// While a drag or deceleration is running the update is queued so the scroll is never touched
     /// mid-flight; afterwards the fixed cell height changes in place, holding the reading anchor.
     private func noteRenderedHeight(_ height: CGFloat, rowID: String, fingerprint: String) {
-        let measured = max(1, ceil(height) + 16)
+        let measured = max(1, ceil(height))
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             guard let index = self.rows.firstIndex(where: { $0.id == rowID && $0.fingerprint == fingerprint })
