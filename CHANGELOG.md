@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.830
+
+- **Scrolling stops self-sizing: HQ-style fixed row heights with live card growth** — cells use measured fixed heights again (`rowHeight = 0`, `estimatedRowHeight = 0`), so UIKit never re-sizes rows while scrolling. Each hosted row is vertically fixed-size and reports its true intrinsic height through a geometry preference; when a card loads or a block expands, the height is updated in place (queued behind a drag/deceleration) while holding the reading anchor, with no layout feedback loop.
+
+
 ## 0.1.829
 
 - **Stop the row-height bounce while scrolling** — the self-sizing cells' actual height equals the hosting controller's measured content height, but `estimatedHeightForRowAt` was adding 16 pt to every estimate, so UIKit shifted the scroll offset as each row entered. Estimates now use the exact measured height.

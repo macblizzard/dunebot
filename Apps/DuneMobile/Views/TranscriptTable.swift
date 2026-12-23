@@ -56,11 +56,11 @@ struct TranscriptTableHost: UIViewRepresentable {
         table.backgroundColor = .clear
         table.layoutMargins = .zero
         table.separatorStyle = .none
-        table.estimatedRowHeight = 120
+        table.estimatedRowHeight = 0
         table.estimatedSectionHeaderHeight = 0
         table.estimatedSectionFooterHeight = 0
         table.sectionHeaderTopPadding = 0
-        table.rowHeight = UITableView.automaticDimension
+        table.rowHeight = 0
         table.contentInsetAdjustmentBehavior = .never
         table.keyboardDismissMode = .interactive
         table.showsVerticalScrollIndicator = false
@@ -251,6 +251,16 @@ final class TranscriptTableView: UITableView {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
 }
 
+/// Reports the row's true intrinsic height so an async card or expanded block can resize its
+/// fixed-height cell. The row is vertically fixed-size, so the cell's proposed height never feeds
+/// back into this value (no growth loop).
+private struct TranscriptRowHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
 /// Self-sizing cell: one host for any SwiftUI row view. The table is flipped, so the content
 /// view is flipped back upright; the hosting configuration gives UIKit the height it reports.
 final class TranscriptHostingCell: UITableViewCell {
@@ -265,14 +275,25 @@ final class TranscriptHostingCell: UITableViewCell {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(_ row: TranscriptTableRow) {
+    func configure(_ row: TranscriptTableRow, onMeasuredHeight: @escaping (CGFloat) -> Void) {
         // The table is flipped; the hosted SwiftUI row carries the counter-flip. Flipping the
         // cell's contentView is not enough with UIHostingConfiguration (its host ignores that
         // transform), which left every glyph upside down.
         contentConfiguration = UIHostingConfiguration {
-            row.view.scaleEffect(x: 1, y: -1)
+            row.view
+                .fixedSize(horizontal: false, vertical: true)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: TranscriptRowHeightKey.self, value: proxy.size.height)
+                    }
+                )
+                .onPreferenceChange(TranscriptRowHeightKey.self) { height in
+                    onMeasuredHeight(height)
+                }
+                .scaleEffect(x: 1, y: -1)
         }
         .margins(.all, 0)
+        setNeedsLayout()
     }
 }
 
@@ -283,6 +304,7 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     weak var container: TranscriptContainerView?
     private var heightCache: [String: CGFloat] = [:]
     private var heightWidth: CGFloat = 0
+    private var pendingHeights: [String: CGFloat] = [:]
     private var rows: [TranscriptTableRow] = []
     private(set) var isAtBottomNow = true
     private var dragging = false
@@ -344,26 +366,66 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
                 fresh[key] = hit
                 continue
             }
-            let host = UIHostingController(rootView: row.view)
+            let host = UIHostingController(rootView: row.view.fixedSize(horizontal: false, vertical: true))
             let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-            // The self-sizing cell's actual height equals the hosting controller's reported
-            // content height (the row view carries its own outer padding). Keep the estimate
-            // exact: a 16 pt mismatch per row was what made UIKit shift the offset as cells
-            // entered the screen, reading as bounce.
+            // The row view carries its own padding; the fixed cell height is exactly its
+            // intrinsic height, so the gap stays and the table never self-sizes while scrolling.
             fresh[key] = max(1, ceil(size.height))
         }
         heightCache = fresh
     }
 
-    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        UITableView.automaticDimension
+    /// A hosted row reports its true intrinsic height after a card arrives or a block expands.
+    /// While a drag or deceleration is running the update is queued so the scroll is never touched
+    /// mid-flight; afterwards the fixed cell height changes in place, holding the reading anchor.
+    private func noteRenderedHeight(_ height: CGFloat, rowID: String, fingerprint: String) {
+        let measured = max(1, ceil(height))
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard let index = self.rows.firstIndex(where: { $0.id == rowID && $0.fingerprint == fingerprint })
+            else { return }
+            let key = self.heightKey(self.rows[index])
+            guard abs((self.heightCache[key] ?? 0) - measured) > 1 else { return }
+            if let table = self.tableView, table.isTracking || table.isDragging || table.isDecelerating {
+                self.pendingHeights[key] = measured
+                return
+            }
+            self.applyHeight(measured, key: key, index: index)
+        }
     }
 
-    /// The measured heights are only estimates for UIKit's scroll geometry; each cell still
-    /// self-sizes, so a card that finishes loading or a row the reader expands is always exact.
-    func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
-        guard indexPath.row < rows.count else { return 120 }
-        return heightCache[heightKey(rows[indexPath.row])] ?? 120
+    private func applyHeight(_ measured: CGFloat, key: String, index: Int) {
+        guard let table = tableView, index < rows.count, heightKey(rows[index]) == key else { return }
+        let anchor = captureAnchor()
+        heightCache[key] = measured
+        UIView.performWithoutAnimation {
+            table.beginUpdates()
+            table.endUpdates()
+        }
+        restore(anchor)
+    }
+
+    private func flushPendingHeights() {
+        guard !pendingHeights.isEmpty, let table = tableView,
+              !table.isTracking, !table.isDragging, !table.isDecelerating else { return }
+        let pending = pendingHeights
+        pendingHeights.removeAll(keepingCapacity: true)
+        for (key, height) in pending {
+            guard let index = rows.firstIndex(where: { heightKey($0) == key }) else { continue }
+            heightCache[key] = height
+            _ = index
+        }
+        let anchor = captureAnchor()
+        UIView.performWithoutAnimation {
+            table.beginUpdates()
+            table.endUpdates()
+        }
+        restore(anchor)
+    }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard indexPath.row < rows.count else { return 0 }
+        return heightCache[heightKey(rows[indexPath.row])] ?? 0
     }
 
     func apply(rows newRows: [TranscriptTableRow]) {
@@ -544,7 +606,10 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: TranscriptHostingCell.reuse, for: indexPath)
         guard let hosting = cell as? TranscriptHostingCell, indexPath.row < rows.count else { return cell }
-        hosting.configure(rows[indexPath.row])
+        let row = rows[indexPath.row]
+        hosting.configure(row) { [weak self] height in
+            self?.noteRenderedHeight(height, rowID: row.id, fingerprint: row.fingerprint)
+        }
         return hosting
     }
 
@@ -568,11 +633,12 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         dragging = false
-        if !decelerate { syncAtBottom() }
+        if !decelerate { syncAtBottom(); flushPendingHeights() }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         syncAtBottom()
+        flushPendingHeights()
     }
 
     private func syncAtBottom() {
