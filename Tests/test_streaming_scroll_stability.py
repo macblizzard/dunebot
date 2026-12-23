@@ -35,7 +35,7 @@ class TheTableMatchesHQsScrollPath(unittest.TestCase):
         self.assertIn("func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat", TABLE)
         self.assertIn("measureHeights(newRows, in: table)", TABLE)
         self.assertIn("UIHostingController(rootView: row.view)", TABLE)
-        self.assertIn("ceil(size.height) + 16", TABLE)
+        self.assertIn("ceil(size.height)", TABLE)
         self.assertIn("table.contentInsetAdjustmentBehavior = .never", TABLE)
         self.assertIn("table.keyboardDismissMode = .interactive", TABLE)
         self.assertIn("table.delaysContentTouches = false", TABLE)

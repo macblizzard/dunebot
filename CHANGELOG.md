@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.829
+
+- **Stop the row-height bounce while scrolling** — the self-sizing cells' actual height equals the hosting controller's measured content height, but `estimatedHeightForRowAt` was adding 16 pt to every estimate, so UIKit shifted the scroll offset as each row entered. Estimates now use the exact measured height.
+- **Cards, reactions and timestamps no longer live inside the message bubble** — for card replies only the prose gets the reply bubble; each `::card` renders as its own surface below, and the timestamp sits outside the bubble (reaction glyphs were already outside).
+
+
 ## 0.1.828
 
 - **Fix the card overlap crash and restore exact card heights** — removes the geometry-preference height feedback loop that reloaded rows during layout and crashed the app. Cells self-size again (`rowHeight = automaticDimension`, with HQ-style `UIHostingConfiguration`), while the measured heights feed UIKit's `estimatedHeightForRowAt` only, so scroll geometry stays close without ever locking a card to a stale height.

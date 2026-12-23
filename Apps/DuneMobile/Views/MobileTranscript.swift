@@ -881,6 +881,9 @@ struct MobileTranscriptRow: View {
         let files = replyScan.map { scan in
             WorkspaceLinkScan(prose: scan.body, links: WorkspaceLinkScan.scan(entry.text).links)
         } ?? WorkspaceLinkScan.scan(entry.text)
+        // Card markers are separate blocks: only the prose gets the reply bubble, cards draw
+        // as their own surfaces below it, and the timestamp sits outside both.
+        let cardSeparate = usesSeparateCardBubble
         let content = VStack(alignment: .leading, spacing: 2) {
             // An A2UI surface arrives as one `::a2ui{…}` line: the compiled, validated wire JSON
             // the plugin produced. The prose around it is the reply; the surfaces are drawn in its
@@ -974,26 +977,40 @@ struct MobileTranscriptRow: View {
             }
 
             replyFileRows(files.links)
-
-            messageTime
         }
-        // The reply is one rounded block against the canvas, the way the reference draws it.
-        .replyBubble()
+        // The reply prose is one rounded block against the canvas; cards are never inside it.
+        let shaped = Group {
+            if cardSeparate { content } else { content.replyBubble() }
+        }
         .frame(maxWidth: .infinity, alignment: .leading)
         .task(id: cardTaskKey) { await loadCards() }
         return Group {
             if entry.presentation == .commentary {
                 DisclosureGroup(isExpanded: $commentaryExpanded) {
-                    content
+                    VStack(alignment: .leading, spacing: 4) {
+                        shaped
+                        messageTime
+                    }
                 } label: {
                     Label("Working notes · \(entry.commentaryUpdateCount) updates", systemImage: "text.alignleft")
                         .font(TypeScale.font(TypeScale.sm))
                         .foregroundStyle(Tokens.textTertiary)
                 }
             } else {
-                content
+                VStack(alignment: .leading, spacing: 4) {
+                    shaped
+                    messageTime
+                }
             }
         }
+    }
+
+    /// A `::card{…}` reply draws its prose in the reply bubble and each card outside it as its
+    /// own surface. A2UI and GenUI replies keep their own layout.
+    private var usesSeparateCardBubble: Bool {
+        guard cardsActive, !cardScan.refs.isEmpty,
+              !(A2UISurfaceSettings.isEnabled && !surfacePayloads.isEmpty) else { return false }
+        return GenUITag.boardID(in: WorkspaceLinkScan.scan(entry.text).prose) == nil
     }
 
     // MARK: Native cards
@@ -1018,6 +1035,7 @@ struct MobileTranscriptRow: View {
                                 MobileMarkdownText(blocks: fullBlocks ?? [], rawText: scan.prose)
                             })
                     .padding(.vertical, 4)
+                    .replyBubble()
             }
             // Offsets, not refs: two identical markers are still two cards.
             ForEach(Array(scan.refs.enumerated()), id: \.offset) { _, ref in

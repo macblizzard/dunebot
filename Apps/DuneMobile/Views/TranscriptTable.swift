@@ -346,9 +346,11 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
             }
             let host = UIHostingController(rootView: row.view)
             let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-            // The hosting controller reports the row's content height without the 16 pt outer
-            // padding the cell layout used to add around it; keep that gap explicitly.
-            fresh[key] = max(1, ceil(size.height) + 16)
+            // The self-sizing cell's actual height equals the hosting controller's reported
+            // content height (the row view carries its own outer padding). Keep the estimate
+            // exact: a 16 pt mismatch per row was what made UIKit shift the offset as cells
+            // entered the screen, reading as bounce.
+            fresh[key] = max(1, ceil(size.height))
         }
         heightCache = fresh
     }
