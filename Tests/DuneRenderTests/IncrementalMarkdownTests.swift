@@ -3,6 +3,16 @@ import XCTest
 
 final class IncrementalMarkdownTests: XCTestCase {
 
+    func testIndentedHeadingsInterruptParagraphs() {
+        for spaces in 0...3 {
+            let indent = String(repeating: " ", count: spaces)
+            XCTAssertEqual(IncrementalMarkdown.parse("Intro\n\(indent)## Setup"),
+                           [.paragraph("Intro"), .heading(level: 2, text: "Setup")])
+        }
+        XCTAssertEqual(IncrementalMarkdown.parse("    ## Setup"), [.paragraph("## Setup")])
+        XCTAssertEqual(IncrementalMarkdown.parse("  #123"), [.paragraph("#123")])
+    }
+
     func testWindowsLineEndingsKeepStreamingOffsets() {
         var md = IncrementalMarkdown()
         md.append("## Café\r\n---\r\n- fir")
