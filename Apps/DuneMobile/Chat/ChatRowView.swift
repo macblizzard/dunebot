@@ -92,31 +92,39 @@ struct ChatRowView: View {
         let stroke = isUser ? botTint.opacity(0.45) : Tokens.border.opacity(0.45)
 
         return ZStack(alignment: .topLeading) {
-            unevenRounded(corners)
-                .fill(fill)
-                .overlay(unevenRounded(corners).strokeBorder(stroke, lineWidth: isUser ? 1 : 0.75))
-                .frame(width: bubbleFrame.width, height: bubbleFrame.height)
-                .offset(x: bubbleFrame.x, y: bubbleFrame.y)
-                .contentShape(unevenRounded(corners))
+            ZStack(alignment: .topLeading) {
+                unevenRounded(corners)
+                    .fill(fill)
+                    .overlay(unevenRounded(corners).strokeBorder(stroke, lineWidth: isUser ? 1 : 0.75))
+                    .frame(width: bubbleFrame.width, height: bubbleFrame.height)
 
-            bubbleContent(entry)
-                .frame(width: contentFrame.width, height: contentFrame.height,
-                       alignment: .topLeading)
-                .clipped()
-                .offset(x: contentFrame.x, y: contentFrame.y)
-                .onLongPressGesture(minimumDuration: 0.35) { raiseActions(entry) }
+                bubbleContent(entry)
+                    .frame(width: contentFrame.width, height: contentFrame.height,
+                           alignment: .topLeading)
+                    .clipped()
+                    .offset(x: contentFrame.x - bubbleFrame.x,
+                            y: contentFrame.y - bubbleFrame.y)
 
-            if let stampFrame, let at = entry.at, TranscriptVisibility.hasContent(entry) {
-                Text(MessageTime.label(for: at))
-                    .font(.system(size: 10, design: .monospaced))
-                    .monospacedDigit()
-                    .foregroundStyle(Tokens.textMuted)
-                    .accessibilityLabel("Sent \(MessageTime.label(for: at))")
-                    .frame(width: stampFrame.width, height: stampFrame.height,
-                           alignment: .trailing)
-                    .offset(x: stampFrame.x, y: stampFrame.y)
-                    .allowsHitTesting(false)
+                if let stampFrame, let at = entry.at, TranscriptVisibility.hasContent(entry) {
+                    Text(MessageTime.label(for: at))
+                        .font(.system(size: 10, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(Tokens.textMuted)
+                        .accessibilityLabel("Sent \(MessageTime.label(for: at))")
+                        .frame(width: stampFrame.width, height: stampFrame.height,
+                               alignment: .trailing)
+                        .offset(x: stampFrame.x - bubbleFrame.x,
+                                y: stampFrame.y - bubbleFrame.y)
+                        .allowsHitTesting(false)
+                }
             }
+            .frame(width: bubbleFrame.width, height: bubbleFrame.height, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .offset(x: bubbleFrame.x, y: bubbleFrame.y)
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 0.35)
+                    .onEnded { _ in raiseActions(entry) }
+            )
 
             if let reaction {
                 Button {
@@ -943,25 +951,25 @@ struct ChatClampedText: View {
             case .preview(let preview):
                 if expansions.expandedBodies.contains(messageID) {
                     if isUser {
-                        Text(text)
-                            .font(TypeScale.font(TypeScale.chatBody))
-                            .foregroundStyle(Tokens.textPrimary)
-                            .lineSpacing(TypeScale.chatLineSpacing)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                        MobileSelectableText(attributed: MobileProse.plain(text), allowsSelection: false)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     } else {
                         MobileMarkdownText(blocks: fullBlocks ?? [], rawText: text)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(preview.text)
-                            .font(TypeScale.font(TypeScale.chatBody))
-                            .foregroundStyle(isUser ? Tokens.textPrimary : Tokens.textSecondary)
-                            .lineSpacing(TypeScale.chatLineSpacing)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if isUser {
+                            MobileSelectableText(attributed: MobileProse.plain(preview.text), allowsSelection: false)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else {
+                            Text(preview.text)
+                                .font(TypeScale.font(TypeScale.chatBody))
+                                .foregroundStyle(Tokens.textSecondary)
+                                .lineSpacing(TypeScale.chatLineSpacing)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                         Button {
                             expansions.toggleBody(messageID)
                         } label: {
@@ -989,12 +997,7 @@ struct ChatClampedText: View {
     @ViewBuilder
     private var whole: some View {
         if isUser {
-            Text(text)
-                .font(TypeScale.font(TypeScale.chatBody))
-                .foregroundStyle(Tokens.textPrimary)
-                .lineSpacing(TypeScale.chatLineSpacing)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            MobileSelectableText(attributed: MobileProse.plain(text), allowsSelection: false)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             MobileMarkdownText(blocks: markdownCache.parse(markdownCache.sanitized(text)),

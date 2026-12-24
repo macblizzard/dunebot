@@ -151,6 +151,67 @@ final class ChatReimplementationTests: XCTestCase {
                        ChatLayout.bubblePaddingV * 2 + 40, accuracy: 0.001)
     }
 
+    // MARK: Preferred-width content measurement
+
+    func testPreferredWidthPassRemeasuresAndReservesTheExtraWrappedLine() {
+        var widths: [CGFloat] = []
+        let size = ChatBubbleGeometry.fittingContentSize(
+            rowWidth: 393,
+            isUser: true,
+            timestampSize: nil,
+            measure: { width in
+                widths.append(width)
+                // At the maximum probe width the paragraph fits on one line but reports a
+                // narrower preferred width; measuring at that width adds one wrapped line.
+                if width > 220 { return ChatSize(width: 200, height: 22) }
+                return ChatSize(width: 200, height: 44)
+            })
+        let maxContent = (393 - ChatLayout.gutter * 2) * ChatLayout.userBubbleFraction
+            - ChatLayout.bubblePaddingH * 2
+        XCTAssertEqual(widths.count, 2)
+        XCTAssertEqual(widths[0], maxContent, accuracy: 0.001)
+        XCTAssertEqual(widths[1], 200, accuracy: 0.001)
+        XCTAssertEqual(size.width, 200, accuracy: 0.001)
+        XCTAssertEqual(size.height, 44, accuracy: 0.001)
+    }
+
+    func testTimestampExpansionKeepsThePreferredWidthHeightConservative() {
+        var widths: [CGFloat] = []
+        let stamp = ChatSize(width: 100, height: 12)
+        let size = ChatBubbleGeometry.fittingContentSize(
+            rowWidth: 393,
+            isUser: true,
+            timestampSize: stamp,
+            measure: { width in
+                widths.append(width)
+                // The preferred prose width is 20; the timestamp expands the final content
+                // frame to 98, and the height from the narrower preferred pass stays safe.
+                if width > 100 { return ChatSize(width: 20, height: 22) }
+                return ChatSize(width: 20, height: 44)
+            })
+        XCTAssertEqual(widths.count, 2)
+        XCTAssertEqual(widths[1], 20, accuracy: 0.001)
+        XCTAssertEqual(size.width, 98, accuracy: 0.001)
+        XCTAssertEqual(size.height, 44, accuracy: 0.001)
+    }
+
+    func testMinimumBubbleWidthExpansionKeepsThePreferredWidthHeightConservative() {
+        var widths: [CGFloat] = []
+        let size = ChatBubbleGeometry.fittingContentSize(
+            rowWidth: 393,
+            isUser: true,
+            timestampSize: nil,
+            measure: { width in
+                widths.append(width)
+                if width > 100 { return ChatSize(width: 8, height: 22) }
+                return ChatSize(width: 8, height: 44)
+            })
+        XCTAssertEqual(widths.count, 2)
+        XCTAssertEqual(widths[1], 8, accuracy: 0.001)
+        XCTAssertEqual(size.width, 16, accuracy: 0.001)
+        XCTAssertEqual(size.height, 44, accuracy: 0.001)
+    }
+
     // MARK: Composer and jump clearance
 
     func testTranscriptBottomInsetClearsComposerHomeIndicatorAndJumpBand() {

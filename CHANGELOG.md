@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.836
+
+- **iPhone bubble sizing at the drawn wrap width** — user whole, long-preview and expanded prose now render through the measured TextKit `MobileSelectableText` path with selection disabled, keeping fixed-height rows in sync with their attributes and letting the message long press win. Bubbles measure their preferred content width, then remeasure height at that width so an extra wrapped line is reserved; timestamp and minimum-bubble expansion stay conservative without a geometry feedback loop.
+- **Full-bubble long press** — one bubble-sized surface spans the measured bubble frame, background, text and non-hit-testable timestamp, with a simultaneous 0.35 s long press that raises the existing action card while preserving link, attachment and reaction taps.
+
 ## 0.1.835
 
 - **Top-only iPhone chat glass band** — the chat header's material now measures the safe-area height above the floating header and draws from the physical screen edge to the header's top boundary, following rotation and safe-area changes. The glass band uses a `systemThinMaterial` blur inside a clear host, mask stops `[0, 0.55, 1]`, a restrained page wash `[0.18, 0.08, 0]` at stops `[0, 0.45, 1]`, dynamic light/dark colour, and a Reduce Transparency fallback.

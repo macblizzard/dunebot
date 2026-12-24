@@ -1,4 +1,4 @@
-"""Source and contract guards for the fresh 0.1.835 iPhone chat presentation.
+"""Source and contract guards for the fresh 0.1.836 iPhone chat presentation.
 
 The UI cannot be compiled on the Linux guard runner, so these pin the structural contracts the
 Swift model tests exercise and that the active screen actually uses the new presentation rather
@@ -155,7 +155,7 @@ class InBubbleTimestampReservation(unittest.TestCase):
     def test_the_row_view_draws_the_stamp_inside_the_bubble(self) -> None:
         self.assertIn("if let stampFrame, let at = entry.at", ROWVIEW)
         self.assertIn("Text(MessageTime.label(for: at))", ROWVIEW)
-        self.assertIn("offset(x: stampFrame.x, y: stampFrame.y)", ROWVIEW)
+        self.assertIn("offset(x: stampFrame.x - bubbleFrame.x,\n                                y: stampFrame.y - bubbleFrame.y)", ROWVIEW)
         self.assertNotIn("metadataRow", ROWVIEW)
         self.assertIn("timestampFrame: base.timestampFrame", ROWMODEL)
 
@@ -212,6 +212,46 @@ class AnchorCardGrowthAndStreamingFollow(unittest.TestCase):
         self.assertIn("guard !scrollController.isAtBottomNow else { return }", SCREEN)
 
 
+class UserProseAndBubbleActionsShareTheMeasuredContract(unittest.TestCase):
+    def test_user_prose_uses_the_measured_textkit_renderer(self) -> None:
+        clamp = ROWVIEW.split("struct ChatClampedText: View", 1)[1].split("// MARK: - Tool card", 1)[0]
+        self.assertEqual(
+            clamp.count("MobileSelectableText(attributed: MobileProse.plain(text), allowsSelection: false)"),
+            2,
+            "user whole and expanded prose must draw through the exact measured TextKit renderer",
+        )
+        self.assertIn(
+            "MobileSelectableText(attributed: MobileProse.plain(preview.text), allowsSelection: false)",
+            clamp,
+            "the owner's collapsed long preview must use the same TextKit attributes it was measured with",
+        )
+        self.assertIn("ChatRowTextMetrics.measurePlain(preview", ROWMODEL)
+        self.assertIn('actionRow("Select"', ROWVIEW)
+        self.assertIn('MobileSelectableText(attributed: MobileProse.plain(entry.text), allowsSelection: true)',
+                      ROWVIEW)
+
+    def test_message_content_is_measured_at_the_preferred_width_used_to_draw_it(self) -> None:
+        self.assertIn("public static func fittingContentSize(", MODEL)
+        self.assertIn("measure: (CGFloat) -> ChatSize", MODEL)
+        self.assertIn("ChatBubbleGeometry.fittingContentSize(", ROWMODEL)
+        fit = MODEL.split("public static func fittingContentSize(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("measure(maxContentWidth)", fit)
+        self.assertIn("measure(preferredContentWidth)", fit)
+        self.assertIn("timestampSize", fit)
+        self.assertIn("contentFrame.width", fit)
+
+    def test_one_bubble_sized_surface_carries_the_simultaneous_long_press(self) -> None:
+        bubble = ROWVIEW.split("private func bubbleMessage(", 1)[1].split("private func unevenRounded(", 1)[0]
+        self.assertNotIn(".onLongPressGesture", bubble)
+        self.assertIn(".frame(width: bubbleFrame.width, height: bubbleFrame.height", bubble)
+        self.assertIn(".simultaneousGesture(", bubble)
+        self.assertIn("LongPressGesture(minimumDuration: 0.35)", bubble)
+        self.assertIn("raiseActions(entry)", bubble)
+        self.assertIn(".allowsHitTesting(false)", bubble)
+        self.assertLess(bubble.index("bubbleContent(entry)"), bubble.index(".simultaneousGesture("))
+        self.assertNotIn(".simultaneousGesture(", ROWVIEW.split("if let reaction {", 1)[1].split("private func unevenRounded", 1)[0])
+
+
 class RegressionCoverageExistsInSwift(unittest.TestCase):
     def test_swift_tests_cover_every_requested_regression(self) -> None:
         for name in (
@@ -227,6 +267,9 @@ class RegressionCoverageExistsInSwift(unittest.TestCase):
             "testCardGrowthUpdatesOnlyThatRowAndHoldsTheAnchor",
             "testStreamingAtTheLiveEndCarriesGrowthWithoutRestartingGlide",
             "testStreamingDoesNotYankAReaderWhoScrolledAway",
+            "testPreferredWidthPassRemeasuresAndReservesTheExtraWrappedLine",
+            "testTimestampExpansionKeepsThePreferredWidthHeightConservative",
+            "testMinimumBubbleWidthExpansionKeepsThePreferredWidthHeightConservative",
         ):
             self.assertIn(f"func {name}()", SWIFT_TESTS, name)
 
@@ -234,8 +277,8 @@ class RegressionCoverageExistsInSwift(unittest.TestCase):
 class RepositoryHygiene(unittest.TestCase):
     def test_changelog_names_the_release(self) -> None:
         changelog = read("CHANGELOG.md")
-        self.assertIn("## 0.1.835", changelog)
-        before = changelog.split("## 0.1.835", 1)[0]
+        self.assertIn("## 0.1.836", changelog)
+        before = changelog.split("## 0.1.836", 1)[0]
         self.assertEqual(before.strip(), "# Changelog")
 
 

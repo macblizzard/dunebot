@@ -350,27 +350,51 @@ enum ChatRowModelBuilder {
                                           hasTimestamp: Bool) -> MessageWeight {
         let rowWidth = max(1, config.rowWidth)
         let isUser = entry.role == .user
-        let fraction = isUser ? ChatLayout.userBubbleFraction : ChatLayout.assistantBubbleFraction
-        let maxBubble = max(ChatLayout.minimumBubbleWidth,
-                            max(0, rowWidth - ChatLayout.gutter * 2) * fraction)
-        let contentWidth = max(1, maxBubble - ChatLayout.bubblePaddingH * 2)
+        let attachmentHeight = attachmentBlockHeight(entry, config: config)
+        let hasAttachments = attachmentHeight > 0
+        let stampSize = hasTimestamp && entry.at != nil
+            ? ChatRowTextMetrics.timestampSize(MessageTime.label(for: entry.at!))
+            : nil
+        let measured = ChatBubbleGeometry.fittingContentSize(
+            rowWidth: rowWidth,
+            isUser: isUser,
+            timestampSize: stampSize,
+            measure: { width in
+                messageContentSize(entry: entry,
+                                   config: config,
+                                   cards: cards,
+                                   isUser: isUser,
+                                   width: width,
+                                   attachmentHeight: attachmentHeight)
+            })
+        _ = reaction
+        return MessageWeight(contentHeight: measured.height,
+                             contentWidth: max(1, ceil(measured.width)),
+                             hasAttachments: hasAttachments)
+    }
+
+    /// One content pass at the proposed bubble content width. The returned width is the widest
+    /// rendered piece (the bubble's preferred width); the height is what that width wraps to.
+    private static func messageContentSize(entry: TranscriptEntry,
+                                           config: ChatRowBuildConfiguration,
+                                           cards: [CardRef]?,
+                                           isUser: Bool,
+                                           width: CGFloat,
+                                           attachmentHeight: CGFloat) -> ChatSize {
+        let contentWidth = max(1, width)
+        if entry.presentation == .commentary && config.collapsedCommentary.contains(entry.id) {
+            return ChatSize(width: max(1, min(contentWidth, 210)), height: 20)
+        }
         var height: CGFloat = 0
         var widest: CGFloat = 0
-        var hasAttachments = false
-        if entry.presentation == .commentary && config.collapsedCommentary.contains(entry.id) {
-            return MessageWeight(contentHeight: 20,
-                                 contentWidth: min(contentWidth, 210),
-                                 hasAttachments: false)
-        }
+        let hasAttachments = attachmentHeight > 0
         if entry.presentation == .commentary {
             height += 24
             widest = min(contentWidth, 220)
         }
 
-        let attachmentHeight = attachmentBlockHeight(entry, config: config)
         if attachmentHeight > 0 {
             height += attachmentHeight
-            hasAttachments = true
             let hasImages = entry.attachments.contains(where: \.isImage)
                 || MessageRefs.attachments(in: entry.text).attachments.contains(where: { $0.kind == .image })
             widest = max(widest, min(contentWidth, hasImages ? 132 : 300))
@@ -387,11 +411,7 @@ enum ChatRowModelBuilder {
                     widest = max(widest, size.width)
                 } else {
                     let preview = TranscriptClamp.preview(display)?.text ?? display
-                    let size = ChatRowTextMetrics.measure(
-                        text: preview,
-                        font: ChatRowTextMetrics.bodyFont,
-                        width: contentWidth,
-                        lineSpacing: TypeScale.chatLineSpacing)
+                    let size = ChatRowTextMetrics.measurePlain(preview, width: contentWidth)
                     textHeight = size.height + 30
                     widest = max(widest, size.width, 140)
                 }
@@ -419,11 +439,8 @@ enum ChatRowModelBuilder {
             if extra > 0 { widest = max(widest, contentWidth) }
             height += extra
         }
-        _ = reaction
-        _ = hasTimestamp
-        return MessageWeight(contentHeight: max(0, ceil(height)),
-                             contentWidth: max(1, ceil(min(contentWidth, max(widest, 1)))),
-                             hasAttachments: hasAttachments)
+        return ChatSize(width: max(1, ceil(min(contentWidth, max(widest, 1)))),
+                        height: max(0, ceil(height)))
     }
 
     private static func makeBubbleRow(entry: TranscriptEntry,

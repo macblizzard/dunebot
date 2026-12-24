@@ -230,6 +230,39 @@ public enum ChatBubbleGeometry {
                           continuesNext: continuesNext)
         )
     }
+
+    /// Measure content in two passes so its height matches the bubble's preferred content
+    /// width rather than the maximum width it was probed at.
+    ///
+    /// The first pass at the maximum content width yields the content's preferred width (its
+    /// widest rendered line). The second pass measures height at that preferred width so a line
+    /// that wraps there is reserved. The returned width is the content frame width after the
+    /// minimum bubble width and timestamp band are accounted for; if either expands that frame
+    /// beyond the preferred width, the preferred-width height is conservative for the wider draw.
+    public static func fittingContentSize(rowWidth: CGFloat,
+                                          isUser: Bool,
+                                          timestampSize: ChatSize?,
+                                          measure: (CGFloat) -> ChatSize) -> ChatSize {
+        let usable = max(0, rowWidth - ChatLayout.gutter * 2)
+        let fraction = isUser ? ChatLayout.userBubbleFraction : ChatLayout.assistantBubbleFraction
+        let maxBubbleWidth = max(ChatLayout.minimumBubbleWidth, usable * fraction)
+        let maxContentWidth = max(0, maxBubbleWidth - ChatLayout.bubblePaddingH * 2)
+
+        let probe = measure(maxContentWidth)
+        let preferredContentWidth = min(maxContentWidth,
+                                        max(1, max(0, ceil(probe.width))))
+        let shell = bubble(contentSize: ChatSize(width: preferredContentWidth, height: probe.height),
+                           timestampSize: timestampSize,
+                           rowWidth: rowWidth,
+                           isUser: isUser,
+                           continuesPrevious: false,
+                           continuesNext: false)
+        let fitted = preferredContentWidth >= maxContentWidth
+            ? probe
+            : measure(preferredContentWidth)
+        return ChatSize(width: shell.contentFrame.width,
+                        height: max(0, ceil(fitted.height)))
+    }
 }
 
 /// Whether a bubble row continues the run above/below it.
