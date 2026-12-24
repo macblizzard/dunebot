@@ -517,10 +517,7 @@ enum ChatRowModelBuilder {
         }
         if TranscriptClamp.isLong(text) {
             let preview = TranscriptClamp.preview(text)?.text ?? text
-            return ChatRowTextMetrics.measure(text: preview,
-                                           font: ChatRowTextMetrics.bodyFont,
-                                           width: width,
-                                           lineSpacing: TypeScale.chatLineSpacing)
+            return ChatRowTextMetrics.measurePlain(preview, width: width)
         }
         return ChatRowTextMetrics.measureMarkdown(text, width: width)
     }

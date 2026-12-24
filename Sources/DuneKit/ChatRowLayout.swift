@@ -171,7 +171,7 @@ public enum ChatBubbleGeometry {
     /// Size a bubble and reserve the timestamp band so the stamp can never cover a line of text.
     ///
     /// - Parameters:
-    ///   - contentSize: The measured content at the bubble's maximum content width.
+    ///   - contentSize: The content measured at its preferred width, as supplied by `fittingContentSize`.
     ///   - timestampSize: The measured timestamp label, or nil when the message has no time.
     ///   - rowWidth: The full row width, including the outer gutters.
     ///   - isUser: Whether the bubble is the owner's.

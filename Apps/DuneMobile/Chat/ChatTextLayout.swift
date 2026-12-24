@@ -92,7 +92,7 @@ enum ChatRowTextMetrics {
                         height: max(ChatLayout.timestampDefaultSize.height, ceil(measured.height)))
     }
 
-    /// Plain user prose, measured with the same attributed string the cell draws.
+    /// Plain prose, measured with the same attributed string the cell draws.
     static func measurePlain(_ text: String, width: CGFloat) -> ChatSize {
         guard !text.isEmpty else { return ChatSize(width: 0, height: 0) }
         let attributed = MobileProse.plain(text)

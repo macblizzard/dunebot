@@ -230,6 +230,26 @@ class UserProseAndBubbleActionsShareTheMeasuredContract(unittest.TestCase):
         self.assertIn('MobileSelectableText(attributed: MobileProse.plain(entry.text), allowsSelection: true)',
                       ROWVIEW)
 
+    def test_assistant_preview_uses_the_measured_textkit_plain_path(self) -> None:
+        clamp = ROWVIEW.split("struct ChatClampedText: View", 1)[1].split("// MARK: - Tool card", 1)[0]
+        self.assertIn(
+            "MobileSelectableText(attributed: MobileProse.plain(preview.text, color: Tokens.textMuted, size: TypeScale.chatBody), allowsSelection: false)",
+            clamp,
+            "the assistant's collapsed long preview must draw through the same measured TextKit plain path",
+        )
+        self.assertNotIn("Text(preview.text)", clamp)
+        self.assertNotIn(".textSelection(.enabled)", clamp)
+        assistant_prose = ROWMODEL.split("private static func assistantProseSize(", 1)[1].split("\n    }", 1)[0]
+        self.assertIn(
+            "ChatRowTextMetrics.measurePlain(preview, width: width)",
+            assistant_prose,
+            "the assistant preview's height must be measured with the same TextKit plain path it draws with",
+        )
+        bubble_doc = MODEL.split("public enum ChatBubbleGeometry", 1)[1].split("public static func bubble(", 1)[0]
+        self.assertIn("preferred width", bubble_doc)
+        self.assertNotIn("maximum content width", bubble_doc)
+        self.assertIn('actionRow("Select"', ROWVIEW)
+
     def test_message_content_is_measured_at_the_preferred_width_used_to_draw_it(self) -> None:
         self.assertIn("public static func fittingContentSize(", MODEL)
         self.assertIn("measure: (CGFloat) -> ChatSize", MODEL)

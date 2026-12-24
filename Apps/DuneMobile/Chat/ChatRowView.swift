@@ -962,12 +962,7 @@ struct ChatClampedText: View {
                             MobileSelectableText(attributed: MobileProse.plain(preview.text), allowsSelection: false)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         } else {
-                            Text(preview.text)
-                                .font(TypeScale.font(TypeScale.chatBody))
-                                .foregroundStyle(Tokens.textSecondary)
-                                .lineSpacing(TypeScale.chatLineSpacing)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
+                            MobileSelectableText(attributed: MobileProse.plain(preview.text, color: Tokens.textMuted, size: TypeScale.chatBody), allowsSelection: false)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         Button {
