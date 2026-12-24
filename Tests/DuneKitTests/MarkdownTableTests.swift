@@ -35,6 +35,18 @@ final class MarkdownTableTests: XCTestCase {
         XCTAssertEqual(table?.columnCount, 2)
     }
 
+    func testIssueReferencesStayInTablesWithoutOuterPipes() {
+        let table = parsed("""
+        #ID | Status
+        --- | ---
+        #123 | Open
+        #456 | Closed
+        ##\tNext | Section
+        """)
+        XCTAssertEqual(table?.header, ["#ID", "Status"])
+        XCTAssertEqual(table?.rows, [["#123", "Open"], ["#456", "Closed"]])
+    }
+
     func testMissingOuterPipes() {
         let table = parsed("""
         File | Status

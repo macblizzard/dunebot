@@ -197,8 +197,13 @@ public enum MarkdownTableParser {
         guard indentationWidth(line) < 4 else { return false }
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return false }
-        guard !trimmed.hasPrefix("#"),
-              !trimmed.hasPrefix(">"),
+        // Match the heading boundary in IncrementalMarkdown so #123 stays a cell.
+        let level = trimmed.prefix(while: { $0 == "#" }).count
+        if (1...6).contains(level) {
+            let rest = trimmed.dropFirst(level)
+            if rest.isEmpty || rest.first == " " || rest.first == "\t" { return false }
+        }
+        guard !trimmed.hasPrefix(">"),
               !trimmed.hasPrefix("```"),
               !trimmed.hasPrefix("- "),
               !trimmed.hasPrefix("* "),
