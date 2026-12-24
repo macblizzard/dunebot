@@ -1030,7 +1030,7 @@ struct ChatToolCard: View {
     private var output: String? {
         guard let detail = entry.tool?.detail,
               !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return ToolPayload.info(detail)?.body ?? detail
+        return ToolPayload.info(raw: detail)?.body ?? detail
     }
 
     var body: some View {

@@ -312,6 +312,8 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         updateHeightCache(newRows)
         let old = rows
         let new = newRows
+        let oldContentHeight = old.reduce(0) { $0 + $1.height }
+        let newContentHeight = new.reduce(0) { $0 + $1.height }
 
         if old.isEmpty {
             rows = new
@@ -328,8 +330,6 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         let newIDs = new.map(\.id)
         let wasAtBottom = isAtBottomNow
         let following = parent.followsStream || wasAtBottom
-        let oldContentHeight = old.reduce(0) { $0 + $1.height }
-        let newContentHeight = new.reduce(0) { $0 + $1.height }
         let growth = newContentHeight - oldContentHeight
 
         if oldIDs == newIDs {

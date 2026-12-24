@@ -117,7 +117,7 @@ enum ChatRowModelBuilder {
                 ? placements[index]
                 : ChatRunPlacement(continuesPrevious: false, continuesNext: false,
                                    gap: ChatLayout.turnGap, breakReason: .first)
-            chronological.append(draft.finish(placement, config: config))
+            chronological.append(draft.finish(placement, config))
         }
 
         // Table row 0 is the newest row at the bottom of the flipped table.
@@ -228,7 +228,7 @@ enum ChatRowModelBuilder {
                     let cards = separateCardRefs(for: entry, config: config)
                     let reaction = config.reactions[entry.id]
                     let hasTimestamp = entry.at != nil && TranscriptVisibility.hasContent(entry)
-                    let weight = makeMessageWeight(entry,
+                    let weight = makeMessageWeight(entry: entry,
                                                    config: config,
                                                    cards: cards,
                                                    reaction: reaction,
