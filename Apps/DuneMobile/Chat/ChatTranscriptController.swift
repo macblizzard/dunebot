@@ -109,8 +109,11 @@ struct ChatTranscriptHost: UIViewRepresentable {
 }
 
 /// Hosts the flipped table at the full bounds of the representable so it extends behind the status
-/// bar and home indicator.
+/// bar and home indicator, with the single top-edge material stand-in behind the floating header.
 final class ChatTranscriptContainerView: UIView {
+    let edgeHost = UIScrollView()
+    let topEdgeElement = UIView()
+    private let standIn = TranscriptEdgeStandIn()
     private(set) var table: ChatTranscriptTableView?
     var onLayout: (() -> Void)?
     private var lastSize: CGSize = .zero
@@ -119,12 +122,41 @@ final class ChatTranscriptContainerView: UIView {
         self.table = table
         backgroundColor = .clear
         clipsToBounds = false
-        addSubview(table)
+        edgeHost.backgroundColor = .clear
+        edgeHost.isScrollEnabled = false
+        edgeHost.contentInsetAdjustmentBehavior = .never
+        edgeHost.showsVerticalScrollIndicator = false
+        edgeHost.showsHorizontalScrollIndicator = false
+        edgeHost.scrollsToTop = false
+        edgeHost.clipsToBounds = false
+        addSubview(edgeHost)
+        edgeHost.addSubview(table)
+        topEdgeElement.isUserInteractionEnabled = false
+        topEdgeElement.backgroundColor = .clear
+        addSubview(topEdgeElement)
+        addSubview(standIn)
+        if #available(iOS 26.0, *) {
+            table.topEdgeEffect.isHidden = true
+            table.bottomEdgeEffect.isHidden = true
+            edgeHost.topEdgeEffect.style = .soft
+            edgeHost.topEdgeEffect.isHidden = true
+            edgeHost.bottomEdgeEffect.isHidden = true
+            let topEdge = UIScrollEdgeElementContainerInteraction()
+            topEdge.scrollView = edgeHost
+            topEdge.edge = .top
+            topEdgeElement.addInteraction(topEdge)
+        }
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        table?.frame = bounds
+        edgeHost.frame = bounds
+        table?.frame = edgeHost.bounds
+        edgeHost.contentSize = bounds.size
+        let safeTop = safeAreaInsets.top
+        topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
+                                      height: min(safeTop, bounds.height))
+        standIn.frame = topEdgeElement.frame
         if bounds.size != lastSize {
             lastSize = bounds.size
             onLayout?()

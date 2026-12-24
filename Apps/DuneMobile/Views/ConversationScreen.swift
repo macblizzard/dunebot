@@ -634,8 +634,7 @@ struct ConversationScreen: View {
     /// is the other — the menu the desktop keeps in its header. A chevron sits to the left
     /// because a phone needs a way back and the bar that carried one is gone.
     private var floatingTop: some View {
-        ChatHeaderChrome {
-            VStack(spacing: 8) {
+        VStack(spacing: 8) {
             HStack(spacing: 8) {
                 Button {
                     Haptics.selection()
@@ -706,7 +705,6 @@ struct ConversationScreen: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 4)
-        }
     }
 
     /// The pill itself: the whole capsule opens the verbs, which is what the ⋯ used to do.
@@ -740,8 +738,8 @@ struct ConversationScreen: View {
         .duneFocusQuiet()
     }
 
-    /// The composer over the transcript, measured: its own floating fade reaches the bottom edge
-    /// and the transcript's bottom inset clears it plus the jump band.
+    /// The composer over the transcript, measured: the composer capsule carries its own material
+    /// and the transcript's bottom inset clears its measured height plus the jump band.
     private var floatingComposer: some View {
         ChatComposerChrome(onHeightChange: { height in
             if abs(composerHeight - height) > 0.5 { composerHeight = height }

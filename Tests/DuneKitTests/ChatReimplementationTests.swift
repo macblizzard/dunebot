@@ -193,12 +193,14 @@ final class ChatReimplementationTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(band.maxY, frame.maxY)
     }
 
-    func testTopFadeSpansScreenEdgeThroughHeaderWithFeather() {
-        XCTAssertEqual(ChatChromeGeometry.topFadeHeight(safeTop: 59, headerHeight: 60),
-                       119)
-        XCTAssertEqual(ChatLayout.topFadeFeather, 34)
-        XCTAssertGreaterThan(ChatChromeGeometry.composerFadeHeight(composerHeight: 60, safeBottom: 34),
-                             60 + 34)
+    func testTopGlassBandIsSafeAreaHeightAndEndsAtHeaderTop() {
+        XCTAssertEqual(ChatChromeGeometry.topGlassBandHeight(safeTop: 59), 59, accuracy: 0.001)
+        XCTAssertEqual(ChatChromeGeometry.topGlassBandHeight(safeTop: -4), 0, accuracy: 0.001)
+        let withJump = ChatChromeGeometry.transcriptBottomInset(
+            composerHeight: 60, safeBottom: 34, jumpVisible: true)
+        XCTAssertEqual(withJump,
+                       60 + ChatLayout.composerGap + 34 + ChatLayout.jumpBandHeight,
+                       accuracy: 0.001)
     }
 
     // MARK: Fixed measured heights

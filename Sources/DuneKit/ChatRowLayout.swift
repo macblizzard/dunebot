@@ -55,9 +55,6 @@ public enum ChatLayout {
     public static let jumpBandPadding: CGFloat = 8
     /// The clear band reserved for the jump control when it is visible.
     public static var jumpBandHeight: CGFloat { jumpButtonDiameter + jumpBandPadding * 2 }
-    /// Height of the soft fade below the header and above the composer.
-    public static let topFadeFeather: CGFloat = 34
-    public static let bottomFadeHeight: CGFloat = 96
 }
 
 /// A size in points, owned here so the layout rules do not depend on a window server.
@@ -503,13 +500,9 @@ public enum ChatChromeGeometry {
                         width: viewportWidth, height: ChatLayout.jumpBandHeight)
     }
 
-    /// Height of the soft material fade at the screen edge behind the header.
-    public static func topFadeHeight(safeTop: CGFloat, headerHeight: CGFloat) -> CGFloat {
-        max(0, safeTop) + max(0, headerHeight)
-    }
-
-    /// Height of the composer's own fade surface.
-    public static func composerFadeHeight(composerHeight: CGFloat, safeBottom: CGFloat) -> CGFloat {
-        max(0, composerHeight) + max(0, safeBottom) + ChatLayout.bottomFadeHeight
+    /// Height of the top-edge glass band: the safe-area height above the floating header, so the
+    /// band begins at the physical screen edge and ends at the header's top boundary.
+    public static func topGlassBandHeight(safeTop: CGFloat) -> CGFloat {
+        max(0, safeTop)
     }
 }

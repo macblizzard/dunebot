@@ -96,9 +96,8 @@ struct TranscriptTableHost: UIViewRepresentable {
     }
 }
 
-/// HQ's `ChatEdgeStandIn` for the iOS chat top: an ultra-thin material blur, whole behind the
-/// status/header and masked to nothing at the foot, under a light page-colour veil. It paints the
-/// soft Liquid Glass fade over scrolled rows without waiting for a system edge effect.
+/// The top-edge material stand-in for the chat header. It is masked to nothing at the foot, under
+/// a light page-colour veil, without a bottom counterpart.
 final class TranscriptEdgeStandIn: UIView {
     private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
     private let blurHost = UIView()
@@ -109,7 +108,10 @@ final class TranscriptEdgeStandIn: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        backgroundColor = .clear
         blurHost.isUserInteractionEnabled = false
+        blurHost.backgroundColor = .clear
+        blur.backgroundColor = .clear
         addSubview(blurHost)
         blurHost.addSubview(blur)
         blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
@@ -152,21 +154,6 @@ final class TranscriptEdgeStandIn: UIView {
         blur.frame = bounds
         blurMask.frame = bounds
         wash.frame = bounds
-        let solid = UIAccessibility.isReduceTransparencyEnabled
-        if bounds.height > 0 {
-            let run = max(0, (bounds.height - 26) / bounds.height)
-            if solid {
-                blurMask.locations = [0, NSNumber(value: Double(run)), 1]
-                wash.locations = [0, NSNumber(value: Double(run)), 1]
-            } else {
-                // Standard chat-bar glass: full frost from the screen edge through the header,
-                // then a short 34 pt feather to clear so rows emerge softly beneath it.
-                let feather: CGFloat = 34
-                let hold = max(0, bounds.height - feather) / bounds.height
-                blurMask.locations = [0, NSNumber(value: Double(hold)), 1]
-                wash.locations = [0, NSNumber(value: Double(hold)), 1]
-            }
-        }
         CATransaction.commit()
     }
 
@@ -186,7 +173,6 @@ final class TranscriptContainerView: UIView {
     let topEdgeElement = UIView()
     private let standIn = TranscriptEdgeStandIn()
     private(set) var table: TranscriptTableView?
-    private let topEdgeHeight: CGFloat = 66
     private var topContentInset: CGFloat = 0
     private var bottomContentInset: CGFloat = 0
     var onLayout: (() -> Void)?
@@ -218,9 +204,7 @@ final class TranscriptContainerView: UIView {
             table.bottomEdgeEffect.isHidden = true
             edgeHost.topEdgeEffect.style = .soft
             edgeHost.topEdgeEffect.isHidden = true
-            // HQ leaves the bottom edge on for phones: that soft fade at the screen's foot is
-            // the composer's fade; only the Mac hides it.
-            edgeHost.bottomEdgeEffect.style = .soft
+            edgeHost.bottomEdgeEffect.isHidden = true
             let topEdge = UIScrollEdgeElementContainerInteraction()
             topEdge.scrollView = edgeHost
             topEdge.edge = .top
@@ -248,7 +232,7 @@ final class TranscriptContainerView: UIView {
             }
         }
         topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
-                                      height: min(topEdgeHeight + safeTop, bounds.height))
+                                      height: min(safeTop, bounds.height))
         standIn.frame = topEdgeElement.frame
         onLayout?()
     }

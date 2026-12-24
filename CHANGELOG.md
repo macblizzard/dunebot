@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.835
+
+- **Top-only iPhone chat glass band** — the chat header's material now measures the safe-area height above the floating header and draws from the physical screen edge to the header's top boundary, following rotation and safe-area changes. The glass band uses a `systemThinMaterial` blur inside a clear host, mask stops `[0, 0.55, 1]`, a restrained page wash `[0.18, 0.08, 0]` at stops `[0, 0.45, 1]`, dynamic light/dark colour, and a Reduce Transparency fallback.
+- **No bottom fade in chat** — the composer fade and its bottom-fade geometry are removed while the composer capsule material, measured composer height, bottom inset and reserved jump band stay intact. The jump band is transparent, without its page-colour gradient, so the button and transcript content still clear each other.
+
 ## 0.1.834
 
 - **Fresh iPhone chat presentation** — the active conversation is rebuilt from header through composer around a new fixed-height row model and a new flipped table controller. Rows are measured ahead of time with the same TextKit metrics used to draw them; the table has `estimatedRowHeight = 0` and never self-sizes or feeds a proposed height back.

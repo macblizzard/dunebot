@@ -1,4 +1,4 @@
-"""Source and contract guards for the fresh 0.1.834 iPhone chat presentation.
+"""Source and contract guards for the fresh 0.1.835 iPhone chat presentation.
 
 The UI cannot be compiled on the Linux guard runner, so these pin the structural contracts the
 Swift model tests exercise and that the active screen actually uses the new presentation rather
@@ -23,6 +23,7 @@ POLICY = read("Sources/DuneKit/ChatTranscriptPolicy.swift")
 ROWMODEL = read("Apps/DuneMobile/Chat/ChatRowModel.swift")
 ROWVIEW = read("Apps/DuneMobile/Chat/ChatRowView.swift")
 TABLE = read("Apps/DuneMobile/Chat/ChatTranscriptController.swift")
+VIEW_TABLE = read("Apps/DuneMobile/Views/TranscriptTable.swift")
 PRESENTATION = read("Apps/DuneMobile/Chat/ChatPresentation.swift")
 TEXT = read("Apps/DuneMobile/Chat/ChatTextLayout.swift")
 SCREEN = read("Apps/DuneMobile/Views/ConversationScreen.swift")
@@ -33,22 +34,81 @@ class TheNewPresentationIsActive(unittest.TestCase):
     def test_the_active_screen_uses_the_new_controller_row_model_and_chrome(self) -> None:
         for text in ("ChatTranscriptHost(rows: chatTableRows",
                      "ChatRowModelBuilder.build(transcriptRows: grouped",
-                     "ChatHeaderChrome {",
                      "ChatComposerChrome(onHeightChange:",
                      "ChatJumpBand {"):
             self.assertIn(text, SCREEN, text)
+        header = SCREEN.split("private var floatingTop: some View", 1)[1].split("private var pill", 1)[0]
+        self.assertNotIn("ChatHeaderChrome", header)
+        self.assertNotIn("ChatFadeBackdrop", header)
         # The old self-sizing row composition and metadata row are not what the screen draws.
         self.assertNotIn("TranscriptTableHost(", SCREEN)
         self.assertNotIn("MobileTranscriptRow(", SCREEN)
         self.assertNotIn("TranscriptTableRow(", SCREEN)
 
-    def test_the_header_and_composer_carry_soft_material_fades(self) -> None:
-        for text in ("final class ChatFadeUIView", "UIBlurEffect(style: .systemThinMaterial)",
-                     "blurHost.layer.mask = blurMask", "UIAccessibility.isReduceTransparencyEnabled",
-                     "feather: CGFloat = ChatLayout.topFadeFeather",
-                     "ChatHeaderChrome", "ChatComposerChrome", "ChatFadeBackdrop"):
+    def test_exactly_one_top_fade_lives_in_the_table_stand_in(self) -> None:
+        self.assertEqual(VIEW_TABLE.count("final class TranscriptEdgeStandIn: UIView"), 1)
+        self.assertEqual(VIEW_TABLE.count("private let standIn = TranscriptEdgeStandIn()"), 1)
+        self.assertEqual(TABLE.count("private let standIn = TranscriptEdgeStandIn()"), 1)
+        self.assertIn("addSubview(standIn)", VIEW_TABLE)
+        self.assertIn("addSubview(standIn)", TABLE)
+        for forbidden in ("ChatFadeUIView", "ChatFadeBackdrop", "ChatHeaderChrome",
+                          "CAGradientLayer", "UIVisualEffectView", "UIBlurEffect",
+                          "topGlassHeight", "safeAreaInsets.top",
+                          "frame(in: .global).minY", "ChatFadeEdge",
+                          "topFadeFeather", "bottomFadeHeight", "bottomFadeStart",
+                          "composerFadeHeight", "case bottom", "LinearGradient",
+                          "+ 220", "-220"):
+            self.assertNotIn(forbidden, PRESENTATION, forbidden)
+        for text in ("ChatComposerChrome", "ChatJumpBand"):
             self.assertIn(text, PRESENTATION, text)
-        self.assertIn("ChatLayout.bottomFadeHeight", PRESENTATION)
+
+    def test_the_table_stand_in_carries_the_top_glass_material(self) -> None:
+        for text in ("final class TranscriptEdgeStandIn: UIView",
+                     "UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))",
+                     "blurHost.backgroundColor = .clear", "backgroundColor = .clear",
+                     "blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]",
+                     "blurMask.locations = [0, 0.55, 1]",
+                     "wash.locations = [0, 0.45, 1]",
+                     "page.withAlphaComponent(0.18)", "page.withAlphaComponent(0.08)",
+                     "page.withAlphaComponent(0)", "resolvedColor(with: traitCollection)",
+                     "blurHost.layer.mask = blurMask",
+                     "UIAccessibility.isReduceTransparencyEnabled",
+                     "UIAccessibility.reduceTransparencyStatusDidChangeNotification",
+                     "traitCollectionDidChange", "blurHost.layer.mask = solid ? nil : blurMask"):
+            self.assertIn(text, VIEW_TABLE, text)
+
+    def test_the_table_fade_height_is_exact_safe_area_top_with_no_header_extra(self) -> None:
+        for source in (VIEW_TABLE, TABLE):
+            self.assertIn("safeAreaInsets.top", source)
+            self.assertIn("height: min(safeTop, bounds.height)", source)
+            self.assertIn("standIn.frame = topEdgeElement.frame", source)
+            self.assertNotIn("topEdgeHeight", source)
+            self.assertNotIn("+ safeTop, bounds.height", source)
+            self.assertNotIn("edgeHost.bottomEdgeEffect.style", source)
+            self.assertIn("edgeHost.bottomEdgeEffect.isHidden = true", source)
+            self.assertIn("edgeHost.topEdgeEffect.isHidden = true", source)
+            self.assertNotIn("bottomFade", source)
+
+    def test_the_composer_has_no_fade_and_the_jump_band_is_transparent(self) -> None:
+        composer = PRESENTATION.split("struct ChatComposerChrome", 1)[1].split("struct ChatJumpBand", 1)[0]
+        self.assertNotIn("ChatFadeBackdrop", composer)
+        self.assertNotIn("frame(height:", composer)
+        self.assertIn("onHeightChange(geo.size.height)", composer)
+        jump = PRESENTATION.split("struct ChatJumpBand", 1)[1]
+        self.assertIn("Color.clear", jump)
+        self.assertIn("ChatLayout.jumpBandHeight", jump)
+        self.assertNotIn("LinearGradient", jump)
+        self.assertNotIn("Tokens.canvas", jump)
+        self.assertNotIn("bottomFade", jump)
+
+    def test_the_layout_geometry_has_only_the_top_safe_area_band(self) -> None:
+        self.assertIn("public static func topGlassBandHeight(safeTop: CGFloat)", MODEL)
+        self.assertIn("max(0, safeTop)", MODEL)
+        for forbidden in ("topFadeFeather", "bottomFadeHeight", "composerFadeHeight",
+                          "topFadeHeight"):
+            self.assertNotIn(forbidden, MODEL, forbidden)
+        self.assertNotIn("bottomFade", TABLE + VIEW_TABLE + SCREEN + PRESENTATION)
+        self.assertNotIn("bottomEdgeEffect.style", TABLE + VIEW_TABLE)
 
     def test_the_composer_and_jump_button_have_clear_bounds(self) -> None:
         self.assertIn('accessibilityIdentifier("conversationScrollToBottom")', PRESENTATION)
@@ -160,6 +220,7 @@ class RegressionCoverageExistsInSwift(unittest.TestCase):
             "testRunBreaksAfterThreeHundredSecondsAndUsesOrdinaryTurnGap",
             "testTimestampIsInsideBubbleBottomTrailingWithExactInsetsAndReservedSpace",
             "testTranscriptBottomInsetClearsComposerHomeIndicatorAndJumpBand",
+            "testTopGlassBandIsSafeAreaHeightAndEndsAtHeaderTop",
             "testJumpButtonSitsAboveComposerInItsOwnClearBandAndNeverOverlapsIt",
             "testFixedHeightTableMeasuresOnceAndOnlyInvalidatesChangedLayout",
             "testPrependHistoryRetainsTheVisibleRow",
@@ -173,8 +234,8 @@ class RegressionCoverageExistsInSwift(unittest.TestCase):
 class RepositoryHygiene(unittest.TestCase):
     def test_changelog_names_the_release(self) -> None:
         changelog = read("CHANGELOG.md")
-        self.assertIn("## 0.1.834", changelog)
-        before = changelog.split("## 0.1.834", 1)[0]
+        self.assertIn("## 0.1.835", changelog)
+        before = changelog.split("## 0.1.835", 1)[0]
         self.assertEqual(before.strip(), "# Changelog")
 
 
