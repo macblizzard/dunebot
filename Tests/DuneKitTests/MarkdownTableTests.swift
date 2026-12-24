@@ -132,6 +132,11 @@ final class MarkdownTableTests: XCTestCase {
 
     // MARK: Escapes and inline spans
 
+    func testEscapedBackticksDoNotJoinCells() {
+        XCTAssertEqual(MarkdownTableParser.splitCells(#"| \` | \`x |"#), [#"\`"#, #"\`x"#])
+        XCTAssertEqual(MarkdownTableParser.splitCells(#"| \\`a | b` | c |"#), [#"\\`a | b`"#, "c"])
+    }
+
     func testEscapedPipeStaysInTheCell() {
         let table = parsed("""
         | path | note |
