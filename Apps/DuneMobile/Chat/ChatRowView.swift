@@ -110,6 +110,8 @@ struct ChatRowView: View {
                         .font(.system(size: 10, design: .monospaced))
                         .monospacedDigit()
                         .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: true)
                         .accessibilityLabel("Sent \(MessageTime.label(for: at))")
                         .frame(width: stampFrame.width, height: stampFrame.height,
                                alignment: .trailing)

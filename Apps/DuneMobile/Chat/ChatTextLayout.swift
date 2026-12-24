@@ -30,7 +30,7 @@ enum ChatRowTextMetrics {
     }
 
     static var timestampFont: UIFont {
-        UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .regular)
+        UIFont.monospacedSystemFont(ofSize: 10, weight: .regular)
     }
 
     static var codeFont: UIFont {

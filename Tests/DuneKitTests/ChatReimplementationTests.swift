@@ -137,6 +137,28 @@ final class ChatReimplementationTests: XCTestCase {
         XCTAssertLessThanOrEqual(layout.size.width, 393 - 32)
     }
 
+    func testWideTimestampLabelExpandsBubbleAndStaysInReservedTrailingBand() {
+        let stamp = ChatSize(width: 96, height: 13)
+        let layout = ChatBubbleGeometry.bubble(
+            contentSize: ChatSize(width: 12, height: 20),
+            timestampSize: stamp,
+            rowWidth: 393,
+            isUser: true,
+            continuesPrevious: false,
+            continuesNext: false
+        )
+        let stampFrame = try! XCTUnwrap(layout.timestampFrame)
+        XCTAssertEqual(layout.size.width, 122, accuracy: 0.001,
+                       "a wide label must widen the bubble to its reserved band")
+        XCTAssertEqual(stampFrame.width, 96, accuracy: 0.001)
+        XCTAssertEqual(layout.size.width - stampFrame.maxX,
+                       ChatLayout.timestampTrailing, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(stampFrame.maxX,
+                                 layout.size.width - ChatLayout.timestampTrailing + 0.001)
+        XCTAssertGreaterThanOrEqual(stampFrame.minX, ChatLayout.bubblePaddingH - 0.001)
+        XCTAssertFalse(layout.contentFrame.intersects(stampFrame))
+    }
+
     func testWithoutTimestampThereIsNoReservedBand() {
         let layout = ChatBubbleGeometry.bubble(
             contentSize: ChatSize(width: 100, height: 40),
@@ -306,6 +328,27 @@ final class ChatReimplementationTests: XCTestCase {
         XCTAssertEqual(measured, ["b"])
         XCTAssertEqual(table["b"] ?? -1, 150)
         XCTAssertEqual(table.heights.map(\.id), ["a", "b"])
+    }
+
+    func testExpandedMessageFingerprintInvalidatesCachedHeight() {
+        var table = ChatFixedHeightTable()
+        let collapsed = [
+            ChatMeasuredRow(id: "message", layoutFingerprint: "message|expanded=false", height: 80)
+        ]
+        XCTAssertTrue(table.ensure(collapsed) { $0.height })
+        XCTAssertEqual(table["message"] ?? -1, 80)
+
+        let expanded = [
+            ChatMeasuredRow(id: "message", layoutFingerprint: "message|expanded=true", height: 240)
+        ]
+        var measured: [String] = []
+        let changed = table.ensure(expanded) { row in
+            measured.append(row.id)
+            return row.height
+        }
+        XCTAssertTrue(changed)
+        XCTAssertEqual(measured, ["message"])
+        XCTAssertEqual(table["message"] ?? -1, 240)
     }
 
     func testMeasuredRowHeightIncludesGapExactlyOnce() {

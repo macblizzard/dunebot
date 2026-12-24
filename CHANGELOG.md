@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.837
+
+- **Expanded long messages keep their full height** — the message layout fingerprint now includes whether its body is expanded, so expanding or collapsing invalidates the cached fixed row height and reloads the row instead of overlapping the next message block.
+- **Timestamps no longer clip** — timestamp measurement now uses the same 10 pt monospaced font it draws with, and the label renders single-line at its fixed size inside the reserved trailing band, keeping longer labels such as `Yesterday, 14:40` intact.
+
 ## 0.1.836
 
 - **iPhone bubble sizing at the drawn wrap width** — user whole, long-preview and expanded prose now render through the measured TextKit `MobileSelectableText` path with selection disabled, keeping fixed-height rows in sync with their attributes and letting the message long press win. Bubbles measure their preferred content width, then remeasure height at that width so an extra wrapped line is reserved; timestamp and minimum-bubble expansion stay conservative without a geometry feedback loop.

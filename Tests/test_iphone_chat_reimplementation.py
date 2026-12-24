@@ -1,4 +1,4 @@
-"""Source and contract guards for the fresh 0.1.836 iPhone chat presentation.
+"""Source and contract guards for the fresh 0.1.837 iPhone chat presentation.
 
 The UI cannot be compiled on the Linux guard runner, so these pin the structural contracts the
 Swift model tests exercise and that the active screen actually uses the new presentation rather
@@ -212,6 +212,37 @@ class AnchorCardGrowthAndStreamingFollow(unittest.TestCase):
         self.assertIn("guard !scrollController.isAtBottomNow else { return }", SCREEN)
 
 
+class ExpandedMessageLayoutInvalidation(unittest.TestCase):
+    def test_message_layout_fingerprint_tracks_expanded_body_state(self) -> None:
+        fingerprints = [
+            line for line in ROWMODEL.splitlines()
+            if "let layoutFp = " in line and "|message|" in line
+        ]
+        self.assertEqual(len(fingerprints), 1, "expected one message layout fingerprint")
+        self.assertIn("config.expandedBodies.contains(entry.id)", fingerprints[0])
+        self.assertIn("config.collapsedCommentary.contains(entry.id)", fingerprints[0])
+
+
+class TimestampMeasurementAndRenderingMatch(unittest.TestCase):
+    def test_timestamp_measurement_font_matches_the_monospaced_draw_font(self) -> None:
+        font = TEXT.split("static var timestampFont: UIFont {", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("UIFont.monospacedSystemFont(ofSize: 10, weight: .regular)", font)
+        self.assertNotIn("monospacedDigitSystemFont", font)
+
+    def test_timestamp_is_single_line_fixed_size_before_its_trailing_frame(self) -> None:
+        stamp = ROWVIEW.split("if let stampFrame, let at = entry.at", 1)[1]
+        stamp = stamp.split(".allowsHitTesting(false)", 1)[0] + ".allowsHitTesting(false)"
+        self.assertIn(".font(.system(size: 10, design: .monospaced))", stamp)
+        self.assertIn(".lineLimit(1)", stamp)
+        self.assertIn(".fixedSize(horizontal: true, vertical: true)", stamp)
+        self.assertIn('accessibilityLabel("Sent \\(MessageTime.label(for: at))")', stamp)
+        self.assertIn("alignment: .trailing", stamp)
+        self.assertIn(".allowsHitTesting(false)", stamp)
+        frame = stamp.index(".frame(width: stampFrame.width")
+        self.assertLess(stamp.index(".lineLimit(1)"), frame)
+        self.assertLess(stamp.index(".fixedSize(horizontal: true, vertical: true)"), frame)
+
+
 class UserProseAndBubbleActionsShareTheMeasuredContract(unittest.TestCase):
     def test_user_prose_uses_the_measured_textkit_renderer(self) -> None:
         clamp = ROWVIEW.split("struct ChatClampedText: View", 1)[1].split("// MARK: - Tool card", 1)[0]
@@ -297,8 +328,8 @@ class RegressionCoverageExistsInSwift(unittest.TestCase):
 class RepositoryHygiene(unittest.TestCase):
     def test_changelog_names_the_release(self) -> None:
         changelog = read("CHANGELOG.md")
-        self.assertIn("## 0.1.836", changelog)
-        before = changelog.split("## 0.1.836", 1)[0]
+        self.assertIn("## 0.1.837", changelog)
+        before = changelog.split("## 0.1.837", 1)[0]
         self.assertEqual(before.strip(), "# Changelog")
 
 

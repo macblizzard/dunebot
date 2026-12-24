@@ -242,7 +242,7 @@ enum ChatRowModelBuilder {
                             || !A2UIMarker.surfaces(in: entry.text).isEmpty
                             || GenUITag.boardID(in: entry.text) != nil)
                     let fp = entryFingerprint(entry, config: config)
-                    let layoutFp = "\(entry.hashValue)|message|\(config.rowWidth)|\(reaction ?? "")|\(hasTimestamp)|\(config.collapsedCommentary.contains(entry.id))"
+                    let layoutFp = "\(entry.hashValue)|message|\(config.rowWidth)|\(reaction ?? "")|\(hasTimestamp)|\(config.collapsedCommentary.contains(entry.id))|\(config.expandedBodies.contains(entry.id))"
                     drafts.append(Draft(
                         id: entry.id,
                         kind: .message(entry, isBotMessage: false),
