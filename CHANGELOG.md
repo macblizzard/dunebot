@@ -6,6 +6,11 @@
 - **Completed tools stop looking like running tools** — `AppModel.runningLiveToolIDs` exposes only live tools with `isRunning`, and the iPhone conversation and row cards use it for their running flags so a finished command run no longer keeps a spinner or “Running N commands…”.
 - **Crash-safe iPhone transcript row updates** — when row ids differ and common rows stay in order, changed common rows now reload the table wholesale instead of mixing `reloadRows` with insert/delete in one batch update; pure prepends and appends still use the delete/insert batch path, and empty-to-empty updates return without leaving `isApplying` set.
 
+- **Reply banners count earlier replies correctly** — the iPhone reply peek counts distinct consecutive replies from the same bot (#88), and the Mac banner counts earlier replies when replacing the visible banner (#89).
+- **Native Markdown recognizes indented and tabbed block syntax** — headings after up to three spaces (#102) and optional closing hashes (#90) are handled; indented bullets (#91), numbered steps (#93) and quotes/alert lines (#92), tabbed bullet markers (#103), and indented opening code fences (#94) interrupt paragraphs correctly; repeated and spaced dividers are recognized (#101).
+- **Native Markdown tables stay intact** — tables stop before numbered steps (#95), tilde-fenced code (#97), and tabbed bullets (#103); issue references (#100) and escaped or unmatched backticks (#98, #99) no longer break row detection or column counts.
+- **Superseded iOS transcript heights cancel cleanly** — height measurements canceled for older rows no longer hide a newer resize (#96).
+
 ## 0.1.837
 
 - **Expanded long messages keep their full height** — the message layout fingerprint now includes whether its body is expanded, so expanding or collapsing invalidates the cached fixed row height and reloads the row instead of overlapping the next message block.
