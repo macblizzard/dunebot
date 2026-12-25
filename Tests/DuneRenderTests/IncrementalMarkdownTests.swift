@@ -76,6 +76,19 @@ final class IncrementalMarkdownTests: XCTestCase {
         XCTAssertTrue(blocks.contains(.rule))
     }
 
+    func testIndentedOpeningFenceDedentsOnlyMatchingSpaces() {
+        for indent in [" ", "  ", "   "] {
+            var md = IncrementalMarkdown()
+            md.append("Before\n\(indent)```text\n\(indent)first\n\(indent)  second\nthird\n")
+            md.append("```\nAfter")
+            XCTAssertEqual(md.blocks, [
+                .paragraph("Before"),
+                .code(language: "text", body: "first\n  second\nthird", closed: true),
+                .paragraph("After"),
+            ])
+        }
+    }
+
     func testIndentedClosingFenceKeepsFollowingProseSeparate() {
         for spaces in 1...3 {
             var md = IncrementalMarkdown()
