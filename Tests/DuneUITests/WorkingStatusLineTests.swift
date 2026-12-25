@@ -48,13 +48,22 @@ final class WorkingStatusLineTests: XCTestCase {
         XCTAssertEqual(reel.shown, "searching the web")
     }
 
-    func testWithoutAStepNoStateWordIsShown() {
-        // Between tool calls the row is face + clock only: no guessed "Analysing…"/"Thinking…" word
-        // that would flip in and out beside the live call line.
-        XCTAssertEqual(WorkingStatus.line(for: .working, step: nil), "")
-        XCTAssertEqual(WorkingStatus.line(for: .analysing, step: nil), "")
-        XCTAssertEqual(WorkingStatus.line(for: .thinking, step: "  "), "")
-        XCTAssertEqual(WorkingStatus.line(for: .reading, step: nil), "")
+    func testWithoutAStepTheRowShowsTheStateWord() {
+        // With no live call in flight the row still says what the bot is doing, so the phone's
+        // fixed-height status row never collapses to face + clock with no word beside them.
+        XCTAssertEqual(WorkingStatus.line(for: .working, step: nil), "Working…")
+        XCTAssertEqual(WorkingStatus.line(for: .analysing, step: nil), "Analysing…")
+        XCTAssertEqual(WorkingStatus.line(for: .thinking, step: "  "), "Thinking…")
+        XCTAssertEqual(WorkingStatus.line(for: .reading, step: nil), "Reading…")
+        XCTAssertEqual(WorkingStatus.line(for: .writing, step: nil), "Writing…")
+        XCTAssertEqual(WorkingStatus.line(for: .running, step: nil), "Running code…")
+        XCTAssertEqual(WorkingStatus.line(for: .searching, step: nil), "Searching…")
+        XCTAssertEqual(WorkingStatus.line(for: .computer, step: nil), "Using the computer…")
+        // Terminal states keep their bare word.
+        XCTAssertEqual(WorkingStatus.line(for: .waiting, step: nil), WorkingStatus.phrase(for: .waiting))
+        XCTAssertEqual(WorkingStatus.line(for: .blocked, step: nil), WorkingStatus.phrase(for: .blocked))
+        XCTAssertEqual(WorkingStatus.line(for: .done, step: nil), WorkingStatus.phrase(for: .done))
+        XCTAssertEqual(WorkingStatus.line(for: .idle, step: nil), WorkingStatus.phrase(for: .idle))
         // A live call still names itself while the bot is in any working state.
         XCTAssertEqual(WorkingStatus.line(for: .analysing, step: "running npm test"), "Running npm test…")
     }

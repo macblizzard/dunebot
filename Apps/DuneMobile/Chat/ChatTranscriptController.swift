@@ -344,6 +344,10 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         updateHeightCache(newRows)
         let old = rows
         let new = newRows
+        if old.isEmpty && new.isEmpty {
+            rows = new
+            return
+        }
         let oldContentHeight = old.reduce(0) { $0 + $1.height }
         let newContentHeight = new.reduce(0) { $0 + $1.height }
 
@@ -397,7 +401,27 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         let newCommon = newIDs.filter { oldSet.contains($0) }
         rows = new
         isApplying = true
+
+        // UIKit applies reloads/deletes against the pre-batch index space and inserts against the
+        // post-delete one, so a reload index computed from the new array can point at a shifted or
+        // nonexistent row when ids differ. If the common rows reordered, or any common row changed,
+        // reload everything from the new rows instead of mixing reloads with insert/delete.
+        let commonChanged: Bool
         if oldCommon != newCommon {
+            commonChanged = true
+        } else {
+            var oldByID: [String: ChatTableRow] = [:]
+            for row in old { oldByID[row.id] = row }
+            var newByID: [String: ChatTableRow] = [:]
+            for row in new { newByID[row.id] = row }
+            commonChanged = newCommon.contains { id in
+                guard let before = oldByID[id], let after = newByID[id] else { return true }
+                return before.fingerprint != after.fingerprint
+                    || before.layoutFingerprint != after.layoutFingerprint
+                    || abs(before.height - after.height) > 0.5
+            }
+        }
+        if commonChanged {
             UIView.performWithoutAnimation {
                 table.reloadData()
                 table.layoutIfNeeded()
@@ -416,21 +440,20 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
             .map { IndexPath(row: $0.offset, section: 0) }
         let inserts = newIDs.enumerated().filter { !oldSet.contains($0.element) }
             .map { IndexPath(row: $0.offset, section: 0) }
-        var oldIndexByID: [String: Int] = [:]
-        for (index, id) in oldIDs.enumerated() { oldIndexByID[id] = index }
-        let reloads = new.enumerated().compactMap { index, row -> IndexPath? in
-            guard let oldIndex = oldIndexByID[row.id], oldIndex < old.count else { return nil }
-            let before = old[oldIndex]
-            let changed = before.fingerprint != row.fingerprint
-                || before.layoutFingerprint != row.layoutFingerprint
-                || abs(before.height - row.height) > 0.5
-            return changed ? IndexPath(row: index, section: 0) : nil
+        if deletes.isEmpty && inserts.isEmpty {
+            isApplying = false
+            if following {
+                carryLiveEnd(growth: growth, contentHeight: newContentHeight)
+            } else {
+                restore(anchor)
+            }
+            finishApply()
+            return
         }
         UIView.performWithoutAnimation {
             table.performBatchUpdates({
                 if !deletes.isEmpty { table.deleteRows(at: deletes, with: .none) }
                 if !inserts.isEmpty { table.insertRows(at: inserts, with: .none) }
-                if !reloads.isEmpty { table.reloadRows(at: reloads, with: .none) }
             }, completion: { _ in
                 table.layoutIfNeeded()
                 if following {

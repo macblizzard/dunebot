@@ -117,10 +117,11 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
         row = read("Sources/DuneUI/WorkingStatus.swift")
         block = row[row.index("public static func line(for activity"):row.index("public init(bot: String?")]
         self.assertIn("case .waiting, .blocked, .done, .idle:", block)
+        # Terminal states return their word before the step is considered; with no live call in
+        # flight a working state falls back to its own word ("Working…", "Analysing…",
+        # "Thinking…") rather than a blank line.
         self.assertIn("return phrase(for: activity)", block)
-        # Between tool calls no guessed state word ("Analysing…", "Thinking…") is drawn: the row is
-        # face + clock only, so the live tool call is the only phrase a working turn ever shows.
-        self.assertIn('return ""', block)
+        self.assertNotIn('return ""', block)
         self.assertIn("if text.isEmpty {", row)
 
     def test_a_live_call_is_held_for_a_second_and_kept_between_calls(self) -> None:

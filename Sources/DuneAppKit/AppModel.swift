@@ -7485,6 +7485,8 @@ public final class AppModel: ObservableObject {
     /// tool is running (thinking, writing, or between calls).
     public var currentLiveTool: LiveTool? { liveTools.last(where: { $0.isRunning }) }
 
+    public var runningLiveToolIDs: Set<String> { Set(liveTools.filter(\.isRunning).map(\.id)) }
+
     public var visibleLiveToolEntries: [TranscriptEntry] {
         TranscriptVisibility.showsLiveCards(showToolCalls: showToolCalls, hasLiveTools: !liveTools.isEmpty)
             ? liveToolEntries : []

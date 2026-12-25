@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.838
+
+- **iPhone status row always shows a word** — when no live tool call is in flight, the shared working-status line now falls back to the bot's current state word (`Working…`, `Thinking…`, `Analysing…`, `Reading…`) instead of returning an empty string, while a live tool phrase still replaces it and terminal states keep their word.
+- **Completed tools stop looking like running tools** — `AppModel.runningLiveToolIDs` exposes only live tools with `isRunning`, and the iPhone conversation and row cards use it for their running flags so a finished command run no longer keeps a spinner or “Running N commands…”.
+- **Crash-safe iPhone transcript row updates** — when row ids differ and common rows stay in order, changed common rows now reload the table wholesale instead of mixing `reloadRows` with insert/delete in one batch update; pure prepends and appends still use the delete/insert batch path, and empty-to-empty updates return without leaving `isApplying` set.
+
 ## 0.1.837
 
 - **Expanded long messages keep their full height** — the message layout fingerprint now includes whether its body is expanded, so expanding or collapsing invalidates the cached fixed row height and reloads the row instead of overlapping the next message block.
