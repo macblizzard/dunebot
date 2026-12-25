@@ -46,6 +46,13 @@ final class IncrementalMarkdownTests: XCTestCase {
         XCTAssertEqual(IncrementalMarkdown.parse("##\tDetails"), [.heading(level: 2, text: "Details")])
     }
 
+    func testOptionalClosingHeadingHashes() {
+        for (line, title) in [("## Setup ###  ", "Setup"), ("## Setup\t#", "Setup"),
+                              ("## C#", "C#"), ("## Release #2", "Release #2"), ("## ###", "")] {
+            XCTAssertEqual(IncrementalMarkdown.parse(line), [.heading(level: 2, text: title)])
+        }
+    }
+
     func testHeadingAndRule() {
         let blocks = IncrementalMarkdown.parse("## Files\n---\ntext")
         XCTAssertEqual(blocks.first, .heading(level: 2, text: "Files"))
