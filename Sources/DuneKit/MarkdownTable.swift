@@ -265,6 +265,16 @@ public enum MarkdownTableParser {
             }
 
             if character == "`" {
+                // Preserve inline escapes, but don't open code on an escaped tick.
+                if codeTicks == nil {
+                    var start = index
+                    while start > 0, characters[start - 1] == "\\" { start -= 1 }
+                    if (index - start) % 2 == 1 {
+                        current.append(character)
+                        index += 1
+                        continue
+                    }
+                }
                 var run = 0
                 while index + run < characters.count, characters[index + run] == "`" { run += 1 }
                 if codeTicks == run {
