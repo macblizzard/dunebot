@@ -200,9 +200,9 @@ public enum MarkdownTableParser {
         guard !trimmed.hasPrefix("#"),
               !trimmed.hasPrefix(">"),
               !trimmed.hasPrefix("```"),
-              !trimmed.hasPrefix("- "),
-              !trimmed.hasPrefix("* "),
-              !trimmed.hasPrefix("+ ") else { return false }
+              !trimmed.hasPrefix("- "), !trimmed.hasPrefix("-\t"),
+              !trimmed.hasPrefix("* "), !trimmed.hasPrefix("*\t"),
+              !trimmed.hasPrefix("+ "), !trimmed.hasPrefix("+\t") else { return false }
         guard !trimmed.allSatisfy({ $0 == "-" || $0 == "*" || $0 == "_" }) else { return false }
         return splitCells(line) != nil
     }

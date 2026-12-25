@@ -3,6 +3,11 @@ import XCTest
 
 final class IncrementalMarkdownTests: XCTestCase {
 
+    func testTabbedBulletsInterruptParagraph() {
+        let blocks = IncrementalMarkdown.parse("Intro\n-\tone\n*\ttwo\n+\tthree\n+1")
+        XCTAssertEqual(blocks, [.paragraph("Intro"), .bullet("one"), .bullet("two"), .bullet("three"), .paragraph("+1")])
+    }
+
     func testWindowsLineEndingsKeepStreamingOffsets() {
         var md = IncrementalMarkdown()
         md.append("## Café\r\n---\r\n- fir")
