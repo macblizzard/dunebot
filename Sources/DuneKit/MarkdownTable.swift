@@ -197,12 +197,23 @@ public enum MarkdownTableParser {
         guard indentationWidth(line) < 4 else { return false }
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return false }
-        guard !trimmed.hasPrefix("#"),
-              !trimmed.hasPrefix(">"),
+        // Match the heading boundary in IncrementalMarkdown so #123 stays a cell.
+        let level = trimmed.prefix(while: { $0 == "#" }).count
+        if (1...6).contains(level) {
+            let rest = trimmed.dropFirst(level)
+            if rest.isEmpty || rest.first == " " || rest.first == "\t" { return false }
+        }
+        guard !trimmed.hasPrefix(">"),
               !trimmed.hasPrefix("```"),
+              !trimmed.hasPrefix("~~~"),
               !trimmed.hasPrefix("- "), !trimmed.hasPrefix("-\t"),
               !trimmed.hasPrefix("* "), !trimmed.hasPrefix("*\t"),
               !trimmed.hasPrefix("+ "), !trimmed.hasPrefix("+\t") else { return false }
+        // A numbered step may contain a pipe without continuing the table.
+        let digits = trimmed.prefix { $0.isNumber }
+        if !digits.isEmpty, Int(digits) != nil, trimmed.dropFirst(digits.count).hasPrefix(". ") {
+            return false
+        }
         guard !trimmed.allSatisfy({ $0 == "-" || $0 == "*" || $0 == "_" }) else { return false }
         return splitCells(line) != nil
     }
@@ -234,6 +245,18 @@ public enum MarkdownTableParser {
         var pipes = 0
         var codeTicks: Int?
         let characters = Array(line)
+        // Only a later run of the same length can close a code span.
+        // Index the last occurrence once to keep splitting linear.
+        var lastRun: [Int: Int] = [:]
+        if line.contains("`") {
+            var cursor = 0
+            while cursor < characters.count {
+                guard characters[cursor] == "`" else { cursor += 1; continue }
+                let start = cursor
+                while cursor < characters.count, characters[cursor] == "`" { cursor += 1 }
+                lastRun[cursor - start] = start
+            }
+        }
         var index = 0
 
         while index < characters.count {
@@ -247,9 +270,23 @@ public enum MarkdownTableParser {
             }
 
             if character == "`" {
+                // Preserve inline escapes, but don't open code on an escaped tick.
+                if codeTicks == nil {
+                    var start = index
+                    while start > 0, characters[start - 1] == "\\" { start -= 1 }
+                    if (index - start) % 2 == 1 {
+                        current.append(character)
+                        index += 1
+                        continue
+                    }
+                }
                 var run = 0
                 while index + run < characters.count, characters[index + run] == "`" { run += 1 }
-                if codeTicks == nil { codeTicks = run } else if codeTicks == run { codeTicks = nil }
+                if codeTicks == run {
+                    codeTicks = nil
+                } else if codeTicks == nil, let last = lastRun[run], last > index {
+                    codeTicks = run
+                }
                 current += String(repeating: "`", count: run)
                 index += run
                 continue

@@ -11,6 +11,18 @@ def read(rel: str) -> str:
 
 
 class RepliesAreChatBlocks(unittest.TestCase):
+    def test_table_stops_at_both_native_code_fences(self):
+        source = read("Sources/DuneKit/MarkdownTable.swift")
+        row = source.split("func isRowLine(", 1)[1].split("return splitCells", 1)[0]
+        for marker in ("~~~", "```"):
+            self.assertIn(f'!trimmed.hasPrefix("{marker}")', row)
+
+    def test_table_stops_before_numbered_steps(self):
+        source = read("Sources/DuneKit/MarkdownTable.swift")
+        row = source.split("public static func isRowLine", 1)[1].split("return splitCells", 1)[0]
+        self.assertIn('Int(digits) != nil', row)
+        self.assertIn('trimmed.dropFirst(digits.count).hasPrefix(". ")', row)
+
     def test_code_fence_limits_closing_indent_to_three_spaces(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
         self.assertIn('let indent = inner.prefix(3).prefix { $0 == " " }.count', source)

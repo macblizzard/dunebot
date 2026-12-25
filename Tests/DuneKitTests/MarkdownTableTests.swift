@@ -42,6 +42,18 @@ final class MarkdownTableTests: XCTestCase {
         XCTAssertEqual(table?.columnCount, 2)
     }
 
+    func testIssueReferencesStayInTablesWithoutOuterPipes() {
+        let table = parsed("""
+        #ID | Status
+        --- | ---
+        #123 | Open
+        #456 | Closed
+        ##\tNext | Section
+        """)
+        XCTAssertEqual(table?.header, ["#ID", "Status"])
+        XCTAssertEqual(table?.rows, [["#123", "Open"], ["#456", "Closed"]])
+    }
+
     func testMissingOuterPipes() {
         let table = parsed("""
         File | Status
@@ -139,6 +151,11 @@ final class MarkdownTableTests: XCTestCase {
 
     // MARK: Escapes and inline spans
 
+    func testEscapedBackticksDoNotJoinCells() {
+        XCTAssertEqual(MarkdownTableParser.splitCells(#"| \` | \`x |"#), [#"\`"#, #"\`x"#])
+        XCTAssertEqual(MarkdownTableParser.splitCells(#"| \\`a | b` | c |"#), [#"\\`a | b`"#, "c"])
+    }
+
     func testEscapedPipeStaysInTheCell() {
         let table = parsed("""
         | path | note |
@@ -148,6 +165,17 @@ final class MarkdownTableTests: XCTestCase {
 
         XCTAssertEqual(table?.header, ["path", "note"])
         XCTAssertEqual(table?.rows, [["~/vault | backup", "one | two"]])
+    }
+
+    func testUnmatchedBackticksLeaveColumnBoundariesIntact() {
+        let table = parsed("""
+        | expression | meaning |
+        | --- | --- |
+        | literal ` | visible |
+        | stray ` then ``a | b`` | either |
+        """)
+
+        XCTAssertEqual(table?.rows, [["literal `", "visible"], ["stray ` then ``a | b``", "either"]])
     }
 
     func testPipeInsideInlineCodeDoesNotSplitTheCell() {
@@ -175,6 +203,12 @@ final class MarkdownTableTests: XCTestCase {
     func testPipeContainingLineWithoutDelimiterIsProse() {
         XCTAssertNil(parse("Use `a | b` to mean either, so pass the flag."))
         XCTAssertNil(parse("a | b\nnot a delimiter\n1 | 2"))
+    }
+
+    func testTableStopsBeforeFenceInfoContainingPipe() {
+        let text = "a | b\n--- | ---\nx | y\n~~~sh title=A|B\necho hello\n~~~\nAfter"
+        XCTAssertEqual(parse(text)?.consumed, 3)
+        XCTAssertTrue(MarkdownTableParser.isRowLine("| ~~~ | value |"))
     }
 
     func testLonePipeIsNotATable() {
@@ -209,6 +243,14 @@ final class MarkdownTableTests: XCTestCase {
     }
 
     // MARK: Where the table stops
+
+    func testTableStopsBeforeNumberedStepsWithPipes() {
+        let text = "a | b\n--- | ---\n1.5 | value\n12. Pick A | B\n13. Continue"
+        guard let result = parse(text) else { return XCTFail("expected a table") }
+        XCTAssertEqual(result.consumed, 3)
+        XCTAssertEqual(result.table.rows, [["1.5", "value"]])
+        XCTAssertTrue(MarkdownTableParser.isRowLine("| 1. Pick A | B |"))
+    }
 
     func testTableStopsAtTheFirstNonTableLine() {
         let text = """
