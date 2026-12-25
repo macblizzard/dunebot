@@ -37,10 +37,12 @@ class RepliesAreChatBlocks(unittest.TestCase):
         self.assertIn('firstIndex(where: { $0.isNewline })', splitter)
         self.assertIn('text[start..<next].utf8.count', splitter)
 
-    def test_rule_allows_trailing_horizontal_whitespace(self):
+    def test_rule_requires_three_matching_markers(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
-        self.assertIn('line.hasPrefix("---") || line.hasPrefix("***")', source)
-        self.assertIn(r'line.dropFirst(3).allSatisfy({ $0 == " " || $0 == "\t" })', source)
+        self.assertIn('marker == "-" || marker == "*" || marker == "_"', source)
+        self.assertIn(r'line.filter { $0 != " " && $0 != "\t" }', source)
+        self.assertIn('markers.count >= 3', source)
+        self.assertIn('markers.allSatisfy({ $0 == marker })', source)
 
     def test_code_fence_uses_opening_width_for_language_and_close(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")

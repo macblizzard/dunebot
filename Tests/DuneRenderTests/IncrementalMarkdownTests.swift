@@ -36,6 +36,13 @@ final class IncrementalMarkdownTests: XCTestCase {
         ])
     }
 
+    func testRepeatedAndSpacedRuleMarkers() {
+        let blocks = IncrementalMarkdown.parse("Before\n----\n___\n* * *\nAfter")
+        XCTAssertEqual(blocks, [.paragraph("Before"), .rule, .rule, .rule, .paragraph("After")])
+        XCTAssertEqual(IncrementalMarkdown.parse("--*"), [.paragraph("--*")])
+        XCTAssertEqual(IncrementalMarkdown.parse("- item"), [.bullet("item")])
+    }
+
     func testRuleWithTrailingWhitespace() {
         var md = IncrementalMarkdown()
         md.append("---  \n***\t\nAfter")
