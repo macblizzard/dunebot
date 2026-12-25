@@ -26,6 +26,8 @@ class ReplyPeekTests(unittest.TestCase):
         notifier = read("Apps/DuneMobile/App/ReplyNotifications.swift")
         show = notifier[notifier.index("private func showPeek"):notifier.index("func openPeek()")]
         self.assertIn("current.others + 1", show)
+        # Two replies from one bot have distinct identities and both count.
+        self.assertIn("current.id == note.identity ? current.others : current.others + 1", show)
         self.assertIn("ReplyPeekNotice(id: note.identity", show)
         self.assertIn("Task.sleep(nanoseconds:", show)
         self.assertIn("self.peek?.id == notice.id", show)
@@ -42,6 +44,15 @@ class ReplyPeekTests(unittest.TestCase):
         self.assertIn(".onTapGesture(perform: onOpen)", view)
         self.assertIn("value.translation.height < -24 { onDismiss() }", view)
         self.assertIn(".accessibilityHint(\"Opens the chat\")", view)
+
+    def test_mac_counts_distinct_replies_while_the_banner_is_visible(self) -> None:
+        root = read("Apps/DuneMac/Workspace/WorkspaceRoot.swift")
+        sink = root[root.index("store.model.replyNotificationSink ="):root.index("if let peek = macPeek")]
+        self.assertIn("macPeek.map { current in", sink)
+        self.assertIn("current.id == replyID ? current.others : current.others + 1", sink)
+        self.assertIn("} ?? 0", sink)
+        self.assertIn("ReplyPeekNotice(id: replyID", sink)
+        self.assertIn("others: others", sink)
 
     def test_the_root_view_hosts_the_overlay(self) -> None:
         app = read("Apps/DuneMobile/DuneMobileApp.swift")

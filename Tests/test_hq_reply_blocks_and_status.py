@@ -11,13 +11,25 @@ def read(rel: str) -> str:
 
 
 class RepliesAreChatBlocks(unittest.TestCase):
+    def test_table_stops_at_both_native_code_fences(self):
+        source = read("Sources/DuneKit/MarkdownTable.swift")
+        row = source.split("func isRowLine(", 1)[1].split("return splitCells", 1)[0]
+        for marker in ("~~~", "```"):
+            self.assertIn(f'!trimmed.hasPrefix("{marker}")', row)
+
+    def test_table_stops_before_numbered_steps(self):
+        source = read("Sources/DuneKit/MarkdownTable.swift")
+        row = source.split("public static func isRowLine", 1)[1].split("return splitCells", 1)[0]
+        self.assertIn('Int(digits) != nil', row)
+        self.assertIn('trimmed.dropFirst(digits.count).hasPrefix(". ")', row)
+
     def test_code_fence_limits_closing_indent_to_three_spaces(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
         self.assertIn('let indent = inner.prefix(3).prefix { $0 == " " }.count', source)
         self.assertIn('let candidate = inner.dropFirst(indent)', source)
         self.assertIn('let closingWidth = candidate.prefix', source)
         self.assertIn('candidate.dropFirst(closingWidth).allSatisfy', source)
-        self.assertIn('body += inner', source)
+        self.assertIn('body.append(contentsOf: inner.dropFirst(remove))', source)
 
     def test_native_markdown_counts_crlf_bytes_when_resuming(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
@@ -25,17 +37,21 @@ class RepliesAreChatBlocks(unittest.TestCase):
         self.assertIn('firstIndex(where: { $0.isNewline })', splitter)
         self.assertIn('text[start..<next].utf8.count', splitter)
 
-    def test_rule_allows_trailing_horizontal_whitespace(self):
+    def test_rule_requires_three_matching_markers(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
-        self.assertIn('line.hasPrefix("---") || line.hasPrefix("***")', source)
-        self.assertIn(r'line.dropFirst(3).allSatisfy({ $0 == " " || $0 == "\t" })', source)
+        self.assertIn('marker == "-" || marker == "*" || marker == "_"', source)
+        self.assertIn(r'line.filter { $0 != " " && $0 != "\t" }', source)
+        self.assertIn('markers.count >= 3', source)
+        self.assertIn('markers.allSatisfy({ $0 == marker })', source)
 
     def test_code_fence_uses_opening_width_for_language_and_close(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
-        self.assertIn('line.hasPrefix("~~~")', source)
-        self.assertIn('let fenceMarker = line.first', source)
+        self.assertIn("let opener = line.dropFirst(openingIndent)", source)
+        self.assertIn("inner.prefix(openingIndent)", source)
+        self.assertIn('opener.hasPrefix("~~~")', source)
+        self.assertIn('let fenceMarker = opener.first', source)
         self.assertEqual(source.count('prefix { $0 == fenceMarker }'), 2)
-        self.assertIn('line.dropFirst(fenceWidth)', source)
+        self.assertIn('opener.dropFirst(fenceWidth)', source)
         self.assertIn('closingWidth >= fenceWidth', source)
         self.assertNotIn('if inner.hasPrefix("```")', source)
 

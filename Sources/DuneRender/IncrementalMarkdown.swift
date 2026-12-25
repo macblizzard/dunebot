@@ -88,6 +88,14 @@ public struct IncrementalMarkdown: Sendable {
         return changed
     }
 
+    private static func quoteBody(_ line: String) -> String? {
+        let indent = line.prefix(3).prefix { $0 == " " }.count
+        let content = line.dropFirst(indent)
+        if content == ">" { return "" }
+        guard content.hasPrefix("> ") else { return nil }
+        return String(content.dropFirst(2))
+    }
+
     public static func parse(_ text: String) -> [Block] {
         parseDetail(text).blocks
     }
@@ -130,10 +138,13 @@ public struct IncrementalMarkdown: Sendable {
 
             // Fenced code: everything until the closing fence, or to the end while it
             // is still streaming (that is why `closed` exists).
-            if let fenceMarker = line.first, line.hasPrefix("```") || line.hasPrefix("~~~") {
+            let openingIndent = line.prefix(3).prefix { $0 == " " }.count
+            let opener = line.dropFirst(openingIndent)
+            if let fenceMarker = opener.first, opener.hasPrefix("```") || opener.hasPrefix("~~~"),
+               fenceMarker != "`" || !opener.drop(while: { $0 == fenceMarker }).contains("`") {
                 flushParagraph()
-                let fenceWidth = line.prefix { $0 == fenceMarker }.count
-                let language = String(line.dropFirst(fenceWidth)).trimmingCharacters(in: .whitespaces)
+                let fenceWidth = opener.prefix { $0 == fenceMarker }.count
+                let language = String(opener.dropFirst(fenceWidth)).trimmingCharacters(in: .whitespaces)
                 let bodyStart = index
                 var body = ""
                 var closed = false
@@ -149,7 +160,8 @@ public struct IncrementalMarkdown: Sendable {
                         break
                     }
                     if index > bodyStart + 1 { body += "\n" }
-                    body += inner
+                    let remove = inner.prefix(openingIndent).prefix { $0 == " " }.count
+                    body.append(contentsOf: inner.dropFirst(remove))
                 }
                 append(.code(language: language.isEmpty ? nil : language, body: body, closed: closed),
                        at: lineOffset)
@@ -177,15 +189,20 @@ public struct IncrementalMarkdown: Sendable {
                 let rest = headingLine.dropFirst(level)
                 if level <= 6, rest.isEmpty || rest.first == " " || rest.first == "\t" {
                     flushParagraph()
-                    let title = rest.trimmingCharacters(in: .whitespaces)
+                    var title = rest.trimmingCharacters(in: .whitespaces)
+                    // Closing hashes require separation from the title (keep C#).
+                    let hashes = title.reversed().prefix(while: { $0 == "#" }).count
+                    let prefix = title.dropLast(hashes)
+                    if hashes > 0, prefix.isEmpty || prefix.last == " " || prefix.last == "\t" {
+                        title = prefix.trimmingCharacters(in: .whitespaces)
+                    }
                     append(.heading(level: level, text: title), at: lineOffset)
                     continue
                 }
             }
 
-            if line.hasPrefix("> ") || line == ">" {
+            if let first = quoteBody(line) {
                 flushParagraph()
-                let first = String(line.dropFirst(line.hasPrefix("> ") ? 2 : 1))
                 let marker = first.trimmingCharacters(in: .whitespaces)
                 if marker.hasPrefix("[!"), marker.hasSuffix("]"),
                    let kind = MarkdownAlertKind(rawValue: String(marker.dropFirst(2).dropLast()).lowercased()) {
@@ -193,9 +210,8 @@ public struct IncrementalMarkdown: Sendable {
                     // line that is not a quote. Joined as written, so paragraphs inside keep breaks.
                     var body: [String] = []
                     while index < lines.count {
-                        let next = lines[index].text
-                        guard next.hasPrefix("> ") || next == ">" else { break }
-                        body.append(String(next.dropFirst(next.hasPrefix("> ") ? 2 : 1)))
+                        guard let next = quoteBody(lines[index].text) else { break }
+                        body.append(next)
                         index += 1
                     }
                     append(.alert(kind: kind, text: body.joined(separator: "\n")), at: lineOffset)
@@ -205,16 +221,22 @@ public struct IncrementalMarkdown: Sendable {
                 continue
             }
 
-            if line.hasPrefix("---") || line.hasPrefix("***"),
-               line.dropFirst(3).allSatisfy({ $0 == " " || $0 == "\t" }) {
-                flushParagraph()
-                append(.rule, at: lineOffset)
-                continue
+            if let marker = line.first, marker == "-" || marker == "*" || marker == "_" {
+                let markers = line.filter { $0 != " " && $0 != "\t" }
+                if markers.count >= 3, markers.allSatisfy({ $0 == marker }) {
+                    flushParagraph()
+                    append(.rule, at: lineOffset)
+                    continue
+                }
             }
 
-            if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
+            let bulletIndent = line.prefix(3).prefix { $0 == " " }.count
+            let bulletLine = line.dropFirst(bulletIndent)
+            if bulletLine.hasPrefix("- ") || bulletLine.hasPrefix("-\t") ||
+               bulletLine.hasPrefix("* ") || bulletLine.hasPrefix("*\t") ||
+               bulletLine.hasPrefix("+ ") || bulletLine.hasPrefix("+\t") {
                 flushParagraph()
-                append(.bullet(String(line.dropFirst(2))), at: lineOffset)
+                append(.bullet(String(bulletLine.dropFirst(2))), at: lineOffset)
                 continue
             }
 
@@ -268,9 +290,11 @@ public struct IncrementalMarkdown: Sendable {
     }
 
     static func numberedLine(_ line: String) -> (Int, String)? {
-        let digits = line.prefix(while: { $0.isNumber })
+        let indent = line.prefix(3).prefix { $0 == " " }.count
+        let content = line.dropFirst(indent)
+        let digits = content.prefix(while: { $0.isNumber })
         guard !digits.isEmpty, let number = Int(digits) else { return nil }
-        let rest = line.dropFirst(digits.count)
+        let rest = content.dropFirst(digits.count)
         guard rest.hasPrefix(". ") else { return nil }
         return (number, String(rest.dropFirst(2)))
     }

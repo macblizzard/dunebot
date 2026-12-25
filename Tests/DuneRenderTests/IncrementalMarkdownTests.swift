@@ -13,6 +13,11 @@ final class IncrementalMarkdownTests: XCTestCase {
         XCTAssertEqual(IncrementalMarkdown.parse("  #123"), [.paragraph("#123")])
     }
 
+    func testTabbedBulletsInterruptParagraph() {
+        let blocks = IncrementalMarkdown.parse("Intro\n-\tone\n*\ttwo\n+\tthree\n+1")
+        XCTAssertEqual(blocks, [.paragraph("Intro"), .bullet("one"), .bullet("two"), .bullet("three"), .paragraph("+1")])
+    }
+
     func testWindowsLineEndingsKeepStreamingOffsets() {
         var md = IncrementalMarkdown()
         md.append("## Café\r\n---\r\n- fir")
@@ -20,6 +25,15 @@ final class IncrementalMarkdownTests: XCTestCase {
         XCTAssertEqual(md.blocks, [
             .heading(level: 2, text: "Café"), .rule,
             .bullet("first"), .bullet("second"),
+        ])
+    }
+
+    func testIndentedNumberedStepsInterruptParagraph() {
+        let blocks = IncrementalMarkdown.parse("Steps\n 1. One\n  2. Two\n   10. Ten\n    11. Text")
+        XCTAssertEqual(blocks, [
+            .paragraph("Steps"), .numbered(index: 1, text: "One"),
+            .numbered(index: 2, text: "Two"), .numbered(index: 10, text: "Ten"),
+            .paragraph("11. Text"),
         ])
     }
 
@@ -32,11 +46,26 @@ final class IncrementalMarkdownTests: XCTestCase {
         ])
     }
 
+    func testRepeatedAndSpacedRuleMarkers() {
+        let blocks = IncrementalMarkdown.parse("Before\n----\n___\n* * *\nAfter")
+        XCTAssertEqual(blocks, [.paragraph("Before"), .rule, .rule, .rule, .paragraph("After")])
+        XCTAssertEqual(IncrementalMarkdown.parse("--*"), [.paragraph("--*")])
+        XCTAssertEqual(IncrementalMarkdown.parse("- item"), [.bullet("item")])
+    }
+
     func testRuleWithTrailingWhitespace() {
         var md = IncrementalMarkdown()
         md.append("---  \n***\t\nAfter")
         XCTAssertEqual(md.blocks, [.rule, .rule, .paragraph("After")])
         XCTAssertEqual(IncrementalMarkdown.parse("--- text"), [.paragraph("--- text")])
+    }
+
+    func testIndentedBulletsInterruptParagraph() {
+        let blocks = IncrementalMarkdown.parse("Intro\n - one\n  * two\n   + three\n    - text")
+        XCTAssertEqual(blocks, [
+            .paragraph("Intro"), .bullet("one"), .bullet("two"), .bullet("three"),
+            .paragraph("- text"),
+        ])
     }
 
     func testPlusBulletsInterruptParagraph() {
@@ -51,10 +80,30 @@ final class IncrementalMarkdownTests: XCTestCase {
         XCTAssertEqual(IncrementalMarkdown.parse("##\tDetails"), [.heading(level: 2, text: "Details")])
     }
 
+    func testOptionalClosingHeadingHashes() {
+        for (line, title) in [("## Setup ###  ", "Setup"), ("## Setup\t#", "Setup"),
+                              ("## C#", "C#"), ("## Release #2", "Release #2"), ("## ###", "")] {
+            XCTAssertEqual(IncrementalMarkdown.parse(line), [.heading(level: 2, text: title)])
+        }
+    }
+
     func testHeadingAndRule() {
         let blocks = IncrementalMarkdown.parse("## Files\n---\ntext")
         XCTAssertEqual(blocks.first, .heading(level: 2, text: "Files"))
         XCTAssertTrue(blocks.contains(.rule))
+    }
+
+    func testIndentedOpeningFenceDedentsOnlyMatchingSpaces() {
+        for indent in [" ", "  ", "   "] {
+            var md = IncrementalMarkdown()
+            md.append("Before\n\(indent)```text\n\(indent)first\n\(indent)  second\nthird\n")
+            md.append("```\nAfter")
+            XCTAssertEqual(md.blocks, [
+                .paragraph("Before"),
+                .code(language: "text", body: "first\n  second\nthird", closed: true),
+                .paragraph("After"),
+            ])
+        }
     }
 
     func testIndentedClosingFenceKeepsFollowingProseSeparate() {

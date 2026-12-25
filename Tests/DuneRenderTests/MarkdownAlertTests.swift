@@ -3,6 +3,15 @@ import XCTest
 
 final class MarkdownAlertTests: XCTestCase {
 
+    func testIndentedQuotesAndAlertContinuations() {
+        let blocks = IncrementalMarkdown.parse("Intro\n   > quoted\n > [!NOTE]\n  > one\n   >\n > two\nAfter")
+        XCTAssertEqual(blocks, [
+            .paragraph("Intro"), .quote("quoted"),
+            .alert(kind: .note, text: "one\n\ntwo"), .paragraph("After"),
+        ])
+        XCTAssertEqual(IncrementalMarkdown.parse("    > text"), [.paragraph("> text")])
+    }
+
     func testANoteCalloutIsOneAlertBlockWithItsBody() {
         let blocks = IncrementalMarkdown.parse("Before.\n\n> [!NOTE]\n> The deploy waits for CI.\n> It takes ten minutes.\n\nAfter.")
         XCTAssertEqual(blocks, [

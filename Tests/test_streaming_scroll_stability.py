@@ -29,6 +29,13 @@ class StreamingDoesNotScrollPerToken(unittest.TestCase):
 
 
 class TheTableMatchesHQsScrollPath(unittest.TestCase):
+    def test_returning_to_cached_height_cancels_a_queued_resize(self) -> None:
+        # A card can expand and collapse during the same drag.
+        body = TABLE.split("private func noteRenderedHeight(", 1)[1].split("private func applyHeight(", 1)[0]
+        before_skip, after_skip = body.split("guard abs((self.heightCache[key]", 1)
+        self.assertIn("self.pendingHeights.removeValue(forKey: key)", before_skip)
+        self.assertIn("self.pendingHeights[key] = measured", after_skip)
+
     def test_native_flipped_table_with_cell_reuse_and_prefetch(self) -> None:
         self.assertIn("struct TranscriptTableHost: UIViewRepresentable", TABLE)
         self.assertIn("table.transform = CGAffineTransform(scaleX: 1, y: -1)", TABLE)
