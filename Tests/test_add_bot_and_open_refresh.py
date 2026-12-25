@@ -218,7 +218,8 @@ class ADeltaMutatesTheModelThePaneObserves(unittest.TestCase):
         self.assertIn("@ObservedObject var model: AppModel", MAC_SCROLL)
         self.assertIn("StreamingAssistantBubble(text: model.visibleStreamingText", flat(MAC_SCROLL))
         self.assertIn("@ObservedObject var model: AppModel", IOS_SCREEN)
-        self.assertIn("MobileStreamingBubble(text: model.visibleStreamingText", flat(IOS_SCREEN))
+        chat_row = (ROOT / "Apps" / "DuneMobile" / "Chat" / "ChatRowView.swift").read_text(encoding="utf-8")
+        self.assertIn("MobileStreamingBubble(text: app.model.visibleStreamingText", flat(chat_row))
 
 
 class TurnEndReplacesTheStreamingRow(unittest.TestCase):

@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.1.837
+
+- **Expanded long messages keep their full height** — the message layout fingerprint now includes whether its body is expanded, so expanding or collapsing invalidates the cached fixed row height and reloads the row instead of overlapping the next message block.
+- **Timestamps no longer clip** — timestamp measurement now uses the same 10 pt monospaced font it draws with, and the label renders single-line at its fixed size inside the reserved trailing band, keeping longer labels such as `Yesterday, 14:40` intact.
+
+## 0.1.836
+
+- **iPhone bubble sizing at the drawn wrap width** — user whole, long-preview and expanded prose now render through the measured TextKit `MobileSelectableText` path with selection disabled, keeping fixed-height rows in sync with their attributes and letting the message long press win. Bubbles measure their preferred content width, then remeasure height at that width so an extra wrapped line is reserved; timestamp and minimum-bubble expansion stay conservative without a geometry feedback loop.
+- **Full-bubble long press** — one bubble-sized surface spans the measured bubble frame, background, text and non-hit-testable timestamp, with a simultaneous 0.35 s long press that raises the existing action card while preserving link, attachment and reaction taps.
+
+## 0.1.835
+
+- **Top-only iPhone chat glass band** — the chat header's material now measures the safe-area height above the floating header and draws from the physical screen edge to the header's top boundary, following rotation and safe-area changes. The glass band uses a `systemThinMaterial` blur inside a clear host, mask stops `[0, 0.55, 1]`, a restrained page wash `[0.18, 0.08, 0]` at stops `[0, 0.45, 1]`, dynamic light/dark colour, and a Reduce Transparency fallback.
+- **No bottom fade in chat** — the composer fade and its bottom-fade geometry are removed while the composer capsule material, measured composer height, bottom inset and reserved jump band stay intact. The jump band is transparent, without its page-colour gradient, so the button and transcript content still clear each other.
+
+## 0.1.834
+
+- **Fresh iPhone chat presentation** — the active conversation is rebuilt from header through composer around a new fixed-height row model and a new flipped table controller. Rows are measured ahead of time with the same TextKit metrics used to draw them; the table has `estimatedRowHeight = 0` and never self-sizes or feeds a proposed height back.
+- **Bubble rhythm and in-bubble timestamps** — consecutive same-speaker bubbles join corners with a 4 pt run gap, speaker changes use 14 pt, ordinary turn gaps use 6 pt, and a run breaks after 300 s, on a reaction, or on card/chrome switches. The timestamp now sits inside the bubble bottom-trailing (12 pt trailing, 7 pt bottom) with its band reserved so it cannot overlap text.
+- **Reader position and streaming** — row identity stays stable, prepends retain the visible row through anchors, card growth updates only its own fixed height and holds the anchor, and live-end growth is carried without restarting a glide. The jump control appears only away from the bottom in its own clear band above the composer, and the composer and header each carry a soft screen-edge material fade.
+
+## 0.1.833
+
+- **Clean transcript layout rebuild** — heights are premeasured with the same `UIHostingConfiguration` cell and UIKit fitting pass used on screen (not a detached `UIHostingController`), with margins/minimum size zero and an exact width + Dynamic Type cache. Message body, each native card, and timestamp/reaction metadata are separate stable table rows. Async card growth now remeasures only its own cell, waits until scrolling ends, and restores the reading anchor; visual-only state no longer invalidates all row heights.
+
 ## 0.1.832
 
 - **Gap fixed at its real source** — `UIHostingConfiguration` insets content by the cell's layout margins (8 pt top + 8 pt bottom) and enforces a default 44 pt minimum height; row cells now zero their layout margins and set `minSize(width: nil, height: 0)`, so a precomputed fixed row height is exactly the SwiftUI row's intrinsic height and the row's own 16 pt vertical padding is the gap. No magic padding constant.

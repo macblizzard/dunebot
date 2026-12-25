@@ -42,9 +42,8 @@ class ReactionPickerRegressionTests(unittest.TestCase):
                       SOURCE)
         # The screen is what reads and writes, through the model's one rule.
         screen = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text()
-        self.assertIn("reaction: model.reaction(forRowID: entry.rowID,", screen)
-        self.assertIn("entryID: entry.id)", screen)
-        self.assertIn("Task { await model.react(emoji, rowID: entry.rowID,", screen)
+        self.assertIn("model.reaction(forRowID: entry.rowID, entryID: entry.id)", screen)
+        self.assertIn("model.react(emoji, rowID: entry.rowID, entryID: entry.id)", screen)
         # And the row no longer spells a key or writes a device-local document of its own.
         self.assertNotIn("ReactionKey(", SOURCE)
         self.assertNotIn('@AppStorage("', SOURCE)

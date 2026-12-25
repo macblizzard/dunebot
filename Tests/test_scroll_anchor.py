@@ -248,12 +248,14 @@ class ThePhoneAlreadyAnchors(unittest.TestCase):
     def test_the_phone_re_anchors_on_the_model_counter(self) -> None:
         body = self.PHONE_MERGE
         self.assertIn("model.earlierLoads != lastSeenEarlierLoads", body)
-        self.assertIn("scrollController.scrollTo(id: anchor, anchor: .top, animated: false)", body)
+        table = (ROOT / "Apps" / "DuneMobile" / "Chat" / "ChatTranscriptController.swift").read_text(encoding="utf-8")
+        self.assertIn("ChatTranscriptAnchorKeeper.capture(", table)
+        self.assertIn("ChatTranscriptAnchorKeeper.restore(", table)
 
     def test_the_prepend_returns_before_the_follow(self) -> None:
         body = self.PHONE_MERGE
-        self.assertLess(body.index("scrollController.scrollTo(id: anchor, anchor: .top"), body.index("return"),
-                        "the anchor and the follow-to-bottom are alternatives, not both")
+        self.assertLess(body.index("lastSeenEarlierLoads = model.earlierLoads"), body.index("return"),
+                        "the prepend branch returns before the follow-to-bottom branch")
         self.assertLess(body.index("return"), body.index("follow(animated: true)"),
                         "older rows arriving must never drag the phone to the newest message")
 
@@ -268,7 +270,8 @@ class PagingStillHasItsGuards(unittest.TestCase):
 
     def test_the_load_earlier_row_is_disabled_while_a_page_is_in_flight(self) -> None:
         self.assertIn("EarlierHistoryRow(isLoading: model.loadingEarlier", SCROLL)
-        self.assertIn("EarlierHistoryRow(isLoading: model.loadingEarlier", IOS_SCREEN)
+        row = (ROOT / "Apps" / "DuneMobile" / "Chat" / "ChatRowView.swift").read_text(encoding="utf-8")
+        self.assertIn("EarlierHistoryRow(isLoading: app.model.loadingEarlier", row)
 
     def test_the_mac_tap_arms_the_hold_before_the_request(self) -> None:
         # The page is a round trip away, and the arm has to exist before it can land. The counters

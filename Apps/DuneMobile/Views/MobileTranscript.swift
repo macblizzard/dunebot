@@ -18,8 +18,16 @@ struct PeerRef: Identifiable {
     let id: String
 }
 
+enum MobileTranscriptRowPart: Equatable {
+    case complete
+    case message
+    case card(CardRef, index: Int)
+    case metadata
+}
+
 struct MobileTranscriptRow: View {
     let entry: TranscriptEntry
+    var transcriptPart: MobileTranscriptRowPart = .complete
     /// The bot's swatch, for the user's own bubble. Passed in: a row inside a lazy stack must not
     /// reach for a model, and the screen already knows whose conversation this is.
     var botTint: Color = Tokens.accentSoft
@@ -133,18 +141,28 @@ struct MobileTranscriptRow: View {
     var onViewSources: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: entry.role == .user ? .trailing : .leading, spacing: 4) {
-            rowContent
-                .onAppear(perform: wireAttachmentOpener)
-            if let emoji = reaction {
-                Button(emoji) { onReact(emoji) }
-                    .accessibilityLabel("Remove your \(ReactionEmoji.name(emoji)) reaction")
-                    .duneFocusQuiet()
+        Group {
+            switch transcriptPart {
+            case .metadata:
+                metadataRow
+            case .card(let ref, _):
+                cardView(ref)
+                    .padding(.horizontal, Geometry.chatGutter)
+                    .padding(.vertical, 4)
+                    .task(id: cardTaskKey(for: ref)) { await loadCard(ref) }
+            case .complete, .message:
+                VStack(alignment: entry.role == .user ? .trailing : .leading, spacing: 4) {
+                    rowContent
+                        .onAppear(perform: wireAttachmentOpener)
+                    if transcriptPart == .complete, let emoji = reaction {
+                        Button(emoji) { onReact(emoji) }
+                            .accessibilityLabel("Remove your \(ReactionEmoji.name(emoji)) reaction")
+                            .duneFocusQuiet()
+                    }
+                }
             }
         }
         // A long press raises one small card: the six reactions on top, the verbs under them.
-        // The system menu it replaces was taller than the message it was about, and it hid the
-        // emoji behind a second menu ("Add reaction").
         .background(
             GeometryReader { geo in
                 Color.clear
@@ -156,7 +174,11 @@ struct MobileTranscriptRow: View {
         .onPreferenceChange(RowFrameKey.self) { rowFrame = $0 }
         // Once per row, off the main actor: a body pass must never be a parse, let alone a read.
         // `id: entry.id` keeps it to the message this row actually draws.
-        .task(id: entry.id) { await resolveReferencedAttachments() }
+        .task(id: entry.id) {
+            if transcriptPart == .complete || transcriptPart == .message {
+                await resolveReferencedAttachments()
+            }
+        }
         .popover(isPresented: $showingActions,
                  attachmentAnchor: .point(anchorPoint),
                  arrowEdge: opensAbove ? .bottom : .top) {
@@ -194,6 +216,22 @@ struct MobileTranscriptRow: View {
             }
             .duneSheetChrome()
         }
+    }
+
+    private var metadataRow: some View {
+        HStack(spacing: 8) {
+            if entry.role == .user { Spacer(minLength: 0) }
+            messageTime
+            if let emoji = reaction {
+                Button(emoji) { onReact(emoji) }
+                    .accessibilityLabel("Remove your \(ReactionEmoji.name(emoji)) reaction")
+                    .duneFocusQuiet()
+            }
+            if entry.role != .user { Spacer(minLength: 0) }
+        }
+        .frame(maxWidth: .infinity, alignment: entry.role == .user ? .trailing : .leading)
+        .padding(.horizontal, Geometry.chatGutter)
+        .padding(.vertical, 2)
     }
 
     @ViewBuilder
@@ -581,7 +619,7 @@ struct MobileTranscriptRow: View {
                 // An attachment-only send has no sentence left once the references are stripped:
                 // the pictures and the clock are the whole bubble.
                 if !entry.displayText.isEmpty { bubbleText }
-                messageTime
+                if transcriptPart == .complete { messageTime }
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -863,6 +901,11 @@ struct MobileTranscriptRow: View {
 
     /// Changes when the cards (or their session) do, so the reads are asked for once the markers
     /// exist. Never a timer: P1 does not poll.
+    private func cardTaskKey(for ref: CardRef) -> String {
+        guard cardsActive else { return "" }
+        return "\(app.model.selectedSessionID ?? "")|\(ref.id)|\(entry.messageID)|\(ref.kind)|\(ref.file)"
+    }
+
     private var cardTaskKey: String {
         guard cardsActive else { return "" }
         let session = app.model.selectedSessionID ?? ""
@@ -912,9 +955,13 @@ struct MobileTranscriptRow: View {
                         .padding(.vertical, 2)
                 }
             } else if cardsActive, !cardScan.refs.isEmpty {
-                // A `::card{…}` line is a reference, not prose: the line goes, the card draws under
-                // the words, and a card that cannot be read says so without touching the prose.
-                cardBubble(cardScan)
+                // Card surfaces are their own transcript rows. The message row keeps only its
+                // prose; the table gives every asynchronous card a separate height/anchor.
+                if transcriptPart == .message {
+                    cardProse(cardScan)
+                } else {
+                    cardBubble(cardScan)
+                }
             } else if let boardID = GenUITag.boardID(in: files.prose) {
                 // A `::blocks{id="…"}` line is a directive, not prose: the plugin's board is drawn in
                 // its place, and the tag itself never appears in the transcript.
@@ -983,13 +1030,15 @@ struct MobileTranscriptRow: View {
             if cardSeparate { content } else { content.replyBubble() }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .task(id: cardTaskKey) { await loadCards() }
+        .task(id: cardTaskKey) {
+            if transcriptPart == .complete { await loadCards() }
+        }
         return Group {
             if entry.presentation == .commentary {
                 DisclosureGroup(isExpanded: $commentaryExpanded) {
                     VStack(alignment: .leading, spacing: 4) {
                         shaped
-                        messageTime
+                        if transcriptPart == .complete { messageTime }
                     }
                 } label: {
                     Label("Working notes · \(entry.commentaryUpdateCount) updates", systemImage: "text.alignleft")
@@ -999,7 +1048,7 @@ struct MobileTranscriptRow: View {
             } else {
                 VStack(alignment: .leading, spacing: 4) {
                     shaped
-                    messageTime
+                    if transcriptPart == .complete { messageTime }
                 }
             }
         }
@@ -1014,6 +1063,28 @@ struct MobileTranscriptRow: View {
     }
 
     // MARK: Native cards
+
+    /// Prose-only companion to the separate card rows. It retains the normal clamp and bubble
+    /// surface; fetching or laying out a card cannot change this message row's height.
+    @ViewBuilder
+    private func cardProse(_ scan: CardScan) -> some View {
+        if !scan.prose.isEmpty {
+            ClampedBody(TranscriptClamp.Body(text: scan.prose, cardKinds: scan.refs.map(\.kind)),
+                        messageID: entry.id,
+                        font: TypeScale.font(TypeScale.chatBody),
+                        expandedReady: fullBlocks != nil,
+                        onOpen: { openLongBody(scan.prose) },
+                        whole: {
+                            MobileMarkdownText(blocks: markdownCache.parse(markdownCache.sanitized(scan.prose)), rawText: scan.prose)
+                                .accessibilityLabel(scan.prose)
+                        },
+                        expanded: {
+                            MobileMarkdownText(blocks: fullBlocks ?? [], rawText: scan.prose)
+                        })
+                .padding(.vertical, 4)
+                .replyBubble()
+        }
+    }
 
     /// The reply's prose, then one card per marker, in the order they appear.
     @ViewBuilder
@@ -1064,18 +1135,18 @@ struct MobileTranscriptRow: View {
         }
     }
 
-    private func loadCards() async {
-        guard cardsActive, let session = app.model.selectedSessionID else { return }
-        for ref in cardScan.refs where cardStates[ref.id] == nil {
-            cardStates[ref.id] = .loading
-            // This row's message id is part of the read: the host snapshots a card per
-            // `(session, message, card)`, so two replies naming one file keep their own copy.
-            cardStates[ref.id] = await CardLoader.shared.load(ref,
-                                                              session: session,
-                                                              message: entry.messageID) { id, cardSession, message in
-                try await app.model.fetchCard(id: id, session: cardSession, message: message)
-            }
+    private func loadCard(_ ref: CardRef) async {
+        guard cardsActive, let session = app.model.selectedSessionID, cardStates[ref.id] == nil else { return }
+        cardStates[ref.id] = .loading
+        cardStates[ref.id] = await CardLoader.shared.load(ref,
+                                                          session: session,
+                                                          message: entry.messageID) { id, cardSession, message in
+            try await app.model.fetchCard(id: id, session: cardSession, message: message)
         }
+    }
+
+    private func loadCards() async {
+        for ref in cardScan.refs { await loadCard(ref) }
     }
 
     /// A tap answers the card: the tick is immediate and the rest lock, then the action's text goes

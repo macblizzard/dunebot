@@ -209,6 +209,14 @@ final class MarkdownTableTests: XCTestCase {
 
     // MARK: Where the table stops
 
+    func testTableStopsBeforeNumberedStepsWithPipes() {
+        let text = "a | b\n--- | ---\n1.5 | value\n12. Pick A | B\n13. Continue"
+        guard let result = parse(text) else { return XCTFail("expected a table") }
+        XCTAssertEqual(result.consumed, 3)
+        XCTAssertEqual(result.table.rows, [["1.5", "value"]])
+        XCTAssertTrue(MarkdownTableParser.isRowLine("| 1. Pick A | B |"))
+    }
+
     func testTableStopsAtTheFirstNonTableLine() {
         let text = """
         | a | b |

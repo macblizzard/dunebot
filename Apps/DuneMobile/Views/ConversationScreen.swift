@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 import DuneKit
 import DuneAppKit
 import DuneA2UI
+import DuneCards
 import DuneUI
 import DuneVoice
 
@@ -86,10 +87,14 @@ struct ConversationScreen: View {
     /// which is why the transcript no longer yanks itself down while a bot is still writing.
     @State private var followsStream = true
     @State private var atBottom = true
-    /// Commands into the UIKit transcript table (native cell reuse and momentum, as HQ does it).
-    @State private var scrollController = TranscriptTableController()
-    /// The in-flight settle ladder, so a second tap replaces it instead of stacking on it.
-    @State private var settleTask: Task<Void, Never>?
+    /// Commands into the fixed-height transcript table.
+    @State private var scrollController = ChatTranscriptController()
+    /// Expansion state shared with the precomputed row model.
+    @StateObject private var chatExpansions = ChatExpansionStore()
+    /// Card states reported by the row views so the row model can reserve the loaded height.
+    @State private var chatCardStates: [String: CardLoader.State] = [:]
+    /// Current transcript width, used to precompute every row height before the table asks.
+    @State private var transcriptWidth: CGFloat = 393
 
     /// Whether the end of the transcript is on screen, taken from the measurement rather than from a
     /// state flag that only moved when the flag disagreed with itself.
@@ -204,7 +209,17 @@ struct ConversationScreen: View {
     /// On iOS 26 the header is a real `safeAreaBar`: it already insets the scroll view, so the
     /// transcript only wants a small gap under it. Below 26 the header is an overlay and the
     /// transcript keeps the clearance it always had.
-    private var transcriptTopPadding: CGFloat { 74 }
+    private var transcriptTopPadding: CGFloat {
+        ChatChromeGeometry.transcriptTopInset(safeTop: 0, headerHeight: 60, extra: 8)
+    }
+
+    /// Bottom inset reserved for the composer, the home indicator and the jump band. The table
+    /// adds the window's safe-area bottom itself, matching `ChatChromeGeometry`.
+    private var transcriptBottomInset: CGFloat {
+        ChatChromeGeometry.transcriptBottomInset(composerHeight: composerHeight + 2,
+                                                 safeBottom: 0,
+                                                 jumpVisible: true)
+    }
 
     /// A card button's notification: a native card option carries `silent` and goes out as a hidden
     /// prompt (the bot acts on it, no "APPROVE …" bubble in the chat), while a genui composer button
@@ -723,21 +738,15 @@ struct ConversationScreen: View {
         .duneFocusQuiet()
     }
 
-    /// The composer over the transcript, measured: the last row scrolls clear of whatever height
-    /// the field has grown to.
+    /// The composer over the transcript, measured: the composer capsule carries its own material
+    /// and the transcript's bottom inset clears its measured height plus the jump band.
     private var floatingComposer: some View {
-        composerArea
-            .background(
-                GeometryReader { geo in
-                    Color.clear
-                        .onAppear { composerHeight = geo.size.height }
-                        .onChange(of: geo.size.height) { _, height in composerHeight = height }
-                }
-            )
-            // Nothing behind it and nothing around it: no slab, no fade, no scrim. The transcript
-            // runs under the capsule at full strength, and the capsule is the only thing between the
-            // reader and it.
-            .padding(.bottom, 2)
+        ChatComposerChrome(onHeightChange: { height in
+            if abs(composerHeight - height) > 0.5 { composerHeight = height }
+        }) {
+            composerArea
+        }
+        .padding(.bottom, 2)
     }
 
     /// The status strip is gone: the pill carries the bot and its state, and the drawer carries
@@ -888,42 +897,48 @@ struct ConversationScreen: View {
         scrollController.scrollTo(id: id, anchor: .center, animated: true)
     }
 
-    /// The transcript, hosted in a native flipped `UITableView` (see `TranscriptTable.swift`):
-    /// cell reuse, prefetching and native momentum exactly as HQ's chat does it. Kept out of
-    /// `body` so the main view expression stays inside Swift's type-check budget.
+    /// The transcript, hosted in the fresh fixed-height flipped table. Row heights are premeasured
+    /// by `ChatRowModelBuilder` before UIKit asks; the table never self-sizes a cell.
     private var transcriptScroll: some View {
         Group {
             if isBlank, !isOpening {
                 blankState
                     .padding(.horizontal, Geometry.chatGutter)
             } else {
-                TranscriptTableHost(rows: transcriptTableRows,
-                                    controller: scrollController,
-                                    followsStream: $followsStream,
-                                    atBottom: $atBottom,
-                                    bottomInset: max(1, composerHeight + 17),
-                                    topInset: transcriptTopPadding,
-                                    onEdgeSwipe: {
-                                        Haptics.impact()
-                                        showDrawer = true
-                                    },
-                                    onTap: { point in
-                                        // A tap on the transcript puts the keyboard away, unless
-                                        // it landed on a drawn A2UI surface: a text field inside one
-                                        // has to take focus.
-                                        guard !surfaceFrames.contains(where: { $0.contains(point) }) else { return }
-                                        dismissKeyboard()
-                                    })
-                // The table, its edge host and HQ's stand-in fade run to the very top and bottom
-                // of the display (behind the status bar and home indicator); the SwiftUI header
-                // and composer overlays stay keyed to the safe-area parent.
+                ChatTranscriptHost(rows: chatTableRows,
+                                   controller: scrollController,
+                                   followsStream: $followsStream,
+                                   atBottom: $atBottom,
+                                   bottomInset: transcriptBottomInset,
+                                   topInset: transcriptTopPadding,
+                                   onEdgeSwipe: {
+                                       Haptics.impact()
+                                       showDrawer = true
+                                   },
+                                   onTap: { point in
+                                       // A tap on the transcript puts the keyboard away, unless
+                                       // it landed on a drawn A2UI surface: a text field inside one
+                                       // has to take focus.
+                                       guard !surfaceFrames.contains(where: { $0.contains(point) }) else { return }
+                                       dismissKeyboard()
+                                   })
                 .ignoresSafeArea(.container, edges: [.top, .bottom])
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    GeometryReader { geo in
+                        Color.clear
+                            .onAppear { if geo.size.width > 10 { transcriptWidth = geo.size.width } }
+                            .onChange(of: geo.size.width) { _, width in
+                                if width > 10 { transcriptWidth = width }
+                            }
+                    }
+                )
             }
         }
         .environment(\.quoteSelection, { text in model.quote(text) })
         .overlay(alignment: .bottom) {
             scrollToBottomControl
+                .padding(.bottom, composerHeight + 2)
                 .animation(Motion.sandEase(Motion.Duration.fade), value: isAtBottom)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
@@ -943,9 +958,8 @@ struct ConversationScreen: View {
         .onChange(of: model.transcript.count) {
             if model.earlierLoads != lastSeenEarlierLoads {
                 lastSeenEarlierLoads = model.earlierLoads
-                if let anchor = model.earlierAnchor {
-                    scrollController.scrollTo(id: anchor, anchor: .top, animated: false)
-                }
+                // The fixed-height table captures the visible row before a prepend and restores it
+                // after the batch update, so the reader stays on the same message.
                 return
             }
             if model.transcript.last?.role == .user {
@@ -974,128 +988,112 @@ struct ConversationScreen: View {
         }
     }
 
-    /// One row of the native transcript table. Newest first: the table is flipped the way HQ's
-    /// chat table is, so index 0 is the visual bottom and inserts at the newest end are free.
-    private var transcriptTableRows: [TranscriptTableRow] {
-        var rows: [TranscriptTableRow] = []
-        if model.isStreaming || !model.visibleStreamingText.isEmpty {
-            let highlighted = selectedSearchID == Self.streamingSearchID
-            let view = AnyView(MobileStreamingBubble(text: model.visibleStreamingText,
-                bot: model.selectedBot?.id,
-                color: model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
-                activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working,
-                clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) },
-                step: model.currentLiveTool?.phrase)
+    /// Build the premeasured row list. `rowCache` still groups consecutive tool calls once per
+    /// change; the new row model turns that chronological list into fixed-height display rows.
+    private var chatRowModels: [ChatRowModel] {
+        let grouped = rowCache.rows(model.visibleTranscript,
+                                    generation: model.transcriptGeneration,
+                                    appending: model.visibleLiveTurnEntries,
+                                    running: runningToolIDs)
+        var reactions: [String: String] = [:]
+        for row in grouped {
+            switch row {
+            case .entry(let entry):
+                if let reaction = model.reaction(forRowID: entry.rowID, entryID: entry.id) {
+                    reactions[entry.id] = reaction
+                }
+            case .toolRun(let run):
+                for entry in run.entries {
+                    if let reaction = model.reaction(forRowID: entry.rowID, entryID: entry.id) {
+                        reactions[entry.id] = reaction
+                    }
+                }
+            }
+        }
+        var config = ChatRowBuildConfiguration(
+            rowWidth: transcriptWidth,
+            botID: bot.id,
+            selectedSessionID: model.selectedSessionID,
+            cardsEnabled: CardsSettings.isEnabled,
+            a2uiEnabled: A2UISurfaceSettings.isEnabled,
+            reactions: reactions,
+            cardStates: chatCardStates,
+            runningToolIDs: runningToolIDs,
+            isStreaming: model.isStreaming,
+            transcriptGeneration: model.transcriptGeneration,
+            selectedSearchID: selectedSearchID,
+            readAloudEntryID: readAloudEntryID,
+            streamingText: model.visibleStreamingText,
+            liveToolPhrase: model.currentLiveTool?.phrase,
+            compactionNotice: model.compactionNotice,
+            pendingRequestsVisible: !model.pendingRequests.isEmpty,
+            pendingCount: model.pendingRequests.count,
+            hasEarlierHistory: model.hasEarlierHistory,
+            loadingEarlier: model.loadingEarlier,
+            historyTotal: model.historyTotal,
+            earlierAnchorID: model.earlierAnchor)
+        config.collapsedReasoning = chatExpansions.collapsedReasoning
+        config.expandedTools = chatExpansions.expandedTools
+        config.expandedToolRuns = chatExpansions.expandedToolRuns
+        config.collapsedCommentary = chatExpansions.collapsedCommentary
+        config.expandedBodies = chatExpansions.expandedBodies
+        return ChatRowModelBuilder.build(transcriptRows: grouped, configuration: config)
+    }
+
+    private var chatTableRows: [ChatTableRow] {
+        chatRowModels.map { row in
+            let entryID: String? = {
+                switch row.kind {
+                case .message(let entry, _), .reasoning(let entry),
+                     .tool(let entry), .system(let entry), .card(let entry, _, _):
+                    return entry.id
+                default:
+                    return nil
+                }
+            }()
+            let entry = entryID.flatMap { id in
+                model.visibleTranscript.first(where: { $0.id == id })
+            }
+            let reaction = entry.flatMap { model.reaction(forRowID: $0.rowID, entryID: $0.id) }
+            let selected = entryID.map { selectedSearchID == $0 }
+                ?? (row.id == Self.streamingSearchID && selectedSearchID == Self.streamingSearchID)
+            let view = ChatRowView(
+                row: row,
+                rowWidth: transcriptWidth,
+                botID: bot.id,
+                botTint: botTint,
+                expansions: chatExpansions,
+                reaction: reaction,
+                onReact: { emoji in
+                    guard let entry else { return }
+                    Task { await model.react(emoji, rowID: entry.rowID, entryID: entry.id) }
+                },
+                canReact: model.selectedSessionID != nil,
+                turnRunning: model.isStreaming,
+                readAloudIsActive: entry.map { readAloudEntryID == $0.id } ?? false,
+                onReadAloud: { text in
+                    if let entry { readAloud(text, for: entry) }
+                },
+                onStopReadAloud: { stopReadingAloud() },
+                onExpandApproval: { showApprovalSheet = true },
+                onCardState: { rowID, state in
+                    chatCardStates[rowID] = state
+                })
+                .environmentObject(app)
                 .overlay {
-                    if highlighted {
+                    if selected {
                         RoundedRectangle(cornerRadius: 8)
                             .strokeBorder(Tokens.accentText, lineWidth: 2)
                             .allowsHitTesting(false)
                     }
                 }
-                .padding(.horizontal, Geometry.chatGutter)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading))
-            rows.append(TranscriptTableRow(id: Self.streamingSearchID,
-                                           fingerprint: "\(model.visibleStreamingText.hashValue)|\(highlighted)|\(model.currentLiveTool?.phrase ?? "")|\(model.selectedBot?.id ?? "")",
-                                           anchorIDs: [Self.streamingSearchID], view: view))
+            return ChatTableRow(id: row.id,
+                                fingerprint: "\(row.fingerprint)|\(row.layoutFingerprint)",
+                                layoutFingerprint: row.layoutFingerprint,
+                                height: row.height,
+                                anchorIDs: row.anchorIDs,
+                                view: AnyView(view))
         }
-        if let notice = model.compactionNotice {
-            let view = AnyView(
-                Label(notice, systemImage: "arrow.triangle.2.circlepath")
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textSecondary)
-                    .accessibilityIdentifier("compactionNotice")
-                    .padding(.horizontal, Geometry.chatGutter)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading))
-            rows.append(TranscriptTableRow(id: "compaction-notice", fingerprint: notice,
-                                           anchorIDs: [], view: view))
-        }
-        if !model.pendingRequests.isEmpty {
-            rows.append(TranscriptTableRow(id: "pending-requests",
-                                           fingerprint: "\(model.pendingRequests.count)|\(selectedSearchID ?? "")",
-                                           anchorIDs: [], view: AnyView(pendingSection)))
-        }
-        let grouped = rowCache.rows(model.visibleTranscript,
-                                    generation: model.transcriptGeneration,
-                                    appending: model.visibleLiveTurnEntries,
-                                    running: runningToolIDs)
-        for row in grouped.reversed() {
-            switch row {
-            case .entry(let entry):
-                rows.append(TranscriptTableRow(id: entry.id,
-                                               fingerprint: entryFingerprint(entry),
-                                               anchorIDs: [entry.id],
-                                               view: AnyView(entryRow(entry))))
-            case .toolRun(let run):
-                let fp = run.entries.map(entryFingerprint).joined(separator: "~")
-                rows.append(TranscriptTableRow(id: run.id, fingerprint: fp,
-                                               anchorIDs: run.entries.map(\.id),
-                                               view: AnyView(toolRunRow(run))))
-            }
-        }
-        if model.hasEarlierHistory {
-            rows.append(TranscriptTableRow(
-                id: "earlier-history",
-                fingerprint: "\(model.loadingEarlier)|\(model.historyTotal)",
-                anchorIDs: [],
-                view: AnyView(EarlierHistoryRow(isLoading: model.loadingEarlier,
-                                                total: model.historyTotal) {
-                    Task { await model.loadEarlierHistory() }
-                }
-                .padding(.horizontal, Geometry.chatGutter)
-                .padding(.vertical, 8)
-                .frame(maxWidth: .infinity, alignment: .leading))))
-        }
-        return rows
-    }
-
-    private func entryFingerprint(_ entry: TranscriptEntry) -> String {
-        let reaction = model.reaction(forRowID: entry.rowID, entryID: entry.id) ?? ""
-        return "\(entry.hashValue)|\(reaction)|\(selectedSearchID == entry.id)|\(readAloudEntryID == entry.id)|\(model.isStreaming)|\(runningToolIDs.contains(entry.id))|\(model.transcriptGeneration)"
-    }
-
-    private func entryRow(_ entry: TranscriptEntry) -> some View {
-        MobileTranscriptRow(entry: entry, botTint: botTint, botID: bot.id,
-                            reaction: model.reaction(forRowID: entry.rowID, entryID: entry.id),
-                            onReact: { emoji in
-                                Task { await model.react(emoji, rowID: entry.rowID, entryID: entry.id) }
-                            },
-                            canReact: model.selectedSessionID != nil,
-                            turnRunning: model.isStreaming,
-                            readAloudIsActive: readAloudEntryID == entry.id,
-                            onReadAloud: { text in readAloud(text, for: entry) },
-                            onStopReadAloud: { stopReadingAloud() })
-            .overlay {
-                if selectedSearchID == entry.id {
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Tokens.accentText, lineWidth: 2)
-                        .allowsHitTesting(false)
-                }
-            }
-            .padding(.horizontal, Geometry.chatGutter)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func toolRunRow(_ run: ToolRun) -> some View {
-        ToolRunGroup(run: run) { entry in
-            MobileTranscriptRow(entry: entry, botTint: botTint,
-                                running: runningToolIDs, botID: bot.id,
-                                reaction: model.reaction(forRowID: entry.rowID, entryID: entry.id),
-                                onReact: { emoji in
-                                    Task { await model.react(emoji, rowID: entry.rowID, entryID: entry.id) }
-                                },
-                                canReact: model.selectedSessionID != nil,
-                                turnRunning: model.isStreaming,
-                                readAloudIsActive: readAloudEntryID == entry.id,
-                                onReadAloud: { text in readAloud(text, for: entry) },
-                                onStopReadAloud: { stopReadingAloud() })
-        }
-        .padding(.horizontal, Geometry.chatGutter)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The empty chat.
@@ -1713,21 +1711,11 @@ struct ConversationScreen: View {
         jumpToBottom(animated: false)
     }
 
-    /// One tap, one arrival. The table scrolls natively; the short re-checks cover cells whose
-    /// hosted SwiftUI row reports its final height a frame after insertion.
+    /// Pin the fixed-height table to the newest end in one pass. There are no late cell heights to
+    /// re-settle: every row's height was precomputed before the table saw it.
     private func jumpToBottom(animated: Bool = true) {
-        let wasSettling = settleTask != nil
-        settleTask?.cancel()
         followsStream = true
-        scrollController.scrollToBottom(animated: animated && !wasSettling)
-        settleTask = Task { @MainActor in
-            defer { settleTask = nil }
-            for delay in [UInt64(90_000_000), 240_000_000] {
-                try? await Task.sleep(nanoseconds: delay)
-                guard !Task.isCancelled, !isDraggingTranscript else { return }
-                scrollController.scrollToBottom(animated: false)
-            }
-        }
+        scrollController.scrollToBottom(animated: animated)
     }
 
     /// Forget this bot's stored session and open a fresh one. The old session is left on
@@ -2070,28 +2058,11 @@ struct ConversationScreen: View {
     @ViewBuilder
     private var scrollToBottomControl: some View {
         if !isAtBottom {
-            Button {
+            ChatJumpBand {
                 Haptics.impact()
                 jumpToBottom()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Tokens.textSecondary)
-                    .frame(width: 38, height: 38)
-                    .duneGlass(Circle(), interactive: true)
-                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            // Centred, and centred *by the layout* rather than by a padding that happens to look
-            // right on one screen width.
-            .frame(maxWidth: .infinity)
-            // Above the composer, not behind it: the composer floats, and a control pinned to the
-            // floor sits under the capsule that is hiding the very rows it would take you to.
-            .padding(.bottom, composerHeight + 12)
-            .transition(.opacity.combined(with: .scale(scale: 0.92)))
-            .accessibilityIdentifier("conversationScrollToBottom")
-            .accessibilityLabel("Scroll to latest message")
-            .duneFocusQuiet()
+            .transition(.opacity)
         }
     }
 }
