@@ -182,9 +182,11 @@ public struct IncrementalMarkdown: Sendable {
                 continue
             }
 
-            if line.hasPrefix("#") {
-                let level = line.prefix(while: { $0 == "#" }).count
-                let rest = line.dropFirst(level)
+            let headingIndent = line.prefix(3).prefix { $0 == " " }.count
+            let headingLine = line.dropFirst(headingIndent)
+            if headingLine.hasPrefix("#") {
+                let level = headingLine.prefix(while: { $0 == "#" }).count
+                let rest = headingLine.dropFirst(level)
                 if level <= 6, rest.isEmpty || rest.first == " " || rest.first == "\t" {
                     flushParagraph()
                     var title = rest.trimmingCharacters(in: .whitespaces)
