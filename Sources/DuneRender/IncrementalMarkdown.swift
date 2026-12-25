@@ -216,11 +216,13 @@ public struct IncrementalMarkdown: Sendable {
                 continue
             }
 
-            if line.hasPrefix("- ") || line.hasPrefix("-\t") ||
-               line.hasPrefix("* ") || line.hasPrefix("*\t") ||
-               line.hasPrefix("+ ") || line.hasPrefix("+\t") {
+            let bulletIndent = line.prefix(3).prefix { $0 == " " }.count
+            let bulletLine = line.dropFirst(bulletIndent)
+            if bulletLine.hasPrefix("- ") || bulletLine.hasPrefix("-\t") ||
+               bulletLine.hasPrefix("* ") || bulletLine.hasPrefix("*\t") ||
+               bulletLine.hasPrefix("+ ") || bulletLine.hasPrefix("+\t") {
                 flushParagraph()
-                append(.bullet(String(line.dropFirst(2))), at: lineOffset)
+                append(.bullet(String(bulletLine.dropFirst(2))), at: lineOffset)
                 continue
             }
 
