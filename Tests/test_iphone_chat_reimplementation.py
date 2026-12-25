@@ -1,4 +1,4 @@
-"""Source and contract guards for the fresh 0.1.837 iPhone chat presentation.
+"""Source and contract guards for the fresh 0.1.838 iPhone chat presentation.
 
 The UI cannot be compiled on the Linux guard runner, so these pin the structural contracts the
 Swift model tests exercise and that the active screen actually uses the new presentation rather
@@ -28,6 +28,7 @@ PRESENTATION = read("Apps/DuneMobile/Chat/ChatPresentation.swift")
 TEXT = read("Apps/DuneMobile/Chat/ChatTextLayout.swift")
 SCREEN = read("Apps/DuneMobile/Views/ConversationScreen.swift")
 SWIFT_TESTS = read("Tests/DuneKitTests/ChatReimplementationTests.swift")
+APP_MODEL = read("Sources/DuneAppKit/AppModel.swift")
 
 
 class TheNewPresentationIsActive(unittest.TestCase):
@@ -325,11 +326,52 @@ class RegressionCoverageExistsInSwift(unittest.TestCase):
             self.assertIn(f"func {name}()", SWIFT_TESTS, name)
 
 
+class RunningLiveToolsAreOnlyTheRunningOnes(unittest.TestCase):
+    def test_the_model_exposes_only_running_live_tool_ids(self) -> None:
+        self.assertIn(
+            "public var runningLiveToolIDs: Set<String> { Set(liveTools.filter(\\.isRunning).map(\\.id)) }",
+            APP_MODEL,
+        )
+
+    def test_the_iphone_conversation_uses_the_running_ids_for_its_cards(self) -> None:
+        self.assertIn("running: runningToolIDs", SCREEN)
+        body = SCREEN.split("private var runningToolIDs: Set<String> {", 1)[1].split("}", 1)[0]
+        self.assertIn("model.runningLiveToolIDs", body)
+        self.assertNotIn("visibleLiveToolEntries", body)
+
+    def test_the_iphone_row_view_uses_running_ids_for_both_tool_card_paths(self) -> None:
+        self.assertNotIn("visibleLiveToolEntries", ROWVIEW)
+        self.assertEqual(ROWVIEW.count("app.model.runningLiveToolIDs.contains(entry.id)"), 2)
+        self.assertIn(
+            "isRunning: run.isRunning && app.model.runningLiveToolIDs.contains(entry.id)",
+            ROWVIEW,
+        )
+
+
+class CrashSafeTranscriptUpdates(unittest.TestCase):
+    def test_the_active_controller_never_mixes_batch_reloads_with_inserts_or_deletes(self) -> None:
+        batch = TABLE.split("performBatchUpdates({", 1)[1].split("}, completion:", 1)[0]
+        self.assertNotIn("reloadRows", batch)
+        self.assertIn("deleteRows", batch)
+        self.assertIn("insertRows", batch)
+
+    def test_changed_common_rows_use_a_full_reload_instead_of_a_mixed_batch(self) -> None:
+        ids_differ = TABLE.split("let oldCommon = oldIDs.filter { newSet.contains($0) }", 1)[1]
+        branch = ids_differ.split("let deletes = oldIDs.enumerated()", 1)[0]
+        self.assertIn("commonChanged", branch)
+        self.assertIn("fingerprint", branch)
+        self.assertIn("layoutFingerprint", branch)
+        self.assertIn("abs(before.height - after.height) > 0.5", branch)
+        self.assertIn("table.reloadData()", branch)
+        self.assertIn("table.layoutIfNeeded()", branch)
+        self.assertIn("if old.isEmpty && new.isEmpty", TABLE)
+
+
 class RepositoryHygiene(unittest.TestCase):
     def test_changelog_names_the_release(self) -> None:
         changelog = read("CHANGELOG.md")
-        self.assertIn("## 0.1.837", changelog)
-        before = changelog.split("## 0.1.837", 1)[0]
+        self.assertIn("## 0.1.838", changelog)
+        before = changelog.split("## 0.1.838", 1)[0]
         self.assertEqual(before.strip(), "# Changelog")
 
 

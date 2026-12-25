@@ -829,7 +829,7 @@ struct ChatRowView: View {
 
     private func toolRow(_ entry: TranscriptEntry) -> some View {
         ChatToolCard(entry: entry,
-                     isRunning: app.model.visibleLiveToolEntries.contains { $0.id == entry.id },
+                     isRunning: app.model.runningLiveToolIDs.contains(entry.id),
                      expanded: expansions.expandedTools.contains(entry.id),
                      messageID: entry.id) {
             expansions.toggleTool(entry.id)
@@ -876,7 +876,7 @@ struct ChatRowView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(run.entries) { entry in
                         ChatToolCard(entry: entry,
-                                     isRunning: run.isRunning && app.model.visibleLiveToolEntries.contains { $0.id == entry.id },
+                                     isRunning: run.isRunning && app.model.runningLiveToolIDs.contains(entry.id),
                                      expanded: expansions.expandedTools.contains(entry.id),
                                      messageID: entry.id) {
                             expansions.toggleTool(entry.id)

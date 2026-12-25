@@ -74,11 +74,11 @@ public struct WorkingStatus: View {
         }
     }
 
-    /// What the row says. During a turn only a live tool call speaks ("Running npm test…"): the
-    /// face and the clock are the status between calls. The guessed activity words ("Analysing…",
-    /// "Thinking…") are deliberately not drawn here — they flipped in and out between tool calls
-    /// and fought the concrete call line. A stopped, failed or finished bot still says its word
-    /// ("Waiting for you", "Blocked", "Done"), and those always win over a stale running tool.
+    /// What the row says. A live tool call speaks for the bot ("Running npm test…"); with no live
+    /// call in flight the bot's current state word is shown ("Working…", "Thinking…",
+    /// "Analysing…"), so the row always carries a word beside the face and clock. A stopped,
+    /// failed or finished bot still says its word ("Waiting for you", "Blocked", "Done"), and
+    /// those always win over a stale running tool.
     public static func line(for activity: BotAvatarActivity, step: String? = nil) -> String {
         switch activity {
         case .waiting, .blocked, .done, .idle:
@@ -90,8 +90,8 @@ public struct WorkingStatus: View {
             let words = step.prefix(1).uppercased() + step.dropFirst()
             return words.hasSuffix("\u{2026}") ? words : words + "\u{2026}"
         }
-        // No live call to name: the face and the clock carry the line, no state word.
-        return ""
+        // No live call to name: fall back to the bot's current state word instead of a blank line.
+        return phrase(for: activity)
     }
 
     /// The shortest time a live call stays on the line before another call may replace it. A fast
@@ -160,7 +160,7 @@ public struct WorkingStatus: View {
         .padding(.vertical, 2)
         .accessibilityLabel("Dunebot is working")
         // A live call is held on the line until the next one can replace it; between calls the
-        // last call stays visible instead of the row falling back to a bare clock. Ending the turn
+        // last call stays visible instead of falling back to the state word. Ending the turn
         // clears the hold so the next turn starts crisp.
         .task(id: "\(activity.rawValue)|\(step ?? "")") {
             await holdStep(step)
@@ -197,8 +197,8 @@ public struct WorkingStatus: View {
     private var statusText: some View {
         let text = WorkingStatus.line(for: activity, step: reel.shown)
         if text.isEmpty {
-            // Between tool calls the state word is gone on purpose: the moving face and the clock
-            // are the status, so nothing flips in and out beside a live call.
+            // Defensive only: every activity has a word, but an unexpectedly empty line stays
+            // empty rather than drawing a blank shimmer.
             EmptyView()
         } else if reduceMotion {
             styledLine(text)
@@ -236,7 +236,7 @@ public struct WorkingStatus: View {
 
 
 /// The live-call line's hold: a call stays visible for at least `minimumDwell`, and the last call
-/// kept through the gap until the next one arrives (the row never drops back to a bare clock
+/// kept through the gap until the next one arrives (the row never drops back to the state word
 /// between calls). Cleared at the end of the turn.
 public struct WorkingStepReel: Equatable, Sendable {
     public private(set) var shown: String?

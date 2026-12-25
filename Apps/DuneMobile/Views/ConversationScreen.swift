@@ -1204,7 +1204,7 @@ struct ConversationScreen: View {
     /// the model is free to hand back either shape. The output is only passed when the user
     /// The calls of the turn that has not finished, so a card inside a run can say it is still going.
     private var runningToolIDs: Set<String> {
-        Set(model.visibleLiveToolEntries.map(\.id))
+        model.runningLiveToolIDs
     }
 
     // MARK: Header controls
