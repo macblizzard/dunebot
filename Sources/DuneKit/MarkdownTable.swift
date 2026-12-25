@@ -240,6 +240,18 @@ public enum MarkdownTableParser {
         var pipes = 0
         var codeTicks: Int?
         let characters = Array(line)
+        // Only a later run of the same length can close a code span.
+        // Index the last occurrence once to keep splitting linear.
+        var lastRun: [Int: Int] = [:]
+        if line.contains("`") {
+            var cursor = 0
+            while cursor < characters.count {
+                guard characters[cursor] == "`" else { cursor += 1; continue }
+                let start = cursor
+                while cursor < characters.count, characters[cursor] == "`" { cursor += 1 }
+                lastRun[cursor - start] = start
+            }
+        }
         var index = 0
 
         while index < characters.count {
@@ -255,7 +267,11 @@ public enum MarkdownTableParser {
             if character == "`" {
                 var run = 0
                 while index + run < characters.count, characters[index + run] == "`" { run += 1 }
-                if codeTicks == nil { codeTicks = run } else if codeTicks == run { codeTicks = nil }
+                if codeTicks == run {
+                    codeTicks = nil
+                } else if codeTicks == nil, let last = lastRun[run], last > index {
+                    codeTicks = run
+                }
                 current += String(repeating: "`", count: run)
                 index += run
                 continue

@@ -143,6 +143,17 @@ final class MarkdownTableTests: XCTestCase {
         XCTAssertEqual(table?.rows, [["~/vault | backup", "one | two"]])
     }
 
+    func testUnmatchedBackticksLeaveColumnBoundariesIntact() {
+        let table = parsed("""
+        | expression | meaning |
+        | --- | --- |
+        | literal ` | visible |
+        | stray ` then ``a | b`` | either |
+        """)
+
+        XCTAssertEqual(table?.rows, [["literal `", "visible"], ["stray ` then ``a | b``", "either"]])
+    }
+
     func testPipeInsideInlineCodeDoesNotSplitTheCell() {
         let table = parsed("""
         | expression | meaning |
