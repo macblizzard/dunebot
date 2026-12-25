@@ -203,8 +203,11 @@ public enum MarkdownTableParser {
             let rest = trimmed.dropFirst(level)
             if rest.isEmpty || rest.first == " " || rest.first == "\t" { return false }
         }
+        // Backticks in the info string rule out a fence, as in IncrementalMarkdown.
+        if trimmed.hasPrefix("```"), !trimmed.drop(while: { $0 == "`" }).contains("`") {
+            return false
+        }
         guard !trimmed.hasPrefix(">"),
-              !trimmed.hasPrefix("```"),
               !trimmed.hasPrefix("~~~"),
               !trimmed.hasPrefix("- "), !trimmed.hasPrefix("-\t"),
               !trimmed.hasPrefix("* "), !trimmed.hasPrefix("*\t"),
