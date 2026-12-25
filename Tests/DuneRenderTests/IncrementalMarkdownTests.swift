@@ -174,6 +174,8 @@ final class IncrementalMarkdownTests: XCTestCase {
     }
 
     func testNumberedList() {
+        XCTAssertEqual(IncrementalMarkdown.parse("0000000001. Record"), [.paragraph("0000000001. Record")])
+        XCTAssertEqual(IncrementalMarkdown.parse("123456789. Last"), [.numbered(index: 123456789, text: "Last")])
         XCTAssertEqual(IncrementalMarkdown.parse("1. one\n2. two"),
                        [.numbered(index: 1, text: "one"), .numbered(index: 2, text: "two")])
     }

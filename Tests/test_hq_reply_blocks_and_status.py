@@ -17,6 +17,10 @@ class RepliesAreChatBlocks(unittest.TestCase):
         for marker in ("~~~", "```"):
             self.assertIn(f'!trimmed.hasPrefix("{marker}")', row)
 
+    def test_native_list_markers_limit_digits_in_both_parsers(self):
+        for path in ("Sources/DuneRender/IncrementalMarkdown.swift", "Sources/DuneKit/MarkdownTable.swift"):
+            self.assertIn("digits.count <= 9", read(path))
+
     def test_table_stops_before_numbered_steps(self):
         source = read("Sources/DuneKit/MarkdownTable.swift")
         row = source.split("public static func isRowLine", 1)[1].split("return splitCells", 1)[0]
