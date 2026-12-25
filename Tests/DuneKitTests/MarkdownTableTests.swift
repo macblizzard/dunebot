@@ -3,6 +3,13 @@ import XCTest
 
 final class MarkdownTableTests: XCTestCase {
 
+    func testTabbedBulletsEndTable() {
+        for marker in ["-", "*", "+"] {
+            XCTAssertFalse(MarkdownTableParser.isRowLine("\(marker)\tleft | right"))
+        }
+        XCTAssertTrue(MarkdownTableParser.isRowLine("-1 | right"))
+    }
+
     // MARK: Helpers
 
     private func parse(_ text: String, from index: Int = 0)

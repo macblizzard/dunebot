@@ -206,9 +206,9 @@ public enum MarkdownTableParser {
         guard !trimmed.hasPrefix(">"),
               !trimmed.hasPrefix("```"),
               !trimmed.hasPrefix("~~~"),
-              !trimmed.hasPrefix("- "),
-              !trimmed.hasPrefix("* "),
-              !trimmed.hasPrefix("+ ") else { return false }
+              !trimmed.hasPrefix("- "), !trimmed.hasPrefix("-\t"),
+              !trimmed.hasPrefix("* "), !trimmed.hasPrefix("*\t"),
+              !trimmed.hasPrefix("+ "), !trimmed.hasPrefix("+\t") else { return false }
         // A numbered step may contain a pipe without continuing the table.
         let digits = trimmed.prefix { $0.isNumber }
         if !digits.isEmpty, Int(digits) != nil, trimmed.dropFirst(digits.count).hasPrefix(". ") {
