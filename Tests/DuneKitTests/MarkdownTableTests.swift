@@ -170,6 +170,12 @@ final class MarkdownTableTests: XCTestCase {
         XCTAssertNil(parse("a | b\nnot a delimiter\n1 | 2"))
     }
 
+    func testTableStopsBeforeFenceInfoContainingPipe() {
+        let text = "a | b\n--- | ---\nx | y\n~~~sh title=A|B\necho hello\n~~~\nAfter"
+        XCTAssertEqual(parse(text)?.consumed, 3)
+        XCTAssertTrue(MarkdownTableParser.isRowLine("| ~~~ | value |"))
+    }
+
     func testLonePipeIsNotATable() {
         XCTAssertNil(parse("|"))
         XCTAssertFalse(MarkdownTableParser.isRowLine("|"))
