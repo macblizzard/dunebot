@@ -173,6 +173,11 @@ final class IncrementalMarkdownTests: XCTestCase {
         XCTAssertEqual(md.blocks, [.paragraph("Hello world")])
     }
 
+    func testTabSeparatedStepsInterruptParagraph() {
+        XCTAssertEqual(IncrementalMarkdown.parse("Steps\n  12.\tPick A | B"),
+                       [.paragraph("Steps"), .numbered(index: 12, text: "Pick A | B")])
+    }
+
     func testNumberedList() {
         XCTAssertEqual(IncrementalMarkdown.parse("1. one\n2. two"),
                        [.numbered(index: 1, text: "one"), .numbered(index: 2, text: "two")])

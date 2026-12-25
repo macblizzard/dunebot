@@ -295,7 +295,7 @@ public struct IncrementalMarkdown: Sendable {
         let digits = content.prefix(while: { $0.isNumber })
         guard !digits.isEmpty, let number = Int(digits) else { return nil }
         let rest = content.dropFirst(digits.count)
-        guard rest.hasPrefix(". ") else { return nil }
+        guard rest.hasPrefix(". ") || rest.hasPrefix(".\t") else { return nil }
         return (number, String(rest.dropFirst(2)))
     }
 

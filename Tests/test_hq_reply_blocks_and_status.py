@@ -21,7 +21,10 @@ class RepliesAreChatBlocks(unittest.TestCase):
         source = read("Sources/DuneKit/MarkdownTable.swift")
         row = source.split("public static func isRowLine", 1)[1].split("return splitCells", 1)[0]
         self.assertIn('Int(digits) != nil', row)
-        self.assertIn('trimmed.dropFirst(digits.count).hasPrefix(". ")', row)
+        render = read("Sources/DuneRender/IncrementalMarkdown.swift")
+        for marker in (". ", r".\t"):
+            self.assertIn(f'rest.hasPrefix("{marker}")', row)
+            self.assertIn(f'rest.hasPrefix("{marker}")', render)
 
     def test_code_fence_limits_closing_indent_to_three_spaces(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
