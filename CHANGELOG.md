@@ -1,5 +1,99 @@
 # Changelog
 
+## 0.1.837
+
+- **Expanded long messages keep their full height** — the message layout fingerprint now includes whether its body is expanded, so expanding or collapsing invalidates the cached fixed row height and reloads the row instead of overlapping the next message block.
+- **Timestamps no longer clip** — timestamp measurement now uses the same 10 pt monospaced font it draws with, and the label renders single-line at its fixed size inside the reserved trailing band, keeping longer labels such as `Yesterday, 14:40` intact.
+
+## 0.1.836
+
+- **iPhone bubble sizing at the drawn wrap width** — user whole, long-preview and expanded prose now render through the measured TextKit `MobileSelectableText` path with selection disabled, keeping fixed-height rows in sync with their attributes and letting the message long press win. Bubbles measure their preferred content width, then remeasure height at that width so an extra wrapped line is reserved; timestamp and minimum-bubble expansion stay conservative without a geometry feedback loop.
+- **Full-bubble long press** — one bubble-sized surface spans the measured bubble frame, background, text and non-hit-testable timestamp, with a simultaneous 0.35 s long press that raises the existing action card while preserving link, attachment and reaction taps.
+
+## 0.1.835
+
+- **Top-only iPhone chat glass band** — the chat header's material now measures the safe-area height above the floating header and draws from the physical screen edge to the header's top boundary, following rotation and safe-area changes. The glass band uses a `systemThinMaterial` blur inside a clear host, mask stops `[0, 0.55, 1]`, a restrained page wash `[0.18, 0.08, 0]` at stops `[0, 0.45, 1]`, dynamic light/dark colour, and a Reduce Transparency fallback.
+- **No bottom fade in chat** — the composer fade and its bottom-fade geometry are removed while the composer capsule material, measured composer height, bottom inset and reserved jump band stay intact. The jump band is transparent, without its page-colour gradient, so the button and transcript content still clear each other.
+
+## 0.1.834
+
+- **Fresh iPhone chat presentation** — the active conversation is rebuilt from header through composer around a new fixed-height row model and a new flipped table controller. Rows are measured ahead of time with the same TextKit metrics used to draw them; the table has `estimatedRowHeight = 0` and never self-sizes or feeds a proposed height back.
+- **Bubble rhythm and in-bubble timestamps** — consecutive same-speaker bubbles join corners with a 4 pt run gap, speaker changes use 14 pt, ordinary turn gaps use 6 pt, and a run breaks after 300 s, on a reaction, or on card/chrome switches. The timestamp now sits inside the bubble bottom-trailing (12 pt trailing, 7 pt bottom) with its band reserved so it cannot overlap text.
+- **Reader position and streaming** — row identity stays stable, prepends retain the visible row through anchors, card growth updates only its own fixed height and holds the anchor, and live-end growth is carried without restarting a glide. The jump control appears only away from the bottom in its own clear band above the composer, and the composer and header each carry a soft screen-edge material fade.
+
+## 0.1.833
+
+- **Clean transcript layout rebuild** — heights are premeasured with the same `UIHostingConfiguration` cell and UIKit fitting pass used on screen (not a detached `UIHostingController`), with margins/minimum size zero and an exact width + Dynamic Type cache. Message body, each native card, and timestamp/reaction metadata are separate stable table rows. Async card growth now remeasures only its own cell, waits until scrolling ends, and restores the reading anchor; visual-only state no longer invalidates all row heights.
+
+## 0.1.832
+
+- **Gap fixed at its real source** — `UIHostingConfiguration` insets content by the cell's layout margins (8 pt top + 8 pt bottom) and enforces a default 44 pt minimum height; row cells now zero their layout margins and set `minSize(width: nil, height: 0)`, so a precomputed fixed row height is exactly the SwiftUI row's intrinsic height and the row's own 16 pt vertical padding is the gap. No magic padding constant.
+- **Chat-header glass like a standard chat bar** — the top fade now uses a `systemThinMaterial` blur held fully opaque from the screen's top edge through the header and feathered out over the last 34 pt, under a light 0.18 page veil; rows passing beneath the header frost like Swiftgram/Messages.
+
+
+## 0.1.831
+
+- **Restore the 16 pt cell padding on fixed heights** — both the initial measured height and the live intrinsic-height update add the outer vertical padding the hosting configuration leaves out, so fixed-height cells no longer sit shorter than their message blocks and overlap them.
+
+
+## 0.1.830
+
+- **Scrolling stops self-sizing: HQ-style fixed row heights with live card growth** — cells use measured fixed heights again (`rowHeight = 0`, `estimatedRowHeight = 0`), so UIKit never re-sizes rows while scrolling. Each hosted row is vertically fixed-size and reports its true intrinsic height through a geometry preference; when a card loads or a block expands, the height is updated in place (queued behind a drag/deceleration) while holding the reading anchor, with no layout feedback loop.
+
+
+## 0.1.829
+
+- **Stop the row-height bounce while scrolling** — the self-sizing cells' actual height equals the hosting controller's measured content height, but `estimatedHeightForRowAt` was adding 16 pt to every estimate, so UIKit shifted the scroll offset as each row entered. Estimates now use the exact measured height.
+- **Cards, reactions and timestamps no longer live inside the message bubble** — for card replies only the prose gets the reply bubble; each `::card` renders as its own surface below, and the timestamp sits outside the bubble (reaction glyphs were already outside).
+
+
+## 0.1.828
+
+- **Fix the card overlap crash and restore exact card heights** — removes the geometry-preference height feedback loop that reloaded rows during layout and crashed the app. Cells self-size again (`rowHeight = automaticDimension`, with HQ-style `UIHostingConfiguration`), while the measured heights feed UIKit's `estimatedHeightForRowAt` only, so scroll geometry stays close without ever locking a card to a stale height.
+
+
+## 0.1.827
+
+- **Cards and messages stop overlapping** — every hosted row now reports its real laid-out SwiftUI height through a geometry preference; when a card finishes loading, an attachment arrives, or a row expands, the coordinator updates that row's cached height and reloads it while holding the reading anchor. Stable rows keep their precomputed fixed heights, so scrolling stays smooth without bounce.
+
+
+## 0.1.826
+
+- **Restore the gap between transcript message blocks** — measured row heights now include the 16 pt outer vertical padding (`ceil(size.height) + 16`) that the hosting controller's size omits but the self-sizing cells used to carry, so adjacent cards no longer touch and their timestamps have their padding back.
+
+
+## 0.1.825
+
+- **Transcript rows no longer bounce while scrolling; top blur actually renders** — row heights are now measured and cached before the table sees a row (`estimatedRowHeight = 0`, fixed `heightForRowAt`), matching HQ's precomputed layouts so cells never self-size mid-scroll. The fade's blur is now masked through a plain wrapper view instead of masking the `UIVisualEffectView` itself, keeping the live backdrop under the gradient so the frost shows.
+
+
+## 0.1.824
+
+- **Top fade gets its glass blur back and stops stuttering** — the stand-in no longer reassigns its blur mask and wash colours on every layout (which invalidated the live backdrop and made scrolling through the fade stutter); colours and mask are set only when appearance or accessibility changes, like HQ. The blur now stays whole through the header foot (`chromeTop * 0.75`) before fading out, so text passing beneath the header frosts like HQ instead of only dimming.
+
+
+## 0.1.823
+
+- **More see-through top fade, and the bottom reaches the screen edge** — the top stand-in's page wash is lightened to HQ's see-through look (0.24 → 0.11 → 0) so scrolled rows show through the blur; the fade ends at the header foot + 10 pt like HQ. The transcript and edge host now extend to the bottom edge behind the home indicator; HQ's soft bottom edge effect is left on for phones and the visual bottom inset adds the container's safe-area bottom so the last row clears the composer.
+
+
+## 0.1.822
+
+- **Top fade now reaches the screen edge** — the transcript table and its HQ-style stand-in fade extend under the status bar (`ignoresSafeArea(.container, edges: .top)`); the fade height and visual top inset add the container's safe-area top, so the blur starts at the very top of the display and the header overlay stays below the status bar.
+
+
+## 0.1.821
+
+- **Chat top fade matches HQ's iOS implementation** — adds HQ's `ChatEdgeStandIn` equivalent: an ultra-thin material blur held whole behind the header and masked through the glass controls to nothing at its foot, under a light page-colour wash, above the still edge host. The system top edge effect is hidden in the Native look exactly as HQ does it.
+- **Reply banner is compact again** — the blue accent capsule is pinned to the two-line text height (34 pt) and the banner refuses vertical expansion, so it stays a slim well inside the composer instead of ballooning to half the screen.
+
+
+## 0.1.820
+
+- **Top-bar liquid-glass fade restored on iOS** — the transcript table now sits inside a still, unflipped `UIScrollView` edge host with a soft `UIScrollEdgeEffect` and a `UIScrollEdgeElementContainerInteraction` over the floating header, the same technique HQ uses. Rows passing under the chat header blur and fade again instead of cutting off cleanly beneath the glass controls.
+- **Reply-to banner restyled like the reference** — when replying to a specific message on the phone, the strip now lives inside the composer card above the field: a lifted rounded well with a blue vertical accent, a bold blue "Replying to <name>" label, one muted truncated line of the quoted message, and a bare × on the right. The old thin inline arrow row above the composer is gone.
+
+
 ## 0.1.819
 
 - **Fix upside-down transcript text and the flat chat header after the table port** — the flipped transcript table now counter-flips the hosted SwiftUI rows with a scale effect (cell content-view transforms are ignored by `UIHostingConfiguration`), so glyphs and line order read upright. The chat header is an overlay on the table on every iOS version so rows scroll beneath its Liquid Glass controls again and the glass has content to refract, restoring the top-bar transparency.

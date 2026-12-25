@@ -8,12 +8,12 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PHONE = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
-TABLE = (ROOT / "Apps/DuneMobile/Views/TranscriptTable.swift").read_text(encoding="utf-8")
+TABLE = (ROOT / "Apps/DuneMobile/Chat/ChatTranscriptController.swift").read_text(encoding="utf-8")
 
 
 class ChatOpensAtTheLatestMessageTests(unittest.TestCase):
     def test_the_phone_transcript_is_a_flipped_table_that_starts_at_the_end(self) -> None:
-        self.assertIn("TranscriptTableHost(rows: transcriptTableRows", PHONE)
+        self.assertIn("ChatTranscriptHost(rows: chatTableRows", PHONE)
         self.assertIn("table.transform = CGAffineTransform(scaleX: 1, y: -1)", TABLE)
         first = TABLE.split("if old.isEmpty {", 1)[1].split("return", 1)[0]
         self.assertIn("table.reloadData()", first)

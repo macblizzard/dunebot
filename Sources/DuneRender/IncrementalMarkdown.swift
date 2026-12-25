@@ -175,7 +175,13 @@ public struct IncrementalMarkdown: Sendable {
                 let rest = line.dropFirst(level)
                 if level <= 6, rest.isEmpty || rest.first == " " || rest.first == "\t" {
                     flushParagraph()
-                    let title = rest.trimmingCharacters(in: .whitespaces)
+                    var title = rest.trimmingCharacters(in: .whitespaces)
+                    // Closing hashes require separation from the title (keep C#).
+                    let hashes = title.reversed().prefix(while: { $0 == "#" }).count
+                    let prefix = title.dropLast(hashes)
+                    if hashes > 0, prefix.isEmpty || prefix.last == " " || prefix.last == "\t" {
+                        title = prefix.trimmingCharacters(in: .whitespaces)
+                    }
                     append(.heading(level: level, text: title), at: lineOffset)
                     continue
                 }
@@ -212,7 +218,9 @@ public struct IncrementalMarkdown: Sendable {
 
             let bulletIndent = line.prefix(3).prefix { $0 == " " }.count
             let bulletLine = line.dropFirst(bulletIndent)
-            if bulletLine.hasPrefix("- ") || bulletLine.hasPrefix("* ") || bulletLine.hasPrefix("+ ") {
+            if bulletLine.hasPrefix("- ") || bulletLine.hasPrefix("-\t") ||
+               bulletLine.hasPrefix("* ") || bulletLine.hasPrefix("*\t") ||
+               bulletLine.hasPrefix("+ ") || bulletLine.hasPrefix("+\t") {
                 flushParagraph()
                 append(.bullet(String(bulletLine.dropFirst(2))), at: lineOffset)
                 continue

@@ -29,11 +29,26 @@ class StreamingDoesNotScrollPerToken(unittest.TestCase):
 
 
 class TheTableMatchesHQsScrollPath(unittest.TestCase):
+    def test_returning_to_cached_height_cancels_a_queued_resize(self) -> None:
+        # A card can expand and collapse during the same drag.
+        body = TABLE.split("private func noteRenderedHeight(", 1)[1].split("private func applyHeight(", 1)[0]
+        before_skip, after_skip = body.split("guard abs((self.heightCache[key]", 1)
+        self.assertIn("self.pendingHeights.removeValue(forKey: key)", before_skip)
+        self.assertIn("self.pendingHeights[key] = measured", after_skip)
+
     def test_native_flipped_table_with_cell_reuse_and_prefetch(self) -> None:
         self.assertIn("struct TranscriptTableHost: UIViewRepresentable", TABLE)
         self.assertIn("table.transform = CGAffineTransform(scaleX: 1, y: -1)", TABLE)
-        self.assertIn("table.estimatedRowHeight = 0", TABLE)
-        self.assertIn("table.rowHeight = UITableView.automaticDimension", TABLE)
+        self.assertIn("func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat", TABLE)
+        self.assertIn("measureHeights(newRows, in: table)", TABLE)
+        self.assertIn("sizingCell.fittingHeight(for: row, width: width)", TABLE)
+        self.assertIn("func fittingHeight(for row: TranscriptTableRow, width: CGFloat) -> CGFloat", TABLE)
+        self.assertIn("systemLayoutSizeFitting(", TABLE)
+        self.assertIn("contentConfiguration = UIHostingConfiguration", TABLE)
+        self.assertIn(".minSize(width: nil, height: 0)", TABLE)
+        self.assertNotIn("UIHostingController(rootView:", TABLE)
+        self.assertIn("onPreferenceChange(TranscriptRowHeightKey.self, perform: onMeasuredHeight)", TABLE)
+        self.assertIn("layoutMargins = .zero", TABLE)
         self.assertIn("table.contentInsetAdjustmentBehavior = .never", TABLE)
         self.assertIn("table.keyboardDismissMode = .interactive", TABLE)
         self.assertIn("table.delaysContentTouches = false", TABLE)
@@ -41,7 +56,7 @@ class TheTableMatchesHQsScrollPath(unittest.TestCase):
         self.assertIn("table.prefetchDataSource = context.coordinator", TABLE)
         self.assertIn("dequeueReusableCell(withIdentifier: TranscriptHostingCell.reuse", TABLE)
         self.assertIn("UIHostingConfiguration {", TABLE)
-        self.assertIn("row.view.scaleEffect(x: 1, y: -1)", TABLE)
+        self.assertIn(".scaleEffect(x: 1, y: -1)", TABLE)
         self.assertNotIn("contentView.transform = CGAffineTransform", TABLE)
         self.assertIn("func touchesShouldCancel(in view: UIView) -> Bool { true }", TABLE)
 
@@ -56,7 +71,7 @@ class TheTableMatchesHQsScrollPath(unittest.TestCase):
         self.assertNotIn("LazyVStack", SCREEN)
         self.assertNotIn(".simultaneousGesture(DragGesture", SCREEN)
         self.assertNotIn("BottomDistanceKey", SCREEN)
-        self.assertIn("TranscriptTableHost(rows: transcriptTableRows", SCREEN)
+        self.assertIn("ChatTranscriptHost(rows: chatTableRows", SCREEN)
         self.assertIn("scrollController.scrollToBottom(animated:", SCREEN)
         self.assertIn("UIScreenEdgePanGestureRecognizer", TABLE)
         self.assertIn("cancelsTouchesInView = false", TABLE)

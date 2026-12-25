@@ -11,6 +11,18 @@ def read(rel: str) -> str:
 
 
 class RepliesAreChatBlocks(unittest.TestCase):
+    def test_table_stops_at_both_native_code_fences(self):
+        source = read("Sources/DuneKit/MarkdownTable.swift")
+        row = source.split("func isRowLine(", 1)[1].split("return splitCells", 1)[0]
+        for marker in ("~~~", "```"):
+            self.assertIn(f'!trimmed.hasPrefix("{marker}")', row)
+
+    def test_table_stops_before_numbered_steps(self):
+        source = read("Sources/DuneKit/MarkdownTable.swift")
+        row = source.split("public static func isRowLine", 1)[1].split("return splitCells", 1)[0]
+        self.assertIn('Int(digits) != nil', row)
+        self.assertIn('trimmed.dropFirst(digits.count).hasPrefix(". ")', row)
+
     def test_code_fence_limits_closing_indent_to_three_spaces(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
         self.assertIn('let indent = inner.prefix(3).prefix { $0 == " " }.count', source)
@@ -81,9 +93,12 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
         self.assertIn("public var currentLiveTool: LiveTool? { liveTools.last(where: { $0.isRunning }) }", model)
 
     def test_both_shells_hand_the_step_to_the_status_row(self) -> None:
-        for path in ("Apps/DuneMobile/Views/ConversationScreen.swift",
-                     "Apps/DuneMac/Conversation/TranscriptScroll.swift"):
-            self.assertIn("step: model.currentLiveTool?.phrase", read(path), path)
+        self.assertIn("liveToolPhrase: model.currentLiveTool?.phrase",
+                      read("Apps/DuneMobile/Views/ConversationScreen.swift"))
+        self.assertIn("step: app.model.currentLiveTool?.phrase",
+                      read("Apps/DuneMobile/Chat/ChatRowView.swift"))
+        self.assertIn("step: model.currentLiveTool?.phrase",
+                      read("Apps/DuneMac/Conversation/TranscriptScroll.swift"))
 
     def test_the_status_row_reels_a_step_change_and_honours_reduce_motion(self) -> None:
         row = read("Sources/DuneUI/WorkingStatus.swift")

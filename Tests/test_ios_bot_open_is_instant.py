@@ -231,7 +231,9 @@ class NothingRasterisesOrReadsInABody(unittest.TestCase):
         resolver = member(ROW, "private func resolveReferencedAttachments() async {")
         self.assertIn("Task.detached", resolver)
         self.assertIn("MessageRefs.attachments(in: entry.text)", resolver)
-        self.assertIn(".task(id: entry.id) { await resolveReferencedAttachments() }", ROW)
+        self.assertIn(".task(id: entry.id) {", ROW)
+        self.assertIn("if transcriptPart == .complete || transcriptPart == .message", ROW)
+        self.assertIn("await resolveReferencedAttachments()", ROW)
         self.assertIn("@State private var resolvedAttachments: [MessageAttachment] = []", ROW)
 
     def test_the_vault_memoises_its_reads_and_can_run_off_main(self) -> None:

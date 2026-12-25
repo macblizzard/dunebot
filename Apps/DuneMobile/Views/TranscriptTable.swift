@@ -1,11 +1,15 @@
 import SwiftUI
 import UIKit
+import DuneUI
 
 /// One row of the transcript table: its identity, a fingerprint of everything that changes its
 /// look, the ids a search/load anchor can name inside it, and the SwiftUI view the cell hosts.
 struct TranscriptTableRow: Identifiable {
     let id: String
     let fingerprint: String
+    /// Only changes that alter row geometry belong here. Visual-only state (highlight, activity,
+    /// reaction, streaming flag) may rebuild the cell but must not trigger a new height pass.
+    var layoutFingerprint: String? = nil
     let anchorIDs: [String]
     let view: AnyView
 
@@ -48,17 +52,18 @@ struct TranscriptTableHost: UIViewRepresentable {
         return coordinator
     }
 
-    func makeUIView(context: Context) -> TranscriptTableView {
+    func makeUIView(context: Context) -> TranscriptContainerView {
+        let container = TranscriptContainerView()
         let table = TranscriptTableView(frame: .zero, style: .plain)
         table.transform = CGAffineTransform(scaleX: 1, y: -1)
         table.backgroundColor = .clear
+        table.layoutMargins = .zero
         table.separatorStyle = .none
         table.estimatedRowHeight = 0
         table.estimatedSectionHeaderHeight = 0
         table.estimatedSectionFooterHeight = 0
         table.sectionHeaderTopPadding = 0
-        table.rowHeight = UITableView.automaticDimension
-        table.estimatedRowHeight = 90
+        table.rowHeight = 0
         table.contentInsetAdjustmentBehavior = .never
         table.keyboardDismissMode = .interactive
         table.showsVerticalScrollIndicator = false
@@ -72,23 +77,180 @@ struct TranscriptTableHost: UIViewRepresentable {
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.prefetchDataSource = context.coordinator
+        container.install(table: table, topInset: topInset, bottomInset: bottomInset)
+        context.coordinator.container = container
+        container.onLayout = { [weak coordinator = context.coordinator] in
+            coordinator?.containerDidLayout()
+        }
         context.coordinator.attach(to: table)
-        return table
+        return container
     }
 
-    func updateUIView(_ uiView: TranscriptTableView, context: Context) {
+    func updateUIView(_ uiView: TranscriptContainerView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.apply(rows: rows)
     }
 
-    static func dismantleUIView(_ uiView: TranscriptTableView, coordinator: TranscriptTableCoordinator) {
+    static func dismantleUIView(_ uiView: TranscriptContainerView, coordinator: TranscriptTableCoordinator) {
         coordinator.detach()
+    }
+}
+
+/// The top-edge material stand-in for the chat header. It is masked to nothing at the foot, under
+/// a light page-colour veil, without a bottom counterpart.
+final class TranscriptEdgeStandIn: UIView {
+    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    private let blurHost = UIView()
+    private let blurMask = CAGradientLayer()
+    private let wash = CAGradientLayer()
+    private var reduceToken: NSObjectProtocol?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        blurHost.isUserInteractionEnabled = false
+        blurHost.backgroundColor = .clear
+        blur.backgroundColor = .clear
+        addSubview(blurHost)
+        blurHost.addSubview(blur)
+        blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        blurMask.locations = [0, 0.55, 1]
+        blurHost.layer.mask = blurMask
+        layer.addSublayer(wash)
+        wash.locations = [0, 0.45, 1]
+        updateColors()
+        reduceToken = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.updateColors() }
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    deinit {
+        if let reduceToken { NotificationCenter.default.removeObserver(reduceToken) }
+    }
+
+    private func updateColors() {
+        let solid = UIAccessibility.isReduceTransparencyEnabled
+        blur.isHidden = solid
+        blurHost.layer.mask = solid ? nil : blurMask
+        let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
+        wash.colors = solid
+            ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
+            : [page.withAlphaComponent(0.18).cgColor, page.withAlphaComponent(0.08).cgColor,
+               page.withAlphaComponent(0).cgColor]
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        blurHost.frame = bounds
+        blur.frame = bounds
+        blurMask.frame = bounds
+        wash.frame = bounds
+        CATransaction.commit()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.userInterfaceStyle != previousTraitCollection?.userInterfaceStyle {
+            updateColors()
+        }
+    }
+}
+
+/// The host around the flipped table, mirroring HQ's `edgeHost`: a still, unflipped scroll view
+/// owns the table so the iOS 26 soft top edge effect can draw the glass fade behind the floating
+/// header — a flipped table's own top edge sits at the screen's bottom, the wrong end.
+final class TranscriptContainerView: UIView {
+    let edgeHost = UIScrollView()
+    let topEdgeElement = UIView()
+    private let standIn = TranscriptEdgeStandIn()
+    private(set) var table: TranscriptTableView?
+    private var topContentInset: CGFloat = 0
+    private var bottomContentInset: CGFloat = 0
+    var onLayout: (() -> Void)?
+
+    func install(table: TranscriptTableView, topInset: CGFloat, bottomInset: CGFloat) {
+        self.table = table
+        topContentInset = topInset
+        bottomContentInset = bottomInset
+        backgroundColor = .clear
+        edgeHost.backgroundColor = .clear
+        edgeHost.isScrollEnabled = false
+        edgeHost.contentInsetAdjustmentBehavior = .never
+        edgeHost.showsVerticalScrollIndicator = false
+        edgeHost.showsHorizontalScrollIndicator = false
+        edgeHost.scrollsToTop = false
+        edgeHost.clipsToBounds = false
+        addSubview(edgeHost)
+        edgeHost.addSubview(table)
+
+        topEdgeElement.isUserInteractionEnabled = false
+        topEdgeElement.backgroundColor = .clear
+        addSubview(topEdgeElement)
+        // HQ's iOS chat top: a soft blurred fade that stays whole behind the header and thins
+        // through the glass controls to nothing at its foot. On iOS 26 the system's own top edge
+        // is hidden in HQ's Native look (`updateMobileTopEdgeLook`) and this stand-in is the fade.
+        addSubview(standIn)
+        if #available(iOS 26.0, *) {
+            table.topEdgeEffect.isHidden = true
+            table.bottomEdgeEffect.isHidden = true
+            edgeHost.topEdgeEffect.style = .soft
+            edgeHost.topEdgeEffect.isHidden = true
+            edgeHost.bottomEdgeEffect.isHidden = true
+            let topEdge = UIScrollEdgeElementContainerInteraction()
+            topEdge.scrollView = edgeHost
+            topEdge.edge = .top
+            topEdgeElement.addInteraction(topEdge)
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        edgeHost.frame = bounds
+        table?.frame = edgeHost.bounds
+        edgeHost.contentSize = bounds.size
+        // The host now extends up behind the status bar, so both the fade and the visual top
+        // content inset take the safe-area height the container itself sees.
+        let safeTop = safeAreaInsets.top
+        let safeBottom = safeAreaInsets.bottom
+        if let table {
+            var inset = table.contentInset
+            let wantedTop = topContentInset + safeTop
+            let wantedBottom = bottomContentInset + safeBottom
+            if abs(inset.bottom - wantedTop) > 0.5 || abs(inset.top - wantedBottom) > 0.5 {
+                inset.bottom = wantedTop
+                inset.top = wantedBottom
+                table.contentInset = inset
+            }
+        }
+        topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
+                                      height: min(safeTop, bounds.height))
+        standIn.frame = topEdgeElement.frame
+        onLayout?()
     }
 }
 
 /// UITableView subclass with HQ's one touch rule: a drag starting on a control scrolls the chat.
 final class TranscriptTableView: UITableView {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
+}
+
+/// Reports the row's true intrinsic height so an async card or expanded block can resize its
+/// fixed-height cell. The row is vertically fixed-size, so the cell's proposed height never feeds
+/// back into this value (no growth loop).
+private struct TranscriptRowHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
 }
 
 /// Self-sizing cell: one host for any SwiftUI row view. The table is flipped, so the content
@@ -101,18 +263,55 @@ final class TranscriptHostingCell: UITableViewCell {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
         selectionStyle = .none
+        // UIHostingConfiguration insets its content by the cell's layout margins (8 pt top +
+        // 8 pt bottom on a table cell) and defaults to a 44 pt minimum height; both made a
+        // precomputed height disagree with the rendered content. Zero them so the cell height is
+        // exactly the SwiftUI row's own intrinsic height (the row carries its .padding(.vertical, 8)).
+        layoutMargins = .zero
+        insetsLayoutMarginsFromSafeArea = false
+        contentView.layoutMargins = .zero
+        contentView.insetsLayoutMarginsFromSafeArea = false
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func configure(_ row: TranscriptTableRow) {
-        // The table is flipped; the hosted SwiftUI row carries the counter-flip. Flipping the
-        // cell's contentView is not enough with UIHostingConfiguration (its host ignores that
-        // transform), which left every glyph upside down.
+    func configure(_ row: TranscriptTableRow, onMeasuredHeight: ((CGFloat) -> Void)? = nil) {
+        // The table is flipped; the hosted SwiftUI row carries the counter-flip. A sizing pass
+        // uses the same content configuration but omits the preference observer.
+        let fixed = row.view.fixedSize(horizontal: false, vertical: true)
+        let measured: AnyView
+        if let onMeasuredHeight {
+            measured = AnyView(
+                fixed.background(
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: TranscriptRowHeightKey.self, value: proxy.size.height)
+                    }
+                )
+                .onPreferenceChange(TranscriptRowHeightKey.self, perform: onMeasuredHeight)
+            )
+        } else {
+            measured = AnyView(fixed)
+        }
         contentConfiguration = UIHostingConfiguration {
-            row.view.scaleEffect(x: 1, y: -1)
+            measured.scaleEffect(x: 1, y: -1)
         }
         .margins(.all, 0)
+        .minSize(width: nil, height: 0)
+        setNeedsLayout()
+    }
+
+    func fittingHeight(for row: TranscriptTableRow, width: CGFloat) -> CGFloat {
+        configure(row)
+        bounds = CGRect(x: 0, y: 0, width: width, height: 1)
+        contentView.bounds = bounds
+        setNeedsLayout()
+        layoutIfNeeded()
+        let fitting = systemLayoutSizeFitting(
+            CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        return max(1, ceil(fitting.height))
     }
 }
 
@@ -120,6 +319,12 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     UITableViewDataSourcePrefetching, UIGestureRecognizerDelegate {
     var parent: TranscriptTableHost
     private weak var tableView: TranscriptTableView?
+    weak var container: TranscriptContainerView?
+    private var heightCache: [String: CGFloat] = [:]
+    private var heightWidth: CGFloat = 0
+    private var heightTraitKey = ""
+    private var pendingHeights: [String: CGFloat] = [:]
+    private lazy var sizingCell = TranscriptHostingCell(style: .default, reuseIdentifier: nil)
     private var rows: [TranscriptTableRow] = []
     private(set) var isAtBottomNow = true
     private var dragging = false
@@ -163,12 +368,118 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
 
     // MARK: Rows & updates
 
+    private func heightKey(_ row: TranscriptTableRow) -> String {
+        "\(row.id)|\(row.layoutFingerprint ?? row.fingerprint)"
+    }
+
+    /// Measure rows with the same `UIHostingConfiguration` and UIKit fitting pass used by visible
+    /// cells. A detached `UIHostingController.sizeThatFits` measures a different hierarchy and
+    /// omitted the cell's environment/margins, producing short fixed rows and overlapping blocks.
+    private func measureHeights(_ list: [TranscriptTableRow], in table: UITableView) {
+        let width = table.bounds.width
+        guard width > 10 else { return }
+        let traitKey = "\(table.traitCollection.preferredContentSizeCategory.rawValue)|\(table.traitCollection.userInterfaceStyle.rawValue)|\(table.traitCollection.displayScale)"
+        if abs(heightWidth - width) > 0.5 || heightTraitKey != traitKey {
+            heightCache.removeAll(keepingCapacity: true)
+            heightWidth = width
+            heightTraitKey = traitKey
+        }
+        sizingCell.overrideUserInterfaceStyle = table.overrideUserInterfaceStyle
+        var fresh: [String: CGFloat] = [:]
+        fresh.reserveCapacity(list.count)
+        for row in list {
+            let key = heightKey(row)
+            if let hit = heightCache[key] {
+                fresh[key] = hit
+                continue
+            }
+            fresh[key] = max(1, sizingCell.fittingHeight(for: row, width: width))
+        }
+        heightCache = fresh
+    }
+
+    /// A hosted row reports its true intrinsic height after a card arrives or a block expands.
+    /// While a drag or deceleration is running the update is queued so the scroll is never touched
+    /// mid-flight; afterwards the fixed cell height changes in place, holding the reading anchor.
+    private func noteRenderedHeight(_ height: CGFloat, rowID: String, fingerprint: String) {
+        let measured = max(1, ceil(height))
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard let index = self.rows.firstIndex(where: { $0.id == rowID && $0.fingerprint == fingerprint })
+            else { return }
+            let key = self.heightKey(self.rows[index])
+            // The latest measurement supersedes a queued resize even when it matches the cache.
+            self.pendingHeights.removeValue(forKey: key)
+            guard abs((self.heightCache[key] ?? 0) - measured) > 1 else { return }
+            if let table = self.tableView, table.isTracking || table.isDragging || table.isDecelerating {
+                self.pendingHeights[key] = measured
+                return
+            }
+            self.applyHeight(measured, key: key, index: index)
+        }
+    }
+
+    private func applyHeight(_ measured: CGFloat, key: String, index: Int) {
+        guard let table = tableView, index < rows.count, heightKey(rows[index]) == key else { return }
+        let anchor = captureAnchor()
+        heightCache[key] = measured
+        UIView.performWithoutAnimation {
+            table.beginUpdates()
+            table.endUpdates()
+        }
+        restore(anchor)
+    }
+
+    private func flushPendingHeights() {
+        guard !pendingHeights.isEmpty, let table = tableView,
+              !table.isTracking, !table.isDragging, !table.isDecelerating else { return }
+        let pending = pendingHeights
+        pendingHeights.removeAll(keepingCapacity: true)
+        for (key, height) in pending {
+            guard let index = rows.firstIndex(where: { heightKey($0) == key }) else { continue }
+            heightCache[key] = height
+            _ = index
+        }
+        let anchor = captureAnchor()
+        UIView.performWithoutAnimation {
+            table.beginUpdates()
+            table.endUpdates()
+        }
+        restore(anchor)
+    }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard indexPath.row < rows.count else { return 0 }
+        return heightCache[heightKey(rows[indexPath.row])] ?? 0
+    }
+
+    /// The representable can receive its first SwiftUI update before UIKit gives the table a
+    /// nonzero width. Re-measure once the real container size exists; never substitute screen
+    /// width for a split pane and cache short rows against it.
+    func containerDidLayout() {
+        guard let table = tableView, table.bounds.width > 10 else { return }
+        let traitKey = "\(table.traitCollection.preferredContentSizeCategory.rawValue)|\(table.traitCollection.userInterfaceStyle.rawValue)|\(table.traitCollection.displayScale)"
+        guard abs(heightWidth - table.bounds.width) > 0.5 || heightTraitKey != traitKey else { return }
+        let anchor = captureAnchor()
+        measureHeights(rows, in: table)
+        guard !rows.isEmpty else { return }
+        UIView.performWithoutAnimation {
+            table.reloadData()
+            table.layoutIfNeeded()
+        }
+        restore(anchor)
+    }
+
     func apply(rows newRows: [TranscriptTableRow]) {
         guard let table = tableView else { return }
+        measureHeights(newRows, in: table)
         attachWindowGestureIfNeeded()
-        let newBottomInset = parent.bottomInset
-        let newTopInset = parent.topInset
-        let insetsChanged = table.contentInset.top != newBottomInset || table.contentInset.bottom != newTopInset
+        let safeTop = container?.safeAreaInsets.top ?? table.safeAreaInsets.top
+        let safeBottom = container?.safeAreaInsets.bottom ?? table.safeAreaInsets.bottom
+        let newBottomInset = parent.bottomInset + safeBottom
+        let newTopInset = parent.topInset + safeTop
+        let insetsChanged = abs(table.contentInset.top - newBottomInset) > 0.5
+            || abs(table.contentInset.bottom - newTopInset) > 0.5
         if insetsChanged {
             let wasAtBottom = isAtBottomNow || parent.followsStream
             table.contentInset = UIEdgeInsets(top: newBottomInset, left: 0, bottom: newTopInset, right: 0)
@@ -281,7 +592,7 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
         }
         let rect = table.rectForRow(at: IndexPath(row: index, section: 0))
         let minOffset = -table.contentInset.top
-        let maxOffset = max(minOffset, table.contentSize.height + parent.topInset - table.bounds.height)
+        let maxOffset = max(minOffset, table.contentSize.height + table.contentInset.bottom - table.bounds.height)
         table.contentOffset.y = min(maxOffset, max(minOffset, rect.maxY - heldTop))
         if parent.followsStream && !isAtBottomNow { parent.followsStream = false }
         syncAtBottom()
@@ -319,7 +630,7 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
         table.layoutIfNeeded()
         let rect = table.rectForRow(at: indexPath)
         let minOffset = -table.contentInset.top
-        let maxOffset = max(minOffset, table.contentSize.height + parent.topInset - table.bounds.height)
+        let maxOffset = max(minOffset, table.contentSize.height + table.contentInset.bottom - table.bounds.height)
         let desired: CGFloat
         switch anchor {
         case .top: desired = rect.maxY - parent.topInset - 8
@@ -337,7 +648,10 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: TranscriptHostingCell.reuse, for: indexPath)
         guard let hosting = cell as? TranscriptHostingCell, indexPath.row < rows.count else { return cell }
-        hosting.configure(rows[indexPath.row])
+        let row = rows[indexPath.row]
+        hosting.configure(row) { [weak self] height in
+            self?.noteRenderedHeight(height, rowID: row.id, fingerprint: row.fingerprint)
+        }
         return hosting
     }
 
@@ -361,11 +675,12 @@ final class TranscriptTableCoordinator: NSObject, UITableViewDataSource, UITable
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         dragging = false
-        if !decelerate { syncAtBottom() }
+        if !decelerate { syncAtBottom(); flushPendingHeights() }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         syncAtBottom()
+        flushPendingHeights()
     }
 
     private func syncAtBottom() {

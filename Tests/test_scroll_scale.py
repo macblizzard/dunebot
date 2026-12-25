@@ -129,8 +129,10 @@ class RowIdentityIsTheMessageId(unittest.TestCase):
 
     def test_both_lists_key_on_that_id(self) -> None:
         self.assertIn("rowCache.rows(model.visibleTranscript,", IOS_SCREEN)
-        self.assertIn("TranscriptTableRow(id: entry.id,", IOS_SCREEN)
-        self.assertIn("TranscriptTableRow(id: run.id,", IOS_SCREEN)
+        model = (ROOT / "Apps" / "DuneMobile" / "Chat" / "ChatRowModel.swift").read_text(encoding="utf-8")
+        self.assertIn("ChatRowModel(id: entry.id,", model)
+        self.assertIn("makeFixedRow(id: run.id,", model)
+        self.assertIn("kind: .toolRun(run)", model)
         self.assertIn("ForEach(groupedRows, id: \\.id) { row in", MAC_SCROLL)
         # An index is not an identity: a prepend renumbers every row.
         self.assertNotIn("enumerated()) { index, row in", IOS_SCREEN)

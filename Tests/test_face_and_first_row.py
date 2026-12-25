@@ -200,8 +200,8 @@ class ThePhoneFloatsLikeTheWindow(unittest.TestCase):
         self.assertNotIn(".safeAreaInset(edge: .top", self.CHAT)
         self.assertNotIn(".safeAreaInset(edge: .bottom", self.CHAT)
         # The table's bottom content inset leaves room for the floating composer.
-        self.assertIn("TranscriptTableHost(rows: transcriptTableRows", self.CHAT)
-        self.assertIn("bottomInset: max(1, composerHeight + 17)", self.CHAT)
+        self.assertIn("ChatTranscriptHost(rows: chatTableRows", self.CHAT)
+        self.assertIn("bottomInset: transcriptBottomInset", self.CHAT)
 
     def test_the_composer_no_longer_draws_a_rule(self) -> None:
         composer = self.CHAT.split("private var composerArea: some View", 1)[1]
@@ -322,7 +322,8 @@ class TheChromeIsGlass(unittest.TestCase):
         self.assertIn(".duneGlass(Capsule(), interactive: true)", self.CHAT)  # bot pill
         # Six: the two above, the ⋯ drawer button (same circle as the back pill), the way to the
         # newest message, the search field, and the search-earlier pill under it.
-        self.assertEqual(self.CHAT.count("duneGlass"), 6)
+        presentation = source("Apps", "DuneMobile", "Chat", "ChatPresentation.swift")
+        self.assertEqual((self.CHAT + presentation).count("duneGlass"), 6)
 
     def test_the_floating_shape_has_one_radius(self) -> None:
         # The mismatched shapes left the canvas showing in every corner: a pill inside a rounded
@@ -348,7 +349,9 @@ class TheChromeIsGlass(unittest.TestCase):
 
     def test_the_way_back_to_the_newest_message_clears_the_composer(self) -> None:
         control = self.CHAT.split("private var scrollToBottomControl: some View", 1)[1]
-        self.assertIn(".padding(.bottom, composerHeight + 12)", control)
+        self.assertIn("ChatJumpBand", control)
+        self.assertIn(".padding(.bottom, composerHeight + 2)", self.CHAT)
+        self.assertIn("ChatChromeGeometry.transcriptBottomInset", self.CHAT)
 
 
 class NoTabBarAndTwoFades(unittest.TestCase):

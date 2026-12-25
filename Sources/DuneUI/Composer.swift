@@ -101,6 +101,10 @@ public struct Composer: View {
     /// microphone, so this view still knows nothing about `VoiceController` or
     /// `VoiceLoopController` — only that an audio control exists and what its two gestures mean.
     private let voice: ComposerVoiceButton?
+    /// An optional header rendered inside the composer card above the field — the phone's
+    /// "Replying to …" strip. Inside the same glass card, so the banner and field read as one
+    /// composer instead of a floating label over a separate capsule.
+    private let replyHeader: AnyView?
 
     @FocusState private var focused: Bool
 
@@ -164,7 +168,8 @@ public struct Composer: View {
                 attachPopoverContent: AnyView? = nil,
                 onCommand: ((DuneCommand) -> Void)? = nil,
                 nativeActions: Set<DuneCommandAction>? = nil,
-                focus: FocusState<Bool>.Binding? = nil) {
+                focus: FocusState<Bool>.Binding? = nil,
+                replyHeader: AnyView? = nil) {
         _text = text
         self.floats = floats
         self.placeholder = placeholder
@@ -185,6 +190,7 @@ public struct Composer: View {
         self.onCommand = onCommand
         self.nativeActions = nativeActions
         self.externalFocus = focus
+        self.replyHeader = replyHeader
     }
 
     /// No hint line by default, on either platform.
@@ -297,6 +303,11 @@ public struct Composer: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let replyHeader {
+                replyHeader
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+            }
             if queuedCount > 0 {
                 StatusChip.queued(queuedCount)
                     .padding(.leading, 2)
