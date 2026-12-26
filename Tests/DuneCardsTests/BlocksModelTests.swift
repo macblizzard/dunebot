@@ -34,7 +34,7 @@ final class BlocksModelTests: XCTestCase {
             "section", "row", "grid", "columns", "tabs", "include",
             "chart", "kpis", "table", "list", "heatmap", "progress", "streak", "timeline",
             "flow", "steps", "layers", "flip", "checklist", "form", "calculator", "simulate",
-            "callout", "actions", "tiles", "images", "source",
+            "callout", "actions", "tiles", "images", "source", "file",
             "heading", "text", "stat", "divider", "badge", "link", "button", "image", "bar",
         ]
         let present = Set(document.blocks.map(\.typeName))
@@ -106,9 +106,45 @@ final class BlocksModelTests: XCTestCase {
             return XCTFail("no form")
         }
         XCTAssertEqual(Set(form.fields.map(\.kind)), Set(BlocksBlock.FormFieldKind.allCases))
-        XCTAssertEqual(form.fields.first?.options.first?.value, "Hills")
+        let whereField = try XCTUnwrap(form.fields.first { $0.id == "where" })
+        XCTAssertEqual(whereField.options.map(\.value), ["Hills", "Beach"])
+        XCTAssertEqual(whereField.options.map(\.label), ["Hills", "Beach"])
+        XCTAssertEqual(whereField.value, .text("Hills"))
+        let whoField = try XCTUnwrap(form.fields.first { $0.id == "who" })
+        XCTAssertEqual(whoField.options.map(\.value), ["a", "b"])
+        XCTAssertEqual(whoField.options.map(\.label), ["Just me", "Two of us"])
+        XCTAssertEqual(whoField.options.last?.note, "cheaper")
+        let kitField = try XCTUnwrap(form.fields.first { $0.id == "kit" })
+        XCTAssertEqual(kitField.options.map(\.value), ["Camera", "Boots"])
+        XCTAssertEqual(kitField.options.map(\.label), ["Camera", "Boots"])
         XCTAssertEqual(form.fields.first { $0.id == "spend" }?.min, 0)
         XCTAssertEqual(form.fields.first { $0.id == "notes" }?.multiline, true)
+    }
+
+    func testAMixedFormOptionListKeepsOrderAndSkipsMalformedOptions() throws {
+        let json = #"{"kind":"blocks","blocks":[{"type":"form","fields":[{"id":"choice","kind":"select","label":"Choose","options":["One",{"value":"two","label":"Two","note":"note"}," ",null,4,{},{"label":"Three"}]}]}]}"#
+        let document = try XCTUnwrap(BlocksDocument.decode(Data(json.utf8)))
+        guard case .form(let form) = try XCTUnwrap(document.blocks.first) else {
+            return XCTFail("no form")
+        }
+        let options = try XCTUnwrap(form.fields.first).options
+        XCTAssertEqual(options.map(\.value), ["One", "two", "Three"])
+        XCTAssertEqual(options.map(\.label), ["One", "Two", "Three"])
+        XCTAssertEqual(options.first { $0.value == "two" }?.note, "note")
+    }
+
+    func testTheFileBlockKeepsItsMetadata() throws {
+        let document = try document("all-blocks.json")
+        let files = document.blocks.compactMap { block -> BlocksBlock.FileBlock? in
+            if case .file(let file) = block { return file }
+            return nil
+        }
+        let file = try XCTUnwrap(files.first)
+        XCTAssertEqual(file.name, "2026-12-03-printer-notes.pdf")
+        XCTAssertEqual(file.title, "The printer fix")
+        XCTAssertEqual(file.size, 184_320)
+        XCTAssertEqual(file.mime, "application/pdf")
+        XCTAssertEqual(file.url.scheme, "https")
     }
 
     func testACalculatorKeepsItsFormulasAndItsChart() throws {

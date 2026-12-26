@@ -1552,7 +1552,13 @@ public extension BlocksBlock {
         case "form":
             let fields = reader.objects("fields").compactMap { entry -> FormField? in
                 guard let label = entry.string("label") else { return nil }
-                let options = entry.objects("options").compactMap { option -> FormOption? in
+                // Like the shared fixture's radio and checkbox options, a bare string
+                // means the same value and label. Objects can provide separate labels and notes.
+                let options = entry.array("options").compactMap { raw -> FormOption? in
+                    if let text = BlocksFormat.text(raw.string) {
+                        return FormOption(value: text, label: text)
+                    }
+                    guard let option = BlocksReader(raw) else { return nil }
                     if let text = BlocksFormat.text(option.raw("value")?.string) {
                         return FormOption(value: text, label: option.string("label") ?? text,
                                           note: option.string("note"))

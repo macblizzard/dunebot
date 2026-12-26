@@ -436,7 +436,7 @@ class TheSwiftReadsTheSameGrammar(unittest.TestCase):
         self.assertIn('let exponent = try power()', power)
 
     def test_a_division_by_zero_is_refused_not_drawn(self) -> None:
-        self.assertIn('guard b != 0 else { throw Failure("this formula divides by zero") }', FORMULA)
+        self.assertIn('guard b != 0 else { throw Failure("this formula divides by zero", reason: "division by zero") }', FORMULA)
 
     def test_a_missing_value_is_named(self) -> None:
         self.assertIn("this formula uses `\\(name)`, which nothing gives a value", FORMULA)
