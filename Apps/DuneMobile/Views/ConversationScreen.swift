@@ -355,7 +355,6 @@ struct ConversationScreen: View {
         // so, and it went out with the chrome that used to carry it.
         .mobileConnectionBanner(connection: app.visibleConnection,
                                 turnRunning: model.isStreaming,
-                streamingText: row.id == Self.streamingSearchID ? liveText : "",
                                 host: app.hostLabel,
                                 retry: { Task { await app.reconnect() } })
         // A card in this conversation: the phone already holds the pairing, so the resolver is one
@@ -1094,6 +1093,7 @@ struct ConversationScreen: View {
                 },
                 canReact: model.selectedSessionID != nil,
                 turnRunning: model.isStreaming,
+                streamingText: row.id == Self.streamingSearchID ? liveText : "",
                 readAloudIsActive: entry.map { readAloudEntryID == $0.id } ?? false,
                 onReadAloud: { text in
                     if let entry { readAloud(text, for: entry) }
