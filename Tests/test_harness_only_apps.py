@@ -163,7 +163,9 @@ class TheConversationIsTheStoredOne(unittest.TestCase):
         endless = block(MODEL, "public func endlessSession(for botID: String, select: Bool = true) async -> SessionID? {",
                         "public func resetEndlessSession(for botID: String)")
         self.assertTrue(endless)
-        self.assertIn("let restored = restoreConversation(for: botID)", endless)
+        self.assertIn("let restored = (transcriptOwner == botID && !transcript.isEmpty)", endless)
+        self.assertIn("|| restoreConversation(for: botID)", endless)
+        self.assertLess(endless.index("restoreConversation(for: botID)"), endless.index("await loadModelLabel()"))
         self.assertIn("return await openHarnessConversation(botID)", endless)
         self.assertNotIn("resumeSession", endless, "there is no engine session to resume")
         self.assertNotIn("canonicalChatIdentity", endless)
@@ -252,7 +254,9 @@ class AttachmentsAndPersonaComeFromTheHost(unittest.TestCase):
         self.assertIn("let binding = try await client.botBinding(bot: botID)", label,
                       "the binding is asked before any catalogue")
         self.assertIn("answer = (boundModel, nil)", label)
-        self.assertIn("answer = (selectedBot?.model, nil)", label)
+        self.assertIn("let pinnedModel = selectedBot?.model", label)
+        self.assertIn("answer = (pinnedModel, nil)", label)
+        self.assertLess(label.index("let pinnedModel = selectedBot?.model"), label.index("await client.botBinding"))
 
 
 class NoSurfaceWaitsForTheEngine(unittest.TestCase):
