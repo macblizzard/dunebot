@@ -510,7 +510,7 @@ public actor BotEventsClient {
     private var streamOpen = false
     /// Callers of `ensureStream` waiting for the dial to finish — resumed when it opens, or with the
     /// failure that ended it, so a send is never held behind a stream that will never open.
-    private var openWaiters: [CheckedContinuation<Void, Error>] = []
+    private var openWaiters: [UUID: CheckedContinuation<Void, Error>] = [:]
     /// When the current dial started, for `stream_open_ms`.
     private var dialStartedAt = Date()
     /// This turn's stage marks, for the one line the latency report reads.
@@ -650,6 +650,11 @@ public actor BotEventsClient {
     public func start(bot: String, session attribution: SessionID) async {
         let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
+        startSubscription(bot: name, session: attribution)
+    }
+
+    /// Select and start the pump in one actor turn, including from ensureStream.
+    private func startSubscription(bot name: String, session attribution: SessionID) {
         if subscribed == name, self.attribution == attribution, pump != nil { return }
         if subscribed != name {
             // A different bot's numbering means nothing here: the resume mark starts over.
@@ -678,12 +683,31 @@ public actor BotEventsClient {
     public func ensureStream(bot: String, session attribution: SessionID) async throws {
         let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw BotEventsError.noBot }
-        if subscribed == name, self.attribution == attribution, streamOpen { return }
-        await start(bot: name, session: attribution)
-        if streamOpen { return }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            openWaiters.append(continuation)
+        try Task.checkCancellation()
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                // Select and register synchronously in this actor turn; no await can move
+                // the subscription between those two operations.
+                startSubscription(bot: name, session: attribution)
+                if streamOpen {
+                    continuation.resume()
+                } else {
+                    openWaiters[id] = continuation
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelOpenWaiter(id) }
         }
+        try Task.checkCancellation()
+    }
+
+    private func cancelOpenWaiter(_ id: UUID) {
+        openWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
     }
 
     /// Stop the subscription and close the stream. The hub stays open: the app's observer outlives
@@ -701,11 +725,7 @@ public actor BotEventsClient {
         streamOpen = false
         // Nobody may be left waiting for a dial that has been replaced or stopped: the waiter is
         // resumed with the refusal it would have got from the socket.
-        let waiters = openWaiters
-        openWaiters.removeAll()
-        for waiter in waiters {
-            waiter.resume(throwing: BotEventsError.rejected(status: 0, detail: "the turn stream was replaced"))
-        }
+        failOpenWaiters(BotEventsError.rejected(status: 0, detail: "the turn stream was replaced"))
     }
 
     /// The turn `message.start` announced for `bot` — the id an answer is posted under, and `nil`
@@ -720,6 +740,15 @@ public actor BotEventsClient {
     public var subscribedBot: String? { subscribed }
 
     private func run(bot: String, generation gen: Int) async {
+        // A replaced pump cannot clear the new pump or release its waiters, even if its
+        // credential/dial finishes (or throws) after cancellation.
+        defer {
+            if gen == generation {
+                pump = nil
+                streamOpen = false
+                failOpenWaiters(BotEventsError.rejected(status: 0, detail: "the turn stream stopped"))
+            }
+        }
         var attempt = 0
         while !Task.isCancelled, gen == generation {
             do {
@@ -728,13 +757,16 @@ public actor BotEventsClient {
                 // deploy). That is a reconnect, not a failure, so the ladder starts over.
                 attempt = 0
             } catch is CancellationError {
+                guard gen == generation else { return }
                 failOpenWaiters(BotEventsError.rejected(status: 0, detail: "the turn stream was cancelled"))
                 return
             } catch {
+                guard gen == generation, !Task.isCancelled else { return }
                 // Anything else — a refused status, a dropped connection — climbs the ladder, and
                 // anyone waiting for this dial to open is told rather than held.
                 failOpenWaiters(error)
             }
+            guard gen == generation, !Task.isCancelled else { return }
             // The connection ended. If a turn this client saw start was still open, ask the turn
             // route **once** whether it is over — not on a clock, and never over another transport.
             // A turn that finished while the stream was down has no `message.done` left to deliver,
@@ -756,9 +788,11 @@ public actor BotEventsClient {
     /// is over. `generation` is re-checked because the subscription may have moved while the read
     /// was in flight — a completion for the bot that left would close the wrong bubble.
     private func settleTurnIfEnded(bot: String, generation gen: Int) async {
-        guard liveTurnIDs[bot] != nil else { return }
+        guard gen == generation, !Task.isCancelled, let turn = liveTurnIDs[bot] else { return }
         guard let status = try? await turnStatus(bot: bot) else { return }
-        guard gen == generation, !Task.isCancelled else { return }
+        // Another status read or a terminal frame may already have settled this turn.
+        // A new start can also arrive while this read is in flight: never settle that turn.
+        guard gen == generation, !Task.isCancelled, liveTurnIDs[bot] == turn else { return }
         guard !status.running else { return }
         liveTurnIDs.removeValue(forKey: bot)
         // Empty text: the deltas already said whatever was said, and `AppModel` finalises the
@@ -773,6 +807,10 @@ public actor BotEventsClient {
     /// re-dialled here rather than being replaced by a different transport. `Last-Event-ID` is
     /// kept, because it is the same subscription that is being resumed.
     public func redial() async {
+        redialCurrentSubscription()
+    }
+
+    private func redialCurrentSubscription() {
         guard let bot = subscribed, !bot.isEmpty else { return }
         stopPump()
         generation += 1
@@ -783,8 +821,15 @@ public actor BotEventsClient {
     }
 
     private func read(bot: String, generation gen: Int) async throws {
+        guard gen == generation, !Task.isCancelled else { throw CancellationError() }
         dialStartedAt = Date()
+        // The stream is not open during backoff, on either EOF or failure. Never clear a
+        // replacement subscription when this dial's byte iterator finally unwinds.
+        defer {
+            if gen == generation { streamOpen = false }
+        }
         let endpoint = try await endpoint()
+        guard gen == generation, !Task.isCancelled else { throw CancellationError() }
         var request = URLRequest(url: try Self.eventsURL(bot: bot, base: endpoint.baseURL))
         request.httpMethod = "GET"
         request.timeoutInterval = Self.streamIdleTimeout
@@ -803,6 +848,7 @@ public actor BotEventsClient {
         // `require_device` with 401 and publishes no frame, however long the app waits.
         let openedAt = Date()
         let (bytes, http) = try await endpoint.credential.openStream(request)
+        guard gen == generation, !Task.isCancelled else { throw CancellationError() }
         guard http.statusCode == 200 else {
             // Named, once per dial: a refused stream used to loop invisibly up the backoff ladder,
             // and the only sign of it in the log was a silence attributed to the socket.
@@ -831,7 +877,7 @@ public actor BotEventsClient {
         Task { await self.settleTurnIfEnded(bot: bot, generation: dialGeneration) }
         let opened = openWaiters
         openWaiters.removeAll()
-        for waiter in opened { waiter.resume() }
+        for waiter in opened.values { waiter.resume() }
         ClientLog.note("turn stream open: GET /v1/bots/\(bot)/events, HTTP 200 after "
                        + "\(Self.milliseconds(since: openedAt, to: Date())) ms (incremental bytes, not a buffered body)",
                        category: "session")
@@ -842,17 +888,12 @@ public actor BotEventsClient {
         let watchdog = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.quietStreamThreshold * 1_000_000_000))
             guard !Task.isCancelled else { return }
-            await self?.noteQuietStream(bot: bot)
+            await self?.noteQuietStream(bot: bot, generation: gen)
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard !Task.isCancelled else { return }
-                guard let stale = await self?.streamIsStale(bot: bot, generation: gen) else { return }
-                if stale {
-                    // The stream is resumed, not replaced: `redial` keeps the bot, the conversation
-                    // and the `Last-Event-ID`, so the frames this connection missed are replayed.
-                    await self?.redial()
-                    return
-                }
+                guard let redialled = await self?.redialIfStale(bot: bot, generation: gen) else { return }
+                if redialled { return }
             }
         }
         defer { watchdog.cancel() }
@@ -880,7 +921,7 @@ public actor BotEventsClient {
                 line.append(byte)
             }
         }
-        if let id = parser.lastEventID { resumeID = id }
+        if gen == generation, let id = parser.lastEventID { resumeID = id }
     }
 
     /// Release everyone waiting for the dial: either it opened (success) or it failed (the error the
@@ -888,7 +929,16 @@ public actor BotEventsClient {
     private func failOpenWaiters(_ error: Error) {
         let waiters = openWaiters
         openWaiters.removeAll()
-        for waiter in waiters { waiter.resume(throwing: error) }
+        for waiter in waiters.values { waiter.resume(throwing: error) }
+    }
+
+    /// Check and restart within the same actor turn: a watchdog from a replaced subscription
+    /// cannot re-dial its successor between checking the heartbeat and acting on it.
+    private func redialIfStale(bot: String, generation gen: Int) -> Bool {
+        guard streamIsStale(bot: bot, generation: gen) else { return false }
+        // Keep the bot, conversation and Last-Event-ID so missed frames are replayed.
+        redialCurrentSubscription()
+        return true
     }
 
     /// Whether this dial has gone silent past `heartbeatTimeout` — the one condition that re-dials a
@@ -906,8 +956,8 @@ public actor BotEventsClient {
 
     /// The 20-second line a stream with nothing on it earns — once, and only when it has carried
     /// nothing at all.
-    private func noteQuietStream(bot: String) {
-        guard subscribed == bot, streamFrames == 0 else { return }
+    private func noteQuietStream(bot: String, generation gen: Int) {
+        guard gen == generation, subscribed == bot, streamOpen, streamFrames == 0 else { return }
         ClientLog.note("GET /v1/bots/\(bot)/events has carried nothing for "
                        + "\(Int(Self.quietStreamThreshold))s — the turn is still working; reading the same "
                        + "events route (no socket fallback)",

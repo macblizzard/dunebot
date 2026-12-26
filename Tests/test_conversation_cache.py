@@ -57,7 +57,7 @@ class ThePaneDoesNotLie(unittest.TestCase):
 
     def test_the_flag_clears_when_the_call_returns(self) -> None:
         switch = MODEL.split("public func endlessSession(for botID: String, select: Bool", 1)[1]
-        self.assertIn("defer { isOpeningConversation = false }", switch,
+        self.assertIn("if navigationOwns(epoch, bot: botID), generation == openGeneration", switch,
                       "a flag left true would hide the conversation behind 'Opening…' forever")
 
     def test_the_open_button_is_hidden_while_opening(self) -> None:

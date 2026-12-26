@@ -56,8 +56,9 @@ final class BlocksFormulaTests: XCTestCase {
             case .success(let value):
                 XCTFail("\(entry.expr) evaluated to \(value) instead of being refused")
             case .failure(let failure):
-                XCTAssertTrue(failure.sentence.contains(word),
-                              "\(entry.expr): `\(failure.sentence)` does not mention `\(word)`")
+                XCTAssertTrue(failure.reason.contains(word),
+                              "\(entry.expr): `\(failure.reason)` does not mention `\(word)`")
+                XCTAssertFalse(failure.sentence.isEmpty, "the card must explain the refusal")
             }
         }
         XCTAssertGreaterThanOrEqual(checked, 4)
@@ -111,9 +112,13 @@ final class BlocksFormulaTests: XCTestCase {
         XCTAssertEqual(BlocksFormula.balance(4_000_000, 8.5, 20, 20), 0, accuracy: 0.01)
 
         let owed = BlocksFormula.balance(4_000_000, 8.5, 20, 5)
-        let principal = BlocksFormula.emi(4_000_000, 8.5, 20) * 60 - owed
+        let paid = BlocksFormula.emi(4_000_000, 8.5, 20) * 60
+        let interest = BlocksFormula.interestPaid(4_000_000, 8.5, 20, 5)
+        let principal = paid - interest
+        XCTAssertEqual(owed, 3_525_087.32, accuracy: 0.01)
+        XCTAssertEqual(principal, 474_912.68, accuracy: 0.01)
         XCTAssertEqual(principal, 4_000_000 - owed, accuracy: 0.01)
-        XCTAssertEqual(BlocksFormula.interestPaid(4_000_000, 8.5, 20, 5), 1_607_863.08, accuracy: 0.01)
+        XCTAssertEqual(interest, 1_607_863.08, accuracy: 0.01)
     }
 
     func testAPrepaymentShortensTheLoan() {

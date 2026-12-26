@@ -37,9 +37,13 @@ public enum BlocksFormula {
     /// says so instead of drawing a zero.
     public struct Failure: Error, Equatable, LocalizedError, Sendable {
         public let sentence: String
+        /// A stable diagnostic shared by the native and browser formula corpus. Keep it
+        /// separate from the sentence, which the card draws in natural language.
+        public let reason: String
 
-        public init(_ sentence: String) {
+        public init(_ sentence: String, reason: String? = nil) {
             self.sentence = sentence
+            self.reason = reason ?? sentence
         }
 
         public var errorDescription: String? { sentence }
@@ -141,7 +145,7 @@ public enum BlocksFormula {
                 if character == "=" {
                     // Only `==` exists: a single `=` is a typo, and saying so is the helpful answer.
                     guard index + 1 < text.count, text[index + 1] == "=" else {
-                        throw Failure("`=` is not an operator here — did you mean `==`?")
+                        throw Failure("`=` is not an operator here — did you mean `==`?", reason: "single =")
                     }
                     index += 2
                     tokens.append(.symbol("=="))
@@ -295,7 +299,7 @@ public enum BlocksFormula {
         }
 
         private mutating func primary() throws -> Node {
-            guard let token = current else { throw Failure("this formula ends too early") }
+            guard let token = current else { throw Failure("this formula ends too early", reason: "short") }
             switch token {
             case .number(let value):
                 index += 1
@@ -309,7 +313,7 @@ public enum BlocksFormula {
                         repeat {
                             arguments.append(try comparison())
                         } while takeSymbol(",")
-                        guard takeSymbol(")") else { throw Failure("`\(name)(` is never closed") }
+                        guard takeSymbol(")") else { throw Failure("`\(name)(` is never closed", reason: "unclosed call") }
                     }
                     return .call(name, arguments)
                 }
@@ -319,7 +323,7 @@ public enum BlocksFormula {
                 if symbol == "(" {
                     index += 1
                     let node = try comparison()
-                    guard takeSymbol(")") else { throw Failure("`(` is never closed") }
+                    guard takeSymbol(")") else { throw Failure("`(` is never closed", reason: "unclosed paren") }
                     return node
                 }
                 throw Failure("`\(symbol)` cannot start a formula")
@@ -338,7 +342,7 @@ public enum BlocksFormula {
                 return value
             case .name(let name):
                 guard let value = values[name] else {
-                    throw Failure("this formula uses `\(name)`, which nothing gives a value")
+                    throw Failure("this formula uses `\(name)`, which nothing gives a value", reason: "no value for \(name)")
                 }
                 return value
             case .negate(let inner):
@@ -353,7 +357,7 @@ public enum BlocksFormula {
                     let b = try value(of: right)
                     // Not a silent zero: a formula that divides by zero has a mistake in it, and the
                     // surface says so rather than drawing a number that is not true.
-                    guard b != 0 else { throw Failure("this formula divides by zero") }
+                    guard b != 0 else { throw Failure("this formula divides by zero", reason: "division by zero") }
                     return a / b
                 case "^": return pow(a, try value(of: right))
                 case "<": return a < (try value(of: right)) ? 1 : 0
@@ -428,7 +432,7 @@ public enum BlocksFormula {
 
             default:
                 // Refused by name, and the sentence shows which name.
-                throw Failure("`\(name)` is not a function this grammar has")
+                throw Failure("`\(name)` is not a function this grammar has", reason: "unknown function: \(name)")
             }
         }
 

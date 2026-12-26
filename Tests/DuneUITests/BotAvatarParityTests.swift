@@ -436,25 +436,26 @@ final class BotAvatarActivityParityTests: XCTestCase {
         XCTAssertFalse(BotAvatarActivity.idle.showsWorkingRing)
     }
 
-    func testAWorkingRunWithNoToolFallsToComposingThenThinkingThenWorking() {
-        XCTAssertEqual(BotAvatarActivity.from(status: "running"), .working)
-        XCTAssertEqual(BotAvatarActivity.from(status: "queued"), .working)
-        XCTAssertEqual(BotAvatarActivity.from(status: "leased"), .working)
+    func testAWorkingRunWithNoToolFallsToWritingThenThinkingThenAnalysing() {
+        // Native vocabulary distinguishes analysing (no other signal), writing and thinking.
+        XCTAssertEqual(BotAvatarActivity.from(status: "running"), .analysing)
+        XCTAssertEqual(BotAvatarActivity.from(status: "queued"), .analysing)
+        XCTAssertEqual(BotAvatarActivity.from(status: "leased"), .analysing)
         XCTAssertEqual(BotAvatarActivity.from(status: "running", thinking: true), .thinking)
-        XCTAssertEqual(BotAvatarActivity.from(status: "running", composing: true), .working)
+        XCTAssertEqual(BotAvatarActivity.from(status: "running", composing: true), .writing)
         // Composing is checked before thinking.
-        XCTAssertEqual(BotAvatarActivity.from(status: "running", composing: true, thinking: true), .working)
+        XCTAssertEqual(BotAvatarActivity.from(status: "running", composing: true, thinking: true), .writing)
     }
 
     func testAToolOutBeatsComposingAndThinking() {
         XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: ["read_file"], composing: true, thinking: true), .reading)
-        XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: ["write_file"], composing: true, thinking: true), .working)
+        XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: ["write_file"], composing: true, thinking: true), .writing)
     }
 
     func testTheLastToolCalledIsThePose() {
-        // A shell command that also read a file is at the computer: the newest call is the pose, and
-        // the computer set is checked before the reading one.
-        XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: ["read_file", "shell"]), .computer)
+        // The newest call is the pose; shell is in both sets, and running wins over computer.
+        XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: ["read_file", "shell"]), .running)
+        XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: ["read_file", "computer_act"]), .computer)
         XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: ["shell", "read_file"]), .reading)
         XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: ["read_file", "some_other_tool"]), .working)
     }

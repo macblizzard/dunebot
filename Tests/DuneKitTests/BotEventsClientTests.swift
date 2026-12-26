@@ -246,4 +246,92 @@ final class BotEventsClientTests: XCTestCase {
         }
         XCTAssertEqual(thrown, .noTurn)
     }
+
+    /// The credential resolver deliberately does not finish on cancellation: a replaced
+    /// subscription may still receive an HTTP/credential error from the earlier dial.
+    private actor HeldDials {
+        let entered: [XCTestExpectation]
+        var next = 0
+        var closed = false
+        var waiting: [Int: CheckedContinuation<HostEndpoint, Error>] = [:]
+
+        init(_ entered: [XCTestExpectation]) { self.entered = entered }
+
+        func endpoint() async throws -> HostEndpoint {
+            next += 1
+            let dial = next
+            guard !closed, dial <= entered.count else { throw CancellationError() }
+            return try await withCheckedThrowingContinuation { continuation in
+                waiting[dial] = continuation
+                entered[dial - 1].fulfill()
+            }
+        }
+
+        func fail(_ dial: Int, _ error: BotEventsError) {
+            waiting.removeValue(forKey: dial)?.resume(throwing: error)
+        }
+
+        func finish() {
+            closed = true
+            let remaining = waiting
+            waiting.removeAll()
+            for continuation in remaining.values { continuation.resume(throwing: CancellationError()) }
+        }
+    }
+
+    func testLateDialFailureCannotReleaseReplacementWaiter() async {
+        let oldEntered = expectation(description: "old credential read is suspended")
+        let newEntered = expectation(description: "new credential read is suspended")
+        let newFinished = expectation(description: "replacement ensureStream returned")
+        let earlyFinished = XCTestExpectation(description: "replacement finished before its dial")
+        let held = HeldDials([oldEntered, newEntered])
+        let client = BotEventsClient(endpoint: { try await held.endpoint() },
+                                     sleep: { _ in throw CancellationError() })
+        await client.start(bot: "old", session: "old-session")
+        await fulfillment(of: [oldEntered], timeout: 3)
+        let waiter = Task {
+            defer { earlyFinished.fulfill(); newFinished.fulfill() }
+            try await client.ensureStream(bot: "new", session: "new-session")
+        }
+        await fulfillment(of: [newEntered], timeout: 3)
+
+        // The old dial fails after the new subscription has installed its waiter.
+        await held.fail(1, .rejected(status: 499, detail: "old dial"))
+        let early = await XCTWaiter.fulfillment(of: [earlyFinished], timeout: 0.25)
+        XCTAssertEqual(early, .timedOut, "the old error must not release the new waiter's send path")
+
+        let realError = BotEventsError.rejected(status: 503, detail: "new dial")
+        await held.fail(2, realError)
+        // The replacement is released by its own error (rather than hanging behind a dead dial).
+        await fulfillment(of: [newFinished], timeout: 3)
+        await client.stop()
+        await held.finish()
+        switch await waiter.result {
+        case .success: XCTFail("the new dial was not open")
+        case .failure(let error): XCTAssertEqual(error as? BotEventsError, realError)
+        }
+    }
+
+    func testCancellingOpenWaiterReturnsBeforeTheDialFinishes() async {
+        let entered = expectation(description: "credential read is suspended")
+        let finished = expectation(description: "cancelled ensureStream returned")
+        let held = HeldDials([entered])
+        let client = BotEventsClient(endpoint: { try await held.endpoint() },
+                                     sleep: { _ in throw CancellationError() })
+        let waiter = Task {
+            defer { finished.fulfill() }
+            try await client.ensureStream(bot: "aria", session: "session")
+        }
+        await fulfillment(of: [entered], timeout: 3)
+        waiter.cancel()
+        await fulfillment(of: [finished], timeout: 3)
+        // Stop afterwards: a regression in cancellation handling fails above, but cleanup
+        // still releases its continuation rather than stranding the test runner.
+        await client.stop()
+        await held.finish()
+        switch await waiter.result {
+        case .success: XCTFail("the cancelled waiter must not proceed")
+        case .failure(let error): XCTAssertTrue(error is CancellationError)
+        }
+    }
 }
