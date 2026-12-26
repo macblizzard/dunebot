@@ -55,3 +55,48 @@ public final class TranscriptRowProjectionMemo<Row: Identifiable & Equatable, Co
         return (values, hits, rows.count - hits)
     }
 }
+
+
+/// Pair a row's exact content with its exact local render dependencies. Identity still locates
+/// the cache candidate, but equality checks both; a same-ID edit, reaction or expansion cannot
+/// reuse stale measurements. The outer projection memo keeps width/environment/generation global.
+public struct TranscriptRowProjectionInput<Row: Identifiable & Equatable, Dependencies: Equatable>: Identifiable, Equatable {
+    public let row: Row
+    public let dependencies: Dependencies
+    public var id: Row.ID { row.id }
+
+    public init(row: Row, dependencies: Dependencies) {
+        self.row = row
+        self.dependencies = dependencies
+    }
+}
+
+/// Index card-state keys (`card::<entry id>::<index>::<ref id>`) by their potential owning
+/// transcript entry. Entry and reference IDs are opaque; either may itself contain "::".
+/// Keep the conservative set of matching prefixes rather than splitting at the first separator.
+/// A row's actual card key is therefore always represented, without rescanning all card states
+/// for every transcript row.
+public struct TranscriptCardStateIndex<State> {
+    private let byEntryID: [String: [String: State]]
+
+    public init(_ states: [String: State]) {
+        var byEntryID: [String: [String: State]] = [:]
+        let prefix = Array("card::".utf8)
+        for (key, state) in states {
+            // Separators are ASCII, so a byte scan also handles IDs starting/ending with
+            // combining Unicode characters or an extra colon.
+            let bytes = Array(key.utf8)
+            guard bytes.count >= prefix.count + 2, bytes.starts(with: prefix) else { continue }
+            for index in prefix.count..<(bytes.count - 1)
+                where bytes[index] == 58 && bytes[index + 1] == 58 {
+                let owner = String(decoding: bytes[prefix.count..<index], as: UTF8.self)
+                byEntryID[owner, default: [:]][key] = state
+            }
+        }
+        self.byEntryID = byEntryID
+    }
+
+    public func states(for entryID: String) -> [String: State] {
+        byEntryID[entryID] ?? [:]
+    }
+}
