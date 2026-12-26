@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.842
+
+- **Native Markdown edge cases** — indented dividers are recognized before bullets (#104), tab-separated numbered steps interrupt prose and end tables (#105), triple-backtick inline code no longer stops a table row (#106), and ten-digit numeric identifiers stay literal while nine-digit steps still list (#107).
+- **Browser Markdown numeric identifiers** — the host (`duned` 0.11.69) keeps long numeric identifiers literal in lists and tables (#110).
+- **Transcript performance** — memoized native transcript projection and fewer streaming state updates (#109), batched live reasoning on the shared frame clock (#111), reused unchanged row drafts across live updates (#112), coalesced cache writes with live frame instrumentation (#113), isolated live reply/reasoning observation (#114), isolated live tool updates with memoized task-board projection (#115), and row-local draft invalidation (#117).
+- **Transcript measurement tool** — reproducible `Tools/bench_transcript.py` comparison for `DUNE_SCROLL_METER` logs (#116).
+
 ## 0.1.838
 
 - **iPhone status row always shows a word** — when no live tool call is in flight, the shared working-status line now falls back to the bot's current state word (`Working…`, `Thinking…`, `Analysing…`, `Reading…`) instead of returning an empty string, while a live tool phrase still replaces it and terminal states keep their word.

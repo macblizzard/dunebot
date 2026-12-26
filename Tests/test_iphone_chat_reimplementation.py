@@ -370,8 +370,8 @@ class CrashSafeTranscriptUpdates(unittest.TestCase):
 class RepositoryHygiene(unittest.TestCase):
     def test_changelog_names_the_release(self) -> None:
         changelog = read("CHANGELOG.md")
-        self.assertIn("## 0.1.838", changelog)
-        before = changelog.split("## 0.1.838", 1)[0]
+        self.assertIn("## 0.1.842", changelog)
+        before = changelog.split("## 0.1.842", 1)[0]
         self.assertEqual(before.strip(), "# Changelog")
 
 
