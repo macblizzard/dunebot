@@ -245,7 +245,7 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
                       "the row must start where the typed text starts")
         for name, source in (("the Mac's composer bar", self.MAC),
                              ("the phone's conversation", self.PHONE)):
-            self.assertLess(source.index("Composer(text: $model.draft"),
+            self.assertLess(source.index("ComposerDraftHost(store: model.composerDraft)"),
                             source.index("ComposerSessionRow("), name)
             self.assertNotIn("ComposerSessionLine", source, name)
             self.assertNotIn("ComposerModelPill(", source, name)

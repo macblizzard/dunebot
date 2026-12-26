@@ -1488,7 +1488,8 @@ struct ConversationScreen: View {
             // and the send arrow live in, as one pill that opens this bot's model picker. Same
             // view, same formatter as the desktop's pill — and a narrow phone drops the count and
             // keeps the model name and the chevron.
-            Composer(text: $model.draft,
+            ComposerDraftHost(store: model.composerDraft) { text in
+                Composer(text: text,
                      // Floating, like the desktop's: the field is a capsule over the transcript,
                      // not a bordered box standing on the floor of a bar.
                      floats: true,
@@ -1539,6 +1540,7 @@ struct ConversationScreen: View {
                      // conversation has opened can be honoured the moment it has.
                      focus: $composerFocused,
                      replyHeader: model.replyTarget.map { AnyView(replyBanner(for: $0)) })
+            }
                 // The same gutter the bubbles stop at: a composer 4 pt wider on each side is what
                 // made a chat look tilted against its own text.
                 .padding(.horizontal, Geometry.chatGutter)
