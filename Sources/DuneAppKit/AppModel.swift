@@ -666,10 +666,13 @@ public final class AppModel: ObservableObject {
     /// chosen when one is opened: two hosts mean two copies, and a transcript from one can never be
     /// painted over the other's. `pointCache(at:)` is the one move between them.
     private var diskCache: DuneCacheStore
-    /// The tail of the cache's write chain. Writes are chained rather than merely spawned: two
-    /// snapshots fired a moment apart (a resume, then a turn completing) must land in the order the
-    /// host produced them, or the older copy would win the race to the file.
-    private var cacheWriteTask: Task<Void, Never>?
+    /// A destination includes the host cache instance, not just a session id. Pending writes for
+    /// one destination replace older snapshots; writes and discards still serialize across hosts.
+    private struct CacheWriteKey: Hashable {
+        let store: ObjectIdentifier
+        let session: SessionID
+    }
+    private let cacheWrites = LatestCacheWriteQueue<CacheWriteKey>()
 
     // MARK: Questions the agent is blocked on
 
@@ -1063,9 +1066,13 @@ public final class AppModel: ObservableObject {
         guard !cacheBusy else { return }
         cacheBusy = true
         defer { cacheBusy = false }
-        await diskCache.reset()
-        cacheUsage = await diskCache.usage()
-        ClientLog.note("cache reset on \(hostName)", level: .info, category: "cache")
+        let cache = diskCache
+        let name = hostName
+        // No pending snapshot may repopulate the cache after a user reset.
+        await cacheWrites.flush()
+        await cache.reset()
+        if diskCache === cache { cacheUsage = await cache.usage() }
+        ClientLog.note("cache reset on \(name)", level: .info, category: "cache")
     }
 
     // MARK: Host update
@@ -1641,10 +1648,34 @@ public final class AppModel: ObservableObject {
 
     private func noteWireEvent(_ event: ClientEvent) {
         lastWireEventAt = Date()
-        // A short name, not the payload: the rows carry the words, this is a diagnostic line.
-        lastWireEventLabel = String(describing: event).prefix(80).description
+        // Do not stringify the associated text/tool payload on the main actor, even to truncate
+        // it afterwards. The diagnostic needs only the event kind, not private conversation text.
+        lastWireEventLabel = Self.wireEventLabel(event)
         silenceReported = false
         silenceReadBack = false
+    }
+
+    private static func wireEventLabel(_ event: ClientEvent) -> String {
+        switch event {
+        case .ready: return "ready"
+        case .state: return "state"
+        case .interimMessage: return "message.interim"
+        case .messageDelta: return "message.delta"
+        case .thinkingDelta: return "thinking.delta"
+        case .botMessage: return "bot.message"
+        case .messageComplete: return "message.complete"
+        case .contextUsage: return "context.usage"
+        case .turnUsage: return "turn.usage"
+        case .toolStart: return "tool.start"
+        case .toolProgress: return "tool.progress"
+        case .toolComplete: return "tool.complete"
+        case .request: return "request"
+        case .requestCancelled: return "request.cancelled"
+        case .sessionUpdated: return "session.updated"
+        case .reactionUpdated: return "reaction.updated"
+        case .error: return "error"
+        case .unknown: return "unknown"
+        }
     }
 
     /// Say how long the wire has been quiet, once per stall, while a turn is supposed to be running —
@@ -2871,8 +2902,8 @@ public final class AppModel: ObservableObject {
                 SentAttachment(id: $0.id, name: $0.name, isImage: $0.isImage, imageData: nil)
             }
             return TranscriptEntry(id: entry.id, rowID: entry.rowID, role: entry.role,
-                                   text: entry.text, at: entry.at, tool: entry.tool,
-                                   attachments: attachments)
+                                   presentation: entry.presentation, text: entry.text, at: entry.at,
+                                   tool: entry.tool, attachments: attachments, botMessage: entry.botMessage)
         }
         recentTranscripts[id] = RecentTranscript(entries: stripped, earlierCursor: cursor, total: total)
         recentTranscriptOrder.removeAll { $0 == id }
@@ -2889,15 +2920,13 @@ public final class AppModel: ObservableObject {
     /// page load — holding those up on I/O would trade a visible speed-up for a cache. The store is
     /// an actor, so the writes serialize there, and a failure only means the next launch misses.
     private func cacheTranscriptSoon(_ id: SessionID?) {
-        guard let id, !draftSessionIDs.contains(id), !transcript.isEmpty else { return }
+        guard !cacheBusy, let id, !draftSessionIDs.contains(id), !transcript.isEmpty else { return }
         let entries = transcript
         let cursor = earlierCursor
         let total = historyTotal
-        let previous = cacheWriteTask
         let cache = diskCache
-        cacheWriteTask = Task {
-            _ = await previous?.value
-            await cache.storeMessages(entries, for: id, cursor: cursor, total: total)
+        cacheWrites.enqueue(CacheWriteKey(store: ObjectIdentifier(cache), session: id)) {
+            _ = await cache.storeMessages(entries, for: id, cursor: cursor, total: total)
         }
     }
 
@@ -3577,7 +3606,11 @@ public final class AppModel: ObservableObject {
         // A reset conversation must not come back from the disk cache either — that is exactly the
         // resurrection the in-memory cache already guards against.
         if let stored, !stored.isEmpty {
-            Task { await diskCache.discard(stored) }
+            let cache = diskCache
+            // A discard supersedes a queued snapshot for this session and follows any in-flight one.
+            cacheWrites.enqueue(CacheWriteKey(store: ObjectIdentifier(cache), session: stored)) {
+                await cache.discard(stored)
+            }
         }
         guard let stored, selectedSessionID == stored else { return }
         // The conversation on screen is the one just forgotten: leaving its bubbles up would let
@@ -4524,6 +4557,7 @@ public final class AppModel: ObservableObject {
     /// display frame (30 Hz cap), so a 300-token answer is ~30 publishes, not 300 full body passes.
     private func appendStreamed(_ text: String) {
         streamedText += text
+        TranscriptBuildMeter.recordLiveTextDelta(reasoning: false)
         scheduleLiveFrame()
     }
 
@@ -4532,6 +4566,7 @@ public final class AppModel: ObservableObject {
     func appendReasoning(_ text: String) {
         guard !text.isEmpty else { return }
         pendingReasoningText += text
+        TranscriptBuildMeter.recordLiveTextDelta(reasoning: true)
         scheduleLiveFrame()
     }
 
@@ -4539,7 +4574,10 @@ public final class AppModel: ObservableObject {
         if streamCoalescer == nil {
             streamCoalescer = FrameCoalescer { [weak self] in
                 guard let self else { return }
-                if self.streamingText != self.streamedText { self.streamingText = self.streamedText }
+                if self.streamingText != self.streamedText {
+                    self.streamingText = self.streamedText
+                    TranscriptBuildMeter.recordLiveTextPublication(reasoning: false)
+                }
                 self.flushPendingReasoning()
             }
         }
@@ -4558,6 +4596,7 @@ public final class AppModel: ObservableObject {
             liveTurnSteps.append(.thought(ThoughtSegment(id: "reasoning-\(UUID().uuidString)", text: text)))
         }
         reasoningText += text
+        TranscriptBuildMeter.recordLiveTextPublication(reasoning: true)
     }
 
     /// Discard the old turn's buffered fragments as well as its published timeline. Never cancel
