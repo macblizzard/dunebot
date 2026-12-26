@@ -244,7 +244,8 @@ struct MacComposerBar: View {
                     .frame(maxWidth: .infinity)
             }
 
-            Composer(text: $model.draft,
+            ComposerDraftHost(store: model.composerDraft) { text in
+                Composer(text: text,
                      // A capsule over the transcript: no bar, no frame at rest.
                      floats: true,
                      // The same prompt the phone shows: it names the bot you are about to write to,
@@ -313,6 +314,7 @@ struct MacComposerBar: View {
                      nativeActions: HostCommandGate.allowed([.help, .newSession, .resetConversation,
                                                              .compact, .model, .reasoning],
                                                             presentation: model.presentation))
+            }
                 // The card is its content: one row of text and controls, the hint under it. A
                 // fixed resting height used to hand the slack to the field, which left the
                 // paperclip and the send arrow hanging below the line of text they act on.

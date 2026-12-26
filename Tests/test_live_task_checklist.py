@@ -98,13 +98,13 @@ class TaskChecklistStrip(unittest.TestCase):
 class MountPoints(unittest.TestCase):
     def test_the_strip_sits_directly_above_the_composer_on_the_phone(self) -> None:
         mount = MOBILE.index("TaskChecklistView(board: board)")
-        composer = MOBILE.index("Composer(text: $model.draft")
+        composer = MOBILE.index("ComposerDraftHost(store: model.composerDraft)")
         self.assertLess(mount, composer)
         self.assertNotIn("TranscriptRow", MOBILE[mount - 200:mount])
 
     def test_the_strip_sits_directly_above_the_composer_on_the_mac(self) -> None:
         mount = MAC.index("TaskChecklistView(board: board)")
-        composer = MAC.index("Composer(text: $model.draft")
+        composer = MAC.index("ComposerDraftHost(store: model.composerDraft)")
         self.assertLess(mount, composer)
 
 

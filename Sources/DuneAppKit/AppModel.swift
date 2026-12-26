@@ -920,12 +920,18 @@ public final class AppModel: ObservableObject {
     /// the host's order among themselves; anything unpinned stays in activity order.
     @Published public private(set) var pinnedBots: Set<String> = []
 
-    /// Unsent composer text. Parked per bot in `Self.defaults` on every change (see `storeDraft`),
-    /// so a half-typed message survives both a bot switch and a relaunch.
-    @Published public var draft: String = "" {
-        didSet {
-            guard draft != oldValue else { return }
-            storeDraft(draft, for: selectedBotID)
+    /// Unsent composer text. The text lives in its own observable store so a keystroke does not
+    /// invalidate every view observing this model; the composer's host view is its only subscriber.
+    /// Per-bot parking still runs through `storeDraft` via the store's change callback.
+    public let composerDraft = ComposerDraftStore()
+
+    /// Read and restore the draft without publishing `AppModel.objectWillChange`. Programmatic
+    /// writers keep using this accessor; SwiftUI binds through `composerDraft`.
+    public var draft: String {
+        get { composerDraft.draft }
+        set {
+            guard composerDraft.draft != newValue else { return }
+            composerDraft.draft = newValue
         }
     }
     /// Picked but not yet sent. Held locally so a cancelled composer leaves nothing on the host.
@@ -1020,6 +1026,10 @@ public final class AppModel: ObservableObject {
         // The last context this host reported per bot, so the composer can show it on the first
         // frame of a launch instead of only after a turn.
         loadContextUsage()
+        composerDraft.onChange = { [weak self] text in
+            guard let self else { return }
+            self.storeDraft(text, for: self.selectedBotID)
+        }
     }
 
     // MARK: Cache controls
