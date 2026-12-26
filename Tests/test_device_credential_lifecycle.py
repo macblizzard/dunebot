@@ -217,8 +217,8 @@ class EventsStreamConsumedIncrementally(unittest.TestCase):
 
     def test_a_stream_with_nothing_on_it_names_the_route_and_keeps_working(self):
         self.assertIn("public static let quietStreamThreshold: TimeInterval = 20", CLIENT)
-        quiet = block(CLIENT, "private func noteQuietStream(bot: String) {", "/// One frame, into the model")
-        self.assertIn("streamFrames == 0", quiet)
+        quiet = block(CLIENT, "private func noteQuietStream(bot: String, generation gen: Int) {", "/// One frame, into the model")
+        self.assertIn("guard gen == generation, subscribed == bot, streamOpen, streamFrames == 0", quiet)
         self.assertIn("GET /v1/bots/\\(bot)/events has carried nothing for", quiet)
         self.assertIn("the turn is still working", quiet)
         self.assertIn("no socket fallback", quiet)

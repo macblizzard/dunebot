@@ -98,7 +98,9 @@ class ThePillAlwaysNamesAModel(unittest.TestCase):
         # The host's binding (`GET /v1/bots/{bot}`) is the bot's own answer and is read first;
         # the roster's `model` is its local mirror and comes second.
         binding = LABEL.index("client.botBinding(bot: botID)")
-        pinned = LABEL.index("answer = (selectedBot?.model, nil)")
+        pinned = LABEL.index("answer = (pinnedModel, nil)")
+        self.assertLess(LABEL.index("let pinnedModel = selectedBot?.model"), binding,
+                        "the roster mirror must be captured for the bot that began this read")
         catalogue = LABEL.index("let catalogue = try? await modelCatalog(for: botID)")
         driver = LABEL.index("answer = (driver.isEmpty ? nil : driver, nil)")
         self.assertLess(binding, pinned,
@@ -106,7 +108,7 @@ class ThePillAlwaysNamesAModel(unittest.TestCase):
         self.assertLess(pinned, catalogue, "a bot's own pin must win over the catalogue's default")
         self.assertLess(catalogue, driver, "the driver's name is the last resort, not the first")
         self.assertIn("if !pinned.isEmpty {", LABEL)
-        self.assertIn("selectedBot?.model ?? \"\"", LABEL,
+        self.assertIn("pinnedModel ?? \"\"", LABEL,
                       "an absent roster row is empty, not a crash")
 
     def test_the_default_is_the_catalogues_and_the_options_echo_it(self) -> None:
