@@ -72,7 +72,13 @@ class LiveReasoningFrameTests(unittest.TestCase):
         self.assertIn("model.liveTurn.$streamingText", coordinator)
         self.assertIn("model.liveTurn.$reasoningText", coordinator)
         self.assertIn("MobileStreamingBubble(text: streamingText,", cell)
-        self.assertIn("streamingText: row.id == Self.streamingSearchID ? liveText", phone)
+        # Check the actual call site, not a stray argument elsewhere in the file.
+        row_builder = phone.split("private var chatTableRows:", 1)[1].split("/// The empty chat.", 1)[0]
+        cell_init = row_builder.split("let view = ChatRowView(", 1)[1].split(".environmentObject(app)", 1)[0]
+        self.assertIn("streamingText: row.id == Self.streamingSearchID ? liveText", cell_init)
+        self.assertEqual(phone.count("streamingText: row.id == Self.streamingSearchID ? liveText"), 1)
+        banner = phone.split(".mobileConnectionBanner(", 1)[1].split(".environment(", 1)[0]
+        self.assertNotIn("streamingText:", banner)
 
     def test_duplicate_tool_progress_does_not_publish(self):
         event = section("case .toolProgress(let session, let callID, let text):", "case .toolComplete")
