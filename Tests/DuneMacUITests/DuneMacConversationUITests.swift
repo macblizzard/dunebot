@@ -99,8 +99,9 @@ final class DuneMacConversationUITests: XCTestCase {
         launchFixture()
 
         // The search bar is keyboard-only chrome now (the audit removed a permanently visible
-        // row), so open it the way a user does: ⌘F.
-        app.typeKey("f", modifierFlags: .command)
+        // row), so open it the way a user does: ⌘F. Target the workspace window rather than
+        // asking XCTest to resolve the entire application (menu bar and status windows included).
+        window.typeKey("f", modifierFlags: .command)
 
         let field = textField(identifier: "conversationSearchField")
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the conversation search field did not open")
@@ -115,7 +116,7 @@ final class DuneMacConversationUITests: XCTestCase {
         screenshot("Search · vault · 3 matches")
 
         // Narrow the same query: only the answer's table row mentions attachments.
-        app.typeKey("a", modifierFlags: .command)
+        field.typeKey("a", modifierFlags: .command)
         field.typeText("attachments")
         XCTAssertTrue(waitForText("1 of 1", on: count, timeout: 10),
                       "expected 1 match, got \(accessibleText(of: count))")
@@ -131,7 +132,7 @@ final class DuneMacConversationUITests: XCTestCase {
     func testFindInConversationDoesNotOpenTheSidebarField() {
         launchFixture()
 
-        app.typeKey("f", modifierFlags: .command)
+        window.typeKey("f", modifierFlags: .command)
 
         XCTAssertTrue(textField(identifier: "conversationSearchField").waitForExistence(timeout: 10),
                       "⌘F did not open the conversation bar")
@@ -144,7 +145,7 @@ final class DuneMacConversationUITests: XCTestCase {
     func testEscapeClosesTheBarAndClearsTheQuery() {
         launchFixture()
 
-        app.typeKey("f", modifierFlags: .command)
+        window.typeKey("f", modifierFlags: .command)
         let field = textField(identifier: "conversationSearchField")
         XCTAssertTrue(field.waitForExistence(timeout: 10))
         field.click()
@@ -153,13 +154,13 @@ final class DuneMacConversationUITests: XCTestCase {
         XCTAssertTrue(waitForText("1 of 3", on: count, timeout: 10),
                       "expected 3 matches, got \(accessibleText(of: count))")
 
-        app.typeKey(.escape, modifierFlags: [])
+        window.typeKey(.escape, modifierFlags: [])
         let closed = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: field)
         wait(for: [closed], timeout: 10)
 
         // Reopened, the field is empty: typing `vault` again answers `1 of 3`, where a surviving
         // query would have made `vaultvault` and answered nothing.
-        app.typeKey("f", modifierFlags: .command)
+        window.typeKey("f", modifierFlags: .command)
         XCTAssertTrue(field.waitForExistence(timeout: 10), "⌘F did not reopen the bar")
         field.click()
         field.typeText("vault")
