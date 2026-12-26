@@ -19,6 +19,9 @@ struct ChatRowView: View {
     var onReact: (String) -> Void = { _ in }
     var canReact: Bool = false
     var turnRunning: Bool = false
+    var streamingText: String = ""
+    var runningToolIDs: Set<String> = []
+    var liveToolPhrase: String? = nil
     var readAloudIsActive: Bool = false
     var onReadAloud: (String) -> Void = { _ in }
     var onStopReadAloud: () -> Void = {}
@@ -829,7 +832,7 @@ struct ChatRowView: View {
 
     private func toolRow(_ entry: TranscriptEntry) -> some View {
         ChatToolCard(entry: entry,
-                     isRunning: app.model.runningLiveToolIDs.contains(entry.id),
+                     isRunning: runningToolIDs.contains(entry.id),
                      expanded: expansions.expandedTools.contains(entry.id),
                      messageID: entry.id) {
             expansions.toggleTool(entry.id)
@@ -876,7 +879,7 @@ struct ChatRowView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(run.entries) { entry in
                         ChatToolCard(entry: entry,
-                                     isRunning: run.isRunning && app.model.runningLiveToolIDs.contains(entry.id),
+                                     isRunning: run.isRunning && runningToolIDs.contains(entry.id),
                                      expanded: expansions.expandedTools.contains(entry.id),
                                      messageID: entry.id) {
                             expansions.toggleTool(entry.id)
@@ -903,12 +906,12 @@ struct ChatRowView: View {
     }
 
     private var streamingRow: some View {
-        MobileStreamingBubble(text: app.model.visibleStreamingText,
+        MobileStreamingBubble(text: streamingText,
                               bot: app.model.selectedBot?.id,
                               color: app.model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
                               activity: app.model.selectedBot.map { app.model.activity(forBot: $0.id) } ?? .working,
                               clock: app.model.selectedBot.flatMap { app.model.turnClock(forBot: $0.id) },
-                              step: app.model.currentLiveTool?.phrase)
+                              step: liveToolPhrase)
             .padding(.horizontal, Geometry.chatGutter)
             .padding(.top, row.layout.gap)
     }

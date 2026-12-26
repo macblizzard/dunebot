@@ -82,8 +82,9 @@ class AChatPaintsBeforeTheHostAnswers(unittest.TestCase):
         self.assertIn("transcript = rows + pending", APP)
 
     def test_a_finished_turn_updates_the_cache(self) -> None:
-        body = between("case .messageComplete", "case .contextUsage")
+        body = between("case .messageComplete(let session, let text):", "case .contextUsage(let session,")
         self.assertIn("remember(session, entries: transcript", body)
+        self.assertIn("cacheTranscriptSoon(session)", body)
 
     def test_the_cache_is_memory_only(self) -> None:
         body = between("private var recentTranscripts", "/// Rows kept per session")

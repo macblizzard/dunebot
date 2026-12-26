@@ -46,6 +46,12 @@ final class IncrementalMarkdownTests: XCTestCase {
         ])
     }
 
+    func testIndentedRulesTakePrecedenceOverBullets() {
+        XCTAssertEqual(IncrementalMarkdown.parse("Before\n ---\n  ___\n   * * *\nAfter"),
+                       [.paragraph("Before"), .rule, .rule, .rule, .paragraph("After")])
+        XCTAssertEqual(IncrementalMarkdown.parse("    ---"), [.paragraph("---")])
+    }
+
     func testRepeatedAndSpacedRuleMarkers() {
         let blocks = IncrementalMarkdown.parse("Before\n----\n___\n* * *\nAfter")
         XCTAssertEqual(blocks, [.paragraph("Before"), .rule, .rule, .rule, .paragraph("After")])
@@ -171,6 +177,11 @@ final class IncrementalMarkdownTests: XCTestCase {
         let changed = md.append(" world")
         XCTAssertEqual(changed, [0], "only the live paragraph is re-emitted, not the whole transcript")
         XCTAssertEqual(md.blocks, [.paragraph("Hello world")])
+    }
+
+    func testTabSeparatedStepsInterruptParagraph() {
+        XCTAssertEqual(IncrementalMarkdown.parse("Steps\n  12.\tPick A | B"),
+                       [.paragraph("Steps"), .numbered(index: 12, text: "Pick A | B")])
     }
 
     func testNumberedList() {

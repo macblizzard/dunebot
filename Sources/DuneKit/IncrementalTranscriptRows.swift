@@ -86,8 +86,10 @@ public final class TranscriptRowCache {
                 if running != self.running { headRows = patchRunning(running) }
             case .appended(let count):
                 appendRows(Array(entries[(entries.count - count)...]), running: running)
+                if running != self.running { headRows = patchRunning(running) }
             case .prepended(let count):
                 prependRows(Array(entries[0..<count]), running: running)
+                if running != self.running { headRows = patchRunning(running) }
             case .replaced:
                 replaceAll(entries, running: running)
             }

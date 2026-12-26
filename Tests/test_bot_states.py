@@ -283,7 +283,7 @@ class BlockedClearsOnANewTurn(unittest.TestCase):
     def test_the_model_attributes_an_error_to_its_own_bot(self) -> None:
         track = body("private func trackActivity", APP_MODEL)
         self.assertIn(".error(let session, _, _):", track)
-        self.assertIn("botActivityTracker.apply(event, bot: bot)", track)
+        self.assertIn("updateActivity(for: bot) { $0.apply(event, bot: bot) }", track)
         # …and no longer files it under "not a bot's state". `.botMessage` is in this list for the
         # same reason a reaction is: a bot-to-bot exchange is a transcript row that arrived as an
         # event, not work in flight, so it must not move the face.

@@ -42,6 +42,16 @@ public enum TranscriptBuildMeter {
         public var worstSliceNote = ""
         /// Pages that landed: the fill and the "load earlier" row.
         public var pageLands = 0
+        public var historicalProjectionHits = 0
+        public var historicalProjectionMisses = 0
+        // Count full row assemblies separately from actual heavy draft measurements.
+        public var historicalRowsMeasured = 0
+        public var rowDraftProjectionHits = 0
+        public var rowDraftProjectionMisses = 0
+        public var replyDeltas = 0
+        public var reasoningDeltas = 0
+        public var replyFramePublications = 0
+        public var reasoningPublications = 0
         /// Markdown parses served from the shared store instead of the parser.
         public var markdownHits = 0
         public var markdownMisses = 0
@@ -58,7 +68,9 @@ public enum TranscriptBuildMeter {
                 + " payload \(ms(payloadNS)) ms / \(payloadParses) calls / "
                 + "\(payloadBytes / 1024) KiB, worst slice \(ms(worstSliceNS)) ms"
                 + (worstSliceNote.isEmpty ? "" : " [\(worstSliceNote)]")
-                + ", pages \(pageLands)"
+                + ", pages \(pageLands), historical projection \(historicalProjectionHits) hit/"
+                + "\(historicalProjectionMisses) miss (\(historicalRowsMeasured) rows assembled), drafts \(rowDraftProjectionHits) hit/\(rowDraftProjectionMisses) measured"
+                + ", live reply \(replyDeltas) deltas/\(replyFramePublications) frames, thought \(reasoningDeltas)/\(reasoningPublications) publications"
         }
     }
 
@@ -90,6 +102,37 @@ public enum TranscriptBuildMeter {
         lock.lock()
         mutate(&current)
         lock.unlock()
+    }
+
+    /// The iOS fixed-height projection is a second stage after grouping. Track its reuse
+    /// independently: a grouping hit does not imply that TextKit measurement was skipped.
+    public static func recordHistoricalProjection(hit: Bool, rows: Int) {
+        count {
+            if hit { $0.historicalProjectionHits += 1 }
+            else {
+                $0.historicalProjectionMisses += 1
+                $0.historicalRowsMeasured += rows
+            }
+        }
+    }
+
+    /// Count real row draft builds separately from assembly; a full projection miss can reuse
+    /// unchanged drafts when only live text or a tool row changes.
+    public static func recordRowDraftProjection(hits: Int, misses: Int) {
+        count {
+            $0.rowDraftProjectionHits += hits
+            $0.rowDraftProjectionMisses += misses
+        }
+    }
+
+    /// Wire fragments and actual publications, never their contents. Reasoning publications also
+    /// include synchronous tool/approval/finalization drains, not just scheduled display frames.
+    public static func recordLiveTextDelta(reasoning: Bool) {
+        count { if reasoning { $0.reasoningDeltas += 1 } else { $0.replyDeltas += 1 } }
+    }
+
+    public static func recordLiveTextPublication(reasoning: Bool) {
+        count { if reasoning { $0.reasoningPublications += 1 } else { $0.replyFramePublications += 1 } }
     }
 
     /// Called at the end of every build: rolls the report over when it is due.

@@ -203,15 +203,19 @@ public enum MarkdownTableParser {
             let rest = trimmed.dropFirst(level)
             if rest.isEmpty || rest.first == " " || rest.first == "\t" { return false }
         }
+        // Backticks in the info string rule out a fence, as in IncrementalMarkdown.
+        if trimmed.hasPrefix("```"), !trimmed.drop(while: { $0 == "`" }).contains("`") {
+            return false
+        }
         guard !trimmed.hasPrefix(">"),
-              !trimmed.hasPrefix("```"),
               !trimmed.hasPrefix("~~~"),
               !trimmed.hasPrefix("- "), !trimmed.hasPrefix("-\t"),
               !trimmed.hasPrefix("* "), !trimmed.hasPrefix("*\t"),
               !trimmed.hasPrefix("+ "), !trimmed.hasPrefix("+\t") else { return false }
         // A numbered step may contain a pipe without continuing the table.
         let digits = trimmed.prefix { $0.isNumber }
-        if !digits.isEmpty, digits.count <= 9, Int(digits) != nil, trimmed.dropFirst(digits.count).hasPrefix(". ") {
+        let rest = trimmed.dropFirst(digits.count)
+        if !digits.isEmpty, digits.count <= 9, Int(digits) != nil, rest.hasPrefix(". ") || rest.hasPrefix(".\t") {
             return false
         }
         guard !trimmed.allSatisfy({ $0 == "-" || $0 == "*" || $0 == "_" }) else { return false }

@@ -200,21 +200,12 @@ public final class AppModel: ObservableObject {
 
     // MARK: Live turn
 
-    /// Text still streaming into the last assistant bubble.
-    @Published public private(set) var streamingText: String = ""
+    /// Live reply/thought frames have their own observation surface. Keep the instance stable
+    /// for this window; never forward its objectWillChange to the shared model.
+    public let liveTurn = LiveTurnStore()
+    public var streamingText: String { liveTurn.streamingText }
+    var streamedText: String { liveTurn.streamedText }
 
-    /// What the turn has actually streamed, token for token.
-    ///
-    /// `streamingText` is what the screen draws, and it is written on a 40 ms beat rather than once
-    /// per token: the host streams faster than any display can draw, and every write to a
-    /// `@Published` re-evaluates every view that observes this model — the sidebar, the header, the
-    /// panel and the transcript — so a 300-token answer used to mean 300 full body passes to move a
-    /// caret (the jitter reported 2026-11-14). This is the copy the turn is *built* from, so nothing
-    /// is lost between beats.
-    var streamedText: String = ""
-    /// Frame-coalesced publisher for `streamingText`: `appendStreamed` schedules one delivery on
-    /// the next display frame (at most 30 Hz) and `setStreamed` cancels anything pending.
-    private var streamCoalescer: FrameCoalescer?
     /// Turn/segment keys of the interim commentaries already written into the transcript, so a
     /// re-sent seal does not become a second bubble.
     private var sealedInterimKeys = Set<String>()
@@ -301,7 +292,7 @@ public final class AppModel: ObservableObject {
     /// heartbeat while the model is still deliberating) and never appears in `message.delta`.
     /// Appending it to `streamingText` would print the model's notes inside the answer, which is
     /// why it was dropped instead of merged; dropping it left reasoning invisible.
-    @Published public private(set) var reasoningText: String = ""
+    public var reasoningText: String { liveTurn.reasoningText }
 
     /// Tools called during the turn on screen, in the order they started.
     ///
@@ -310,7 +301,8 @@ public final class AppModel: ObservableObject {
     /// state: at the end of the turn they are flushed into `transcript` as `.tool` rows
     /// (`flushLiveTools`), which is what makes them survive the next resume and keeps them above
     /// the answer instead of under it.
-    @Published public private(set) var liveTools: [LiveTool] = []
+    public let liveToolStore = LiveToolStore()
+    public var liveTools: [LiveTool] { liveToolStore.tools }
 
     /// One step of the running turn in the order it actually happened: a reasoning stretch, or a
     /// tool call. The transcript draws these inline (Thought blocks between tool rows) instead of
@@ -336,12 +328,9 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    @Published public private(set) var liveTurnSteps: [LiveTurnStep] = []
+    public var liveTurnSteps: [LiveTurnStep] { liveTurn.liveTurnSteps }
 
-    private func noteActivityTool(_ callID: String) {
-        guard !liveTurnSteps.contains(where: { if case .tool(let id) = $0 { return id == callID } else { return false } }) else { return }
-        liveTurnSteps.append(.tool(callID))
-    }
+    func noteActivityTool(_ callID: String) { liveTurn.noteActivityTool(callID) }
 
     public struct LiveTool: Identifiable, Equatable {
         /// `tool_id` from the wire — the identity `tool.complete` matches against.
@@ -525,6 +514,7 @@ public final class AppModel: ObservableObject {
     /// Keeps the derived state in step with `transcript` in one place, so no call site has to
     /// remember which caches exist.
     private func transcriptDidChange(from old: [TranscriptEntry]) {
+        historicalTaskBoardMemo.invalidate()
         let sameGeneration = transcriptGeneration == transcriptGenerationSeen
         let splice = TranscriptSplices.detect(previous: old, entries: transcript,
                                               sameGeneration: sameGeneration)
@@ -663,10 +653,13 @@ public final class AppModel: ObservableObject {
     /// chosen when one is opened: two hosts mean two copies, and a transcript from one can never be
     /// painted over the other's. `pointCache(at:)` is the one move between them.
     private var diskCache: DuneCacheStore
-    /// The tail of the cache's write chain. Writes are chained rather than merely spawned: two
-    /// snapshots fired a moment apart (a resume, then a turn completing) must land in the order the
-    /// host produced them, or the older copy would win the race to the file.
-    private var cacheWriteTask: Task<Void, Never>?
+    /// A destination includes the host cache instance, not just a session id. Pending writes for
+    /// one destination replace older snapshots; writes and discards still serialize across hosts.
+    private struct CacheWriteKey: Hashable {
+        let store: ObjectIdentifier
+        let session: SessionID
+    }
+    private let cacheWrites = LatestCacheWriteQueue<CacheWriteKey>()
 
     // MARK: Questions the agent is blocked on
 
@@ -1060,9 +1053,13 @@ public final class AppModel: ObservableObject {
         guard !cacheBusy else { return }
         cacheBusy = true
         defer { cacheBusy = false }
-        await diskCache.reset()
-        cacheUsage = await diskCache.usage()
-        ClientLog.note("cache reset on \(hostName)", level: .info, category: "cache")
+        let cache = diskCache
+        let name = hostName
+        // No pending snapshot may repopulate the cache after a user reset.
+        await cacheWrites.flush()
+        await cache.reset()
+        if diskCache === cache { cacheUsage = await cache.usage() }
+        ClientLog.note("cache reset on \(name)", level: .info, category: "cache")
     }
 
     // MARK: Host update
@@ -1638,10 +1635,34 @@ public final class AppModel: ObservableObject {
 
     private func noteWireEvent(_ event: ClientEvent) {
         lastWireEventAt = Date()
-        // A short name, not the payload: the rows carry the words, this is a diagnostic line.
-        lastWireEventLabel = String(describing: event).prefix(80).description
+        // Do not stringify the associated text/tool payload on the main actor, even to truncate
+        // it afterwards. The diagnostic needs only the event kind, not private conversation text.
+        lastWireEventLabel = Self.wireEventLabel(event)
         silenceReported = false
         silenceReadBack = false
+    }
+
+    private static func wireEventLabel(_ event: ClientEvent) -> String {
+        switch event {
+        case .ready: return "ready"
+        case .state: return "state"
+        case .interimMessage: return "message.interim"
+        case .messageDelta: return "message.delta"
+        case .thinkingDelta: return "thinking.delta"
+        case .botMessage: return "bot.message"
+        case .messageComplete: return "message.complete"
+        case .contextUsage: return "context.usage"
+        case .turnUsage: return "turn.usage"
+        case .toolStart: return "tool.start"
+        case .toolProgress: return "tool.progress"
+        case .toolComplete: return "tool.complete"
+        case .request: return "request"
+        case .requestCancelled: return "request.cancelled"
+        case .sessionUpdated: return "session.updated"
+        case .reactionUpdated: return "reaction.updated"
+        case .error: return "error"
+        case .unknown: return "unknown"
+        }
     }
 
     /// Say how long the wire has been quiet, once per stall, while a turn is supposed to be running —
@@ -2130,14 +2151,13 @@ public final class AppModel: ObservableObject {
         // and a foreground that dropped the visible words would be the bug this replaces. The row
         // append dedupes against what this turn already wrote.
         let finalText = streamedText
+        // The missed terminal frame must settle the same ordered timeline as messageComplete.
+        flushLiveTurnStep()
         if !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             appendAssistantRow(id: "recovered-\(bot)-\(UUID().uuidString)",
                                text: finalText, at: Date())
         }
-        flushLiveTools()
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
         sealedInterimKeys.removeAll()
         sealedCommentary.removeAll()
         isStreaming = false
@@ -2688,9 +2708,8 @@ public final class AppModel: ObservableObject {
         loadingEarlier = false
         earlierAnchor = nil
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
-        liveTools = []
+        resetLiveReasoning()
+        liveToolStore.clear()
         isStreaming = false
         runningSessions = []
         pendingRequests = []
@@ -2784,9 +2803,8 @@ public final class AppModel: ObservableObject {
         historyTotal = 0
         turnRowStart = 0
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
-        liveTools = []
+        resetLiveReasoning()
+        liveToolStore.clear()
         isStreaming = false
         runningSessions = []
         contextUsed = nil
@@ -2871,8 +2889,8 @@ public final class AppModel: ObservableObject {
                 SentAttachment(id: $0.id, name: $0.name, isImage: $0.isImage, imageData: nil)
             }
             return TranscriptEntry(id: entry.id, rowID: entry.rowID, role: entry.role,
-                                   text: entry.text, at: entry.at, tool: entry.tool,
-                                   attachments: attachments)
+                                   presentation: entry.presentation, text: entry.text, at: entry.at,
+                                   tool: entry.tool, attachments: attachments, botMessage: entry.botMessage)
         }
         recentTranscripts[id] = RecentTranscript(entries: stripped, earlierCursor: cursor, total: total)
         recentTranscriptOrder.removeAll { $0 == id }
@@ -2889,15 +2907,13 @@ public final class AppModel: ObservableObject {
     /// page load — holding those up on I/O would trade a visible speed-up for a cache. The store is
     /// an actor, so the writes serialize there, and a failure only means the next launch misses.
     private func cacheTranscriptSoon(_ id: SessionID?) {
-        guard let id, !draftSessionIDs.contains(id), !transcript.isEmpty else { return }
+        guard !cacheBusy, let id, !draftSessionIDs.contains(id), !transcript.isEmpty else { return }
         let entries = transcript
         let cursor = earlierCursor
         let total = historyTotal
-        let previous = cacheWriteTask
         let cache = diskCache
-        cacheWriteTask = Task {
-            _ = await previous?.value
-            await cache.storeMessages(entries, for: id, cursor: cursor, total: total)
+        cacheWrites.enqueue(CacheWriteKey(store: ObjectIdentifier(cache), session: id)) {
+            _ = await cache.storeMessages(entries, for: id, cursor: cursor, total: total)
         }
     }
 
@@ -2974,9 +2990,8 @@ public final class AppModel: ObservableObject {
         transcriptOwner = selectedBotID
         turnRowStart = 0
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
-        liveTools = []
+        resetLiveReasoning()
+        liveToolStore.clear()
         isStreaming = false
         restoreContextUsage(for: selectedBotID, session: id)
         pendingRequests = []
@@ -3145,8 +3160,7 @@ public final class AppModel: ObservableObject {
         }
         if !isMidTurn {
             setStreamed("")
-            reasoningText = ""
-            liveTurnSteps = []
+            resetLiveReasoning()
             compactionNotice = nil
             isStreaming = true
             runningSessions.insert(sid)
@@ -3579,7 +3593,11 @@ public final class AppModel: ObservableObject {
         // A reset conversation must not come back from the disk cache either — that is exactly the
         // resurrection the in-memory cache already guards against.
         if let stored, !stored.isEmpty {
-            Task { await diskCache.discard(stored) }
+            let cache = diskCache
+            // A discard supersedes a queued snapshot for this session and follows any in-flight one.
+            cacheWrites.enqueue(CacheWriteKey(store: ObjectIdentifier(cache), session: stored)) {
+                await cache.discard(stored)
+            }
         }
         guard let stored, selectedSessionID == stored else { return }
         // The conversation on screen is the one just forgotten: leaving its bubbles up would let
@@ -3593,9 +3611,8 @@ public final class AppModel: ObservableObject {
         transcriptOwner = nil
         pendingRequests = []
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
-        liveTools = []
+        resetLiveReasoning()
+        liveToolStore.clear()
         isStreaming = false
         // The conversation this number was measured on is being forgotten, so the stored copy goes
         // with it: a reset chat must not reopen showing the size of the one that was deleted.
@@ -4523,26 +4540,11 @@ public final class AppModel: ObservableObject {
 
     // MARK: Unread
 
-    /// Consecutive tokens become one frame: the coalescer delivers `streamingText` at most once per
-    /// display frame (30 Hz cap), so a 300-token answer is ~30 publishes, not 300 full body passes.
-    private func appendStreamed(_ text: String) {
-        streamedText += text
-        if streamCoalescer == nil {
-            streamCoalescer = FrameCoalescer { [weak self] in
-                guard let self else { return }
-                if self.streamingText != self.streamedText { self.streamingText = self.streamedText }
-            }
-        }
-        streamCoalescer?.schedule()
-    }
-
-    /// Set both copies at once — every place that starts, resumes or ends a live turn — so the drawn
-    /// value can never trail the true one through a state change.
-    private func setStreamed(_ value: String) {
-        streamCoalescer?.cancel()
-        streamedText = value
-        if streamingText != value { streamingText = value }
-    }
+    private func appendStreamed(_ text: String) { liveTurn.appendStreamed(text) }
+    func appendReasoning(_ text: String) { liveTurn.appendReasoning(text) }
+    func flushPendingReasoning() { liveTurn.flushPendingReasoning() }
+    func resetLiveReasoning() { liveTurn.resetLiveReasoning() }
+    private func setStreamed(_ value: String) { liveTurn.setStreamed(value) }
 
     /// When each bot's conversation was last looked at, by this device.
     ///
@@ -6123,6 +6125,10 @@ public final class AppModel: ObservableObject {
             transcript = []
             transcriptOwner = nil
             selectedSessionID = nil
+            setStreamed("")
+            resetLiveReasoning()
+            liveToolStore.clear()
+            isStreaming = false
             modelLabel = nil
             modelProvider = nil
             await loadModelLabel()
@@ -6930,8 +6936,10 @@ public final class AppModel: ObservableObject {
         case .messageDelta(let session, let text):
             guard session == selectedSessionID else { return }
             beginLiveTurn()
-            isStreaming = true
-            runningSessions.insert(session)
+            // @Published sends even for an equal assignment (or a redundant Set insertion).
+            // The frame coalescer cannot help if these flags independently wake the whole app.
+            if !isStreaming { isStreaming = true }
+            if !runningSessions.contains(session) { runningSessions.insert(session) }
             appendStreamed(text)
         case .thinkingDelta(let session, let text):
             // Same stream discipline as the reply, a different destination: reasoning belongs
@@ -6939,15 +6947,9 @@ public final class AppModel: ObservableObject {
             // drops the heartbeat), so accumulated reasoning is only ever *added* to.
             guard session == selectedSessionID else { return }
             beginLiveTurn()
-            isStreaming = true
-            runningSessions.insert(session)
-            reasoningText += text
-            if case .thought(var segment)? = liveTurnSteps.last {
-                segment.text += text
-                liveTurnSteps[liveTurnSteps.count - 1] = .thought(segment)
-            } else {
-                liveTurnSteps.append(.thought(ThoughtSegment(id: "reasoning-\(UUID().uuidString)", text: text)))
-            }
+            if !isStreaming { isStreaming = true }
+            if !runningSessions.contains(session) { runningSessions.insert(session) }
+            appendReasoning(text)
         case .botMessage(_, let entry):
             // The host has already stored it — writing the row into the transcript this window draws
             // is the whole event. A row that a re-read landed first replaces itself by id, so the
@@ -6990,8 +6992,6 @@ public final class AppModel: ObservableObject {
             // sent is the turn it may now speak. `finalText` (not `text`) so a completion that
             // carries no body still speaks what the streamed deltas built.
             lastCompletion = TurnCompletion(session: session, text: finalText)
-            reasoningText = ""
-            liveTurnSteps = []
             sealedInterimKeys.removeAll()
             sealedCommentary.removeAll()
             runningSessions.remove(session)
@@ -7040,49 +7040,18 @@ public final class AppModel: ObservableObject {
         case .toolStart(let session, let name, let callID, let input):
             guard session == selectedSessionID else { return }
             beginLiveTurn()
-            isStreaming = true
-            runningSessions.insert(session)
-            // The card's label is the wire's `name`; the old projection rendered the literal word
-            // "tool" for every call. An unnamed call is said to be unknown rather than mislabelled.
-            let resolved = name.isEmpty ? "unknown tool" : name
-            // Server-side commentary is a courtesy, not a guarantee: `message.interim` only fires
-            // when the agent runtime offers the callback, and this host's provider does not. The
-            // words the model streamed *before* reaching for a tool are the same commentary, and
-            // they are about to be overwritten by the answer — so they are sealed here.
+            if !isStreaming { isStreaming = true }
+            if !runningSessions.contains(session) { runningSessions.insert(session) }
+            // Seal commentary before the call, then retain the ordered tool step.
             sealCommentary()
-            if let index = liveTools.firstIndex(where: { $0.id == callID }) {
-                // ACP omits the title on follow-up updates. The host now fills it in, but an older
-                // host sends it empty: an update must not rename a call this client already knows
-                // (`unknown tool` over a known `bash` is the row the owner asked about).
-                if !name.isEmpty { liveTools[index].name = name }
-                liveTools[index].input = input
-                liveTools[index].isRunning = true
-            } else {
-                liveTools.append(LiveTool(id: callID, name: resolved, input: input))
-            }
+            liveToolStore.start(callID: callID, name: name, input: input)
             noteActivityTool(callID)
         case .toolProgress(let session, let callID, let text):
             guard session == selectedSessionID else { return }
-            if let index = liveTools.firstIndex(where: { $0.id == callID }) {
-                liveTools[index].output = text
-            }
+            liveToolStore.progress(callID: callID, text: text)
         case .toolComplete(let session, let name, let callID, let output, _, let durationMS):
             guard session == selectedSessionID else { return }
-            if let index = liveTools.firstIndex(where: { $0.id == callID }) {
-                if let name, !name.isEmpty { liveTools[index].name = name }
-                liveTools[index].output = output
-                liveTools[index].isRunning = false
-                liveTools[index].durationMS = durationMS
-            } else {
-                // A completion whose start this client never saw — a replayed event, or a tool
-                // that began before the socket reattached — still deserves a row with its name.
-                let resolved = (name?.isEmpty == false ? name : nil) ?? "unknown tool"
-                liveTools.append(LiveTool(id: callID,
-                                          name: resolved,
-                                          output: output,
-                                          isRunning: false,
-                                          durationMS: durationMS))
-            }
+            liveToolStore.complete(callID: callID, name: name, output: output, durationMS: durationMS)
             noteActivityTool(callID)
         case .request(let request):
             // A question about a session the user is not looking at would sit under the wrong
@@ -7094,6 +7063,8 @@ public final class AppModel: ObservableObject {
                 return
             }
             guard !pendingRequests.contains(where: { $0.id == request.id }) else { return }
+            // Show all thoughts that preceded an approval before waiting for the user's answer.
+            flushPendingReasoning()
             pendingRequests.append(request)
             if let bot = botFor(request) {
                 harnessPending[bot, default: []].removeAll { $0.id == request.id }
@@ -7157,8 +7128,7 @@ public final class AppModel: ObservableObject {
             // more (the socket closes, and the next frame is the *next* turn's).
             isStreaming = false
             runningSessions.remove(named)
-            reasoningText = ""
-            liveTurnSteps = []
+            resetLiveReasoning()
             ClientLog.note("host reported an error: \(message)", level: .error, category: "gateway")
         case .unknown:
             // `replay.gap`: the daemon's ring rolled past frames this client was owed, and the one
@@ -7198,14 +7168,14 @@ public final class AppModel: ObservableObject {
             // `error` belongs here: a failed turn is a bot that is blocked on its own face, and the
             // event names the session, which is how this launch knows which bot it was.
             guard let bot = sessionBots[session] ?? (session == selectedSessionID ? selectedBotID : nil) else { return }
-            botActivityTracker.apply(event, bot: bot)
+            updateActivity(for: bot) { $0.apply(event, bot: bot) }
             holdDone(for: bot)
         case .request(let request):
             // Waiting is a run paused on the user. A request that names no session still blocks the
             // run the app is showing, so it is the open bot's.
             let session = Self.sessionID(of: request)
             guard let bot = session.flatMap({ sessionBots[$0] }) ?? selectedBotID else { return }
-            botActivityTracker.apply(event, bot: bot)
+            updateActivity(for: bot) { $0.apply(event, bot: bot) }
             holdDone(for: bot)
         case .ready, .state, .requestCancelled, .contextUsage, .turnUsage, .sessionUpdated,
              .reactionUpdated, .botMessage, .unknown:
@@ -7225,11 +7195,23 @@ public final class AppModel: ObservableObject {
     private func syncActivityWithRunState() {
         guard let bot = selectedBotID else { return }
         if let session = selectedSessionID { sessionBots[session] = bot }
-        botActivityTracker.setStreaming(
-            isStreaming || isCompressing || runningSessions.contains(selectedSessionID ?? ""),
-            for: bot)
-        botActivityTracker.setWaitingOnUser(!pendingRequests.isEmpty, for: bot)
+        let streaming = isStreaming || isCompressing || runningSessions.contains(selectedSessionID ?? "")
+        let waiting = !pendingRequests.isEmpty
+        updateActivity(for: bot) {
+            $0.setStreaming(streaming, for: bot)
+            $0.setWaitingOnUser(waiting, for: bot)
+        }
         holdDone(for: bot)
+    }
+
+    /// Reduce a bot's activity locally and publish only a real state transition. Every frame still
+    /// reaches the reducer, including the first token, failures and tool progress. Comparing the
+    /// full State (not just its face) also preserves turn-clock and waiting/terminal changes.
+    private func updateActivity(for bot: BotID, _ update: (inout BotActivityTracker) -> Void) {
+        let before = botActivityTracker.state(for: bot)
+        var next = botActivityTracker
+        update(&next)
+        if next.state(for: bot) != before { botActivityTracker = next }
     }
 
     /// Keep the `done` hold honest on screen: schedule the redraw that ends it, or cancel one a new
@@ -7359,7 +7341,7 @@ public final class AppModel: ObservableObject {
     private func flushLiveTools() {
         guard !liveTools.isEmpty else { return }
         transcript.append(contentsOf: liveTools.map(Self.toolEntry(for:)))
-        liveTools = []
+        liveToolStore.clear()
     }
 
     /// The cards of the running turn, as transcript rows.
@@ -7485,7 +7467,7 @@ public final class AppModel: ObservableObject {
     /// tool is running (thinking, writing, or between calls).
     public var currentLiveTool: LiveTool? { liveTools.last(where: { $0.isRunning }) }
 
-    public var runningLiveToolIDs: Set<String> { Set(liveTools.filter(\.isRunning).map(\.id)) }
+    public var runningLiveToolIDs: Set<String> { liveToolStore.runningRowIDs }
 
     public var visibleLiveToolEntries: [TranscriptEntry] {
         TranscriptVisibility.showsLiveCards(showToolCalls: showToolCalls, hasLiveTools: !liveTools.isEmpty)
@@ -7510,6 +7492,7 @@ public final class AppModel: ObservableObject {
     /// Move the running turn's timeline (thought segments and tool cards) into the transcript in
     /// order. Any tool that arrived without a timeline entry still lands at the end.
     private func flushLiveTurnStep() {
+        flushPendingReasoning()
         var entries: [TranscriptEntry] = []
         var seenTools = Set<String>()
         for item in liveTurnSteps {
@@ -7527,20 +7510,22 @@ public final class AppModel: ObservableObject {
             entries.append(Self.toolEntry(for: tool))
         }
         if !entries.isEmpty { transcript.append(contentsOf: entries) }
-        liveTools = []
-        liveTurnSteps = []
-        reasoningText = ""
+        liveToolStore.clear()
+        resetLiveReasoning()
     }
 
     /// The agent's task board for the conversation on screen.
     ///
-    /// Recomputed from the rows themselves — the running turn's cards first, then the loaded
+    /// Derived from the rows themselves — the running turn's cards first, then the loaded
     /// transcript — so a resume, a paging adopt or a bot switch all end at the board the host
-    /// actually has. Never accumulated: a closed loop of appends is exactly what goes stale when
+    /// actually has. The memo is invalidated by every transcript write, never accumulated when
     /// history is reloaded under the reader. Nil means the session has no board, and the strip
     /// above the composer is not drawn at all.
+    private var historicalTaskBoardMemo = HistoricalTaskBoardMemo()
+
     public var taskBoard: TodoBoard? {
-        TodoBoard.board(from: transcript, live: liveToolEntries)
+        if let board = liveToolStore.boardState.board { return board }
+        return historicalTaskBoardMemo.board(from: transcript)
     }
 
     /// The owner's own words for the turn in flight, or nil when nothing is running.

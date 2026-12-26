@@ -14,8 +14,9 @@ class RepliesAreChatBlocks(unittest.TestCase):
     def test_table_stops_at_both_native_code_fences(self):
         source = read("Sources/DuneKit/MarkdownTable.swift")
         row = source.split("func isRowLine(", 1)[1].split("return splitCells", 1)[0]
-        for marker in ("~~~", "```"):
-            self.assertIn(f'!trimmed.hasPrefix("{marker}")', row)
+        self.assertIn('!trimmed.hasPrefix("~~~")', row)
+        self.assertIn('trimmed.hasPrefix("```")', row)
+        self.assertIn('!trimmed.drop(while: { $0 == "`" }).contains("`")', row)
 
     def test_native_list_markers_limit_digits_in_both_parsers(self):
         for path in ("Sources/DuneRender/IncrementalMarkdown.swift", "Sources/DuneKit/MarkdownTable.swift"):
@@ -25,7 +26,10 @@ class RepliesAreChatBlocks(unittest.TestCase):
         source = read("Sources/DuneKit/MarkdownTable.swift")
         row = source.split("public static func isRowLine", 1)[1].split("return splitCells", 1)[0]
         self.assertIn('Int(digits) != nil', row)
-        self.assertIn('trimmed.dropFirst(digits.count).hasPrefix(". ")', row)
+        render = read("Sources/DuneRender/IncrementalMarkdown.swift")
+        for marker in (". ", r".\t"):
+            self.assertIn(f'rest.hasPrefix("{marker}")', row)
+            self.assertIn(f'rest.hasPrefix("{marker}")', render)
 
     def test_code_fence_limits_closing_indent_to_three_spaces(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
@@ -43,8 +47,10 @@ class RepliesAreChatBlocks(unittest.TestCase):
 
     def test_rule_requires_three_matching_markers(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
+        self.assertIn("let ruleLine = line.dropFirst(openingIndent)", source)
+        self.assertIn("if let marker = ruleLine.first", source)
         self.assertIn('marker == "-" || marker == "*" || marker == "_"', source)
-        self.assertIn(r'line.filter { $0 != " " && $0 != "\t" }', source)
+        self.assertIn(r'ruleLine.filter { $0 != " " && $0 != "\t" }', source)
         self.assertIn('markers.count >= 3', source)
         self.assertIn('markers.allSatisfy({ $0 == marker })', source)
 
@@ -101,9 +107,9 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
         self.assertIn("public var currentLiveTool: LiveTool? { liveTools.last(where: { $0.isRunning }) }", model)
 
     def test_both_shells_hand_the_step_to_the_status_row(self) -> None:
-        self.assertIn("liveToolPhrase: model.currentLiveTool?.phrase",
+        self.assertIn("let liveToolPhrase = model.currentLiveTool?.phrase",
                       read("Apps/DuneMobile/Views/ConversationScreen.swift"))
-        self.assertIn("step: app.model.currentLiveTool?.phrase",
+        self.assertIn("step: liveToolPhrase",
                       read("Apps/DuneMobile/Chat/ChatRowView.swift"))
         self.assertIn("step: model.currentLiveTool?.phrase",
                       read("Apps/DuneMac/Conversation/TranscriptScroll.swift"))

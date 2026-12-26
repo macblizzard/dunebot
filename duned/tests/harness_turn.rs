@@ -729,6 +729,10 @@ fn a_dead_harness_reports_an_error_and_the_next_send_respawns() {
         .and_then(|(_, data)| data["__id"].as_str())
         .expect("the turn's frames are numbered")
         .to_string();
+    // The SSE terminal frame describes the finished turn; the hub settles/releases its slot
+    // immediately afterwards. Wait on the authoritative registry before requiring a fresh
+    // (unqueued) POST, rather than racing a 202 during that short hand-off.
+    wait_registry_idle(server.addr, &server.token, "aria");
     let rx2 = open_stream_from(server.addr, "aria", &server.token, Some(&last_id));
     let (status, accepted) = request(
         server.addr,
@@ -1826,6 +1830,11 @@ fn send_until_idle(port: u16, token: &str, bot: &str, text: &str) {
         Some(&serde_json::json!({ "text": text })),
     );
     assert_eq!(status, 200, "{accepted}");
+    wait_registry_idle(port, token, bot);
+}
+
+/// The registry, not the SSE hand-off, tells a test when a new send can claim the slot.
+fn wait_registry_idle(port: u16, token: &str, bot: &str) {
     let deadline = std::time::Instant::now() + TIMEOUT;
     loop {
         let (status, turn) = request(port, "GET", &format!("/v1/bots/{bot}/turn"), token, None);

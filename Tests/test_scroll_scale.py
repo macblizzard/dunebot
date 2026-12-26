@@ -128,7 +128,8 @@ class RowIdentityIsTheMessageId(unittest.TestCase):
         self.assertIn("case .toolRun(let run): return run.id", GROUPING)
 
     def test_both_lists_key_on_that_id(self) -> None:
-        self.assertIn("rowCache.rows(model.visibleTranscript,", IOS_SCREEN)
+        self.assertIn("let visibleTranscript = model.visibleTranscript", IOS_SCREEN)
+        self.assertIn("rowCache.rows(visibleTranscript,", IOS_SCREEN)
         model = (ROOT / "Apps" / "DuneMobile" / "Chat" / "ChatRowModel.swift").read_text(encoding="utf-8")
         self.assertIn("ChatRowModel(id: entry.id,", model)
         self.assertIn("makeFixedRow(id: run.id,", model)

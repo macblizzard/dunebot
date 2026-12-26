@@ -221,8 +221,9 @@ public struct IncrementalMarkdown: Sendable {
                 continue
             }
 
-            if let marker = line.first, marker == "-" || marker == "*" || marker == "_" {
-                let markers = line.filter { $0 != " " && $0 != "\t" }
+            let ruleLine = line.dropFirst(openingIndent)
+            if let marker = ruleLine.first, marker == "-" || marker == "*" || marker == "_" {
+                let markers = ruleLine.filter { $0 != " " && $0 != "\t" }
                 if markers.count >= 3, markers.allSatisfy({ $0 == marker }) {
                     flushParagraph()
                     append(.rule, at: lineOffset)
@@ -295,7 +296,7 @@ public struct IncrementalMarkdown: Sendable {
         let digits = content.prefix(while: { $0.isNumber })
         guard !digits.isEmpty, digits.count <= 9, let number = Int(digits) else { return nil }
         let rest = content.dropFirst(digits.count)
-        guard rest.hasPrefix(". ") else { return nil }
+        guard rest.hasPrefix(". ") || rest.hasPrefix(".\t") else { return nil }
         return (number, String(rest.dropFirst(2)))
     }
 

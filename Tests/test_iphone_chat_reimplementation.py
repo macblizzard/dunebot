@@ -329,7 +329,7 @@ class RegressionCoverageExistsInSwift(unittest.TestCase):
 class RunningLiveToolsAreOnlyTheRunningOnes(unittest.TestCase):
     def test_the_model_exposes_only_running_live_tool_ids(self) -> None:
         self.assertIn(
-            "public var runningLiveToolIDs: Set<String> { Set(liveTools.filter(\\.isRunning).map(\\.id)) }",
+            "public var runningLiveToolIDs: Set<String> { liveToolStore.runningRowIDs }",
             APP_MODEL,
         )
 
@@ -341,9 +341,9 @@ class RunningLiveToolsAreOnlyTheRunningOnes(unittest.TestCase):
 
     def test_the_iphone_row_view_uses_running_ids_for_both_tool_card_paths(self) -> None:
         self.assertNotIn("visibleLiveToolEntries", ROWVIEW)
-        self.assertEqual(ROWVIEW.count("app.model.runningLiveToolIDs.contains(entry.id)"), 2)
+        self.assertEqual(ROWVIEW.count("runningToolIDs.contains(entry.id)"), 2)
         self.assertIn(
-            "isRunning: run.isRunning && app.model.runningLiveToolIDs.contains(entry.id)",
+            "isRunning: run.isRunning && runningToolIDs.contains(entry.id)",
             ROWVIEW,
         )
 

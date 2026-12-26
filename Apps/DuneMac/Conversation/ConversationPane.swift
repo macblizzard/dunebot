@@ -65,7 +65,8 @@ struct ConversationPane: View {
                     if model.selectedSessionID == nil {
                         ConversationEmptyState(model: model, store: store)
                     } else {
-                        TranscriptScroll(model: model,
+                        TranscriptScroll(model: model, liveTurn: model.liveTurn,
+                                         liveToolStore: model.liveToolStore,
                                          findToggleRequest: store.findToggleRequest,
                                          findRequest: store.findRequest,
                                          findSeed: store.findSeed,

@@ -193,7 +193,8 @@ class OneTrackerOneAccessor(unittest.TestCase):
         block = body("private func syncActivityWithRunState()", APP_MODEL)
         self.assertIn("setStreaming(", block)
         self.assertIn("isCompressing", block)
-        self.assertIn("setWaitingOnUser(!pendingRequests.isEmpty", block)
+        self.assertIn("let waiting = !pendingRequests.isEmpty", block)
+        self.assertIn("$0.setWaitingOnUser(waiting, for: bot)", block)
 
     def test_the_mac_forwards_the_same_answer(self) -> None:
         self.assertIn("func activity(for botID: BotID) -> BotAvatarActivity", WORKSPACE)

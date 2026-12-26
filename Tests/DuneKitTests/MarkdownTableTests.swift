@@ -205,6 +205,12 @@ final class MarkdownTableTests: XCTestCase {
         XCTAssertNil(parse("a | b\nnot a delimiter\n1 | 2"))
     }
 
+    func testTripleBacktickInlineCodeKeepsTableRows() {
+        let text = "a | b\n--- | ---\n```a|b``` | value\nx | y\n```sh title=A|B"
+        XCTAssertEqual(parse(text)?.consumed, 4)
+        XCTAssertEqual(parse(text)?.table.columnCount, 2)
+    }
+
     func testTableStopsBeforeFenceInfoContainingPipe() {
         let text = "a | b\n--- | ---\nx | y\n~~~sh title=A|B\necho hello\n~~~\nAfter"
         XCTAssertEqual(parse(text)?.consumed, 3)
@@ -247,6 +253,7 @@ final class MarkdownTableTests: XCTestCase {
     func testTableStopsBeforeNumberedStepsWithPipes() {
         XCTAssertTrue(MarkdownTableParser.isRowLine("0000000001. Record | Open"))
         XCTAssertFalse(MarkdownTableParser.isRowLine("123456789. Pick A | B"))
+        XCTAssertFalse(MarkdownTableParser.isRowLine("  12.\tPick A | B"))
         let text = "a | b\n--- | ---\n1.5 | value\n12. Pick A | B\n13. Continue"
         guard let result = parse(text) else { return XCTFail("expected a table") }
         XCTAssertEqual(result.consumed, 3)
