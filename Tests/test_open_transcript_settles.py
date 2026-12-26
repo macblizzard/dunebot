@@ -59,7 +59,8 @@ class AFinishedTurnLandsWithoutAnInteraction(unittest.TestCase):
         # persisted the answer yet when it answered `/turn`.
         self.assertIn('appendAssistantRow(id: "recovered-\\(bot)-\\(UUID().uuidString)"', body)
         self.assertIn("text: finalText", body)
-        self.assertIn("flushLiveTools()", body)
+        self.assertIn("flushLiveTurnStep()", body)
+        self.assertLess(body.index("flushLiveTurnStep()"), body.index("appendAssistantRow("))
         self.assertIn("_ = await refreshHarnessTranscript(bot)", body)
 
     def test_the_read_path_replaces_the_retry_that_reported_nothing(self) -> None:
@@ -83,8 +84,15 @@ class TheIndicatorClearsWhenTheTurnEnds(unittest.TestCase):
         streamed_at = self.body.index('setStreamed("")')
         # The row is written first; the clear of the live bubble has to come after it.
         self.assertLess(commit_at, streamed_at)
-        self.assertIn('reasoningText = ""', self.body)
-        self.assertIn("flushLiveTools()", self.body)
+        self.assertLess(self.body.index("flushLiveTurnStep()"), commit_at)
+        source = APPMODEL.read_text(encoding="utf-8")
+        flush = member(source, "private func flushLiveTurnStep()")
+        self.assertLess(flush.index("flushPendingReasoning()"), flush.index("for item in liveTurnSteps"))
+        self.assertIn("resetLiveReasoning()", flush)
+        reset = member(source, "func resetLiveReasoning()")
+        self.assertIn('pendingReasoningText = ""', reset)
+        self.assertIn('reasoningText = ""', reset)
+        self.assertIn("liveTurnSteps = []", reset)
         self.assertIn("sealedInterimKeys.removeAll()", self.body)
 
     def test_the_pane_is_told_to_land_on_the_new_rows(self) -> None:
