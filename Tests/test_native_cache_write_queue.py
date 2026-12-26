@@ -5,6 +5,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text()
 QUEUE = (ROOT / "Sources/DuneAppKit/LatestCacheWriteQueue.swift").read_text()
+LIVE = (ROOT / "Sources/DuneAppKit/LiveTurnStore.swift").read_text()
 
 
 class NativeCacheWriteQueueTests(unittest.TestCase):
@@ -28,8 +29,8 @@ class NativeCacheWriteQueueTests(unittest.TestCase):
         note = MODEL.split("private func noteWireEvent(", 1)[1].split("private static func wireEventLabel(", 1)[0]
         self.assertIn("Self.wireEventLabel(event)", note)
         self.assertNotIn("String(describing: event)", note)
-        self.assertIn("recordLiveTextDelta(reasoning: true)", MODEL)
-        self.assertIn("recordLiveTextPublication(reasoning: true)", MODEL)
+        self.assertIn("recordLiveTextDelta(reasoning: true)", LIVE)
+        self.assertIn("recordLiveTextPublication(reasoning: true)", LIVE)
 
 
 if __name__ == "__main__":
