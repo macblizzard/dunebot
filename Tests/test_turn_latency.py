@@ -248,10 +248,18 @@ class TheAppSubscribesBeforeItSends(unittest.TestCase):
         # And the client's `ensureStream` really waits: it parks a continuation the dial resumes.
         ensure = block(CLIENT, "public func ensureStream(bot: String, session attribution: SessionID) async throws {",
                        "\n    }\n")
-        self.assertIn("if streamOpen { return }", ensure)
-        self.assertIn("openWaiters.append(continuation)", ensure)
-        self.assertIn("for waiter in opened { waiter.resume() }", CLIENT,
-                      "the dial resumes them when the stream answers 200")
+        self.assertIn("withCheckedThrowingContinuation", ensure)
+        self.assertLess(ensure.index("startSubscription(bot: name, session: attribution)"),
+                        ensure.index("if streamOpen {"),
+                        "only the selected stream can release this send")
+        self.assertIn("if streamOpen {\n                    continuation.resume()\n                } else {\n                    openWaiters[id] = continuation", ensure)
+        read = block(CLIENT, "private func read(bot: String, generation gen: Int) async throws {",
+                     "private func failOpenWaiters(")
+        open_stream = read.index("endpoint.credential.openStream(request)")
+        ownership = read.index("guard gen == generation, !Task.isCancelled else", open_stream)
+        response = read.index("guard http.statusCode == 200 else", ownership)
+        resume = read.index("for waiter in opened.values { waiter.resume() }", response)
+        self.assertLess(ownership, resume, "a replaced dial must not release the current subscription")
 
     def test_a_send_still_happens_when_the_stream_cannot_open(self) -> None:
         submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws {",
@@ -283,10 +291,20 @@ class TheAppSubscribesBeforeItSends(unittest.TestCase):
         self.assertIn("the turn is still working", silence)
         self.assertIn("public static let quietStreamThreshold: TimeInterval = 20", CLIENT)
         watchdog = block(CLIENT, "let watchdog = Task { [weak self] in", "\n        }\n")
-        self.assertIn("if stale {", watchdog)
-        self.assertIn("await self?.redial()", watchdog)
-        self.assertNotIn("noteQuietStream(bot: bot)\n                    await self?.redial()", watchdog,
-                         "the 20-second log line is not a re-dial trigger")
+        self.assertIn("await self?.noteQuietStream(bot: bot, generation: gen)", watchdog)
+        self.assertIn("await self?.redialIfStale(bot: bot, generation: gen)", watchdog)
+        self.assertNotIn("await self?.redial()", watchdog,
+                         "do not re-dial in a separate actor turn after a heartbeat check")
+        atomic = block(CLIENT, "private func redialIfStale(bot: String, generation gen: Int) -> Bool {",
+                       "\n    }\n")
+        self.assertLess(atomic.index("guard streamIsStale(bot: bot, generation: gen)"),
+                        atomic.index("redialCurrentSubscription()"))
+        self.assertNotIn("await ", atomic)
+        stale = block(CLIENT, "private func streamIsStale(bot: String, generation gen: Int) -> Bool {",
+                      "\n    }\n")
+        self.assertIn("guard gen == generation, subscribed == bot, streamOpen", stale)
+        self.assertIn("guard silent >= Self.heartbeatTimeout", stale,
+                      "the 20-second quiet note is not a re-dial trigger")
 
 
 if __name__ == "__main__":

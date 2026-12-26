@@ -134,6 +134,46 @@ class TheStreamClientExists(unittest.TestCase):
                       "/// Stop the subscription and close the stream.")
         self.assertIn("resumeID = nil", start)
 
+    def test_dial_state_and_waiters_are_owned_by_the_current_generation(self):
+        run = block(CLIENT, "private func run(bot: String, generation gen: Int) async {",
+                    "private func settleTurnIfEnded(")
+        self.assertRegex(run, r"catch is CancellationError\s*\{\s*guard gen == generation else")
+        self.assertRegex(run, r"catch\s*\{\s*guard gen == generation, !Task.isCancelled else")
+        self.assertIn("if gen == generation {", run)
+        read = block(CLIENT, "private func read(bot: String, generation gen: Int) async throws {",
+                     "private func failOpenWaiters(")
+        self.assertIn("if gen == generation { streamOpen = false }", read)
+        # A stopped credential read or socket open cannot claim the replacement stream.
+        for suspended in ("let endpoint = try await endpoint()",
+                          "let (bytes, http) = try await endpoint.credential.openStream(request)"):
+            tail = read.split(suspended, 1)[1]
+            self.assertRegex(tail, r"^\s*guard gen == generation, !Task.isCancelled else")
+        self.assertIn("if gen == generation, let id = parser.lastEventID", read)
+
+    def test_ensure_stream_registers_and_cancels_only_its_own_waiter(self):
+        ensure = block(CLIENT, "public func ensureStream(", "/// Stop the subscription")
+        # The actor cannot interleave a different start between selecting and registering.
+        self.assertIn("startSubscription(bot: name, session: attribution)", ensure)
+        self.assertNotIn("await start(", ensure)
+        self.assertIn("withTaskCancellationHandler", ensure)
+        self.assertIn("openWaiters[id] = continuation", ensure)
+        self.assertIn("openWaiters.removeValue(forKey: id)?.resume(throwing: CancellationError())", ensure)
+
+    def test_overlapping_turn_status_reads_cannot_settle_a_new_or_already_finished_turn(self):
+        settle = block(CLIENT, "private func settleTurnIfEnded(", "public func redial()")
+        self.assertIn("let turn = liveTurnIDs[bot] else { return }", settle)
+        read = settle.index("await turnStatus(bot: bot)")
+        revalidate = settle.index("liveTurnIDs[bot] == turn", read)
+        remove = settle.index("liveTurnIDs.removeValue(forKey: bot)", revalidate)
+        self.assertGreater(remove, read)
+        self.assertGreater(revalidate, read)
+
+    def test_watchdog_checks_and_restarts_without_suspension(self):
+        redial = block(CLIENT, "private func redialIfStale(", "private func streamIsStale(")
+        self.assertIn("guard streamIsStale(bot: bot, generation: gen)", redial)
+        self.assertIn("redialCurrentSubscription()", redial)
+        self.assertNotIn("await ", redial)
+
 
 class TheFramingIsTheContract(unittest.TestCase):
     def test_the_fixture_stream_parses_frame_by_frame(self):

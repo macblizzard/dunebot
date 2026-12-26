@@ -180,9 +180,11 @@ class PrewarmHappensOnce(unittest.TestCase):
         self.assertNotIn("prewarm", client, "the events client asks the host to open a session")
         redial = block(client, "public func redial() async {", "\n    }\n")
         self.assertTrue(redial, "`redial` is gone")
-        self.assertIn("await self?.run(bot: bot, generation: gen)", redial)
-        self.assertNotIn("prewarm", redial)
-        self.assertNotIn("openNow", redial)
+        self.assertIn("redialCurrentSubscription()", redial)
+        restart = block(client, "private func redialCurrentSubscription() {", "\n    }\n")
+        self.assertIn("await self?.run(bot: bot, generation: gen)", restart)
+        self.assertNotIn("prewarm", restart)
+        self.assertNotIn("openNow", restart)
         # The recovery path is the same stream, re-dialled — never a fresh host session.
         stale = block(client, "private func streamIsStale(bot: String, generation gen: Int) -> Bool {",
                       "\n    }\n")
