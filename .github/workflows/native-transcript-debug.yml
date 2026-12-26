@@ -1,0 +1,51 @@
+name: Native transcript debug IPA
+
+on:
+  push:
+    branches: [debug/native-transcript-4e259ef]
+
+permissions:
+  contents: read
+
+jobs:
+  debug-ipa:
+    runs-on: macos-26-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+      - name: Archive iOS device Debug
+        run: |
+          set -o pipefail
+          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration Debug \
+            -destination 'generic/platform=iOS' -archivePath build/DuneMobile-debug.xcarchive \
+            -derivedDataPath build/debug-dd \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" PROVISIONING_PROFILE_SPECIFIER="" \
+            MARKETING_VERSION=0.1.839 CURRENT_PROJECT_VERSION=839 archive
+      - name: Package device IPA
+        run: |
+          set -euo pipefail
+          PRODUCT=$(python3 Tools/release/product_name.py)
+          APP=$(find build/DuneMobile-debug.xcarchive/Products/Applications -maxdepth 1 -name '*.app' -print -quit)
+          test -d "$APP"
+          EXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          lipo -archs "$APP/$EXEC" | grep -w arm64
+          mkdir -p Payload dist
+          cp -R "$APP" "Payload/$PRODUCT.app"
+          codesign --force --deep --sign - "Payload/$PRODUCT.app"
+          codesign --verify --deep --strict "Payload/$PRODUCT.app"
+          zip -qry "dist/$PRODUCT-debug-4e259ef.ipa" Payload
+          unzip -tq "dist/$PRODUCT-debug-4e259ef.ipa"
+          shasum -a 256 "dist/$PRODUCT-debug-4e259ef.ipa" | tee "dist/$PRODUCT-debug-4e259ef.sha256"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Dunebot-debug-4e259ef
+          path: dist/
+          if-no-files-found: error
+          retention-days: 2
