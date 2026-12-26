@@ -915,7 +915,7 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
         # The path the feature was missing: `begin` wrote the state once and nothing refreshed it,
         # so the lock screen held the frame from `request` until the turn ended.
         attach = body("func attach(to model: AppModel")
-        for source in ("model.$liveTools", "model.liveTurn.$streamingText", "model.liveTurn.$reasoningText"):
+        for source in ("model.liveToolStore.settledChanges", "model.liveTurn.$streamingText", "model.liveTurn.$reasoningText"):
             self.assertIn(source, attach)
         self.assertIn("self.progress()", attach)
         progress = body("private func progress()")
