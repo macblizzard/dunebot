@@ -288,7 +288,11 @@ class TheModelSheetFollowsTheHarness(unittest.TestCase):
                           "\n    /// Take the catalogue's context window")
         self.assertTrue(catalogue)
         self.assertIn("try await client.modelCatalogue(bot: botID)", catalogue)
-        self.assertIn("if botID == selectedBotID { applyCatalogueWindow(catalogue) }", catalogue)
+        self.assertIn("if navigationIsCurrent(epoch, bot: botID) { applyCatalogueWindow(catalogue) }", catalogue)
+        self.assertLess(catalogue.index("let epoch = navigationEpoch"),
+                        catalogue.index("try await client.modelCatalogue(bot: botID)"))
+        self.assertIn("epoch == navigationEpoch && bot == selectedBotID", APP_MODEL)
+        self.assertIn("!Task.isCancelled && navigationOwns(epoch, bot: bot)", APP_MODEL)
         self.assertIn('bridgeGET("v1/models?bot=', POINTER)
 
     def test_a_harness_catalogue_can_be_asked_for_before_a_bot_exists(self) -> None:
