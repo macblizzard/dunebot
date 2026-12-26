@@ -31,7 +31,8 @@ class TranscriptProjectionMemoTests(unittest.TestCase):
         self.assertIn("return assemble(historical: historical, config: config)", MODEL)
 
     def test_dirty_rows_reuse_drafts_but_recompute_neighbour_layout(self):
-        self.assertIn("draftMemo.resolve(rows, configuration: config.historicalConfiguration", MODEL)
+        self.assertIn("draftMemo.resolve(inputs, configuration: config.draftConfiguration)", MODEL)
+        self.assertIn("build($0.row)", MODEL)
         self.assertIn("makeDrafts(from: [$0], config: config)", MODEL)
         self.assertIn("ChatRowBuilder.applyRunsAndGaps(drafts.map", MODEL)
         self.assertIn("recordRowDraftProjection(hits: result.hits, misses: result.misses)", MODEL)
@@ -39,6 +40,20 @@ class TranscriptProjectionMemoTests(unittest.TestCase):
         self.assertIn("previous.row == row", memo)
         self.assertIn("cached = next", memo)
         self.assertIn("rows.count - limit", memo)
+
+    def test_local_state_only_invalidates_own_draft(self):
+        scope = MODEL.split("var draftConfiguration: Self", 1)[1].split("\n    }", 1)[0]
+        for name in ("reactions", "cardStates", "collapsedReasoning", "expandedTools",
+                     "expandedToolRuns", "collapsedCommentary", "expandedBodies",
+                     "runningToolIDs", "selectedSearchID", "readAloudEntryID"):
+            self.assertIn("copy." + name + " =", scope)
+            self.assertIn("config." + name, MODEL.split("private struct EntryDependencies", 1)[1].split("    func rows(", 1)[0])
+        for name in ("isStreaming", "rowWidth", "transcriptGeneration", "selectedSessionID",
+                     "cardsEnabled", "a2uiEnabled", "measurementEnvironment"):
+            self.assertNotIn("copy." + name + " =", scope)
+        self.assertIn("run.entries.map { EntryDependencies($0.id, config: config) }", MODEL)
+        self.assertIn("cardIndex.states(for: entry.id)", MODEL)
+        self.assertIn("DraftInput(row: row, dependencies: dependencies)", MODEL)
 
     def test_measurement_environment_invalidates_cache_and_controller(self):
         for needle in ("TypeScale.factor", "preferredContentSizeCategory.rawValue",
