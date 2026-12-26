@@ -46,6 +46,12 @@ final class IncrementalMarkdownTests: XCTestCase {
         ])
     }
 
+    func testIndentedRulesTakePrecedenceOverBullets() {
+        XCTAssertEqual(IncrementalMarkdown.parse("Before\n ---\n  ___\n   * * *\nAfter"),
+                       [.paragraph("Before"), .rule, .rule, .rule, .paragraph("After")])
+        XCTAssertEqual(IncrementalMarkdown.parse("    ---"), [.paragraph("---")])
+    }
+
     func testRepeatedAndSpacedRuleMarkers() {
         let blocks = IncrementalMarkdown.parse("Before\n----\n___\n* * *\nAfter")
         XCTAssertEqual(blocks, [.paragraph("Before"), .rule, .rule, .rule, .paragraph("After")])
