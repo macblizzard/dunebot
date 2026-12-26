@@ -42,6 +42,9 @@ public enum TranscriptBuildMeter {
         public var worstSliceNote = ""
         /// Pages that landed: the fill and the "load earlier" row.
         public var pageLands = 0
+        public var historicalProjectionHits = 0
+        public var historicalProjectionMisses = 0
+        public var historicalRowsMeasured = 0
         /// Markdown parses served from the shared store instead of the parser.
         public var markdownHits = 0
         public var markdownMisses = 0
@@ -58,7 +61,8 @@ public enum TranscriptBuildMeter {
                 + " payload \(ms(payloadNS)) ms / \(payloadParses) calls / "
                 + "\(payloadBytes / 1024) KiB, worst slice \(ms(worstSliceNS)) ms"
                 + (worstSliceNote.isEmpty ? "" : " [\(worstSliceNote)]")
-                + ", pages \(pageLands)"
+                + ", pages \(pageLands), historical projection \(historicalProjectionHits) hit/"
+                + "\(historicalProjectionMisses) miss (\(historicalRowsMeasured) rows measured)"
         }
     }
 
@@ -90,6 +94,18 @@ public enum TranscriptBuildMeter {
         lock.lock()
         mutate(&current)
         lock.unlock()
+    }
+
+    /// The iOS fixed-height projection is a second stage after grouping. Track its reuse
+    /// independently: a grouping hit does not imply that TextKit measurement was skipped.
+    public static func recordHistoricalProjection(hit: Bool, rows: Int) {
+        count {
+            if hit { $0.historicalProjectionHits += 1 }
+            else {
+                $0.historicalProjectionMisses += 1
+                $0.historicalRowsMeasured += rows
+            }
+        }
     }
 
     /// Called at the end of every build: rolls the report over when it is due.

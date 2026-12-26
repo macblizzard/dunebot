@@ -6930,8 +6930,10 @@ public final class AppModel: ObservableObject {
         case .messageDelta(let session, let text):
             guard session == selectedSessionID else { return }
             beginLiveTurn()
-            isStreaming = true
-            runningSessions.insert(session)
+            // @Published sends even for an equal assignment (or a redundant Set insertion).
+            // The frame coalescer cannot help if these flags independently wake the whole app.
+            if !isStreaming { isStreaming = true }
+            if !runningSessions.contains(session) { runningSessions.insert(session) }
             appendStreamed(text)
         case .thinkingDelta(let session, let text):
             // Same stream discipline as the reply, a different destination: reasoning belongs
@@ -6939,8 +6941,8 @@ public final class AppModel: ObservableObject {
             // drops the heartbeat), so accumulated reasoning is only ever *added* to.
             guard session == selectedSessionID else { return }
             beginLiveTurn()
-            isStreaming = true
-            runningSessions.insert(session)
+            if !isStreaming { isStreaming = true }
+            if !runningSessions.contains(session) { runningSessions.insert(session) }
             reasoningText += text
             if case .thought(var segment)? = liveTurnSteps.last {
                 segment.text += text
@@ -7198,14 +7200,14 @@ public final class AppModel: ObservableObject {
             // `error` belongs here: a failed turn is a bot that is blocked on its own face, and the
             // event names the session, which is how this launch knows which bot it was.
             guard let bot = sessionBots[session] ?? (session == selectedSessionID ? selectedBotID : nil) else { return }
-            botActivityTracker.apply(event, bot: bot)
+            updateActivity(for: bot) { $0.apply(event, bot: bot) }
             holdDone(for: bot)
         case .request(let request):
             // Waiting is a run paused on the user. A request that names no session still blocks the
             // run the app is showing, so it is the open bot's.
             let session = Self.sessionID(of: request)
             guard let bot = session.flatMap({ sessionBots[$0] }) ?? selectedBotID else { return }
-            botActivityTracker.apply(event, bot: bot)
+            updateActivity(for: bot) { $0.apply(event, bot: bot) }
             holdDone(for: bot)
         case .ready, .state, .requestCancelled, .contextUsage, .turnUsage, .sessionUpdated,
              .reactionUpdated, .botMessage, .unknown:
@@ -7225,11 +7227,23 @@ public final class AppModel: ObservableObject {
     private func syncActivityWithRunState() {
         guard let bot = selectedBotID else { return }
         if let session = selectedSessionID { sessionBots[session] = bot }
-        botActivityTracker.setStreaming(
-            isStreaming || isCompressing || runningSessions.contains(selectedSessionID ?? ""),
-            for: bot)
-        botActivityTracker.setWaitingOnUser(!pendingRequests.isEmpty, for: bot)
+        let streaming = isStreaming || isCompressing || runningSessions.contains(selectedSessionID ?? "")
+        let waiting = !pendingRequests.isEmpty
+        updateActivity(for: bot) {
+            $0.setStreaming(streaming, for: bot)
+            $0.setWaitingOnUser(waiting, for: bot)
+        }
         holdDone(for: bot)
+    }
+
+    /// Reduce a bot's activity locally and publish only a real state transition. Every frame still
+    /// reaches the reducer, including the first token, failures and tool progress. Comparing the
+    /// full State (not just its face) also preserves turn-clock and waiting/terminal changes.
+    private func updateActivity(for bot: BotID, _ update: (inout BotActivityTracker) -> Void) {
+        let before = botActivityTracker.state(for: bot)
+        var next = botActivityTracker
+        update(&next)
+        if next.state(for: bot) != before { botActivityTracker = next }
     }
 
     /// Keep the `done` hold honest on screen: schedule the redraw that ends it, or cancel one a new
