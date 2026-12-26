@@ -1,0 +1,22 @@
+name: Integrated final source regression
+
+on:
+  push:
+    branches: [test/parallel-stabilization-5fb931f]
+
+permissions:
+  contents: read
+
+jobs:
+  combined-source-guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install test dependencies
+        run: |
+          target="$RUNNER_TEMP/tests-py"
+          python3 -m pip install --quiet --target "$target" pytest pyyaml markdown-it-py
+          echo "PYTHONPATH=$target" >> "$GITHUB_ENV"
+      - name: Full Python regression suite
+        run: python3 -m pytest Tests -q
