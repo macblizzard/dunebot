@@ -219,7 +219,7 @@ fn numbered_line(line: &str) -> Option<(usize, &str)> {
     }
     let line = line.trim_start_matches(' ');
     let digits: String = line.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() {
+    if digits.is_empty() || digits.len() > 9 {
         return None;
     }
     let rest = line[digits.len()..].strip_prefix(". ")?;
@@ -1052,6 +1052,15 @@ mod tests {
 
     fn html_of(text: &str) -> String {
         render(text).into_string()
+    }
+
+    #[test]
+    fn long_numeric_identifiers_stay_literal() {
+        let body = html_of("0000000001. Record");
+        assert!(body.contains("0000000001. Record"), "{body}");
+        let table = html_of("Record | Status\n--- | ---\n0000000001. Record | Open");
+        assert!(table.contains("<td") && table.contains("0000000001. Record"), "{table}");
+        assert_eq!(numbered_line("123456789. Step"), Some((123456789, "Step")));
     }
 
     #[test]
