@@ -18,6 +18,10 @@ class RepliesAreChatBlocks(unittest.TestCase):
         self.assertIn('trimmed.hasPrefix("```")', row)
         self.assertIn('!trimmed.drop(while: { $0 == "`" }).contains("`")', row)
 
+    def test_native_list_markers_limit_digits_in_both_parsers(self):
+        for path in ("Sources/DuneRender/IncrementalMarkdown.swift", "Sources/DuneKit/MarkdownTable.swift"):
+            self.assertIn("digits.count <= 9", read(path))
+
     def test_table_stops_before_numbered_steps(self):
         source = read("Sources/DuneKit/MarkdownTable.swift")
         row = source.split("public static func isRowLine", 1)[1].split("return splitCells", 1)[0]
