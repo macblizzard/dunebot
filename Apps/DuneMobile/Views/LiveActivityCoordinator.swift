@@ -182,7 +182,7 @@ final class LiveActivityCoordinator: ObservableObject {
         // sources are mapped to a single line before they are compared, so the step is pushed when
         // it changes (a tool starts, the thinking stream opens, the reply starts streaming) and not
         // once per token.
-        Publishers.CombineLatest4(model.$liveTools,
+        Publishers.CombineLatest4(model.liveToolStore.settledChanges,
                                   model.liveTurn.$streamingText,
                                   model.liveTurn.$reasoningText,
                                   model.$botActivityTracker)

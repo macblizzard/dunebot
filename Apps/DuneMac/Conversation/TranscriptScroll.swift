@@ -11,6 +11,7 @@ import SwiftUI
 struct TranscriptScroll: View {
     @ObservedObject var model: AppModel
     @ObservedObject var liveTurn: LiveTurnStore
+    @ObservedObject var liveToolStore: LiveToolStore
     /// The other bot, when the pair sheet is open. A non-empty id is the sheet's whole state.
     @State private var pairPeer = ""
 
@@ -305,7 +306,7 @@ struct TranscriptScroll: View {
         rowCache.rows(model.visibleTranscript,
                       generation: model.transcriptGeneration,
                       appending: model.visibleLiveTurnEntries,
-                      running: Set(model.visibleLiveToolEntries.map(\.id)))
+                      running: model.runningLiveToolIDs)
     }
 
     /// Where a match is actually drawn.
@@ -888,7 +889,8 @@ private struct TranscriptScrollPreview: View {
     @StateObject private var store = PreviewWorkspace.store(.streaming)
 
     var body: some View {
-        TranscriptScroll(model: store.model, liveTurn: store.model.liveTurn)
+        TranscriptScroll(model: store.model, liveTurn: store.model.liveTurn,
+                         liveToolStore: store.model.liveToolStore)
             .frame(width: Geometry.conversationMeasure + 160, height: 620)
             .background(Tokens.canvas)
             .task { await store.attachPreviewHost() }

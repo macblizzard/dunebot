@@ -301,7 +301,8 @@ public final class AppModel: ObservableObject {
     /// state: at the end of the turn they are flushed into `transcript` as `.tool` rows
     /// (`flushLiveTools`), which is what makes them survive the next resume and keeps them above
     /// the answer instead of under it.
-    @Published public private(set) var liveTools: [LiveTool] = []
+    public let liveToolStore = LiveToolStore()
+    public var liveTools: [LiveTool] { liveToolStore.tools }
 
     /// One step of the running turn in the order it actually happened: a reasoning stretch, or a
     /// tool call. The transcript draws these inline (Thought blocks between tool rows) instead of
@@ -513,6 +514,7 @@ public final class AppModel: ObservableObject {
     /// Keeps the derived state in step with `transcript` in one place, so no call site has to
     /// remember which caches exist.
     private func transcriptDidChange(from old: [TranscriptEntry]) {
+        historicalTaskBoardMemo.invalidate()
         let sameGeneration = transcriptGeneration == transcriptGenerationSeen
         let splice = TranscriptSplices.detect(previous: old, entries: transcript,
                                               sameGeneration: sameGeneration)
@@ -2707,7 +2709,7 @@ public final class AppModel: ObservableObject {
         earlierAnchor = nil
         setStreamed("")
         resetLiveReasoning()
-        liveTools = []
+        liveToolStore.clear()
         isStreaming = false
         runningSessions = []
         pendingRequests = []
@@ -2802,7 +2804,7 @@ public final class AppModel: ObservableObject {
         turnRowStart = 0
         setStreamed("")
         resetLiveReasoning()
-        liveTools = []
+        liveToolStore.clear()
         isStreaming = false
         runningSessions = []
         contextUsed = nil
@@ -2989,7 +2991,7 @@ public final class AppModel: ObservableObject {
         turnRowStart = 0
         setStreamed("")
         resetLiveReasoning()
-        liveTools = []
+        liveToolStore.clear()
         isStreaming = false
         restoreContextUsage(for: selectedBotID, session: id)
         pendingRequests = []
@@ -3610,7 +3612,7 @@ public final class AppModel: ObservableObject {
         pendingRequests = []
         setStreamed("")
         resetLiveReasoning()
-        liveTools = []
+        liveToolStore.clear()
         isStreaming = false
         // The conversation this number was measured on is being forgotten, so the stored copy goes
         // with it: a reset chat must not reopen showing the size of the one that was deleted.
@@ -6125,7 +6127,7 @@ public final class AppModel: ObservableObject {
             selectedSessionID = nil
             setStreamed("")
             resetLiveReasoning()
-            liveTools = []
+            liveToolStore.clear()
             isStreaming = false
             modelLabel = nil
             modelProvider = nil
@@ -7038,50 +7040,18 @@ public final class AppModel: ObservableObject {
         case .toolStart(let session, let name, let callID, let input):
             guard session == selectedSessionID else { return }
             beginLiveTurn()
-            isStreaming = true
-            runningSessions.insert(session)
-            // The card's label is the wire's `name`; the old projection rendered the literal word
-            // "tool" for every call. An unnamed call is said to be unknown rather than mislabelled.
-            let resolved = name.isEmpty ? "unknown tool" : name
-            // Server-side commentary is a courtesy, not a guarantee: `message.interim` only fires
-            // when the agent runtime offers the callback, and this host's provider does not. The
-            // words the model streamed *before* reaching for a tool are the same commentary, and
-            // they are about to be overwritten by the answer — so they are sealed here.
+            if !isStreaming { isStreaming = true }
+            if !runningSessions.contains(session) { runningSessions.insert(session) }
+            // Seal commentary before the call, then retain the ordered tool step.
             sealCommentary()
-            if let index = liveTools.firstIndex(where: { $0.id == callID }) {
-                // ACP omits the title on follow-up updates. The host now fills it in, but an older
-                // host sends it empty: an update must not rename a call this client already knows
-                // (`unknown tool` over a known `bash` is the row the owner asked about).
-                if !name.isEmpty { liveTools[index].name = name }
-                liveTools[index].input = input
-                liveTools[index].isRunning = true
-            } else {
-                liveTools.append(LiveTool(id: callID, name: resolved, input: input))
-            }
+            liveToolStore.start(callID: callID, name: name, input: input)
             noteActivityTool(callID)
         case .toolProgress(let session, let callID, let text):
             guard session == selectedSessionID else { return }
-            if let index = liveTools.firstIndex(where: { $0.id == callID }),
-               liveTools[index].output != text {
-                liveTools[index].output = text
-            }
+            liveToolStore.progress(callID: callID, text: text)
         case .toolComplete(let session, let name, let callID, let output, _, let durationMS):
             guard session == selectedSessionID else { return }
-            if let index = liveTools.firstIndex(where: { $0.id == callID }) {
-                if let name, !name.isEmpty { liveTools[index].name = name }
-                liveTools[index].output = output
-                liveTools[index].isRunning = false
-                liveTools[index].durationMS = durationMS
-            } else {
-                // A completion whose start this client never saw — a replayed event, or a tool
-                // that began before the socket reattached — still deserves a row with its name.
-                let resolved = (name?.isEmpty == false ? name : nil) ?? "unknown tool"
-                liveTools.append(LiveTool(id: callID,
-                                          name: resolved,
-                                          output: output,
-                                          isRunning: false,
-                                          durationMS: durationMS))
-            }
+            liveToolStore.complete(callID: callID, name: name, output: output, durationMS: durationMS)
             noteActivityTool(callID)
         case .request(let request):
             // A question about a session the user is not looking at would sit under the wrong
@@ -7371,7 +7341,7 @@ public final class AppModel: ObservableObject {
     private func flushLiveTools() {
         guard !liveTools.isEmpty else { return }
         transcript.append(contentsOf: liveTools.map(Self.toolEntry(for:)))
-        liveTools = []
+        liveToolStore.clear()
     }
 
     /// The cards of the running turn, as transcript rows.
@@ -7497,7 +7467,7 @@ public final class AppModel: ObservableObject {
     /// tool is running (thinking, writing, or between calls).
     public var currentLiveTool: LiveTool? { liveTools.last(where: { $0.isRunning }) }
 
-    public var runningLiveToolIDs: Set<String> { Set(liveTools.filter(\.isRunning).map(\.id)) }
+    public var runningLiveToolIDs: Set<String> { liveToolStore.runningRowIDs }
 
     public var visibleLiveToolEntries: [TranscriptEntry] {
         TranscriptVisibility.showsLiveCards(showToolCalls: showToolCalls, hasLiveTools: !liveTools.isEmpty)
@@ -7540,19 +7510,22 @@ public final class AppModel: ObservableObject {
             entries.append(Self.toolEntry(for: tool))
         }
         if !entries.isEmpty { transcript.append(contentsOf: entries) }
-        liveTools = []
+        liveToolStore.clear()
         resetLiveReasoning()
     }
 
     /// The agent's task board for the conversation on screen.
     ///
-    /// Recomputed from the rows themselves — the running turn's cards first, then the loaded
+    /// Derived from the rows themselves — the running turn's cards first, then the loaded
     /// transcript — so a resume, a paging adopt or a bot switch all end at the board the host
-    /// actually has. Never accumulated: a closed loop of appends is exactly what goes stale when
+    /// actually has. The memo is invalidated by every transcript write, never accumulated when
     /// history is reloaded under the reader. Nil means the session has no board, and the strip
     /// above the composer is not drawn at all.
+    private var historicalTaskBoardMemo = HistoricalTaskBoardMemo()
+
     public var taskBoard: TodoBoard? {
-        TodoBoard.board(from: transcript, live: liveToolEntries)
+        if let board = liveToolStore.boardState.board { return board }
+        return historicalTaskBoardMemo.board(from: transcript)
     }
 
     /// The owner's own words for the turn in flight, or nil when nothing is running.

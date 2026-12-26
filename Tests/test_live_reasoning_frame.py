@@ -82,7 +82,8 @@ class LiveReasoningFrameTests(unittest.TestCase):
 
     def test_duplicate_tool_progress_does_not_publish(self):
         event = section("case .toolProgress(let session, let callID, let text):", "case .toolComplete")
-        self.assertIn("liveTools[index].output != text", event)
+        self.assertIn("liveToolStore.progress(callID: callID, text: text)", event)
+        self.assertIn("tools[index].output != text", (ROOT / "Sources/DuneAppKit/LiveToolStore.swift").read_text())
 
 
 if __name__ == "__main__":

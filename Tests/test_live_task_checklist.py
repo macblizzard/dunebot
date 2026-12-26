@@ -110,7 +110,9 @@ class MountPoints(unittest.TestCase):
 
 class RecomputedOnAdopt(unittest.TestCase):
     def test_the_board_is_derived_from_the_loaded_transcript(self) -> None:
-        self.assertIn("TodoBoard.board(from: transcript, live: liveToolEntries)", MODEL)
+        self.assertIn("liveToolStore.boardState.board", MODEL)
+        self.assertIn("historicalTaskBoardMemo.board(from: transcript)", MODEL)
+        self.assertIn("historicalTaskBoardMemo.invalidate()", MODEL)
 
     def test_nothing_is_accumulated_across_a_resume(self) -> None:
         self.assertEqual(MODEL.count("var taskBoard"), 1,

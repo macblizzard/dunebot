@@ -14,6 +14,13 @@ import SwiftUI
 struct MacComposerBar: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: WorkspaceStore
+    @ObservedObject private var liveBoard: LiveTaskBoardStore
+
+    init(model: AppModel, store: WorkspaceStore) {
+        self.model = model
+        self.store = store
+        _liveBoard = ObservedObject(wrappedValue: model.liveToolStore.boardState)
+    }
 
     /// The paperclip opens a popover with two items, never a page: the phone's action menu, at
     /// desktop density.

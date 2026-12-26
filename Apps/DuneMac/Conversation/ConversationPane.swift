@@ -66,6 +66,7 @@ struct ConversationPane: View {
                         ConversationEmptyState(model: model, store: store)
                     } else {
                         TranscriptScroll(model: model, liveTurn: model.liveTurn,
+                                         liveToolStore: model.liveToolStore,
                                          findToggleRequest: store.findToggleRequest,
                                          findRequest: store.findRequest,
                                          findSeed: store.findSeed,

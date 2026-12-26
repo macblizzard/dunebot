@@ -138,7 +138,7 @@ public struct TodoBoard: Sendable, Equatable {
     }
 
     /// `todo_list` is the tool's name; a host that says `todos` or `todo list` means the same.
-    static func isTodoList(_ name: String) -> Bool {
+    public static func isTodoList(_ name: String) -> Bool {
         switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
         case "todo_list", "todo-list", "todos", "todo list": return true
         default: return false
