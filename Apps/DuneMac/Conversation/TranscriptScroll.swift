@@ -10,6 +10,7 @@ import SwiftUI
 /// Graphite draws chat at, which is what keeps a wide window readable.
 struct TranscriptScroll: View {
     @ObservedObject var model: AppModel
+    @ObservedObject var liveTurn: LiveTurnStore
     /// The other bot, when the pair sheet is open. A non-empty id is the sheet's whole state.
     @State private var pairPeer = ""
 
@@ -887,7 +888,7 @@ private struct TranscriptScrollPreview: View {
     @StateObject private var store = PreviewWorkspace.store(.streaming)
 
     var body: some View {
-        TranscriptScroll(model: store.model)
+        TranscriptScroll(model: store.model, liveTurn: store.model.liveTurn)
             .frame(width: Geometry.conversationMeasure + 160, height: 620)
             .background(Tokens.canvas)
             .task { await store.attachPreviewHost() }

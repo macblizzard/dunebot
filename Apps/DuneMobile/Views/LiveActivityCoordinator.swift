@@ -167,7 +167,7 @@ final class LiveActivityCoordinator: ObservableObject {
         // the reply only exists in the model while it streams. This is a passive copy — it starts
         // no work, and the sink is one string assignment per publish (the model already coalesces
         // tokens to a 40 ms beat).
-        model.$streamingText
+        model.liveTurn.$streamingText
             .removeDuplicates()
             .sink { [weak self] text in
                 guard let self else { return }
@@ -183,8 +183,8 @@ final class LiveActivityCoordinator: ObservableObject {
         // it changes (a tool starts, the thinking stream opens, the reply starts streaming) and not
         // once per token.
         Publishers.CombineLatest4(model.$liveTools,
-                                  model.$streamingText,
-                                  model.$reasoningText,
+                                  model.liveTurn.$streamingText,
+                                  model.liveTurn.$reasoningText,
                                   model.$botActivityTracker)
             .sink { [weak self] _, _, _, _ in
                 guard let self else { return }

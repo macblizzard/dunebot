@@ -197,11 +197,12 @@ class ADeltaMutatesTheModelThePaneObserves(unittest.TestCase):
     def test_the_delta_branch_writes_the_published_stream_text(self):
         delta = block(MODEL, "case .messageDelta(let session, let text):", "case .thinkingDelta")
         self.assertIn("appendStreamed(text)", flat(delta))
-        append = block(MODEL, "private func appendStreamed(_ text: String) {", "private func setStreamed")
+        store = (Path(__file__).resolve().parents[1] / "Sources/DuneAppKit/LiveTurnStore.swift").read_text()
+        append = block(store, "func appendStreamed(_ text: String) {", "func setStreamed")
         body = flat(append)
         self.assertIn("streamedText += text", body)
-        self.assertIn("self.streamingText = self.streamedText", body)
-        self.assertIn("@Published public private(set) var streamingText: String = \"\"", MODEL)
+        self.assertIn("streamingText = streamedText", body)
+        self.assertIn("@Published public private(set) var streamingText: String = \"\"", store)
 
     def test_the_writes_happen_on_the_models_own_actor(self):
         # `AppModel` is `@MainActor`, so `@Published` writes are the main actor's by construction —
@@ -219,7 +220,9 @@ class ADeltaMutatesTheModelThePaneObserves(unittest.TestCase):
         self.assertIn("StreamingAssistantBubble(text: model.visibleStreamingText", flat(MAC_SCROLL))
         self.assertIn("@ObservedObject var model: AppModel", IOS_SCREEN)
         chat_row = (ROOT / "Apps" / "DuneMobile" / "Chat" / "ChatRowView.swift").read_text(encoding="utf-8")
-        self.assertIn("MobileStreamingBubble(text: app.model.visibleStreamingText", flat(chat_row))
+        self.assertIn("MobileStreamingBubble(text: streamingText", flat(chat_row))
+        self.assertIn("let liveText = model.visibleStreamingText", IOS_SCREEN)
+        self.assertIn("streamingText: row.id == Self.streamingSearchID ? liveText", IOS_SCREEN)
 
 
 class TurnEndReplacesTheStreamingRow(unittest.TestCase):
