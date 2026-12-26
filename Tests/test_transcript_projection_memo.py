@@ -1,0 +1,50 @@
+"""Performance contracts for the fixed-height iPhone transcript and shared live turn reducer."""
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+MODEL = (ROOT / "Apps/DuneMobile/Chat/ChatRowModel.swift").read_text(encoding="utf-8")
+SCREEN = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
+APP = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text(encoding="utf-8")
+
+
+class TranscriptProjectionMemoTests(unittest.TestCase):
+    def test_table_indexes_the_visible_snapshot_once_instead_of_scanning_per_row(self):
+        table = SCREEN.split("private var chatTableRows: [ChatTableRow]", 1)[1].split("\n    ///", 1)[0]
+        self.assertEqual(table.count("model.visibleTranscript"), 1)
+        self.assertIn("Dictionary(visibleTranscript.map", table)
+        self.assertIn("uniquingKeysWith: { first, _ in first }", table)
+        self.assertIn("entryID.flatMap { entriesByID[$0] }", table)
+        self.assertNotIn(".first(where:", table)
+
+    def test_streaming_projection_is_not_a_historical_cache_dependency(self):
+        config = MODEL.split("var historicalConfiguration: Self", 1)[1].split("\n    }", 1)[0]
+        for name in ("streamingText", "liveToolPhrase", "compactionNotice",
+                     "pendingRequestsVisible", "pendingCount", "hasEarlierHistory", "historyTotal"):
+            self.assertIn("copy." + name + " =", config)
+        for name in ("isStreaming", "rowWidth", "transcriptGeneration", "selectedSessionID",
+                     "selectedSearchID", "reactions", "cardStates", "expandedBodies",
+                     "runningToolIDs", "measurementEnvironment"):
+            self.assertNotIn("copy." + name + " =", config)
+        self.assertIn("Key(rows: rows, config: config.historicalConfiguration)", MODEL)
+        self.assertIn("cache: historicalRowCache", SCREEN)
+        self.assertIn("return assemble(historical: historical, config: config)", MODEL)
+
+    def test_measurement_environment_invalidates_cache_and_controller(self):
+        for needle in ("TypeScale.factor", "preferredContentSizeCategory.rawValue",
+                       "Locale.current.identifier", "calendar.startOfDay"):
+            self.assertIn(needle, MODEL)
+        self.assertIn("config.measurementEnvironment = measurementEnvironment", SCREEN)
+        self.assertIn("measurementFingerprint = measurementEnvironment.hashValue", SCREEN)
+
+    def test_token_deltas_do_not_republish_already_true_run_flags(self):
+        delta = APP.split("case .messageDelta(let session, let text):", 1)[1].split("case .botMessage", 1)[0]
+        self.assertEqual(delta.count("if !isStreaming { isStreaming = true }"), 2)
+        self.assertEqual(delta.count("if !runningSessions.contains(session) { runningSessions.insert(session) }"), 2)
+        self.assertIn("appendStreamed(text)", delta)
+        self.assertIn("reasoningText += text", delta)
+        self.assertIn("if next.state(for: bot) != before { botActivityTracker = next }", APP)
+
+
+if __name__ == "__main__":
+    unittest.main()

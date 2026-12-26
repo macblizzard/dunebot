@@ -75,7 +75,7 @@ final class ChatExpansionStore: ObservableObject {
 }
 
 /// Everything the row model needs that is not the transcript itself.
-struct ChatRowBuildConfiguration {
+struct ChatRowBuildConfiguration: Equatable {
     var rowWidth: CGFloat
     var botID: String
     var selectedSessionID: String?
@@ -102,12 +102,79 @@ struct ChatRowBuildConfiguration {
     var loadingEarlier: Bool = false
     var historyTotal: Int = 0
     var earlierAnchorID: String? = nil
+    var measurementEnvironment: ChatRowMeasurementEnvironment = .current()
+
+    /// Only inputs used by the historical projection participate in its cache key. Keep
+    /// isStreaming, search, reactions, card/expansion state and generation: row fingerprints or
+    /// run geometry depend on them, even when the history's content has not changed.
+    var historicalConfiguration: Self {
+        var copy = self
+        copy.streamingText = ""
+        copy.liveToolPhrase = nil
+        copy.compactionNotice = nil
+        copy.pendingRequestsVisible = false
+        copy.pendingCount = 0
+        copy.hasEarlierHistory = false
+        copy.loadingEarlier = false
+        copy.historyTotal = 0
+        copy.earlierAnchorID = nil
+        return copy
+    }
+}
+
+/// Measurements depend on more than width. Invalidate when text settings, locale, calendar or
+/// day change (a timestamp can acquire a date or a Yesterday prefix while the chat stays open).
+struct ChatRowMeasurementEnvironment: Hashable {
+    let textScale: CGFloat
+    let dynamicType: String
+    let contentSizeCategory: String
+    let localeID: String
+    let calendar: Calendar
+    let dayStart: Date
+
+    static func current(dynamicType: DynamicTypeSize = .large) -> Self {
+        let calendar = Calendar.current
+        return Self(textScale: TypeScale.factor,
+                    dynamicType: String(describing: dynamicType),
+                    contentSizeCategory: UITraitCollection.current.preferredContentSizeCategory.rawValue,
+                    localeID: Locale.current.identifier,
+                    calendar: calendar,
+                    dayStart: calendar.startOfDay(for: Date()))
+    }
+}
+
+/// A non-observable, one-entry memo owned by a conversation screen. Never mutate SwiftUI state
+/// from body; only this private reference cache changes. Exact equality avoids hash collisions,
+/// and retaining one projection bounds its lifetime and memory to the active screen.
+final class ChatHistoricalRowCache {
+    private struct Key: Equatable {
+        let rows: [TranscriptRow]
+        let config: ChatRowBuildConfiguration
+    }
+
+    private let memo = TranscriptProjectionMemo<Key, [ChatRowModel]>()
+
+    func rows(_ rows: [TranscriptRow], config: ChatRowBuildConfiguration,
+              build: () -> [ChatRowModel]) -> [ChatRowModel] {
+        let result = memo.resolve(Key(rows: rows, config: config.historicalConfiguration), build: build)
+        TranscriptBuildMeter.recordHistoricalProjection(hit: result.hit, rows: result.value.count)
+        return result.value
+    }
 }
 
 /// Builds the complete, fixed-height row list newest-first for the flipped table.
 enum ChatRowModelBuilder {
     static func build(transcriptRows: [TranscriptRow],
-                      configuration config: ChatRowBuildConfiguration) -> [ChatRowModel] {
+                      configuration config: ChatRowBuildConfiguration,
+                      cache: ChatHistoricalRowCache? = nil) -> [ChatRowModel] {
+        let historical = cache?.rows(transcriptRows, config: config) {
+            buildHistorical(transcriptRows: transcriptRows, config: config)
+        } ?? buildHistorical(transcriptRows: transcriptRows, config: config)
+        return assemble(historical: historical, config: config)
+    }
+
+    private static func buildHistorical(transcriptRows: [TranscriptRow],
+                                        config: ChatRowBuildConfiguration) -> [ChatRowModel] {
         let drafts = makeDrafts(from: transcriptRows, config: config)
         let placements = ChatRowBuilder.applyRunsAndGaps(drafts.map(\.member))
         var chronological: [ChatRowModel] = []
@@ -120,6 +187,13 @@ enum ChatRowModelBuilder {
             chronological.append(draft.finish(placement, config))
         }
 
+        return Array(chronological.reversed())
+    }
+
+    /// Transient rows do not invalidate the historical measurements. Always construct them from
+    /// the current configuration so streaming, approvals and paging remain live.
+    private static func assemble(historical: [ChatRowModel],
+                                 config: ChatRowBuildConfiguration) -> [ChatRowModel] {
         // Table row 0 is the newest row at the bottom of the flipped table.
         var display: [ChatRowModel] = []
         if config.isStreaming || !config.streamingText.isEmpty {
@@ -146,7 +220,7 @@ enum ChatRowModelBuilder {
                 contentHeight: height,
                 anchorIDs: []))
         }
-        display.append(contentsOf: chronological.reversed())
+        display.append(contentsOf: historical)
         if config.hasEarlierHistory {
             display.append(makeFixedRow(
                 id: "earlier-history",

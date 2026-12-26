@@ -25,6 +25,8 @@ struct ConversationScreen: View {
 
     /// Grouping is memoised: see `TranscriptRowCache`.
     @State private var rowCache = TranscriptRowCache()
+    @State private var historicalRowCache = ChatHistoricalRowCache()
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Where the drawn A2UI surfaces are, so a tap on one does not resign the keyboard.
     @State private var surfaceFrames: [CGRect] = []
     @State private var sessionID: SessionID?
@@ -990,8 +992,9 @@ struct ConversationScreen: View {
 
     /// Build the premeasured row list. `rowCache` still groups consecutive tool calls once per
     /// change; the new row model turns that chronological list into fixed-height display rows.
-    private var chatRowModels: [ChatRowModel] {
-        let grouped = rowCache.rows(model.visibleTranscript,
+    private func chatRowModels(visibleTranscript: [TranscriptEntry],
+                               measurementEnvironment: ChatRowMeasurementEnvironment) -> [ChatRowModel] {
+        let grouped = rowCache.rows(visibleTranscript,
                                     generation: model.transcriptGeneration,
                                     appending: model.visibleLiveTurnEntries,
                                     running: runningToolIDs)
@@ -1037,11 +1040,24 @@ struct ConversationScreen: View {
         config.expandedToolRuns = chatExpansions.expandedToolRuns
         config.collapsedCommentary = chatExpansions.collapsedCommentary
         config.expandedBodies = chatExpansions.expandedBodies
-        return ChatRowModelBuilder.build(transcriptRows: grouped, configuration: config)
+        config.measurementEnvironment = measurementEnvironment
+        return ChatRowModelBuilder.build(transcriptRows: grouped, configuration: config,
+                                         cache: historicalRowCache)
     }
 
     private var chatTableRows: [ChatTableRow] {
-        chatRowModels.map { row in
+        // One snapshot and one index per table projection. Looking up each row by scanning
+        // visibleTranscript inside map made this path quadratic on long conversations and
+        // repeatedly re-entered the model's visibility projection. First duplicate wins,
+        // matching the previous first(where:) semantics; live-only rows remain unreactable.
+        let visibleTranscript = model.visibleTranscript
+        let entriesByID = Dictionary(visibleTranscript.map { ($0.id, $0) },
+                                     uniquingKeysWith: { first, _ in first })
+        let measurementEnvironment = ChatRowMeasurementEnvironment.current(dynamicType: dynamicTypeSize)
+        let rows = chatRowModels(visibleTranscript: visibleTranscript,
+                                 measurementEnvironment: measurementEnvironment)
+        let measurementFingerprint = measurementEnvironment.hashValue
+        return rows.map { row in
             let entryID: String? = {
                 switch row.kind {
                 case .message(let entry, _), .reasoning(let entry),
@@ -1051,9 +1067,7 @@ struct ConversationScreen: View {
                     return nil
                 }
             }()
-            let entry = entryID.flatMap { id in
-                model.visibleTranscript.first(where: { $0.id == id })
-            }
+            let entry = entryID.flatMap { entriesByID[$0] }
             let reaction = entry.flatMap { model.reaction(forRowID: $0.rowID, entryID: $0.id) }
             let selected = entryID.map { selectedSearchID == $0 }
                 ?? (row.id == Self.streamingSearchID && selectedSearchID == Self.streamingSearchID)
@@ -1087,9 +1101,12 @@ struct ConversationScreen: View {
                             .allowsHitTesting(false)
                     }
                 }
+            // A day/locale/font change can change height at the same row width. Include that
+            // environment in the controller's key as well as the historical projection key.
+            let layoutFingerprint = "\(row.layoutFingerprint)|\(measurementFingerprint)"
             return ChatTableRow(id: row.id,
-                                fingerprint: "\(row.fingerprint)|\(row.layoutFingerprint)",
-                                layoutFingerprint: row.layoutFingerprint,
+                                fingerprint: "\(row.fingerprint)|\(layoutFingerprint)",
+                                layoutFingerprint: layoutFingerprint,
                                 height: row.height,
                                 anchorIDs: row.anchorIDs,
                                 view: AnyView(view))
