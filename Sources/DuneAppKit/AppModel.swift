@@ -88,6 +88,19 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var selectedBotID: String? {
         didSet {
             guard selectedBotID != oldValue else { return }
+            botEpoch &+= 1
+            navigationEpoch &+= 1
+            // A switch not initiated by beginOpen supersedes its open, even after the watchdog
+            // cleared the opening marker while leaving the original host read in flight.
+            if openingBotID == nil || openingBotID != selectedBotID {
+                openTask?.cancel()
+                openTask = nil
+                openGeneration &+= 1
+                openingBotID = nil
+                openStartedAt = nil
+                openFailure = nil
+                isOpeningConversation = false
+            }
             // Drafts belong to the bot they were typed for: park the text for the bot being left
             // and put back whatever is stored for the bot being entered.
             storeDraft(draft, for: oldValue)
@@ -99,11 +112,12 @@ public final class AppModel: ObservableObject {
             // remembered name goes up synchronously, then the host is asked again.
             applyCachedModelName(for: selectedBotID)
             modelLabelEpoch &+= 1
+            modelLabelTask?.cancel()
+            modelLabelTask = nil
             let epoch = modelLabelEpoch
             Task { [weak self] in
-                guard let self else { return }
+                guard let self, self.modelLabelEpoch == epoch else { return }
                 await self.loadModelLabel()
-                _ = epoch
             }
         }
     }
@@ -159,6 +173,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var sessionsAnswered = false
     @Published public var selectedSessionID: SessionID? {
         didSet {
+            if oldValue != selectedSessionID { navigationEpoch &+= 1 }
             // The count describes exactly one conversation. A different id means a different chat —
             // a new one, a re-minted one, a pick in All Sessions — and the number on screen was
             // measured on the previous one, so it goes rather than describing the wrong chat.
@@ -926,10 +941,23 @@ public final class AppModel: ObservableObject {
     /// Bumped whenever the selected bot changes. An in-flight `session.list` compares it before
     /// publishing, so a slow answer for the bot we left cannot overwrite the bot we are on.
     private var botEpoch = 0
+    /// Also advance when the selected session changes: equality of bot IDs alone does not
+    /// distinguish A → B → A while an old request is suspended.
+    private var navigationEpoch = 0
+
+    private func navigationOwns(_ epoch: Int, bot: BotID?) -> Bool {
+        epoch == navigationEpoch && bot == selectedBotID
+    }
+
+    private func navigationIsCurrent(_ epoch: Int, bot: BotID?) -> Bool {
+        !Task.isCancelled && navigationOwns(epoch, bot: bot)
+    }
+
     /// The same rule for the composer's model pill: one counter per `loadModelLabel` call, and an
     /// answer is published only by the newest one. Two bots means two catalogue reads in flight, and
     /// the slower one arriving last used to print bot A's model on bot B's pill.
     private var modelLabelEpoch = 0
+    private var modelLabelTask: Task<Void, Never>?
 
     // MARK: Reactions
 
@@ -2110,14 +2138,15 @@ public final class AppModel: ObservableObject {
     /// Only `running: false` clears anything. A live turn is left exactly as it is (it may not have
     /// produced a delta yet), and a refused read leaves the last state rather than inventing idle.
     private func refreshHarnessTurnState(_ bot: BotID, evenWhileSending: Bool = false) async {
-        guard let events = botEvents else { return }
+        let epoch = navigationEpoch
+        guard navigationIsCurrent(epoch, bot: bot), let events = botEvents else { return }
         // A submit in flight has set `isStreaming` but has not necessarily claimed its turn on the
         // host yet: asking now can answer `running: false` about the *previous* turn and clear a
         // spinner that belongs to the message being posted. The after-send call passes
         // `evenWhileSending` because by then the POST has answered (a claim, or a refusal).
         guard evenWhileSending || !sending else { return }
         guard let status = try? await events.turnStatus(bot: bot) else { return }
-        guard selectedBotID == bot else { return }
+        guard navigationIsCurrent(epoch, bot: bot) else { return }
 
         // A turn *is* running. This pane may have been showing another bot while it streamed, and
         // the daemon's event ring holds 256 frames — a chatty turn rolls them over in seconds — so
@@ -2342,6 +2371,7 @@ public final class AppModel: ObservableObject {
             // Already running: a second caller (a `.task` that fired again, a banner and a tap
             // landing together) waits for *that* open rather than starting a competing one.
             let result = await inFlight.value
+            guard selectedBotID == botID, !Task.isCancelled else { return nil }
             // A retry can already be opening the same bot when this waiter resumes.
             if openingBotID == botID, openTask == inFlight {
                 openingBotID = nil
@@ -2377,7 +2407,7 @@ public final class AppModel: ObservableObject {
         let opened = await work.value
         watchdog.cancel()
         // A newer open owns the state now: its own `openNow` will clear what it set.
-        guard generation == openGeneration else { return opened }
+        guard generation == openGeneration, selectedBotID == botID else { return nil }
         openTask = nil
         isOpeningConversation = false
         openingBotID = nil
@@ -2442,21 +2472,19 @@ public final class AppModel: ObservableObject {
         resetForBotSwitch()
         // [B2 navigation] the bot list / restore picked this bot: a move the owner asked for.
         selectedBotID = resolved
-        // The pill is part of the pane, and the pane was just reset with it. Two steps, in this
-        // order: put back what is remembered for this bot (synchronous, so the switch never shows
-        // the fallback word when an answer is already known), then re-read from the host.
-        applyCachedModelName(for: resolved)
-        // This used to be missing on this door alone, so switching bots left the previous bot's
-        // model printed until something else happened to refresh it.
-        await loadModelLabel()
-        // Picking a bot is picking a different conversation: the room it is replacing must not come
-        // back when the next launch restores the pane.
+        // Put the remembered pane on screen synchronously, before the model's network read.
+        // A delayed label must not leave a cached chat empty or restore the previous bot later.
         activeRoom = nil
         if let resolved { restoreConversation(for: resolved) }
+        let epoch = navigationEpoch
+        await loadModelLabel()
+        guard navigationIsCurrent(epoch, bot: resolved) else { return }
         await loadSessions()
+        guard navigationIsCurrent(epoch, bot: resolved) else { return }
         // The bot's turn path decides which transport feeds this pane; the stream follows the
         // selection so one bot is subscribed at a time (see `syncTurnStream`).
         if let resolved { await syncTurnStream(bot: resolved) }
+        guard navigationIsCurrent(epoch, bot: resolved) else { return }
         // The cards this bot's turn is still blocked on, as they were.
         if let resolved { pendingRequests = harnessPending[resolved] ?? [] }
     }
@@ -2641,6 +2669,7 @@ public final class AppModel: ObservableObject {
     /// already holds is the difference between a warm launch and one that looks cold.
     @discardableResult
     public func restoreConversation(for botID: String) -> Bool {
+        guard mayOwn(botID, writing: "a cached conversation") else { return false }
         // The count first, and synchronously: it is the half of the row that a fresh launch used to
         // lose. `restoreContextUsage` paints from the last number this device heard for the bot —
         // keyed to the session it was measured on — or draws nothing at all when it never had one.
@@ -2689,7 +2718,6 @@ public final class AppModel: ObservableObject {
     }
 
     private func resetForBotSwitch() {
-        botEpoch += 1
         backfillTask?.cancel()
         backfillTask = nil
         backfillBotID = nil
@@ -2946,15 +2974,21 @@ public final class AppModel: ObservableObject {
     /// merges its rows over these, keeping the cached earlier pages.
     @discardableResult
     private func paintCachedConversation(_ id: SessionID, botID: String? = nil) async -> Bool {
-        guard transcript.isEmpty, let cached = await diskCache.messages(for: id) else { return false }
-        let index = await diskCache.links(for: id)
-        // After the reads, not before them: the point of the check is what moved while they ran.
+        // Capture the owner before disk I/O, including the nil-bot path, and never replace
+        // rows that arrived while the read was suspended.
         let owner = botID ?? selectedBotID
+        let epoch = navigationEpoch
+        guard navigationIsCurrent(epoch, bot: owner), transcript.isEmpty,
+              let cached = await diskCache.messages(for: id) else { return false }
+        guard navigationIsCurrent(epoch, bot: owner), transcript.isEmpty else { return false }
+        let index = await diskCache.links(for: id)
+        guard navigationIsCurrent(epoch, bot: owner), transcript.isEmpty else { return false }
         if let owner, !mayOwn(owner, writing: "a cached transcript") { return false }
         // The vault join reads one small file and the bytes of the pictures this chat sent, so it
         // runs off the main actor; the owner is checked again afterwards because a bot switch during
         // that read is exactly what the check exists to catch.
         let decorated = await SentAttachmentVault.decorated(cached.messages, sessionID: id)
+        guard navigationIsCurrent(epoch, bot: owner), transcript.isEmpty else { return false }
         if let owner, !mayOwn(owner, writing: "a cached transcript") { return false }
         selectedSessionID = id
         replaceTranscript(decorated)
@@ -2995,10 +3029,13 @@ public final class AppModel: ObservableObject {
         isStreaming = false
         restoreContextUsage(for: selectedBotID, session: id)
         pendingRequests = []
+        let epoch = navigationEpoch
+        let owner = selectedBotID
         if transcript.isEmpty {
             await paintCachedConversation(id)
         }
-        if let bot = selectedBotID {
+        guard navigationIsCurrent(epoch, bot: owner), selectedSessionID == id else { return }
+        if let bot = owner {
             _ = await refreshHarnessTranscript(bot)
         }
     }
@@ -3272,17 +3309,13 @@ public final class AppModel: ObservableObject {
     /// Called when a bot is selected and before the first send. `start` is idempotent for the same
     /// bot and conversation, so a re-appearing view cannot open a second stream and double a delta.
     private func syncTurnStream(bot: BotID) async {
-        guard let events = botEvents else { return }
+        let epoch = navigationEpoch
+        guard navigationIsCurrent(epoch, bot: bot), let events = botEvents else { return }
         // The conversation the frames are drawn into: the one on screen for this bot, or the
-        // daemon's own `harness-<bot>` when nothing is open yet — without an id the frames would
-        // land nowhere, and a turn started on another device must still be visible here.
-        let session: SessionID
-        if selectedBotID == bot, let open = selectedSessionID {
-            session = open
-        } else {
-            session = BotEventsClient.transcriptSession(for: bot)
-        }
+        // daemon's own `harness-<bot>` when nothing is open yet.
+        let session = selectedSessionID ?? BotEventsClient.transcriptSession(for: bot)
         await events.start(bot: bot, session: session)
+        guard navigationIsCurrent(epoch, bot: bot) else { return }
         harnessStreamBot = bot
         observeHarnessEvents()
     }
@@ -3296,18 +3329,25 @@ public final class AppModel: ObservableObject {
     /// a turn another device starts between the two is still seen, and `start` is idempotent for this
     /// bot and conversation.
     private func openHarnessConversation(_ botID: String) async -> SessionID? {
-        guard let events = botEvents else { return nil }
-        let epoch = botEpoch
+        guard !Task.isCancelled, selectedBotID == botID, let events = botEvents else { return nil }
         let session = BotEventsClient.transcriptSession(for: botID)
         selectedSessionID = session
-        isOpeningConversation = true
-        defer { isOpeningConversation = false }
+        let epoch = navigationEpoch
+        let generation = openGeneration
+        // The cache is already usable: a re-read should not blank or cover it.
+        isOpeningConversation = transcriptOwner != botID || transcript.isEmpty
+        defer {
+            if navigationOwns(epoch, bot: botID), generation == openGeneration {
+                isOpeningConversation = false
+            }
+        }
         await syncTurnStream(bot: botID)
+        guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }
         do {
             let page = try await events.transcript(bot: botID, limit: Self.harnessTranscriptPage)
             // The bot may have been left (or another tap started) while the page was in flight; a
             // late answer must not fill a pane that now belongs to somebody else.
-            guard epoch == botEpoch, selectedBotID == botID else { return nil }
+            guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }
             transcript = page.rows.compactMap(Self.harnessEntry)
             transcriptOwner = botID
             historyTotal = page.total
@@ -3318,6 +3358,7 @@ public final class AppModel: ObservableObject {
             selectedSessionID = session
             return session
         } catch {
+            guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }
             if let refusal = error as? BotEventsError, case .notHarnessBacked = refusal {
                 lastSendError = "this bot has no stored conversation on the host"
             } else {
@@ -3335,13 +3376,14 @@ public final class AppModel: ObservableObject {
 
     /// Re-read the open harness conversation, keeping rows the host's page has not caught up with.
     private func refreshHarnessTranscript(_ botID: String) async -> Bool {
-        guard let events = botEvents else { return false }
+        let epoch = navigationEpoch
+        guard navigationIsCurrent(epoch, bot: botID), let events = botEvents else { return false }
         do {
             let page = try await events.transcript(
                 bot: botID,
                 limit: max(Self.harnessTranscriptPage, transcript.count)
             )
-            guard selectedBotID == botID else { return false }
+            guard navigationIsCurrent(epoch, bot: botID) else { return false }
             let rows = page.rows.compactMap(Self.harnessEntry)
             let hostIDs = Set(rows.map(\.id))
             // A row this device is still holding that the page predates (a message sent a moment
@@ -3544,11 +3586,14 @@ public final class AppModel: ObservableObject {
 
     /// Open a session the user picked by hand (the All Sessions sheet) and make the pick stick.
     public func openSession(_ id: SessionID, for botID: String) async {
+        guard !Task.isCancelled else { return }
         if botID != selectedBotID {
             captureConversation(for: selectedBotID)
             resetForBotSwitch()
             selectedBotID = botID
+            let epoch = navigationEpoch
             await loadModelLabel()
+            guard navigationIsCurrent(epoch, bot: botID) else { return }
         }
         pinnedSessionPicks[botID] = nil
         _ = await openHarnessConversation(botID)
@@ -3563,6 +3608,7 @@ public final class AppModel: ObservableObject {
     /// The one door that both **resolves a conversation and moves the screen**.
     public func endlessSession(for botID: String, select: Bool = true) async -> SessionID? {
         guard select else { return await conversationID(for: botID) }
+        guard !Task.isCancelled else { return nil }
         if botID != selectedBotID {
             // The transcript, tools and streaming state on screen belong to the bot being left —
             // they are kept first so a return visit paints from the snapshot.
@@ -3574,10 +3620,20 @@ public final class AppModel: ObservableObject {
                            level: .info, category: "session")
         }
         // Cached, so the pane has something the instant it is asked; the HTTP read then replaces it.
-        let restored = restoreConversation(for: botID)
+        let restored = (transcriptOwner == botID && !transcript.isEmpty)
+            || restoreConversation(for: botID)
         isOpeningConversation = !restored
-        defer { isOpeningConversation = false }
+        let epoch = navigationEpoch
+        let generation = openGeneration
+        defer {
+            // The nested open settles its own session assignment. Only clear this outer marker
+            // if the selection is still the one that entered it.
+            if navigationOwns(epoch, bot: botID), generation == openGeneration {
+                isOpeningConversation = false
+            }
+        }
         await loadModelLabel()
+        guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }
         return await openHarnessConversation(botID)
     }
 
@@ -4234,14 +4290,16 @@ public final class AppModel: ObservableObject {
                 // [B2 navigation] the owner picked this bot's old conversation from its menu: the
                 // bot moves because the transcript he asked for belongs to it.
                 selectedBotID = botID
+                let epoch = navigationEpoch
                 await loadModelLabel()
+                guard navigationIsCurrent(epoch, bot: botID) else { return }
             }
             if selectedSessionID != row.id { await select(row.id) }
         }
         // The host's own total for the archived conversation, if the resume answered: the row's
         // number follows the transcript rather than the day it was archived. Its id and its place
         // in the list do not move.
-        if selectedSessionID == row.id, historyTotal > 0, historyTotal != row.count {
+        if selectedBotID == botID, selectedSessionID == row.id, historyTotal > 0, historyTotal != row.count {
             let rows = BotChatArchive.refreshing(previousConversations(for: botID), id: row.id,
                                                  count: historyTotal, lastActive: nil)
             Self.defaults.set(BotChatArchive.encode(rows), forKey: Self.previousKey(botID))
@@ -4461,11 +4519,25 @@ public final class AppModel: ObservableObject {
     /// switching bots fires a read each and the two answers arrive in whatever order the host
     /// chooses, so without this a slow first read printed bot A's model on bot B's pill.
     private func loadModelLabel() async {
+        // A selection schedules a read and its navigation door may explicitly await it.
+        // Join that in-flight read rather than issuing the same binding request twice.
+        if let task = modelLabelTask { await task.value; return }
         modelLabelEpoch &+= 1
         let epoch = modelLabelEpoch
-        // The bot this read is for, captured before the first `await`: `selectedBotID` can move
-        // while a catalogue call is in flight.
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.readModelLabel(epoch: epoch)
+        }
+        modelLabelTask = task
+        await task.value
+        if epoch == modelLabelEpoch { modelLabelTask = nil }
+    }
+
+    private func readModelLabel(epoch: Int) async {
+        guard epoch == modelLabelEpoch, !Task.isCancelled else { return }
+        // Both the bot and its roster fallback are captured before the first host await.
         let botID = selectedBotID
+        let pinnedModel = selectedBot?.model
         var answer: (label: String?, provider: String?)
         // **The binding is asked first, before any route table has an opinion.** It is the only
         // source that is a *stored fact about this bot* rather than an answer about a driver: the
@@ -4488,6 +4560,7 @@ public final class AppModel: ObservableObject {
                 Self.pillLog.error("pill: binding read failed for \(botID ?? "-", privacy: .public): \(String(describing: error), privacy: .public)")
             }
         }
+        guard !Task.isCancelled, epoch == modelLabelEpoch, botID == selectedBotID else { return }
         if let boundModel {
             // Printed exactly as the binding stores it: a name that already carries its own
             // provider (`opencode-go/deepseek-v4.1-flash`) is left whole by `SessionLine.model`.
@@ -4495,9 +4568,9 @@ public final class AppModel: ObservableObject {
         } else {
             // 1. The binding was asked above: `boundModel` is that answer.
             // 2. The roster's mirror of the same pin, kept current by `configureModel`.
-            let pinned = (selectedBot?.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let pinned = (pinnedModel ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !pinned.isEmpty {
-                answer = (selectedBot?.model, nil)
+                answer = (pinnedModel, nil)
             } else if let botID, let catalogue = try? await modelCatalog(for: botID),
                       let settled = catalogue.settled {
                 // 3. No binding and no mirror: the catalogue says what the driver runs by default.
@@ -4512,14 +4585,6 @@ public final class AppModel: ObservableObject {
                 answer = (driver.isEmpty ? nil : driver, nil)
             }
         }
-        // Remember it for the bot it is about even when it is too late to show: a stale answer is
-        // still a true answer about *that* bot, and it is exactly what the pill will need the next
-        // time the owner switches back.
-        if let botID {
-            cachedModelNames[botID] = answer
-        }
-        // A newer read owns the pill now, or the owner has moved on to another bot: either way this
-        // answer is about a selection that is no longer on screen.
         // A last honest word rather than the empty fallback: the driver's default is a real answer
         // about this bot, and the note says where it came from. `Model` stays only for a bot that
         // named nothing at all.
@@ -4532,7 +4597,10 @@ public final class AppModel: ObservableObject {
             bindingNote = bindingNote ?? "the driver's default"
         }
         Self.pillLog.info("pill: bot=\(botID ?? "-", privacy: .public) label=\(answer.label ?? "-", privacy: .public) provider=\(answer.provider ?? "-", privacy: .public) note=\(bindingNote ?? "-", privacy: .public)")
-        guard epoch == modelLabelEpoch, botID == selectedBotID else { return }
+        // Only a current read can update either the visible pill or its cache. A late answer
+        // from an earlier visit to the same bot is not necessarily its current model.
+        guard !Task.isCancelled, epoch == modelLabelEpoch, botID == selectedBotID else { return }
+        if let botID { cachedModelNames[botID] = answer }
         modelLabel = answer.label
         modelProvider = answer.provider
         modelLabelNote = bindingNote
@@ -5768,10 +5836,11 @@ public final class AppModel: ObservableObject {
     /// The model menu for one bot. Scoped, because each profile has its own catalogue and its own
     /// current model — asking globally answers for whichever profile the host defaults to.
     public func modelCatalog(for botID: String) async throws -> ModelCatalog {
+        let epoch = navigationEpoch
         let catalogue = try await client.modelCatalogue(bot: botID)
         // The window is the model's: the host reads it from the driver's own registry, so it is
         // known before a single turn has run.
-        if botID == selectedBotID { applyCatalogueWindow(catalogue) }
+        if navigationIsCurrent(epoch, bot: botID) { applyCatalogueWindow(catalogue) }
         return catalogue
     }
 
@@ -5800,9 +5869,10 @@ public final class AppModel: ObservableObject {
     /// host, an older bridge) reports nothing rather than a zero.
     @discardableResult
     public func refreshUsage(for botID: String) async -> BotUsage? {
+        let epoch = navigationEpoch
         do {
             let usage = try await client.botUsage(bot: botID)
-            guard botID == selectedBotID else { return usage }
+            guard navigationIsCurrent(epoch, bot: botID) else { return usage }
             // The host's own sum, zero included: `0` is a measurement ("no turn has run in this
             // conversation"), and the row prints it rather than drawing nothing and then jumping
             // when the first number lands. `nil` stays nil for a host that never answered.
