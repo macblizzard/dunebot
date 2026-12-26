@@ -16,7 +16,7 @@ final class LiveReasoningFrameTests: XCTestCase {
         var rootChanges = 0
         var replies: [String] = []
         var thoughts: [String] = []
-        let root = model.objectWillChange.sink { rootChanges += 1 }
+        let root = model.objectWillChange.sink { _ in rootChanges += 1 }
         let reply = store.$streamingText.dropFirst().sink { replies.append($0) }
         let thought = store.$reasoningText.dropFirst().sink { thoughts.append($0) }
         defer {
