@@ -6,7 +6,7 @@ is checked against *these*, not against its own idea of the spec.
 
 | file | what it is |
 |---|---|
-| `all-blocks.json` | one valid document with **all 36 block types** in it, plus every `chart` kind. A surface that draws this file draws the spec. |
+| `all-blocks.json` | one valid document with **all 37 block types** in it, plus every `chart` kind. A surface that draws this file draws the spec. |
 | `unknown-block.json` | a document with a type no build knows (`hologram`) between two it does: the block must be drawn as a readable line, and the two around it must still draw. |
 | `calculator.json` | one `calculator` block on its own — inputs, formulas, a chart whose x axis is a formula. |
 | `simulate.json` | two `simulate` blocks: `dots` and `chart`. |
@@ -22,8 +22,9 @@ rather than by the host. The corpus is the contract between the readings:
 
 * `values` is the scope every case is evaluated in.
 * `expect` is the number, within `tolerance` (money is `0.01`, arithmetic is `1e-9`).
-* a case with `error` must be **refused**, and the refusal must contain that word — an unknown
-  function is refused by name, never evaluated as zero.
+* a case with `error` must be **refused**, and the refusal's diagnostic reason must contain that word —
+  an unknown function is refused by name, never evaluated as zero. Native cards keep the diagnostic
+  separate from the natural-language sentence shown to their reader.
 
 ### The financial helpers, defined
 
