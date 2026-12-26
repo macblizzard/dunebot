@@ -2,6 +2,7 @@ import SwiftUI
 import AVFoundation
 import UIKit
 import DuneKit
+import DuneAppKit
 import DuneRender
 import DuneUI
 import DuneA2UI
@@ -906,12 +907,15 @@ struct ChatRowView: View {
     }
 
     private var streamingRow: some View {
-        MobileStreamingBubble(text: streamingText,
-                              bot: app.model.selectedBot?.id,
-                              color: app.model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
-                              activity: app.model.selectedBot.map { app.model.activity(forBot: $0.id) } ?? .working,
-                              clock: app.model.selectedBot.flatMap { app.model.turnClock(forBot: $0.id) },
-                              step: liveToolPhrase)
+        BotActivityHost(store: app.model.botActivityStore,
+                        botID: app.model.selectedBot?.id) { activity, clock in
+            MobileStreamingBubble(text: streamingText,
+                                  bot: app.model.selectedBot?.id,
+                                  color: app.model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
+                                  activity: activity,
+                                  clock: clock,
+                                  step: liveToolPhrase)
+        }
             .padding(.horizontal, Geometry.chatGutter)
             .padding(.top, row.layout.gap)
     }

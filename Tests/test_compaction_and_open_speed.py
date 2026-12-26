@@ -117,7 +117,7 @@ class ACompactionSaysItIsRunning(unittest.TestCase):
     def test_the_mac_says_it_on_the_bots_face_at_every_width(self) -> None:
         # The face is inside the pill and the pill is never dropped, so a compaction shows at any
         # width — as `working`, which is what a compaction is: a turn the host is running.
-        self.assertIn("store.activity(for: bot.id)", MAC_HEADER)
+        self.assertIn("BotActivityHost(store: model.botActivityStore, botID: bot.id)", MAC_HEADER)
         self.assertNotIn('StatusChip("compacting', MAC_HEADER)
         # The one place that turns `isCompressing` into a face: the model's own resync, so both
         # shells get it and neither re-derives it.

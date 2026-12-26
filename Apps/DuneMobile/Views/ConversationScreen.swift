@@ -251,12 +251,13 @@ struct ConversationScreen: View {
     private var drawerLayer: some View {
         ZStack {
                         if showDrawer {
-                            ConversationDrawer(
+                            BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+                                ConversationDrawer(
                                 title: title,
                                 subtitle: bot.description,
                                 face: app.botFaces[bot.id],
                                 botID: bot.id,
-                                activity: model.activity(forBot: bot.id),
+                                activity: activity,
                                 isCompressing: model.isCompressing,
                                 hasAnyUnread: model.hasAnyUnread,
                                 canSpeak: lastAssistantReply != nil,
@@ -303,6 +304,7 @@ struct ConversationScreen: View {
                                 },
                                 onShareChat: { closeDrawer(); showExport = true },
                                 onClose: { closeDrawer() })
+                            }
                                 // Rises from the bottom: the page belongs to this chat, and one that slid in
                                 // from the side read as a panel someone had pushed into it.
                                 .transition(.move(edge: .bottom))
@@ -725,11 +727,13 @@ struct ConversationScreen: View {
             withAnimation(Motion.sandSnap()) { showDrawer.toggle() }
         } label: {
             HStack(spacing: 7) {
-                BotAvatarView(identity: bot.id,
-                              color: app.botFaces[bot.id]?.raw,
-                              activity: model.activity(forBot: bot.id),
-                              size: 32,
-                              animates: model.activity(forBot: bot.id) != .idle)
+                BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+                    BotAvatarView(identity: bot.id,
+                                  color: app.botFaces[bot.id]?.raw,
+                                  activity: activity,
+                                  size: 32,
+                                  animates: activity != .idle)
+                }
                 Text(title)
                     .font(TypeScale.font(Tokens.chatHeaderTitle, weight: .semibold))
                     .foregroundStyle(Tokens.textPrimary)
@@ -1142,10 +1146,12 @@ struct ConversationScreen: View {
         VStack(spacing: 14) {
             Spacer(minLength: 0)
 
-            BotAvatarView(identity: bot.id,
-                          color: app.botFaces[bot.id]?.raw,
-                          activity: model.activity(forBot: bot.id),
-                          size: 72)
+            BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+                BotAvatarView(identity: bot.id,
+                              color: app.botFaces[bot.id]?.raw,
+                              activity: activity,
+                              size: 72)
+            }
 
             Text(title)
                 .font(TypeScale.font(TypeScale.sessionTitle, weight: .semibold))

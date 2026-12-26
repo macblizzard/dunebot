@@ -67,6 +67,10 @@ final class DesktopPetController: ObservableObject {
     /// made for: a re-pair builds a fresh model, and a watch on the old one would go quiet.
     private var unreadWatch: AnyCancellable?
     private var watchedModel: ObjectIdentifier?
+    /// The activity store subscription: tool-boundary changes no longer publish through AppModel,
+    /// so the pets follow the dedicated store directly.
+    private var activityWatch: AnyCancellable?
+    private var watchedActivityModel: ObjectIdentifier?
     /// The faces subscription: the store's own `botFaces` and `botAvatars`, observed directly, so a
     /// face or avatar that changes anywhere (an editor save, a re-pair, a late load) reaches every
     /// pet on screen without a roster pass having to happen around it.
@@ -90,6 +94,7 @@ final class DesktopPetController: ObservableObject {
         self.store = store
         installObservers()
         watchUnread()
+        watchActivity()
         watchFaces()
         sync()
     }
@@ -103,6 +108,7 @@ final class DesktopPetController: ObservableObject {
         // Cheap and identity-guarded: called on every roster change, and only re-subscribes when the
         // store replaced its model (a re-pair).
         watchUnread()
+        watchActivity()
         let bots = store.model.bots
         let present = Set(bots.map(\.id))
         let disabled = store.model.disabledBots
@@ -175,6 +181,8 @@ final class DesktopPetController: ObservableObject {
         observers.removeAll()
         unreadWatch = nil
         watchedModel = nil
+        activityWatch = nil
+        watchedActivityModel = nil
         facesWatch = nil
         ClientLog.note("pets stopped for quit", category: "pets")
     }
@@ -435,6 +443,28 @@ final class DesktopPetController: ObservableObject {
                 Task { @MainActor in self?.refreshUnread() }
             }
         refreshUnread()
+    }
+
+    /// Follow the isolated activity store so a tool start/complete still repaints the pets without
+    /// the root model publishing.
+    private func watchActivity() {
+        guard let store else { return }
+        let identity = ObjectIdentifier(store.model)
+        guard watchedActivityModel != identity else { return }
+        watchedActivityModel = identity
+        activityWatch = store.model.botActivityStore.objectWillChange
+            .sink { [weak self] _ in
+                Task { @MainActor in self?.refreshActivity() }
+            }
+    }
+
+    private func refreshActivity() {
+        guard let store else { return }
+        for (botID, pet) in pets {
+            let activity = store.model.botActivityStore.activity(for: botID)
+            pet.model.setActivity(activity)
+            pet.model.state = OpenBotAvatarState(activity: activity)
+        }
     }
 
     /// Give every pet the count its bot is owed, and hop the ones that gained one while the window

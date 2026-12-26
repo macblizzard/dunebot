@@ -68,7 +68,7 @@ class TranscriptProjectionMemoTests(unittest.TestCase):
         self.assertEqual(delta.count("if !runningSessions.contains(session) { runningSessions.insert(session) }"), 2)
         self.assertIn("appendStreamed(text)", delta)
         self.assertIn("appendReasoning(text)", delta)
-        self.assertIn("if next.state(for: bot) != before { botActivityTracker = next }", APP)
+        self.assertIn("botActivityStore.update(for: bot, update)", APP)
 
 
 if __name__ == "__main__":

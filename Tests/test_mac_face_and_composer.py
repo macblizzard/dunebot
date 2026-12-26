@@ -60,7 +60,7 @@ class TheFaceSaysWhatItIsDoing(unittest.TestCase):
         self.assertIn("return size >= minimumSize", motion)
 
     def test_the_header_asks_the_tracker_instead_of_deriving(self) -> None:
-        self.assertIn("store.activity(for: bot.id)", HEADER)
+        self.assertIn("BotActivityHost(store: model.botActivityStore, botID: bot.id)", HEADER)
         self.assertNotIn("portraitStatus", HEADER)
 
 

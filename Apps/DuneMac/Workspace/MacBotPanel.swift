@@ -223,11 +223,13 @@ struct MacBotPanel: View {
             ZStack(alignment: .topTrailing) {
                 VStack(spacing: 8) {
                     if let bot {
-                        BotAvatarView(identity: bot.id,
-                                      color: store.botFaces[bot.id]?.raw,
-                                      activity: store.activity(for: bot.id),
-                                      size: 56,
-                                      animates: store.activity(for: bot.id) != .idle)
+                        BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+                            BotAvatarView(identity: bot.id,
+                                          color: store.botFaces[bot.id]?.raw,
+                                          activity: activity,
+                                          size: 56,
+                                          animates: activity != .idle)
+                        }
                     } else {
                         Avatar("No bot", size: .small, presence: .idle)
                     }
