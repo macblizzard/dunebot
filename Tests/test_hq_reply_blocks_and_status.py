@@ -39,8 +39,10 @@ class RepliesAreChatBlocks(unittest.TestCase):
 
     def test_rule_requires_three_matching_markers(self):
         source = read("Sources/DuneRender/IncrementalMarkdown.swift")
+        self.assertIn("let ruleLine = line.dropFirst(openingIndent)", source)
+        self.assertIn("if let marker = ruleLine.first", source)
         self.assertIn('marker == "-" || marker == "*" || marker == "_"', source)
-        self.assertIn(r'line.filter { $0 != " " && $0 != "\t" }', source)
+        self.assertIn(r'ruleLine.filter { $0 != " " && $0 != "\t" }', source)
         self.assertIn('markers.count >= 3', source)
         self.assertIn('markers.allSatisfy({ $0 == marker })', source)
 

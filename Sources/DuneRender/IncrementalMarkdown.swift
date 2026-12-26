@@ -221,8 +221,9 @@ public struct IncrementalMarkdown: Sendable {
                 continue
             }
 
-            if let marker = line.first, marker == "-" || marker == "*" || marker == "_" {
-                let markers = line.filter { $0 != " " && $0 != "\t" }
+            let ruleLine = line.dropFirst(openingIndent)
+            if let marker = ruleLine.first, marker == "-" || marker == "*" || marker == "_" {
+                let markers = ruleLine.filter { $0 != " " && $0 != "\t" }
                 if markers.count >= 3, markers.allSatisfy({ $0 == marker }) {
                     flushParagraph()
                     append(.rule, at: lineOffset)
