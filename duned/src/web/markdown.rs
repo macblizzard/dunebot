@@ -246,6 +246,10 @@ fn opening_fence(line: &str) -> Option<(char, usize, usize, &str)> {
 }
 
 fn heading_line(line: &str) -> Option<(usize, &str)> {
+    if indentation_width(line) >= 4 {
+        return None;
+    }
+    let line = line.trim_start_matches(' ');
     let text = line.trim_start_matches('#');
     let level = line.len() - text.len();
     if !(1..=6).contains(&level) || !(text.is_empty() || text.starts_with([' ', '\t'])) {
@@ -1061,6 +1065,16 @@ mod tests {
         let table = html_of("Record | Status\n--- | ---\n0000000001. Record | Open");
         assert!(table.contains("<td") && table.contains("0000000001. Record"), "{table}");
         assert_eq!(numbered_line("123456789. Step"), Some((123456789, "Step")));
+    }
+
+    #[test]
+    fn indented_headings_interrupt_prose() {
+        for spaces in 1..=3 {
+            let body = html_of(&format!("Intro\n{}## Setup", " ".repeat(spaces)));
+            assert!(body.contains(r#"<h2 class="md-heading">Setup</h2>"#), "{body}");
+        }
+        assert_eq!(heading_line("    ## Setup"), None);
+        assert_eq!(heading_line("  #123"), None);
     }
 
     #[test]
