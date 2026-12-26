@@ -205,16 +205,17 @@ public final class AppModel: ObservableObject {
 
     /// What the turn has actually streamed, token for token.
     ///
-    /// `streamingText` is what the screen draws, and it is written on a 40 ms beat rather than once
+    /// `streamingText` is what the screen observes, and it is written on a frame beat rather than once
     /// per token: the host streams faster than any display can draw, and every write to a
     /// `@Published` re-evaluates every view that observes this model — the sidebar, the header, the
     /// panel and the transcript — so a 300-token answer used to mean 300 full body passes to move a
     /// caret (the jitter reported 2026-11-14). This is the copy the turn is *built* from, so nothing
     /// is lost between beats.
     var streamedText: String = ""
-    /// Frame-coalesced publisher for `streamingText`: `appendStreamed` schedules one delivery on
-    /// the next display frame (at most 30 Hz) and `setStreamed` cancels anything pending.
+    /// One frame clock for reply and thought text (at most 30 Hz). Structural boundaries
+    /// such as a tool call or completion drain pending thoughts synchronously.
     private var streamCoalescer: FrameCoalescer?
+    private var pendingReasoningText = ""
     /// Turn/segment keys of the interim commentaries already written into the transcript, so a
     /// re-sent seal does not become a second bubble.
     private var sealedInterimKeys = Set<String>()
@@ -338,7 +339,9 @@ public final class AppModel: ObservableObject {
 
     @Published public private(set) var liveTurnSteps: [LiveTurnStep] = []
 
-    private func noteActivityTool(_ callID: String) {
+    func noteActivityTool(_ callID: String) {
+        // A thought that arrived before this tool belongs before it even if no frame fired yet.
+        flushPendingReasoning()
         guard !liveTurnSteps.contains(where: { if case .tool(let id) = $0 { return id == callID } else { return false } }) else { return }
         liveTurnSteps.append(.tool(callID))
     }
@@ -2130,14 +2133,13 @@ public final class AppModel: ObservableObject {
         // and a foreground that dropped the visible words would be the bug this replaces. The row
         // append dedupes against what this turn already wrote.
         let finalText = streamedText
+        // The missed terminal frame must settle the same ordered timeline as messageComplete.
+        flushLiveTurnStep()
         if !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             appendAssistantRow(id: "recovered-\(bot)-\(UUID().uuidString)",
                                text: finalText, at: Date())
         }
-        flushLiveTools()
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
         sealedInterimKeys.removeAll()
         sealedCommentary.removeAll()
         isStreaming = false
@@ -2688,8 +2690,7 @@ public final class AppModel: ObservableObject {
         loadingEarlier = false
         earlierAnchor = nil
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
+        resetLiveReasoning()
         liveTools = []
         isStreaming = false
         runningSessions = []
@@ -2784,8 +2785,7 @@ public final class AppModel: ObservableObject {
         historyTotal = 0
         turnRowStart = 0
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
+        resetLiveReasoning()
         liveTools = []
         isStreaming = false
         runningSessions = []
@@ -2974,8 +2974,7 @@ public final class AppModel: ObservableObject {
         transcriptOwner = selectedBotID
         turnRowStart = 0
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
+        resetLiveReasoning()
         liveTools = []
         isStreaming = false
         restoreContextUsage(for: selectedBotID, session: id)
@@ -3145,8 +3144,7 @@ public final class AppModel: ObservableObject {
         }
         if !isMidTurn {
             setStreamed("")
-            reasoningText = ""
-            liveTurnSteps = []
+            resetLiveReasoning()
             compactionNotice = nil
             isStreaming = true
             runningSessions.insert(sid)
@@ -3593,8 +3591,7 @@ public final class AppModel: ObservableObject {
         transcriptOwner = nil
         pendingRequests = []
         setStreamed("")
-        reasoningText = ""
-        liveTurnSteps = []
+        resetLiveReasoning()
         liveTools = []
         isStreaming = false
         // The conversation this number was measured on is being forgotten, so the stored copy goes
@@ -4527,19 +4524,54 @@ public final class AppModel: ObservableObject {
     /// display frame (30 Hz cap), so a 300-token answer is ~30 publishes, not 300 full body passes.
     private func appendStreamed(_ text: String) {
         streamedText += text
+        scheduleLiveFrame()
+    }
+
+    /// Retain every delta, but publish the accumulated thought only on the shared frame clock.
+    /// Internal mutation helpers also let native tests drive the boundaries without a real clock.
+    func appendReasoning(_ text: String) {
+        guard !text.isEmpty else { return }
+        pendingReasoningText += text
+        scheduleLiveFrame()
+    }
+
+    private func scheduleLiveFrame() {
         if streamCoalescer == nil {
             streamCoalescer = FrameCoalescer { [weak self] in
                 guard let self else { return }
                 if self.streamingText != self.streamedText { self.streamingText = self.streamedText }
+                self.flushPendingReasoning()
             }
         }
         streamCoalescer?.schedule()
     }
 
-    /// Set both copies at once — every place that starts, resumes or ends a live turn — so the drawn
-    /// value can never trail the true one through a state change.
+    /// Drain all fragments in order. A segment keeps its ID across frames until a tool separates it.
+    func flushPendingReasoning() {
+        guard !pendingReasoningText.isEmpty else { return }
+        let text = pendingReasoningText
+        pendingReasoningText = ""
+        if case .thought(var segment)? = liveTurnSteps.last {
+            segment.text += text
+            liveTurnSteps[liveTurnSteps.count - 1] = .thought(segment)
+        } else {
+            liveTurnSteps.append(.thought(ThoughtSegment(id: "reasoning-\(UUID().uuidString)", text: text)))
+        }
+        reasoningText += text
+    }
+
+    /// Discard the old turn's buffered fragments as well as its published timeline. Never cancel
+    /// a frame still needed by the reply, which uses the same scheduler.
+    func resetLiveReasoning() {
+        pendingReasoningText = ""
+        if !reasoningText.isEmpty { reasoningText = "" }
+        if !liveTurnSteps.isEmpty { liveTurnSteps = [] }
+        if streamingText == streamedText { streamCoalescer?.cancel() }
+    }
+
+    /// Set both reply copies at once. A commentary seal must not cancel a queued thought.
     private func setStreamed(_ value: String) {
-        streamCoalescer?.cancel()
+        if pendingReasoningText.isEmpty { streamCoalescer?.cancel() }
         streamedText = value
         if streamingText != value { streamingText = value }
     }
@@ -6123,6 +6155,10 @@ public final class AppModel: ObservableObject {
             transcript = []
             transcriptOwner = nil
             selectedSessionID = nil
+            setStreamed("")
+            resetLiveReasoning()
+            liveTools = []
+            isStreaming = false
             modelLabel = nil
             modelProvider = nil
             await loadModelLabel()
@@ -6943,13 +6979,7 @@ public final class AppModel: ObservableObject {
             beginLiveTurn()
             if !isStreaming { isStreaming = true }
             if !runningSessions.contains(session) { runningSessions.insert(session) }
-            reasoningText += text
-            if case .thought(var segment)? = liveTurnSteps.last {
-                segment.text += text
-                liveTurnSteps[liveTurnSteps.count - 1] = .thought(segment)
-            } else {
-                liveTurnSteps.append(.thought(ThoughtSegment(id: "reasoning-\(UUID().uuidString)", text: text)))
-            }
+            appendReasoning(text)
         case .botMessage(_, let entry):
             // The host has already stored it — writing the row into the transcript this window draws
             // is the whole event. A row that a re-read landed first replaces itself by id, so the
@@ -6992,8 +7022,6 @@ public final class AppModel: ObservableObject {
             // sent is the turn it may now speak. `finalText` (not `text`) so a completion that
             // carries no body still speaks what the streamed deltas built.
             lastCompletion = TurnCompletion(session: session, text: finalText)
-            reasoningText = ""
-            liveTurnSteps = []
             sealedInterimKeys.removeAll()
             sealedCommentary.removeAll()
             runningSessions.remove(session)
@@ -7065,7 +7093,8 @@ public final class AppModel: ObservableObject {
             noteActivityTool(callID)
         case .toolProgress(let session, let callID, let text):
             guard session == selectedSessionID else { return }
-            if let index = liveTools.firstIndex(where: { $0.id == callID }) {
+            if let index = liveTools.firstIndex(where: { $0.id == callID }),
+               liveTools[index].output != text {
                 liveTools[index].output = text
             }
         case .toolComplete(let session, let name, let callID, let output, _, let durationMS):
@@ -7096,6 +7125,8 @@ public final class AppModel: ObservableObject {
                 return
             }
             guard !pendingRequests.contains(where: { $0.id == request.id }) else { return }
+            // Show all thoughts that preceded an approval before waiting for the user's answer.
+            flushPendingReasoning()
             pendingRequests.append(request)
             if let bot = botFor(request) {
                 harnessPending[bot, default: []].removeAll { $0.id == request.id }
@@ -7159,8 +7190,7 @@ public final class AppModel: ObservableObject {
             // more (the socket closes, and the next frame is the *next* turn's).
             isStreaming = false
             runningSessions.remove(named)
-            reasoningText = ""
-            liveTurnSteps = []
+            resetLiveReasoning()
             ClientLog.note("host reported an error: \(message)", level: .error, category: "gateway")
         case .unknown:
             // `replay.gap`: the daemon's ring rolled past frames this client was owed, and the one
@@ -7524,6 +7554,7 @@ public final class AppModel: ObservableObject {
     /// Move the running turn's timeline (thought segments and tool cards) into the transcript in
     /// order. Any tool that arrived without a timeline entry still lands at the end.
     private func flushLiveTurnStep() {
+        flushPendingReasoning()
         var entries: [TranscriptEntry] = []
         var seenTools = Set<String>()
         for item in liveTurnSteps {
@@ -7542,8 +7573,7 @@ public final class AppModel: ObservableObject {
         }
         if !entries.isEmpty { transcript.append(contentsOf: entries) }
         liveTools = []
-        liveTurnSteps = []
-        reasoningText = ""
+        resetLiveReasoning()
     }
 
     /// The agent's task board for the conversation on screen.
