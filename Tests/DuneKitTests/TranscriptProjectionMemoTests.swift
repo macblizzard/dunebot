@@ -45,3 +45,48 @@ final class TranscriptProjectionMemoTests: XCTestCase {
         XCTAssertEqual(result.value, 30)
     }
 }
+
+final class TranscriptRowProjectionMemoTests: XCTestCase {
+    private struct Row: Identifiable, Equatable {
+        let id: Int
+        var text: String
+    }
+
+    func testStreamingOnlyBuildsChangedRow() {
+        let cache = TranscriptRowProjectionMemo<Row, Int, String>()
+        var rows = (0..<10_000).map { Row(id: $0, text: String($0)) }
+        XCTAssertEqual(cache.resolve(rows, configuration: 320) { $0.text }.misses, 10_000)
+        for frame in 0..<30 {
+            rows[9_999].text = "frame \(frame)"
+            let result = cache.resolve(rows, configuration: 320) { $0.text }
+            XCTAssertEqual(result.hits, 9_999)
+            XCTAssertEqual(result.misses, 1)
+            XCTAssertEqual(result.values.last, rows.last?.text)
+        }
+    }
+
+    func testInsertRemoveReorderAndConfigurationInvalidation() {
+        let cache = TranscriptRowProjectionMemo<Row, Int, String>()
+        let a = Row(id: 1, text: "one")
+        let b = Row(id: 2, text: "two")
+        let c = Row(id: 3, text: "three")
+        _ = cache.resolve([a, b], configuration: 320) { $0.text }
+        let inserted = cache.resolve([c, b, a], configuration: 320) { $0.text }
+        XCTAssertEqual(inserted.values, ["three", "two", "one"])
+        XCTAssertEqual(inserted.misses, 1)
+        _ = cache.resolve([a, c], configuration: 320) { $0.text }
+        let restored = cache.resolve([a, b, c], configuration: 320) { $0.text }
+        XCTAssertEqual(restored.misses, 1)
+        XCTAssertEqual(cache.resolve([a, b, c], configuration: 420) { $0.text }.misses, 3)
+    }
+
+    func testLimitAndDuplicateIDsNeverReturnIncorrectValues() {
+        let cache = TranscriptRowProjectionMemo<Row, Int, String>(limit: 2)
+        let rows = [Row(id: 1, text: "old"), Row(id: 2, text: "first"), Row(id: 2, text: "second")]
+        _ = cache.resolve(rows, configuration: 320) { $0.text }
+        let result = cache.resolve(rows, configuration: 320) { $0.text }
+        XCTAssertEqual(result.values, ["old", "first", "second"])
+        XCTAssertEqual(result.hits, 1)
+        XCTAssertEqual(result.misses, 2)
+    }
+}
