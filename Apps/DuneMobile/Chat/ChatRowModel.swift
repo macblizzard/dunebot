@@ -153,6 +153,16 @@ final class ChatHistoricalRowCache {
     }
 
     private let memo = TranscriptProjectionMemo<Key, [ChatRowModel]>()
+    private let draftMemo = TranscriptRowProjectionMemo<TranscriptRow, ChatRowBuildConfiguration, [ChatRowModelBuilder.Draft]>()
+
+    /// A changed live thought/tool row invalidates the full projection, but not the measurements
+    /// of identical history under the same configuration. Never cache gaps or joined corners here.
+    fileprivate func drafts(_ rows: [TranscriptRow], config: ChatRowBuildConfiguration,
+                            build: (TranscriptRow) -> [ChatRowModelBuilder.Draft]) -> [ChatRowModelBuilder.Draft] {
+        let result = draftMemo.resolve(rows, configuration: config.historicalConfiguration, build: build)
+        TranscriptBuildMeter.recordRowDraftProjection(hits: result.hits, misses: result.misses)
+        return result.values.flatMap { $0 }
+    }
 
     func rows(_ rows: [TranscriptRow], config: ChatRowBuildConfiguration,
               build: () -> [ChatRowModel]) -> [ChatRowModel] {
@@ -168,14 +178,17 @@ enum ChatRowModelBuilder {
                       configuration config: ChatRowBuildConfiguration,
                       cache: ChatHistoricalRowCache? = nil) -> [ChatRowModel] {
         let historical = cache?.rows(transcriptRows, config: config) {
-            buildHistorical(transcriptRows: transcriptRows, config: config)
-        } ?? buildHistorical(transcriptRows: transcriptRows, config: config)
+            buildHistorical(transcriptRows: transcriptRows, config: config, cache: cache)
+        } ?? buildHistorical(transcriptRows: transcriptRows, config: config, cache: nil)
         return assemble(historical: historical, config: config)
     }
 
     private static func buildHistorical(transcriptRows: [TranscriptRow],
-                                        config: ChatRowBuildConfiguration) -> [ChatRowModel] {
-        let drafts = makeDrafts(from: transcriptRows, config: config)
+                                        config: ChatRowBuildConfiguration,
+                                        cache: ChatHistoricalRowCache?) -> [ChatRowModel] {
+        let drafts = cache?.drafts(transcriptRows, config: config) {
+            makeDrafts(from: [$0], config: config)
+        } ?? makeDrafts(from: transcriptRows, config: config)
         let placements = ChatRowBuilder.applyRunsAndGaps(drafts.map(\.member))
         var chronological: [ChatRowModel] = []
         chronological.reserveCapacity(drafts.count)
@@ -236,7 +249,7 @@ enum ChatRowModelBuilder {
 
     // MARK: Drafts and run metadata
 
-    private struct Draft {
+    fileprivate struct Draft {
         let id: String
         let kind: ChatRowKind
         let fingerprint: String

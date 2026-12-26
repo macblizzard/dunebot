@@ -69,4 +69,19 @@ final class TranscriptGroupingTests: XCTestCase {
         let entries = [message("m1", .user), message("m2"), tool("a"), tool("b"), message("m3")]
         XCTAssertEqual(TranscriptGrouping.rows(entries).map(\.id), ["m1", "m2", "run-a", "m3"])
     }
+    func testPageSplicesRefreshRunningFlagsOnRetainedRuns() {
+        let entries = [message("m1"), tool("a"), tool("b"), message("m2")]
+        let appended = entries + [message("m3")]
+        let prepended = [message("m0")] + entries
+        let appendCache = TranscriptRowCache()
+        _ = appendCache.rows(entries, generation: 1, running: ["b"])
+        XCTAssertEqual(appendCache.rows(appended, generation: 2),
+                       TranscriptGrouping.rows(appended))
+
+        let prependCache = TranscriptRowCache()
+        _ = prependCache.rows(entries, generation: 1)
+        XCTAssertEqual(prependCache.rows(prepended, generation: 2, running: ["b"]),
+                       TranscriptGrouping.rows(prepended, running: ["b"]))
+    }
+
 }

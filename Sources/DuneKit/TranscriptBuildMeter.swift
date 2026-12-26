@@ -44,7 +44,10 @@ public enum TranscriptBuildMeter {
         public var pageLands = 0
         public var historicalProjectionHits = 0
         public var historicalProjectionMisses = 0
+        // Count full row assemblies separately from actual heavy draft measurements.
         public var historicalRowsMeasured = 0
+        public var rowDraftProjectionHits = 0
+        public var rowDraftProjectionMisses = 0
         /// Markdown parses served from the shared store instead of the parser.
         public var markdownHits = 0
         public var markdownMisses = 0
@@ -62,7 +65,7 @@ public enum TranscriptBuildMeter {
                 + "\(payloadBytes / 1024) KiB, worst slice \(ms(worstSliceNS)) ms"
                 + (worstSliceNote.isEmpty ? "" : " [\(worstSliceNote)]")
                 + ", pages \(pageLands), historical projection \(historicalProjectionHits) hit/"
-                + "\(historicalProjectionMisses) miss (\(historicalRowsMeasured) rows measured)"
+                + "\(historicalProjectionMisses) miss (\(historicalRowsMeasured) rows assembled), drafts \(rowDraftProjectionHits) hit/\(rowDraftProjectionMisses) measured"
         }
     }
 
@@ -105,6 +108,15 @@ public enum TranscriptBuildMeter {
                 $0.historicalProjectionMisses += 1
                 $0.historicalRowsMeasured += rows
             }
+        }
+    }
+
+    /// Count real row draft builds separately from assembly; a full projection miss can reuse
+    /// unchanged drafts when only live text or a tool row changes.
+    public static func recordRowDraftProjection(hits: Int, misses: Int) {
+        count {
+            $0.rowDraftProjectionHits += hits
+            $0.rowDraftProjectionMisses += misses
         }
     }
 

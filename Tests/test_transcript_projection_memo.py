@@ -30,6 +30,16 @@ class TranscriptProjectionMemoTests(unittest.TestCase):
         self.assertIn("cache: historicalRowCache", SCREEN)
         self.assertIn("return assemble(historical: historical, config: config)", MODEL)
 
+    def test_dirty_rows_reuse_drafts_but_recompute_neighbour_layout(self):
+        self.assertIn("draftMemo.resolve(rows, configuration: config.historicalConfiguration", MODEL)
+        self.assertIn("makeDrafts(from: [$0], config: config)", MODEL)
+        self.assertIn("ChatRowBuilder.applyRunsAndGaps(drafts.map", MODEL)
+        self.assertIn("recordRowDraftProjection(hits: result.hits, misses: result.misses)", MODEL)
+        memo = (ROOT / "Sources/DuneKit/TranscriptProjectionMemo.swift").read_text()
+        self.assertIn("previous.row == row", memo)
+        self.assertIn("cached = next", memo)
+        self.assertIn("rows.count - limit", memo)
+
     def test_measurement_environment_invalidates_cache_and_controller(self):
         for needle in ("TypeScale.factor", "preferredContentSizeCategory.rawValue",
                        "Locale.current.identifier", "calendar.startOfDay"):
