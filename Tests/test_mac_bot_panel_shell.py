@@ -120,7 +120,7 @@ class TheNameIsTheControl(unittest.TestCase):
         self.assertNotIn("contextChipLabel", HEADER)
         # A chip is a word you read; the face is a thing you notice. The pill wears the activity the
         # tracker reduced, so the header and the roster cannot say different things about one bot.
-        self.assertIn("store.activity(for: bot.id)", HEADER)
+        self.assertIn("BotActivityHost(store: model.botActivityStore, botID: bot.id)", HEADER)
         self.assertIn("BotAvatarView(identity: bot.id", HEADER)
         # No per-view precedence left: the old `portraitStatus` ladder was a second copy of the rules.
         self.assertNotIn("portraitStatus", HEADER)

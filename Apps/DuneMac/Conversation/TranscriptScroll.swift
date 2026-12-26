@@ -445,12 +445,15 @@ struct TranscriptScroll: View {
             }
 
             if model.isStreaming {
-                StreamingAssistantBubble(text: model.visibleStreamingText,
-                                         bot: model.selectedBot?.id,
-                                         color: model.selectedBot.flatMap { faces[$0.id]?.raw },
-                                         activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working,
-                                         clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) },
-                                         step: model.currentLiveTool?.phrase)
+                BotActivityHost(store: model.botActivityStore,
+                                botID: model.selectedBot?.id) { activity, clock in
+                    StreamingAssistantBubble(text: model.visibleStreamingText,
+                                             bot: model.selectedBot?.id,
+                                             color: model.selectedBot.flatMap { faces[$0.id]?.raw },
+                                             activity: activity,
+                                             clock: clock,
+                                             step: model.currentLiveTool?.phrase)
+                }
                     .id(streamingID)
                     .background(fill([streamingID], among: matched, selected: selected))
                     .transition(.opacity)

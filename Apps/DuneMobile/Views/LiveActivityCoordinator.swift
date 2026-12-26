@@ -185,7 +185,7 @@ final class LiveActivityCoordinator: ObservableObject {
         Publishers.CombineLatest4(model.liveToolStore.settledChanges,
                                   model.liveTurn.$streamingText,
                                   model.liveTurn.$reasoningText,
-                                  model.$botActivityTracker)
+                                  model.botActivityStore.trackerChanges)
             .sink { [weak self] _, _, _, _ in
                 guard let self else { return }
                 self.progress()

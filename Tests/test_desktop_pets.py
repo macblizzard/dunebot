@@ -325,8 +325,9 @@ class AReplyWhileHeIsAwayHopsAndWaits(unittest.TestCase):
         # system, and none per pet. The unread watch reads the model; the faces watch reads the
         # store's `botFaces` and `botAvatars`, which is how a save reaches the pet.
         self.assertIn("store.model.objectWillChange", CONTROLLER)
-        self.assertEqual(2, CONTROLLER.count(".sink {"),
-                         "one watch per concern, not one per pet")
+        self.assertIn("store.model.botActivityStore.objectWillChange", CONTROLLER)
+        self.assertEqual(3, CONTROLLER.count(".sink {"),
+                         "one watch per concern (unread, faces, isolated activity), not one per pet")
         self.assertNotIn("private var unread: Int", CONTROLLER,
                          "the controller must not keep a count of its own")
 

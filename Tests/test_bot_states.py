@@ -248,7 +248,7 @@ class DoneIsHeldThenFallsToIdle(unittest.TestCase):
         self.assertIn("state.finishedAt = nil", expiry)
         hold = body("private func holdDone", APP_MODEL)
         self.assertIn("Task.sleep(for: .seconds(BotActivityTracker.doneHold))", hold)
-        self.assertIn("self.botActivityTracker.expireDone(for: botID)", hold)
+        self.assertIn("self.botActivityStore.expireDone(for: botID)", hold)
         self.assertIn("holdDone(for: bot)", body("private func syncActivityWithRunState", APP_MODEL))
 
 

@@ -362,11 +362,13 @@ struct SidebarBotList: View {
     /// One search finding on the Mac: which bot, the snippet, when.
     private func findingRow(_ hit: BotSearchHit) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            BotAvatarView(identity: hit.profile,
-                          color: store.botFaces[hit.profile]?.raw,
-                          activity: store.activity(for: hit.profile),
-                          size: Geometry.rosterAvatarCompact,
-                          animates: false)
+            BotActivityHost(store: model.botActivityStore, botID: hit.profile) { activity, _ in
+                BotAvatarView(identity: hit.profile,
+                              color: store.botFaces[hit.profile]?.raw,
+                              activity: activity,
+                              size: Geometry.rosterAvatarCompact,
+                              animates: false)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(model.bots.first { $0.id == hit.profile }?.displayName ?? hit.profile)
@@ -685,16 +687,18 @@ struct SidebarBotList: View {
                 // `reading` or `computer` while that bot works. Only a *busy* row moves: an idle row
                 // is drawn at rest, because an always-moving face in every row was the motion that
                 // made this list feel heavy to scroll. The pointer still wakes one row.
-                BotAvatarView(identity: bot.id,
-                              color: store.botFaces[bot.id]?.raw,
-                              activity: store.activity(for: bot.id),
-                              size: metrics.avatar,
-                              animates: store.activity(for: bot.id) != .idle,
-                              // The pointer is on this row, so its face wakes: one greeting, then the
-                              // reference's own idle float, for as long as the pointer stays.
-                              // It lifts the resting `animates` rule for this row only, and the row's
-                              // frame never changes size, so nothing re-lays while the face moves.
-                              wakesOnHover: isHovered)
+                BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+                    BotAvatarView(identity: bot.id,
+                                  color: store.botFaces[bot.id]?.raw,
+                                  activity: activity,
+                                  size: metrics.avatar,
+                                  animates: activity != .idle,
+                                  // The pointer is on this row, so its face wakes: one greeting, then the
+                                  // reference's own idle float, for as long as the pointer stays.
+                                  // It lifts the resting `animates` rule for this row only, and the row's
+                                  // frame never changes size, so nothing re-lays while the face moves.
+                                  wakesOnHover: isHovered)
+                }
                     // Same two indicators as the phone, by the same instruction: the count on the
                     // face says *how much* is waiting, the beacon at the row's edge says *something*
                     // is. A single dot lost the number the user asked for twice.
@@ -724,9 +728,11 @@ struct SidebarBotList: View {
 
                         // One word for what this bot is doing, from the same table the face and the
                         // live activity read. Idle draws nothing.
-                        BotStateBadge(activity: store.activity(for: bot.id),
-                                      size: (Tokens.rosterMeta * 0.92).rounded(),
-                                      clock: model.turnClock(forBot: bot.id))
+                        BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, clock in
+                            BotStateBadge(activity: activity,
+                                          size: (Tokens.rosterMeta * 0.92).rounded(),
+                                          clock: clock)
+                        }
 
                         Spacer(minLength: 6)
 

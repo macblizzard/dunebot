@@ -144,11 +144,13 @@ struct ConversationHeader: View {
         } label: {
             HStack(spacing: 7) {
                 if let bot = model.selectedBot {
-                    BotAvatarView(identity: bot.id,
-                                  color: store.botFaces[bot.id]?.raw,
-                                  activity: store.activity(for: bot.id),
-                                  size: Geometry.chatHeaderAvatar,
-                                  animates: store.activity(for: bot.id) != .idle)
+                    BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+                        BotAvatarView(identity: bot.id,
+                                      color: store.botFaces[bot.id]?.raw,
+                                      activity: activity,
+                                      size: Geometry.chatHeaderAvatar,
+                                      animates: activity != .idle)
+                    }
                 } else {
                     Avatar(title, size: .small, presence: presence)
                 }
