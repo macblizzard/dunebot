@@ -51,7 +51,9 @@ SELECT_BOT = between(MODEL_CODE, "public func selectBot(_ id: String?) async {",
                      "public func startPrefetch()")
 RESET = between(MODEL_CODE, "private func resetForBotSwitch() {",
                 "private func latestHostStamp(for botID: String) -> Date {")
-LOAD = between(MODEL_CODE, "private func loadModelLabel() async {",
+LOAD_WRAPPER = between(MODEL_CODE, "private func loadModelLabel() async {",
+                       "private func readModelLabel(epoch: Int) async {")
+LOAD = between(MODEL_CODE, "private func readModelLabel(epoch: Int) async {",
                "private func appendStreamed(_ text: String) {")
 
 
@@ -92,17 +94,19 @@ class TheAnswerBelongsToTheBotThatAsked(unittest.TestCase):
         # The only use of the live selection past that point is the comparison that discards a
         # stale answer — never the id it asks the host about.
         after = LOAD[first_await:]
-        self.assertEqual(after.count("selectedBotID"), 1, "the read asks for the selection again")
+        self.assertEqual(after.count("selectedBotID"), after.count("botID == selectedBotID"),
+                         "the read asks for the selection again")
         self.assertIn("botID == selectedBotID", after)
 
     def test_only_the_newest_read_publishes(self) -> None:
-        self.assertIn("modelLabelEpoch &+= 1", LOAD, "each read takes a generation")
-        guard = flat(LOAD[LOAD.index("guard epoch == modelLabelEpoch"):])
+        self.assertIn("modelLabelEpoch &+= 1", LOAD_WRAPPER, "each read takes a generation")
+        self.assertIn("if let task = modelLabelTask { await task.value; return }", LOAD_WRAPPER)
+        guard = flat(LOAD[LOAD.rindex("guard !Task.isCancelled, epoch == modelLabelEpoch"):])
         self.assertIn("botID == selectedBotID", guard,
                       "a read for a bot that is no longer selected must not publish")
         # The publish is after the guard, and the guard covers both halves of the pill.
         self.assertGreater(LOAD.index("modelLabel = answer.label"),
-                           LOAD.index("guard epoch == modelLabelEpoch"))
+                           LOAD.rindex("guard !Task.isCancelled, epoch == modelLabelEpoch"))
         self.assertIn("modelProvider = answer.provider", LOAD)
 
     def test_each_read_is_scoped_to_the_bot_it_asked_about(self) -> None:
@@ -129,7 +133,7 @@ class TheBindingAnswersBeforeAnythingThatCanBeSilent(unittest.TestCase):
 
     def test_the_binding_is_read_before_the_roster_and_the_catalogue(self) -> None:
         binding = LOAD.index("client.botBinding(bot: botID)")
-        self.assertLess(binding, LOAD.index("selectedBot?.model"),
+        self.assertLess(binding, LOAD.index("let pinned = (pinnedModel"),
                         "the roster's row — empty for a host bot — was asked before the binding")
         self.assertLess(binding, LOAD.index("modelCatalog(for: botID)"),
                         "the catalogue was asked before the bot's own binding")
@@ -184,7 +188,7 @@ class TheBindingAnswersBeforeAnythingThatCanBeSilent(unittest.TestCase):
         attempts = [
             "client.botBinding(bot: botID)",
             "answer = (boundModel, nil)",
-            "answer = (selectedBot?.model, nil)",
+            "answer = (pinnedModel, nil)",
             "let catalogue = try? await modelCatalog(for: botID)",
             "let boundDriver = harnessRoster.first { $0.id == botID }",
         ]
@@ -200,11 +204,14 @@ class TheBindingAnswersBeforeAnythingThatCanBeSilent(unittest.TestCase):
 
 class TheHonestFallbacksSurvive(unittest.TestCase):
     def test_a_pinned_model_is_printed_as_pinned(self) -> None:
-        self.assertIn("answer = (selectedBot?.model, nil)", LOAD,
+        self.assertIn("answer = (pinnedModel, nil)", LOAD,
                       "a pin is still the bot's own answer, printed exactly as stored")
         # …and the pin is read from the selected bot's roster row, which is where a host bot's
         # pin lives and what `configureModel` mirrors.
-        self.assertIn("selectedBot?.model ??", LOAD)
+        self.assertIn("let pinnedModel = selectedBot?.model", LOAD)
+        self.assertLess(LOAD.index("let pinnedModel = selectedBot?.model"),
+                        LOAD.index("await client.botBinding"),
+                        "the roster fallback must belong to the bot that made the request")
 
     def test_the_catalogue_then_the_driver_name(self) -> None:
         self.assertIn("catalogue.settled", LOAD,
