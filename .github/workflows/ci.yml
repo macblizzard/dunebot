@@ -43,6 +43,14 @@ on:
         description: "Build number, e.g. 532 (default: run number)"
         required: false
         type: string
+      ios_configuration:
+        description: "Device IPA configuration (Debug for sideload testing; Release remains default)"
+        required: false
+        type: choice
+        default: Release
+        options:
+          - Release
+          - Debug
 
 concurrency:
   # The event name is part of the group on purpose. Sharing one group with a push meant that pushing any
@@ -56,6 +64,7 @@ env:
   # inputs context that push and pull_request get.
   APP_VERSION: ${{ inputs.version || format('0.1.{0}', github.run_number) }}
   APP_BUILD: ${{ inputs.build || github.run_number }}
+  IOS_CONFIGURATION: ${{ inputs.ios_configuration || 'Release' }}
 
 jobs:
   osv:
@@ -142,7 +151,9 @@ jobs:
     # every build that must be proven is proven on the owner's Mac (0.1.7xx releases), and
     # these two exist as a fallback to be run on purpose from the Actions tab.
     if: needs.changes.outputs.mac == 'true' && github.event_name == 'workflow_dispatch'
-    timeout-minutes: 75
+    # The 844 run completed the archives and all five UI cases but was cancelled at 75 minutes.
+    # Keep a finite allowance for the UI evidence and final result upload, rather than skipping tests.
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -155,7 +166,7 @@ jobs:
       - name: Generate project
         run: xcodegen generate
       # The phone's IPA is built first: it is the artifact the owner tests with, and a slow or
-      # starved macOS leg (or the 75-minute cap on the UI tests) must not hold it back. The Mac
+      # starved macOS leg (or the bounded job timeout) must not hold it back. The Mac
       # build follows on the same runner; both artifacts are still uploaded before the UI test.
       # Debug is not redundant with the Release archive: 96 `#if DEBUG` blocks exist across the app
       # targets and only this job compiles them.
@@ -170,7 +181,8 @@ jobs:
       - name: Archive (no signing)
         run: |
           set -o pipefail
-          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration Release \
+          case "$IOS_CONFIGURATION" in Debug|Release) ;; *) exit 1 ;; esac
+          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration "$IOS_CONFIGURATION" \
             -destination 'generic/platform=iOS' -archivePath build/DuneMobile.xcarchive \
             -derivedDataPath build/ipa-dd \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
@@ -193,15 +205,40 @@ jobs:
             mv "$BUILT.app" "Payload/$PRODUCT.app"
           fi
           # Ad-hoc signature so the binary is valid on arm64 even before FlareStore re-signs it.
-          codesign --force --deep --sign - "Payload/$PRODUCT.app" || echo "ad-hoc signing skipped"
-          zip -qry "dist/$PRODUCT-unsigned.ipa" Payload
-          unzip -l "dist/$PRODUCT-unsigned.ipa" | head -20
-          du -h "dist/$PRODUCT-unsigned.ipa"
+          if [ "$IOS_CONFIGURATION" = Debug ]; then
+            BUNDLE="Payload/$PRODUCT.app"
+            PLIST="$BUNDLE/Info.plist"
+            EXEC=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$PLIST")
+            lipo -archs "$BUNDLE/$EXEC" | grep -w arm64
+            test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$PLIST")" = "$APP_VERSION"
+            test "$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$PLIST")" = "$APP_BUILD"
+            codesign --force --deep --sign - "$BUNDLE"
+            codesign --verify --deep --strict "$BUNDLE"
+            IPA="$PRODUCT-debug-${GITHUB_SHA:0:7}.ipa"
+            zip -qry "dist/$IPA" Payload
+            unzip -tq "dist/$IPA"
+            (cd dist && shasum -a 256 "$IPA" > "$IPA.sha256")
+            du -h "dist/$IPA"
+          else
+            codesign --force --deep --sign - "Payload/$PRODUCT.app" || echo "ad-hoc signing skipped"
+            zip -qry "dist/$PRODUCT-unsigned.ipa" Payload
+            unzip -l "dist/$PRODUCT-unsigned.ipa" | head -20
+            du -h "dist/$PRODUCT-unsigned.ipa"
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && env.IOS_CONFIGURATION == 'Release'
         with:
           name: Dunebot-unsigned-ipa
           path: dist/Dunebot-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name == 'workflow_dispatch' && env.IOS_CONFIGURATION == 'Debug'
+        with:
+          name: Dunebot-debug-ipa
+          path: |
+            dist/Dunebot-debug-*.ipa
+            dist/Dunebot-debug-*.ipa.sha256
           if-no-files-found: error
           retention-days: 2
       - name: Build macOS app

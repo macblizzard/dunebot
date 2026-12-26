@@ -207,12 +207,10 @@ fn bullet_line(line: &str) -> Option<&str> {
         return None;
     }
     let line = line.trim_start_matches(' ');
-    line.strip_prefix("- ")
-        .or_else(|| line.strip_prefix("* "))
-        .or_else(|| line.strip_prefix("+ "))
+    line.strip_prefix(['-', '*', '+'])?.strip_prefix([' ', '\t'])
 }
 
-/// `1. text` — up to three leading spaces, then the digits, a dot, and a space.
+/// `1. text` — up to three leading spaces, then the digits, a dot, and a space or tab.
 fn numbered_line(line: &str) -> Option<(usize, &str)> {
     if indentation_width(line) >= 4 {
         return None;
@@ -222,7 +220,7 @@ fn numbered_line(line: &str) -> Option<(usize, &str)> {
     if digits.is_empty() || digits.len() > 9 {
         return None;
     }
-    let rest = line[digits.len()..].strip_prefix(". ")?;
+    let rest = line[digits.len()..].strip_prefix('.')?.strip_prefix([' ', '\t'])?;
     Some((digits.parse().ok()?, rest))
 }
 
@@ -369,9 +367,7 @@ fn is_row_line(line: &str) -> bool {
         || trimmed.starts_with('>')
         || trimmed.starts_with("```")
         || opening_fence(line).is_some()
-        || trimmed.starts_with("- ")
-        || trimmed.starts_with("* ")
-        || trimmed.starts_with("+ ")
+        || bullet_line(trimmed).is_some()
         || numbered_line(line).is_some()
     {
         return false;
@@ -1052,6 +1048,14 @@ mod tests {
 
     fn html_of(text: &str) -> String {
         render(text).into_string()
+    }
+
+    #[test]
+    fn tab_separated_lists_end_tables() {
+        for marker in ["-", "+", "*", "2."] {
+            let body = html_of(&format!("Key | Value\n--- | ---\na | b\n{marker}\tleft | right"));
+            assert!(body.contains("<li>left | right</li>"), "{body}");
+        }
     }
 
     #[test]
