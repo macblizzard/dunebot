@@ -705,7 +705,7 @@ class TheCoordinatorHandsTheReplyOver(unittest.TestCase):
     def test_the_reply_is_read_while_it_streams(self) -> None:
         # `finish` runs after the model has emptied `streamingText`, so the words have to be copied
         # as they arrive or the card has nothing to show.
-        self.assertIn("model.$streamingText", COORDINATOR)
+        self.assertIn("model.liveTurn.$streamingText", COORDINATOR)
         self.assertIn("replyTail", COORDINATOR)
         self.assertIn("String(text.suffix(Self.replyTailLimit))", COORDINATOR)
 
@@ -915,7 +915,7 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
         # The path the feature was missing: `begin` wrote the state once and nothing refreshed it,
         # so the lock screen held the frame from `request` until the turn ended.
         attach = body("func attach(to model: AppModel")
-        for source in ("model.$liveTools", "model.$streamingText", "model.$reasoningText"):
+        for source in ("model.$liveTools", "model.liveTurn.$streamingText", "model.liveTurn.$reasoningText"):
             self.assertIn(source, attach)
         self.assertIn("self.progress()", attach)
         progress = body("private func progress()")

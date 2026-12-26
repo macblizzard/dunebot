@@ -5,6 +5,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 MODEL = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text(encoding="utf-8")
+STORE = (ROOT / "Sources/DuneAppKit/LiveTurnStore.swift").read_text(encoding="utf-8")
 PHONE = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
 MAC = (ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift").read_text(encoding="utf-8")
 
@@ -15,8 +16,8 @@ class ThoughtTimelineTests(unittest.TestCase):
         self.assertIn("case thought(ThoughtSegment)", MODEL)
         self.assertIn("case tool(String)", MODEL)
         self.assertIn("public var visibleLiveTurnEntries: [TranscriptEntry]", MODEL)
-        self.assertIn("liveTurnSteps.append(.thought(ThoughtSegment(", MODEL)
-        self.assertIn("liveTurnSteps.append(.tool(callID))", MODEL)
+        self.assertIn("liveTurnSteps.append(.thought(ThoughtSegment(", STORE)
+        self.assertIn("liveTurnSteps.append(.tool(callID))", STORE)
         self.assertIn("noteActivityTool(callID)", MODEL)
         self.assertIn("private func flushLiveTurnStep()", MODEL)
         self.assertIn("for item in liveTurnSteps {", MODEL)

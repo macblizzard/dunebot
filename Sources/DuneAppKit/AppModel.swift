@@ -200,22 +200,12 @@ public final class AppModel: ObservableObject {
 
     // MARK: Live turn
 
-    /// Text still streaming into the last assistant bubble.
-    @Published public private(set) var streamingText: String = ""
+    /// Live reply/thought frames have their own observation surface. Keep the instance stable
+    /// for this window; never forward its objectWillChange to the shared model.
+    public let liveTurn = LiveTurnStore()
+    public var streamingText: String { liveTurn.streamingText }
+    var streamedText: String { liveTurn.streamedText }
 
-    /// What the turn has actually streamed, token for token.
-    ///
-    /// `streamingText` is what the screen observes, and it is written on a frame beat rather than once
-    /// per token: the host streams faster than any display can draw, and every write to a
-    /// `@Published` re-evaluates every view that observes this model — the sidebar, the header, the
-    /// panel and the transcript — so a 300-token answer used to mean 300 full body passes to move a
-    /// caret (the jitter reported 2026-11-14). This is the copy the turn is *built* from, so nothing
-    /// is lost between beats.
-    var streamedText: String = ""
-    /// One frame clock for reply and thought text (at most 30 Hz). Structural boundaries
-    /// such as a tool call or completion drain pending thoughts synchronously.
-    private var streamCoalescer: FrameCoalescer?
-    private var pendingReasoningText = ""
     /// Turn/segment keys of the interim commentaries already written into the transcript, so a
     /// re-sent seal does not become a second bubble.
     private var sealedInterimKeys = Set<String>()
@@ -302,7 +292,7 @@ public final class AppModel: ObservableObject {
     /// heartbeat while the model is still deliberating) and never appears in `message.delta`.
     /// Appending it to `streamingText` would print the model's notes inside the answer, which is
     /// why it was dropped instead of merged; dropping it left reasoning invisible.
-    @Published public private(set) var reasoningText: String = ""
+    public var reasoningText: String { liveTurn.reasoningText }
 
     /// Tools called during the turn on screen, in the order they started.
     ///
@@ -337,14 +327,9 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    @Published public private(set) var liveTurnSteps: [LiveTurnStep] = []
+    public var liveTurnSteps: [LiveTurnStep] { liveTurn.liveTurnSteps }
 
-    func noteActivityTool(_ callID: String) {
-        // A thought that arrived before this tool belongs before it even if no frame fired yet.
-        flushPendingReasoning()
-        guard !liveTurnSteps.contains(where: { if case .tool(let id) = $0 { return id == callID } else { return false } }) else { return }
-        liveTurnSteps.append(.tool(callID))
-    }
+    func noteActivityTool(_ callID: String) { liveTurn.noteActivityTool(callID) }
 
     public struct LiveTool: Identifiable, Equatable {
         /// `tool_id` from the wire — the identity `tool.complete` matches against.
@@ -4553,67 +4538,11 @@ public final class AppModel: ObservableObject {
 
     // MARK: Unread
 
-    /// Consecutive tokens become one frame: the coalescer delivers `streamingText` at most once per
-    /// display frame (30 Hz cap), so a 300-token answer is ~30 publishes, not 300 full body passes.
-    private func appendStreamed(_ text: String) {
-        streamedText += text
-        TranscriptBuildMeter.recordLiveTextDelta(reasoning: false)
-        scheduleLiveFrame()
-    }
-
-    /// Retain every delta, but publish the accumulated thought only on the shared frame clock.
-    /// Internal mutation helpers also let native tests drive the boundaries without a real clock.
-    func appendReasoning(_ text: String) {
-        guard !text.isEmpty else { return }
-        pendingReasoningText += text
-        TranscriptBuildMeter.recordLiveTextDelta(reasoning: true)
-        scheduleLiveFrame()
-    }
-
-    private func scheduleLiveFrame() {
-        if streamCoalescer == nil {
-            streamCoalescer = FrameCoalescer { [weak self] in
-                guard let self else { return }
-                if self.streamingText != self.streamedText {
-                    self.streamingText = self.streamedText
-                    TranscriptBuildMeter.recordLiveTextPublication(reasoning: false)
-                }
-                self.flushPendingReasoning()
-            }
-        }
-        streamCoalescer?.schedule()
-    }
-
-    /// Drain all fragments in order. A segment keeps its ID across frames until a tool separates it.
-    func flushPendingReasoning() {
-        guard !pendingReasoningText.isEmpty else { return }
-        let text = pendingReasoningText
-        pendingReasoningText = ""
-        if case .thought(var segment)? = liveTurnSteps.last {
-            segment.text += text
-            liveTurnSteps[liveTurnSteps.count - 1] = .thought(segment)
-        } else {
-            liveTurnSteps.append(.thought(ThoughtSegment(id: "reasoning-\(UUID().uuidString)", text: text)))
-        }
-        reasoningText += text
-        TranscriptBuildMeter.recordLiveTextPublication(reasoning: true)
-    }
-
-    /// Discard the old turn's buffered fragments as well as its published timeline. Never cancel
-    /// a frame still needed by the reply, which uses the same scheduler.
-    func resetLiveReasoning() {
-        pendingReasoningText = ""
-        if !reasoningText.isEmpty { reasoningText = "" }
-        if !liveTurnSteps.isEmpty { liveTurnSteps = [] }
-        if streamingText == streamedText { streamCoalescer?.cancel() }
-    }
-
-    /// Set both reply copies at once. A commentary seal must not cancel a queued thought.
-    private func setStreamed(_ value: String) {
-        if pendingReasoningText.isEmpty { streamCoalescer?.cancel() }
-        streamedText = value
-        if streamingText != value { streamingText = value }
-    }
+    private func appendStreamed(_ text: String) { liveTurn.appendStreamed(text) }
+    func appendReasoning(_ text: String) { liveTurn.appendReasoning(text) }
+    func flushPendingReasoning() { liveTurn.flushPendingReasoning() }
+    func resetLiveReasoning() { liveTurn.resetLiveReasoning() }
+    private func setStreamed(_ value: String) { liveTurn.setStreamed(value) }
 
     /// When each bot's conversation was last looked at, by this device.
     ///

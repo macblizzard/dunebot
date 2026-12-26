@@ -17,11 +17,18 @@ import DuneVoice
 /// overflow menu, and resetting asks first.
 struct ConversationScreen: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var liveTurn: LiveTurnStore
     @EnvironmentObject private var app: AppEnvironment
     /// The custom back button below is the only way out, so this view needs the dismissal itself.
     @Environment(\.dismiss) private var dismiss
 
     let bot: Bot
+
+    init(model: AppModel, bot: Bot) {
+        self.model = model
+        self.bot = bot
+        _liveTurn = ObservedObject(wrappedValue: model.liveTurn)
+    }
 
     /// Grouping is memoised: see `TranscriptRowCache`.
     @State private var rowCache = TranscriptRowCache()
@@ -993,6 +1000,7 @@ struct ConversationScreen: View {
     /// Build the premeasured row list. `rowCache` still groups consecutive tool calls once per
     /// change; the new row model turns that chronological list into fixed-height display rows.
     private func chatRowModels(visibleTranscript: [TranscriptEntry],
+                               liveText: String,
                                measurementEnvironment: ChatRowMeasurementEnvironment) -> [ChatRowModel] {
         let grouped = rowCache.rows(visibleTranscript,
                                     generation: model.transcriptGeneration,
@@ -1026,7 +1034,7 @@ struct ConversationScreen: View {
             transcriptGeneration: model.transcriptGeneration,
             selectedSearchID: selectedSearchID,
             readAloudEntryID: readAloudEntryID,
-            streamingText: model.visibleStreamingText,
+            streamingText: liveText,
             liveToolPhrase: model.currentLiveTool?.phrase,
             compactionNotice: model.compactionNotice,
             pendingRequestsVisible: !model.pendingRequests.isEmpty,
@@ -1054,7 +1062,8 @@ struct ConversationScreen: View {
         let entriesByID = Dictionary(visibleTranscript.map { ($0.id, $0) },
                                      uniquingKeysWith: { first, _ in first })
         let measurementEnvironment = ChatRowMeasurementEnvironment.current(dynamicType: dynamicTypeSize)
-        let rows = chatRowModels(visibleTranscript: visibleTranscript,
+        let liveText = model.visibleStreamingText
+        let rows = chatRowModels(visibleTranscript: visibleTranscript, liveText: liveText,
                                  measurementEnvironment: measurementEnvironment)
         let measurementFingerprint = measurementEnvironment.hashValue
         return rows.map { row in
@@ -1084,6 +1093,7 @@ struct ConversationScreen: View {
                 },
                 canReact: model.selectedSessionID != nil,
                 turnRunning: model.isStreaming,
+                streamingText: row.id == Self.streamingSearchID ? liveText : "",
                 readAloudIsActive: entry.map { readAloudEntryID == $0.id } ?? false,
                 onReadAloud: { text in
                     if let entry { readAloud(text, for: entry) }

@@ -19,6 +19,7 @@ struct ChatRowView: View {
     var onReact: (String) -> Void = { _ in }
     var canReact: Bool = false
     var turnRunning: Bool = false
+    var streamingText: String = ""
     var readAloudIsActive: Bool = false
     var onReadAloud: (String) -> Void = { _ in }
     var onStopReadAloud: () -> Void = {}
@@ -903,7 +904,7 @@ struct ChatRowView: View {
     }
 
     private var streamingRow: some View {
-        MobileStreamingBubble(text: app.model.visibleStreamingText,
+        MobileStreamingBubble(text: streamingText,
                               bot: app.model.selectedBot?.id,
                               color: app.model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
                               activity: app.model.selectedBot.map { app.model.activity(forBot: $0.id) } ?? .working,
