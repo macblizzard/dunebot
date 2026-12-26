@@ -202,8 +202,10 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
 
     def test_a_dropped_stream_re_dials_the_events_route_not_another_transport(self) -> None:
         redial = function(CLIENT, "public func redial() async {")
-        self.assertIn("await self?.run(bot: bot, generation: gen)", redial)
-        self.assertNotIn("webSocket", redial)
+        self.assertIn("redialCurrentSubscription()", redial)
+        restart = function(CLIENT, "private func redialCurrentSubscription() {")
+        self.assertIn("await self?.run(bot: bot, generation: gen)", restart)
+        self.assertNotIn("webSocket", restart)
         read = function(CLIENT, "private func read(bot: String, generation gen: Int) async throws {")
         self.assertIn("try Self.eventsURL(bot: bot, base: endpoint.baseURL)", read,
                       "the re-dial is the same `GET /v1/bots/{bot}/events`")
