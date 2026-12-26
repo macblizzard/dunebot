@@ -211,7 +211,8 @@ public enum MarkdownTableParser {
               !trimmed.hasPrefix("+ "), !trimmed.hasPrefix("+\t") else { return false }
         // A numbered step may contain a pipe without continuing the table.
         let digits = trimmed.prefix { $0.isNumber }
-        if !digits.isEmpty, Int(digits) != nil, trimmed.dropFirst(digits.count).hasPrefix(". ") {
+        let rest = trimmed.dropFirst(digits.count)
+        if !digits.isEmpty, Int(digits) != nil, rest.hasPrefix(". ") || rest.hasPrefix(".\t") {
             return false
         }
         guard !trimmed.allSatisfy({ $0 == "-" || $0 == "*" || $0 == "_" }) else { return false }
