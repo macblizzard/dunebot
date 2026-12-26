@@ -14,8 +14,9 @@ class RepliesAreChatBlocks(unittest.TestCase):
     def test_table_stops_at_both_native_code_fences(self):
         source = read("Sources/DuneKit/MarkdownTable.swift")
         row = source.split("func isRowLine(", 1)[1].split("return splitCells", 1)[0]
-        for marker in ("~~~", "```"):
-            self.assertIn(f'!trimmed.hasPrefix("{marker}")', row)
+        self.assertIn('!trimmed.hasPrefix("~~~")', row)
+        self.assertIn('trimmed.hasPrefix("```")', row)
+        self.assertIn('!trimmed.drop(while: { $0 == "`" }).contains("`")', row)
 
     def test_table_stops_before_numbered_steps(self):
         source = read("Sources/DuneKit/MarkdownTable.swift")
