@@ -120,6 +120,25 @@ struct ChatRowBuildConfiguration: Equatable {
         copy.earlierAnchorID = nil
         return copy
     }
+
+    /// The expensive draft memo has a second, narrower key: the global measurement
+    /// environment, plus exact local dependencies carried on each input. A change to one
+    /// reaction, disclosure, card or selection still rebuilds the assembled row list and
+    /// neighbour layout, but need not remeasure every other message.
+    var draftConfiguration: Self {
+        var copy = historicalConfiguration
+        copy.reactions = [:]
+        copy.cardStates = [:]
+        copy.collapsedReasoning = []
+        copy.expandedTools = []
+        copy.expandedToolRuns = []
+        copy.collapsedCommentary = []
+        copy.expandedBodies = []
+        copy.runningToolIDs = []
+        copy.selectedSearchID = nil
+        copy.readAloudEntryID = nil
+        return copy
+    }
 }
 
 /// Measurements depend on more than width. Invalidate when text settings, locale, calendar or
@@ -152,14 +171,62 @@ final class ChatHistoricalRowCache {
         let config: ChatRowBuildConfiguration
     }
 
-    private let memo = TranscriptProjectionMemo<Key, [ChatRowModel]>()
-    private let draftMemo = TranscriptRowProjectionMemo<TranscriptRow, ChatRowBuildConfiguration, [ChatRowModelBuilder.Draft]>()
+    /// Everything local to a transcript entry that a draft or its finish closure reads.
+    /// Keep all entries of a grouped tool run, not just the run identity.
+    private struct EntryDependencies: Equatable {
+        let reaction: String?
+        let selectedSearch: Bool
+        let readAloud: Bool
+        let running: Bool
+        let collapsedReasoning: Bool
+        let expandedTool: Bool
+        let collapsedCommentary: Bool
+        let expandedBody: Bool
 
-    /// A changed live thought/tool row invalidates the full projection, but not the measurements
-    /// of identical history under the same configuration. Never cache gaps or joined corners here.
+        init(_ id: String, config: ChatRowBuildConfiguration) {
+            reaction = config.reactions[id]
+            selectedSearch = config.selectedSearchID == id
+            readAloud = config.readAloudEntryID == id
+            running = config.runningToolIDs.contains(id)
+            collapsedReasoning = config.collapsedReasoning.contains(id)
+            expandedTool = config.expandedTools.contains(id)
+            collapsedCommentary = config.collapsedCommentary.contains(id)
+            expandedBody = config.expandedBodies.contains(id)
+        }
+    }
+
+    private enum RowDependencies: Equatable {
+        case entry(EntryDependencies, cardStates: [String: CardLoader.State])
+        case toolRun([EntryDependencies], expanded: Bool)
+    }
+
+    private typealias DraftInput = TranscriptRowProjectionInput<TranscriptRow, RowDependencies>
+    private let memo = TranscriptProjectionMemo<Key, [ChatRowModel]>()
+    private let draftMemo = TranscriptRowProjectionMemo<DraftInput, ChatRowBuildConfiguration, [ChatRowModelBuilder.Draft]>()
+
+    /// A changed live row or one row's UI state invalidates the full projection, but leaves
+    /// identical drafts reusable under the same global configuration. Never cache gaps or
+    /// joined corners here: those depend on the adjacent row and are recomputed below.
     fileprivate func drafts(_ rows: [TranscriptRow], config: ChatRowBuildConfiguration,
                             build: (TranscriptRow) -> [ChatRowModelBuilder.Draft]) -> [ChatRowModelBuilder.Draft] {
-        let result = draftMemo.resolve(rows, configuration: config.historicalConfiguration, build: build)
+        let cardIndex = TranscriptCardStateIndex(config.cardStates)
+        let inputs = rows.map { row -> DraftInput in
+            let dependencies: RowDependencies
+            switch row {
+            case .entry(let entry):
+                dependencies = .entry(
+                    EntryDependencies(entry.id, config: config),
+                    cardStates: cardIndex.states(for: entry.id))
+            case .toolRun(let run):
+                dependencies = .toolRun(
+                    run.entries.map { EntryDependencies($0.id, config: config) },
+                    expanded: config.expandedToolRuns.contains(run.id))
+            }
+            return DraftInput(row: row, dependencies: dependencies)
+        }
+        let result = draftMemo.resolve(inputs, configuration: config.draftConfiguration) {
+            build($0.row)
+        }
         TranscriptBuildMeter.recordRowDraftProjection(hits: result.hits, misses: result.misses)
         return result.values.flatMap { $0 }
     }
