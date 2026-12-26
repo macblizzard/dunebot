@@ -48,6 +48,10 @@ public enum TranscriptBuildMeter {
         public var historicalRowsMeasured = 0
         public var rowDraftProjectionHits = 0
         public var rowDraftProjectionMisses = 0
+        public var replyDeltas = 0
+        public var reasoningDeltas = 0
+        public var replyFramePublications = 0
+        public var reasoningPublications = 0
         /// Markdown parses served from the shared store instead of the parser.
         public var markdownHits = 0
         public var markdownMisses = 0
@@ -66,6 +70,7 @@ public enum TranscriptBuildMeter {
                 + (worstSliceNote.isEmpty ? "" : " [\(worstSliceNote)]")
                 + ", pages \(pageLands), historical projection \(historicalProjectionHits) hit/"
                 + "\(historicalProjectionMisses) miss (\(historicalRowsMeasured) rows assembled), drafts \(rowDraftProjectionHits) hit/\(rowDraftProjectionMisses) measured"
+                + ", live reply \(replyDeltas) deltas/\(replyFramePublications) frames, thought \(reasoningDeltas)/\(reasoningPublications) publications"
         }
     }
 
@@ -118,6 +123,16 @@ public enum TranscriptBuildMeter {
             $0.rowDraftProjectionHits += hits
             $0.rowDraftProjectionMisses += misses
         }
+    }
+
+    /// Wire fragments and actual publications, never their contents. Reasoning publications also
+    /// include synchronous tool/approval/finalization drains, not just scheduled display frames.
+    public static func recordLiveTextDelta(reasoning: Bool) {
+        count { if reasoning { $0.reasoningDeltas += 1 } else { $0.replyDeltas += 1 } }
+    }
+
+    public static func recordLiveTextPublication(reasoning: Bool) {
+        count { if reasoning { $0.reasoningPublications += 1 } else { $0.replyFramePublications += 1 } }
     }
 
     /// Called at the end of every build: rolls the report over when it is due.
