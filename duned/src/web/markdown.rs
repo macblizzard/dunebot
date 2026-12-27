@@ -144,6 +144,9 @@ fn parse(text: &str) -> Vec<Block> {
             let mut items = vec![rest.to_string()];
             i += 1;
             while i < lines.len() {
+                if is_rule(lines[i]) {
+                    break;
+                }
                 match bullet_line(lines[i]) {
                     Some(next) => {
                         items.push(next.to_string());
@@ -255,7 +258,16 @@ fn heading_line(line: &str) -> Option<(usize, &str)> {
 }
 
 fn is_rule(line: &str) -> bool {
-    matches!(line.trim_end_matches([' ', '\t']), "---" | "***")
+    if indentation_width(line) >= 4 {
+        return false;
+    }
+    let mut markers = line.bytes().filter(|b| !matches!(b, b' ' | b'\t'));
+    let Some(marker @ (b'-' | b'*' | b'_')) = markers.next() else {
+        return false;
+    };
+    markers.next() == Some(marker)
+        && markers.next() == Some(marker)
+        && markers.all(|b| b == marker)
 }
 
 fn is_block_start(line: &str) -> bool {
@@ -1052,6 +1064,17 @@ mod tests {
 
     fn html_of(text: &str) -> String {
         render(text).into_string()
+    }
+
+    #[test]
+    fn thematic_breaks_interrupt_bullets() {
+        for rule in ["----", "___", "   ***", "- - -", "*\t* *"] {
+            let html = html_of(&format!("- item\n{rule}\nAfter"));
+            assert!(html.contains("</ul><hr class=\"md-rule\">"), "{html}");
+        }
+        for text in ["    ---", "- * -", "**", "---x"] {
+            assert!(!is_rule(text));
+        }
     }
 
     #[test]
