@@ -327,6 +327,7 @@ jobs:
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testHeaderFadeShowsTranscriptUnderGlassInMidnight \
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testHeaderFadeShowsTranscriptUnderGlassInParchment \
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testInChatSearchReportsAndNarrowsTheMatchCount \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testFixtureWindowGuardDistinguishesPermissionDialogFromNotificationBanner \
             MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" test
       - name: Export XCTest screenshot attachments
         if: always()

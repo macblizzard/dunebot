@@ -109,6 +109,15 @@ class F03ModalFocusGestureSafety(unittest.TestCase):
         self.assertIn(".onExitCommand { closeSearch() }", MAC_TRANSCRIPT)
         self.assertIn("onEscape: { closeSearch() }", MAC_BAR)
 
+    def test_alert_guard_fails_closed_and_its_predicate_runs_in_ci(self) -> None:
+        tests = read("Tests", "DuneMacUITests", "DuneMacConversationUITests.swift")
+        self.assertIn("window server list unavailable; cannot verify", tests)
+        self.assertIn("enum FixtureWindowGuard", tests)
+        self.assertIn("func testFixtureWindowGuardDistinguishesPermissionDialogFromNotificationBanner", tests)
+        workflow = read(".github", "workflows", "ci.yml")
+        self.assertIn("testFixtureWindowGuardDistinguishesPermissionDialogFromNotificationBanner", workflow,
+                      "the negative alert-detection test must run on the Mac runner")
+
 
 class F04ReadingSurfaceAndFind(unittest.TestCase):
     def test_mobile_search_opens_a_matching_folded_tool_run(self) -> None:
