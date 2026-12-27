@@ -1,4 +1,8 @@
 import SwiftUI
+import Combine
+#if os(macOS)
+import AppKit
+#endif
 
 // MARK: - Focus
 
@@ -31,11 +35,9 @@ import SwiftUI
 /// in `Apps` and `Sources/DuneUI` and fails if one is not covered.
 ///
 /// **It never costs a tab stop.** `focusEffectDisabled()` suppresses the drawing, not the
-/// focus: a focused button still answers Space and Return, and the two places where keyboard
-/// focus is a real affordance — the sidebar's bot rows and the composer's model pill — keep
-/// their `@FocusState` and draw their own quiet fill instead. Nothing here calls
-/// `focusable(false)`; that is a different decision, about whether Tab reaches a control at
-/// all, and it is made deliberately where it appears.
+/// focus: a focused button still answers Space and Return, and real controls use
+/// `duneQuietFocusRing()` for a quiet, keyboard-navigation-only visible state. The sidebar's
+/// bot rows and the composer's model pill keep their own `@FocusState` fill.
 ///
 /// **Not for menus.** A `Menu`'s items, a `.contextMenu`, and the app's `Commands` are
 /// `NSMenu`s: the system owns their highlight and they never take this ring. They are out of
@@ -46,5 +48,68 @@ public extension View {
     /// Focus and keyboard activation are untouched — only the ring is.
     func duneFocusQuiet() -> some View {
         focusEffectDisabled()
+    }
+
+    /// A quiet focus outline shown only while keyboard navigation is active. Launch focus and
+    /// pointer interaction stay visually silent; Tab/Shift-Tab still reaches the control and
+    /// makes its position visible with the semantic focus token rather than the system ring.
+    func duneQuietFocusRing(radius: CGFloat = Tokens.radiusControl) -> some View {
+        modifier(DuneQuietFocusRing(radius: radius))
+    }
+}
+
+#if os(macOS)
+/// Tracks whether the person is moving through controls by keyboard. macOS focuses the first
+/// control when a window opens; that focus is not a request for a visible ring. Once Tab is
+/// pressed, keyboard navigation is deliberate and `duneQuietFocusRing` draws.
+public final class DuneKeyboardFocus: ObservableObject {
+    public static let shared = DuneKeyboardFocus()
+    @Published public private(set) var isKeyboardNavigating = false
+    private var keyMonitor: Any?
+    private var mouseMonitor: Any?
+
+    private init() {
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
+            if event.keyCode == 48 { // Tab
+                self?.isKeyboardNavigating = true
+            }
+            return event
+        }
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+            self?.isKeyboardNavigating = false
+            return event
+        }
+    }
+}
+#endif
+
+public struct DuneQuietFocusRing: ViewModifier {
+    @FocusState private var focused: Bool
+    #if os(macOS)
+    @ObservedObject private var keyboard = DuneKeyboardFocus.shared
+    #endif
+    private let radius: CGFloat
+
+    public init(radius: CGFloat = Tokens.radiusControl) {
+        self.radius = radius
+    }
+
+    private var showsFocus: Bool {
+        #if os(macOS)
+        focused && keyboard.isKeyboardNavigating
+        #else
+        focused
+        #endif
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .focused($focused)
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(Tokens.borderFocus, lineWidth: showsFocus ? 1.5 : 0)
+                    .allowsHitTesting(false)
+                    .animation(Motion.press, value: showsFocus)
+            )
     }
 }

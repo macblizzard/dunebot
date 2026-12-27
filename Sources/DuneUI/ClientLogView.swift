@@ -809,7 +809,7 @@ public struct ClientLogView: View {
         #if os(iOS)
         return UIDevice.current.name
         #else
-        return Host.current().localizedName ?? ProcessInfo.processInfo.hostName
+        return DeviceName.local()
         #endif
     }
 

@@ -153,7 +153,8 @@ class TheSizeSliderIsOneNumber(unittest.TestCase):
         self.assertIn("size: metrics.avatar", IOS_LIST)
         self.assertIn("size: metrics.avatar", MAC_LIST)
         self.assertIn(".frame(minHeight: metrics.rowHeight)", IOS_LIST)
-        self.assertIn(".frame(height: metrics.rowHeight)", MAC_LIST)
+        self.assertIn(".frame(minHeight: metrics.rowHeight)", MAC_LIST)
+        self.assertIn(".lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)", MAC_LIST)
 
     def test_both_settings_screens_have_the_slider(self) -> None:
         for screen in (IOS_SETTINGS, MAC_SETTINGS):

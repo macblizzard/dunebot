@@ -699,7 +699,7 @@ final class WorkspaceStore: ObservableObject {
             // The machine, not just "sign-in": this Mac's local-computer channel uses the same
             // session, so the account's device list must name it to be revocable.
             let client = AccountSignInClient(origin: origin)
-                .labelled(label: "Mac · \(ProcessInfo.processInfo.hostName)")
+                .labelled(label: "Mac · \(DeviceName.local())")
             let session = try await client.login(username: username, password: password)
             let address = try PairingAddress.account(origin: origin, session: session)
             adopt(address)

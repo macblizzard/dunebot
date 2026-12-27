@@ -1,4 +1,5 @@
 import DuneAppKit
+import DuneKit
 import DuneUI
 import SwiftUI
 
@@ -76,7 +77,7 @@ struct LocalComputerSettingsView: View {
                 .duneFocusQuiet()
 
                 HStack(spacing: 8) {
-                    Text(Host.current().localizedName ?? "This Mac")
+                    Text(DeviceName.local())
                         .font(TypeScale.font(TypeScale.sm))
                         .foregroundStyle(Tokens.textPrimary)
                     Text(service.status == .connected ? "Connected" : service.status.rawValue.capitalized)

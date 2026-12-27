@@ -278,6 +278,59 @@ struct SettingsScreen: View {
         // already exist. The phone has no sidebar, so each group is a heading over the sections that
         // belong to it: the host, the conversations, the owner's account, and this device.
         List {
+            Section {
+                HStack(spacing: 10) {
+                    MobileConnectionPill(connection: app.visibleConnection,
+                                         rttMS: model.latencyMS)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(app.hostLabel)
+                            .font(TypeScale.font(TypeScale.md, weight: .semibold))
+                            .foregroundStyle(Tokens.textPrimary)
+                            .lineLimit(1)
+                        Text(app.isPaired ? "Paired host · settings below apply to this account or phone"
+                                          : "Not signed in · connect a host to start")
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textGroupedSecondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .listRowBackground(Tokens.surface)
+                NavigationLink {
+                    DevicesScreen()
+                } label: {
+                    Label("Paired devices", systemImage: "laptopcomputer.and.iphone")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+                NavigationLink {
+                    ProviderLoginsScreen(model: model)
+                } label: {
+                    Label("Agent runtime sign-ins", systemImage: "key.horizontal")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+                NavigationLink {
+                    IntegrationsScreen(model: model)
+                } label: {
+                    Label("Integrations", systemImage: "link.badge.plus")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+                NavigationLink {
+                    VaultScreen(model: model)
+                } label: {
+                    Label("Secrets vault", systemImage: "lock.shield")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+            } header: {
+                Text("Quick access")
+                    .font(TypeScale.font(TypeScale.label))
+                    .foregroundStyle(Tokens.textGroupedSecondary)
+                    .textCase(nil)
+            }
+
             groupHeader("Host")
             connectionSection
             desktopSection

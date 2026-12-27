@@ -38,12 +38,12 @@ def read(path: Path) -> str:
 class TheBotKnowsItself(unittest.TestCase):
     def test_the_page_has_a_soul_row_and_a_memory_row(self) -> None:
         drawer = read(DRAWER)
-        self.assertIn('row("Soul", systemImage: "doc.text", run: onSoul)', drawer)
-        self.assertIn('row("Memory", systemImage: "brain", run: onMemory)', drawer)
+        self.assertIn('row("Soul", systemImage: "doc.text"', drawer)
+        self.assertIn('row("Memory", systemImage: "brain"', drawer)
         # Both doors are wired, not drawn: a row that opens nothing is worse than no row.
         screen = read(SCREEN)
-        self.assertIn("onSoul: { closeDrawer(); showSoul = true }", screen)
-        self.assertIn("onMemory: { closeDrawer(); showMemory = true }", screen)
+        self.assertIn("onSoul: { openRoute(.soul) }", screen)
+        self.assertIn("onMemory: { openRoute(.memory) }", screen)
         self.assertIn("SoulEditorSheet(", screen)
         self.assertIn("BotMemorySheet(botName: bot.displayName", screen)
 

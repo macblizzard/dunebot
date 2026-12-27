@@ -216,7 +216,7 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
         self.assertIn("if let sessionRow {", band)
         self.assertIn("sessionRow\n                .equatable()", band,
                       "the row is what the composer lays out, not a pill the apps assemble")
-        self.assertIn(".frame(height: controlSide)", band)
+        self.assertIn(".frame(height: max(28, lineBox))", band)
         # Its own row, aligned with the text rather than the card's edge — not an overlay.
         self.assertIn(".frame(maxWidth: .infinity, alignment: .leading)", band)
         self.assertIn(".padding(.leading, 8)", band,
@@ -292,9 +292,10 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
         self.assertIn("MacModelSheet(model: store.model,", root)
 
         # The phone: the same sheet the drawer's Model row opens, for the bot the screen is about.
-        self.assertIn("onOpen: { showModel = true }", self.PHONE_SOURCE)
+        self.assertIn("onOpen: { route = .model }", self.PHONE_SOURCE)
         phone = self.PHONE_SOURCE
-        self.assertIn(".sheet(isPresented: $showModel) {", phone)
+        self.assertIn(".sheet(item: $route) {", phone)
+        self.assertIn("case .model:", phone)
         self.assertIn("BotModelSheet(bot: bot, model: model)", phone)
 
     def test_the_pill_has_no_count_left_in_it(self) -> None:
@@ -421,7 +422,7 @@ class TheBotRowHasNoOverflowButton(unittest.TestCase):
         self.assertIn(".buttonStyle(.plain)", row)
         self.assertIn(".contentShape(Rectangle())", row)
         # The height is the metrics' — the ⋯ never reserved a gutter, and nothing replaced it.
-        self.assertIn(".frame(height: metrics.rowHeight)", row)
+        self.assertIn(".frame(minHeight: metrics.rowHeight)", row)
         self.assertIn(".padding(.horizontal, metrics.rowPadding)", row)
         self.assertIn(".padding(.vertical, metrics.rowPadding)", row)
         # And the unread dot has its trailing corner back to itself.

@@ -74,7 +74,9 @@ struct DuneMacApp: App {
         let reminder = UpdateReminder()
         reminder.onUpdate = { [weak store] version in store?.offerUpdate(version) }
         updateReminder = reminder
-        updater = SPUStandardUpdaterController(startingUpdater: true,
+        // A fixture launch must not start Sparkle's scheduled check: the visual suite must
+        // observe only the offline fixture, with no updater traffic or OS prompt over it.
+        updater = SPUStandardUpdaterController(startingUpdater: !UITestFixture.isActive,
                                                updaterDelegate: reminder,
                                                userDriverDelegate: reminder)
         #endif
@@ -190,8 +192,11 @@ struct DuneMacApp: App {
                     }
                     // Then warm every bot's conversation behind the window, so switching bots
                     // paints instead of waiting on a resume. The model owns the task so a click on
-                    // a bot can stand the walk down the way a tap does on the phone.
-                    store.model.startPrefetch()
+                    // a bot can stand the walk down the way a tap does on the phone. The fixture
+                    // already attached its one frozen conversation above and must stay offline.
+                    if !UITestFixture.isActive {
+                        store.model.startPrefetch()
+                    }
                     // Last of the launch work: the menu bar exists by now, so the AppKit pass can
                     // write the owner's own combinations into the real items. `Commands` already
                     // reads the registry, so this is the guarantee rather than the first attempt —
@@ -200,7 +205,11 @@ struct DuneMacApp: App {
                 }
                 // The schedule: one check now (already made above), then one every six hours while
                 // this window is open. Cancelled with the view, so a closed window stops asking.
-                .task { await updates.runScheduledChecks() }
+                // The frozen UI-test fixture is offline by construction and launches none of it.
+                .task {
+                    guard !UITestFixture.isActive else { return }
+                    await updates.runScheduledChecks()
+                }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1240, height: 840)

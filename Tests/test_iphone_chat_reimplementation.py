@@ -370,9 +370,11 @@ class CrashSafeTranscriptUpdates(unittest.TestCase):
 class RepositoryHygiene(unittest.TestCase):
     def test_changelog_names_the_release(self) -> None:
         changelog = read("CHANGELOG.md")
+        self.assertIn("## 0.1.847", changelog)
         self.assertIn("## 0.1.842", changelog)
-        before = changelog.split("## 0.1.842", 1)[0]
-        self.assertEqual(before.strip(), "# Changelog")
+        # Newest entry first, directly under the title; history stays below it.
+        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.1.847"),
+                        "the newest changelog section must sit directly under the title")
 
 
 

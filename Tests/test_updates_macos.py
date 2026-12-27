@@ -129,7 +129,7 @@ class ThePackageIsWiredForTheMacOnly(unittest.TestCase):
 
 class TheAppOwnsTheUpdater(unittest.TestCase):
     def test_the_controller_starts_the_updater(self) -> None:
-        self.assertIn("SPUStandardUpdaterController(startingUpdater: true", APP)
+        self.assertIn("SPUStandardUpdaterController(startingUpdater: !UITestFixture.isActive", APP)
 
     def test_the_controller_belongs_to_the_app_struct(self) -> None:
         # Held by the `App`, not by a view: a controller that is re-created when a view is rebuilt

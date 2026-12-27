@@ -173,7 +173,7 @@ class NotificationsReadTheModelsOwnUnread(unittest.TestCase):
         for source in ("model.unreadBots", "model.unreadCounts", "model.botPreviews",
                        "app.botFaces.mapValues { $0.raw }"):
             self.assertIn(source, waiting, f"the phone stopped reading {source}")
-        sheet = block(IOS_LIST, ".sheet(isPresented: $showWaiting)", ".sheet(isPresented: $showStartGroupChat)")
+        sheet = block(IOS_LIST, "        case .waiting:\n", "        case .startGroupChat:\n")
         self.assertIn("model.markBotRead(botID)", sheet)
         self.assertIn("WaitingBotsInbox(bots: waitingBots,", sheet)
 
@@ -212,7 +212,7 @@ class ThePhoneBellSitsLeftOfSettings(unittest.TestCase):
         self.assertIn('accessibilityIdentifier("botList.notifications")', self.group)
 
     def test_the_sheet_is_a_house_sheet(self) -> None:
-        sheet = block(IOS_LIST, ".sheet(isPresented: $showWaiting)", ".sheet(isPresented: $showStartGroupChat)")
+        sheet = block(IOS_LIST, ".sheet(item: $route, onDismiss: routeDismissed)", ".fullScreenCover(item: $openRoom)")
         self.assertIn(".duneSheetChrome()", sheet)
 
 

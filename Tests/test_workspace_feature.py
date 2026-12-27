@@ -34,7 +34,7 @@ class TheMenuOffersIt(unittest.TestCase):
         # Renamed "Library" on 2026-11-14: it opens this bot's files, and only the code still
         # calls the folder a workspace.
         self.assertIn('row("Library", systemImage: "folder"', read(DRAWER))
-        self.assertIn("onWorkspace: { closeDrawer(); showWorkspace = true }", read(SCREEN))
+        self.assertIn("onWorkspace: { openRoute(.workspace) }", read(SCREEN))
 
     def test_the_sheet_is_given_the_bot_and_the_client(self) -> None:
         self.assertIn("WorkspaceSheet(bot: bot, client: app.workspace, model: app.model)", read(SCREEN))

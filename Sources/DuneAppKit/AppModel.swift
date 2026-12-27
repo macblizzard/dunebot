@@ -986,7 +986,15 @@ public final class AppModel: ObservableObject {
     /// has since removed.
     private var reactionsImported: Set<String> = []
     /// The name this device gives itself on a reaction, so the other device can say whose it is.
-    public var deviceName: String = ProcessInfo.processInfo.hostName
+    ///
+    /// Resolved only when a reaction actually needs it, from the local computer name rather than
+    /// `ProcessInfo.hostName`/`Host.current()`: those resolve through Bonjour and raise the Local
+    /// Network prompt simply by existing at launch.
+    private var resolvedDeviceName: String?
+    public var deviceName: String {
+        get { resolvedDeviceName ?? DeviceName.local() }
+        set { resolvedDeviceName = newValue }
+    }
 
     /// The `@AppStorage` key each app already wrote, so an upgrade finds the reactions a device had
     /// instead of losing them. `mac.messageReactions.v1` / `mobile.messageReactions.v1`.

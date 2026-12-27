@@ -29,10 +29,12 @@ class SettingsSheetHasANavigationContainer(unittest.TestCase):
     """Report 1 + 2: both rows are `NavigationLink`s, and both were inert."""
 
     def test_the_sheet_is_presented_through_a_sheet_that_owns_a_stack(self):
-        sheet = block(LIST, ".sheet(isPresented: $showAppSettings) {", ".sheet(isPresented: $showStartGroupChat)")
+        sheet = block(LIST, "        case .appSettings:\n", "        case .usage:\n")
         self.assertIn("SettingsSheet(model: model)", sheet)
         # The bare form is the defect: no stack, so every link inside Settings is disabled.
         self.assertNotIn("SettingsScreen(model: model)", sheet)
+        root = block(LIST, ".sheet(item: $route, onDismiss: routeDismissed)", ".fullScreenCover(item: $openRoom)")
+        self.assertIn(".duneSheetChrome()", root)
 
     def test_settings_sheet_wraps_the_screen_in_a_navigation_stack(self):
         wrapper = block(SETTINGS, "struct SettingsSheet: View {", "// MARK: - Devices")

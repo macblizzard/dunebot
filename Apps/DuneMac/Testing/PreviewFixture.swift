@@ -45,6 +45,11 @@ enum UITestFixture {
     /// The exact token the UI tests pass. A different value is refused, not ignored-and-run.
     static let launchToken = "dunebot-mac-uitest-fixture"
 
+    /// True while this process is the offline UI-test fixture. Launch-time optional services
+    /// (Sparkle's scheduled check, prefetch) skip themselves on this flag so the visual suite
+    /// never meets a system network prompt or real outbound traffic.
+    static var isFixtureLaunch: Bool { isActive }
+
     /// The host name every fixture key is namespaced under.
     static let hostName = "dunebot-fixture"
 

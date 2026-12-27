@@ -73,10 +73,12 @@ public struct DuneButton: View {
     }
 
     #if os(iOS)
-    private var height: CGFloat { size == .regular ? 44 : 34 }
+    /// Every button keeps a real 44 pt touch bound on the phone; `small` changes density, not
+    /// reachability. The Mac keeps its pointer-sized geometry below.
+    private var height: CGFloat { Geometry.touchTarget }
     private var fontSize: CGFloat { size == .regular ? TypeScale.xl - 1 : TypeScale.md }
     private var glyphSize: CGFloat { size == .regular ? 13 : 11 }
-    private var horizontalPadding: CGFloat { size == .regular ? 16 : 11 }
+    private var horizontalPadding: CGFloat { size == .regular ? 16 : 12 }
     #else
     private var height: CGFloat { size == .regular ? 30 : 24 }
     private var fontSize: CGFloat { size == .regular ? 12 : 11 }
@@ -150,6 +152,7 @@ public struct DuneButton: View {
         .opacity(isDisabled ? 0.45 : 1)
         .accessibilityLabel(title)
         .duneFocusQuiet()
+        .duneQuietFocusRing(radius: radius)
     }
 }
 
@@ -178,11 +181,12 @@ public struct DuneIconButton: View {
     }
 
     #if os(iOS)
+    /// The visual glyph stays compact while every control keeps the 44 pt minimum touch frame.
     private var side: CGFloat {
         switch size {
-        case .regular: return 44
-        case .small: return 34
-        case .bar: return BarIconScale.of(34)
+        case .regular: return Geometry.touchTarget
+        case .small: return Geometry.touchTarget
+        case .bar: return max(Geometry.touchTarget, BarIconScale.of(34))
         }
     }
     private var glyphSize: CGFloat {
@@ -229,15 +233,14 @@ public struct DuneIconButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressableButtonStyle())
-        // No focus ring: at launch the first focusable control in the window is this glyph row,
-        // and macOS drew its blue ring around the search icon before the pointer had moved. The
-        // ring is not information here — the hover fill is — and every one of these verbs has a
-        // menu shortcut besides.
-        .focusable(false)
+        // A real control stays in the keyboard focus order. `duneFocusQuiet()` removes the
+        // system's accent ring; `duneQuietFocusRing()` draws our own only once keyboard
+        // navigation is active, so launch focus stays quiet and Tab/Shift-Tab remain visible.
         .disabled(isDisabled)
         .opacity(isDisabled ? 0.4 : 1)
         .accessibilityLabel(label)
         .duneFocusQuiet()
+        .duneQuietFocusRing()
         // Every glyph is a question until it is hovered; the label was already written for
         // VoiceOver, so the tooltip costs nothing and answers the same question.
         #if os(macOS)
@@ -281,6 +284,10 @@ public struct TextButton: View {
         .disabled(isDisabled)
         .accessibilityLabel(title)
         .duneFocusQuiet()
+        .duneQuietFocusRing(radius: Tokens.radiusControl)
+        #if os(iOS)
+        .frame(minHeight: Geometry.touchTarget)
+        #endif
     }
 }
 

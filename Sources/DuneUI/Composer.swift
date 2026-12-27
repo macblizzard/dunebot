@@ -202,8 +202,10 @@ public struct Composer: View {
     public static let defaultHint: String? = nil
 
     #if os(iOS)
-    private var controlSide: CGFloat { 32 }
-    private var glyphSize: CGFloat { 12 }
+    /// Every frequent action in the composer is a 44 pt touch target on the phone. The visual
+    /// glyph stays compact inside the frame; the row grows to include the real target.
+    private var controlSide: CGFloat { Geometry.touchTarget }
+    private var glyphSize: CGFloat { 15 }
     #else
     private var controlSide: CGFloat { 26 }
     private var glyphSize: CGFloat { 11 }
@@ -251,7 +253,7 @@ public struct Composer: View {
         if let sessionRow {
             sessionRow
                 .equatable()
-                .frame(height: controlSide)
+                .frame(height: max(28, lineBox))
                 // Flush with the card's own inset, under the paperclip rather than under the text:
                 // the row's 8 pt. Aligning it to the typed text instead left it looking indented
                 // ("why is it stuck there") — the pill is a row of the card, not of the field.
@@ -353,6 +355,7 @@ public struct Composer: View {
                     .accessibilityHidden(trimmed.isEmpty)
                     .accessibilityLabel("Clear the message")
                     .duneFocusQuiet()
+                    .duneQuietFocusRing(radius: controlSide / 2)
                 }
 
                 // The one audio control: tap for the hands-free conversation, hold to dictate.
@@ -740,11 +743,18 @@ public struct Composer: View {
                 .accessibilityLabel(voice.label)
                 // A hold cannot be timed under VoiceOver, so dictation is also a named action on
                 // this same element — the rotor's way of doing what the finger does by waiting.
+                // Default assistive activation is the same tap a finger makes: hands-free.
+                .accessibilityAction {
+                    guard voice.isEnabled else { return }
+                    voiceHintSeen = true
+                    voice.onTap()
+                }
                 .accessibilityAction(named: Text(ComposerPreferences.dictationActionName)) {
                     guard voice.isEnabled else { return }
                     voiceHintSeen = true
                     voice.onHold()
                 }
+                .accessibilityValue(voice.isEnabled ? "Ready" : "Unavailable")
                 .accessibilityIdentifier("composer.voice")
         }
     }
@@ -770,13 +780,14 @@ public struct Composer: View {
                 Spacer(minLength: 6)
                 Button { voiceHintSeen = true } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 9, weight: .semibold))
-                        .frame(width: 18, height: 18)
+                        .font(.system(size: 10, weight: .semibold))
+                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss the voice hint")
                 .duneFocusQuiet()
+                .duneQuietFocusRing(radius: Geometry.touchTarget / 2)
             }
             .foregroundStyle(Tokens.textTertiary)
             // Under the first character of the message, like the state line beside it.
@@ -830,7 +841,9 @@ public struct Composer: View {
         .buttonStyle(ComposerPrimaryButtonStyle())
         .disabled(!canSend)
         .accessibilityLabel(isSending ? "Send into the running turn" : "Send message")
+        .accessibilityHint(canSend ? "" : "Type a message or attach a file first")
         .duneFocusQuiet()
+        .duneQuietFocusRing(radius: controlSide / 2)
     }
 
     private func interruptButton(_ action: @escaping () -> Void) -> some View {
@@ -847,7 +860,9 @@ public struct Composer: View {
         }
         .buttonStyle(ComposerPrimaryButtonStyle())
         .accessibilityLabel("Interrupt the turn")
+        .accessibilityHint("Stops the running turn")
         .duneFocusQuiet()
+        .duneQuietFocusRing(radius: controlSide / 2)
     }
 
     private func send() {
@@ -966,5 +981,6 @@ private struct ComposerRingButton: View {
         .accessibilityLabel(label)
         .accessibilityIdentifier("composer.attach")
         .duneFocusQuiet()
+        .duneQuietFocusRing(radius: side / 2)
     }
 }

@@ -59,6 +59,7 @@ struct SidebarBotList: View {
     /// Whether this list's window is key. AppKit's tracking stops when it is not, without sending
     /// an exit, so the hover is dropped on that edge (`clearHover`).
     @Environment(\.controlActiveState) private var controlActive
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Arrow/Page/Home keys for the roster. The list already scrolls to `highlighted`; this is the
     /// pointer-free way to move through what is on screen.
@@ -716,7 +717,8 @@ struct SidebarBotList: View {
                             .font(TypeScale.font((Tokens.rosterName * CGFloat(listScale)).rounded(),
                                                  weight: model.hasUnread(bot.id) ? .semibold : .medium))
                             .foregroundStyle(Tokens.textPrimary)
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                            .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
                             .truncationMode(.tail)
 
                         if isPinned {
@@ -764,7 +766,8 @@ struct SidebarBotList: View {
                             .font(TypeScale.font(Tokens.rosterMeta,
                                                  weight: model.hasUnread(bot.id) ? .medium : .regular))
                             .foregroundStyle(model.hasUnread(bot.id) ? Tokens.textSecondary : Tokens.textMuted)
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                            .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
                             .truncationMode(.tail)
                     }
                 }
@@ -777,7 +780,7 @@ struct SidebarBotList: View {
             }
             .padding(.horizontal, metrics.rowPadding)
             .padding(.vertical, metrics.rowPadding)
-            .frame(height: metrics.rowHeight)
+            .frame(minHeight: metrics.rowHeight)
             // The hover fill is the row's own background, drawn at a fixed size: nothing here is
             // padded, scaled or re-laid-out by the pointer, so a row never moves under it. Keyboard
             // focus gets the same fill — the row's own signal that it is the live one — because the
@@ -1163,6 +1166,8 @@ struct SidebarBotList: View {
         let unread = model.unreadCount(bot.id)
         if unread > 0 { parts.append(unread == 1 ? "1 unread" : "\(unread) unread") }
         else if model.hasUnread(bot.id) { parts.append("unread") }
+        let activity = model.botActivityStore.tracker.activity(for: bot.id)
+        if activity != .idle { parts.append(activity.label) }
         return parts.joined(separator: ", ")
     }
 }

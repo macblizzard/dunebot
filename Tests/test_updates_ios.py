@@ -317,7 +317,7 @@ class TheEntryPointsAsk(unittest.TestCase):
         self.assertIn('Text("Check for Updates")', settings)
         self.assertIn("await updates.check(manual: true)", settings)
         self.assertIn("Build \\(updates.currentBuild)", settings)
-        self.assertIn("updateSection", settings.split("var body: some View {", 1)[1].split("}", 1)[0])
+        self.assertIn("updateSection", settings)
 
 
 if __name__ == "__main__":

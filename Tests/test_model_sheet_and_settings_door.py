@@ -136,9 +136,9 @@ class ThePhoneHasTheDesktopsModelSheet(unittest.TestCase):
 
     def testTheDrawerHasAModelRow(self) -> None:
         self.assertIn("let onModel: () -> Void", self.DRAWER)
-        self.assertIn('row("Model", systemImage: "cpu", run: onModel)', self.DRAWER)
+        self.assertIn('row("Model", systemImage: "cpu"', self.DRAWER)
         # And the conversation wires it to its own sheet.
-        self.assertIn("onModel: { closeDrawer(); showModel = true }", CHAT)
+        self.assertIn("onModel: { openRoute(.model) }", CHAT)
         self.assertIn("BotModelSheet(bot: bot, model: model)", CHAT)
 
     def testTheSheetCarriesTheDesktopsFourAnswers(self) -> None:

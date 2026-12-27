@@ -123,7 +123,8 @@ class HealthDecidesTheConnection(unittest.TestCase):
         # The banner's vocabulary still maps `.reconnecting` to a banner, but health never produces
         # the state, so an answered host never reaches it.
         self.assertIn("case .reconnecting(let attempt): return .reconnecting(attempt: attempt)", BANNER)
-        self.assertIn("case .open, .connecting, .idle: return nil", BANNER)
+        self.assertIn("case .connecting: return .connecting", BANNER)
+        self.assertIn("case .open, .idle: return nil", BANNER)
         # `Retry` is the banner's, and the banner is drawn from `connection`: an answered host never
         # reaches it. Assert the view's own gate so a caller cannot paint one anyway.
         self.assertIn("return ConnectionBanner.kind(for: model.connection.transportState)", PANE)

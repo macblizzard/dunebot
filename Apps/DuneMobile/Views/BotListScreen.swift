@@ -12,6 +12,36 @@ import DuneUI
 ///
 /// Tapping a row selects that bot and pushes its conversation. There is no switcher to
 /// open and no sheet: leaving a conversation is the way back to this list.
+/// The roster's modal destinations. One typed route replaces the independent sheet booleans, so
+/// alternate taps and queued transitions (More → Settings, Groups → New) cannot stack two roots.
+private enum RosterRoute: Identifiable {
+    case sessions(Bot)
+    case settings(Bot)
+    case addBot
+    case manageBots
+    case startGroupChat
+    case appSettings
+    case waiting
+    case usage
+    case moreHub
+    case groupChats
+
+    var id: String {
+        switch self {
+        case .sessions(let bot): return "sessions-\(bot.id)"
+        case .settings(let bot): return "settings-\(bot.id)"
+        case .addBot: return "addBot"
+        case .manageBots: return "manageBots"
+        case .startGroupChat: return "startGroupChat"
+        case .appSettings: return "appSettings"
+        case .waiting: return "waiting"
+        case .usage: return "usage"
+        case .moreHub: return "moreHub"
+        case .groupChats: return "groupChats"
+        }
+    }
+}
+
 struct BotListScreen: View {
     @ObservedObject var model: AppModel
     /// Called when a row is chosen, so the tab can push that bot's conversation.
@@ -21,6 +51,7 @@ struct BotListScreen: View {
     var onOpenRoom: ((RoomSummary) -> Void)? = nil
     @EnvironmentObject private var app: AppEnvironment
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var query = ""
     /// The search field is a button until it is wanted: a permanent field row spends about 52 pt of
@@ -29,26 +60,12 @@ struct BotListScreen: View {
     @FocusState private var searchFocused: Bool
     /// Hidden bots are a view preference; this reveals them so nothing becomes unreachable.
     @State private var showHidden = false
-    /// Long-press → Bot Settings. Presented from this screen so the settings flow needs no
-    /// plumbing from the tab, and so a long-press can never accidentally open the chat.
-    @State private var settingsBot: Bot?
-
-    /// The bot whose **All sessions…** sheet is open. Presented from this screen so a long-press
-    /// can list every conversation the host keeps without leaving the list first.
-    @State private var sessionsBot: Bot?
-    @State private var showAddBot = false
-    @State private var showManageBots = false
-    @State private var showStartGroupChat = false
-    /// The app's own settings: pairing, theme, notifications. It used to be the second half of the
-    /// bottom tab pill, which went the way of the tab bar itself.
-    @State private var showAppSettings = false
-    /// Everything waiting, in a sheet — the same list the Mac's bell draws in a popover.
-    @State private var showWaiting = false
-    /// What each provider has left, in a sheet: the Mac's header gauge, on the phone.
-    @State private var showUsage = false
-    /// The visible More hub: Jobs, Usage, Status, Tasks, Artifacts and Settings in one tile grid.
-    @State private var showMoreHub = false
-    @State private var showGroupChats = false
+    /// One typed root sheet route for the roster.
+    @State private var route: RosterRoute?
+    /// Transitions requested from inside another sheet wait for its dismissal instead of racing it.
+    @State private var openSettingsAfterRoute = false
+    @State private var startGroupAfterRoute = false
+    @State private var pendingRoomAfterRoute: RoomSummary?
     @State private var openRoom: RoomSummary?
     @State private var pendingRoomDelete: RoomSummary?
     /// Used only by this screen's own room cover (`onOpenRoom == nil`); the app's pushed room has
@@ -313,109 +330,9 @@ struct BotListScreen: View {
             }
         }
         .toolbar { toolbarContent }
-        .sheet(item: $sessionsBot) { bot in
-            BotSessionsSheet(model: model, bot: bot) { session in
-                open(session: session, for: bot)
-            }
-            .duneSheetChrome()
-        }
-        .sheet(item: $settingsBot) { bot in
-            settingsSheet(for: bot)
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showAddBot) {
-            AddBotSheet(
-                // The host's own three harnesses, so the picker is a read rather than a list this
-                // app keeps. An empty answer leaves Create working: the host picks its first
-                // installed driver when the sheet names none.
-                loadHarnesses: { HarnessOption.options(from: (try? await model.providerCredentials()) ?? []) }
-            ) { name, description, face, harness in
-                // No soul: who the bot is lives in its settings, where it can be edited later.
-                let created = try await model.addBot(name: name, description: description, soul: "",
-                                                     harness: harness)
-                if let face { try? await app.saveBotFace(botID: created, face: face) }
-            }
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showMoreHub) {
-            MoreHubView(
-                loadRoutines: { try await model.allRoutines() },
-                botName: { id in model.bots.first(where: { $0.id == id })?.displayName ?? id.capitalized },
-                setPaused: { routine, paused in
-                    try await model.setRoutinePaused(routine.id, paused: paused, for: routine.bot)
-                },
-                runNow: { routine in try await model.runRoutineNow(routine.id, for: routine.bot) },
-                deleteRoutine: { routine in try await model.deleteRoutine(routine.id, for: routine.bot) },
-                loadUsage: { try await model.hostUsageSummary() },
-                loadStatus: { try await model.hostStatusReport() },
-                loadTasks: { try await model.tasksOnHost() },
-                addTask: { title, bot in try await model.addTask(title, bot: bot) },
-                setTaskDone: { id, done in try await model.setTaskDone(id, done: done) },
-                deleteTask: { id in try await model.deleteTask(id) },
-                loadArtifacts: { try await model.artifactsOnHost() },
-                openSettings: {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { showAppSettings = true }
-                })
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showAppSettings) {
-            // `SettingsSheet`, not a bare `SettingsScreen`: a sheet does not inherit the stack it
-            // was presented from, so its `NavigationLink` rows (Caching, Devices) had no
-            // navigation container and SwiftUI drew them disabled.
-            SettingsSheet(model: model)
-            .duneSheetChrome()
-        }
-        // What each provider has left: the Mac's gauge, behind the same host route. One press is
-        // the whole permission this has — nothing here polls.
-        .sheet(isPresented: $showUsage) {
-            ProviderUsageSheet(model: model)
-                .presentationDetents([.medium, .large])
+        .sheet(item: $route, onDismiss: routeDismissed) { destination in
+            rosterSheet(destination)
                 .duneSheetChrome()
-        }
-        // The same list the Mac's bell shows, in a sheet: a row is read by opening it — the bot is
-        // marked read through `markBotRead`, exactly as the pet and the row's own dot do, and then
-        // the conversation it was waiting in is pushed. Nothing here is a second unread count.
-        .sheet(isPresented: $showWaiting) {
-            WaitingBotsInbox(bots: waitingBots,
-                             hostUpdate: model.hostUpdate,
-                             onOpen: { botID in
-                                 showWaiting = false
-                                 model.markBotRead(botID)
-                                 if let bot = model.bots.first(where: { $0.id == botID }) {
-                                     openBot(bot)
-                                 }
-                             },
-                             onUpdateHost: {
-                                 // The press is the whole permission: nothing here updates a host
-                                 // on a schedule or on launch.
-                                 Task { await model.beginHostUpdate() }
-                             },
-                             onDismissHostUpdate: { model.dismissHostUpdate() })
-            .duneSheetChrome()
-            // The sheet is exactly as tall as what is waiting: the header, one row per bot and
-            // the handle. A mid-height detent was a page of empty space above a single row; a long
-            // list stops at the shared cap and scrolls instead. A host update is one fixed row
-            // taller, and it is the shared row's own height rather than a second measurement.
-            .presentationDetents([.height(WaitingBotsInbox.sheetHeight(for: waitingBots.count,
-                                                                      hostUpdate: model.hostUpdate != nil))])
-        }
-        .sheet(isPresented: $showStartGroupChat) {
-            StartGroupChatSheet(
-                bots: model.bots,
-                icons: app.botFaces,
-                onCreate: { name, members in
-                    try await model.startGroupChat(name: name.isEmpty ? "Group chat" : name,
-                                                   members: members)
-                },
-                onCreated: { room in open(room) })
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showGroupChats) {
-            GroupChatsSheet(
-                load: { try await model.groupChats() },
-                onOpen: { room in open(room) },
-                onNew: { showStartGroupChat = true })
-            .duneSheetChrome()
         }
         .fullScreenCover(item: $openRoom) { room in
             RoomChatView(
@@ -433,7 +350,105 @@ struct BotListScreen: View {
                 markdown: { markdownMessage($0) })
             .duneSheetChrome()
         }
-        .sheet(isPresented: $showManageBots) {
+        .mobileConnectionBanner(connection: app.visibleConnection,
+                                turnRunning: model.isStreaming,
+                                host: app.hostLabel,
+                                retry: { Task { await app.reconnect() } })
+    }
+
+    /// One root sheet switch for the roster, while the room cover stays an explicit sibling.
+    @ViewBuilder
+    private func rosterSheet(_ destination: RosterRoute) -> some View {
+        switch destination {
+        case .sessions(let bot):
+            BotSessionsSheet(model: model, bot: bot) { session in
+                open(session: session, for: bot)
+            }
+        case .settings(let bot):
+            settingsSheet(for: bot)
+        case .addBot:
+            AddBotSheet(
+                // The host's own three harnesses, so the picker is a read rather than a list this
+                // app keeps. An empty answer leaves Create working: the host picks its first
+                // installed driver when the sheet names none.
+                loadHarnesses: { HarnessOption.options(from: (try? await model.providerCredentials()) ?? []) }
+            ) { name, description, face, harness in
+                // No soul: who the bot is lives in its settings, where it can be edited later.
+                let created = try await model.addBot(name: name, description: description, soul: "",
+                                                     harness: harness)
+                if let face { try? await app.saveBotFace(botID: created, face: face) }
+            }
+        case .moreHub:
+            MoreHubView(
+                loadRoutines: { try await model.allRoutines() },
+                botName: { id in model.bots.first(where: { $0.id == id })?.displayName ?? id.capitalized },
+                setPaused: { routine, paused in
+                    try await model.setRoutinePaused(routine.id, paused: paused, for: routine.bot)
+                },
+                runNow: { routine in try await model.runRoutineNow(routine.id, for: routine.bot) },
+                deleteRoutine: { routine in try await model.deleteRoutine(routine.id, for: routine.bot) },
+                loadUsage: { try await model.hostUsageSummary() },
+                loadStatus: { try await model.hostStatusReport() },
+                loadTasks: { try await model.tasksOnHost() },
+                addTask: { title, bot in try await model.addTask(title, bot: bot) },
+                setTaskDone: { id, done in try await model.setTaskDone(id, done: done) },
+                deleteTask: { id in try await model.deleteTask(id) },
+                loadArtifacts: { try await model.artifactsOnHost() },
+                openSettings: {
+                    openSettingsAfterRoute = true
+                    route = nil
+                })
+        case .appSettings:
+            // `SettingsSheet`, not a bare `SettingsScreen`: a sheet does not inherit the stack it
+            // was presented from, so its `NavigationLink` rows (Caching, Devices) had no
+            // navigation container and SwiftUI drew them disabled.
+            SettingsSheet(model: model)
+        case .usage:
+            ProviderUsageSheet(model: model)
+                .presentationDetents([.medium, .large])
+        case .waiting:
+            WaitingBotsInbox(bots: waitingBots,
+                             hostUpdate: model.hostUpdate,
+                             onOpen: { botID in
+                                 route = nil
+                                 model.markBotRead(botID)
+                                 if let bot = model.bots.first(where: { $0.id == botID }) {
+                                     openBot(bot)
+                                 }
+                             },
+                             onUpdateHost: {
+                                 // The press is the whole permission: nothing here updates a host
+                                 // on a schedule or on launch.
+                                 Task { await model.beginHostUpdate() }
+                             },
+                             onDismissHostUpdate: { model.dismissHostUpdate() })
+            // The sheet is exactly as tall as what is waiting: the header, one row per bot and
+            // the handle. A mid-height detent was a page of empty space above a single row; a long
+            // list stops at the shared cap and scrolls instead. A host update is one fixed row
+            // taller, and it is the shared row's own height rather than a second measurement.
+            .presentationDetents([.height(WaitingBotsInbox.sheetHeight(for: waitingBots.count,
+                                                                      hostUpdate: model.hostUpdate != nil))])
+        case .startGroupChat:
+            StartGroupChatSheet(
+                bots: model.bots,
+                icons: app.botFaces,
+                onCreate: { name, members in
+                    try await model.startGroupChat(name: name.isEmpty ? "Group chat" : name,
+                                                   members: members)
+                },
+                onCreated: { room in open(room) })
+        case .groupChats:
+            GroupChatsSheet(
+                load: { try await model.groupChats() },
+                onOpen: { room in
+                    pendingRoomAfterRoute = room
+                    route = nil
+                },
+                onNew: {
+                    startGroupAfterRoute = true
+                    route = nil
+                })
+        case .manageBots:
             ManageBotsSheet(
                 bots: model.bots,
                 hidden: { model.isHidden(botID: $0) },
@@ -448,12 +463,21 @@ struct BotListScreen: View {
                 onSetCategory: { profile, category in
                     try await model.setBotCategory(profile, to: category)
                 })
-            .duneSheetChrome()
         }
-        .mobileConnectionBanner(connection: app.visibleConnection,
-                                turnRunning: model.isStreaming,
-                                host: app.hostLabel,
-                                retry: { Task { await app.reconnect() } })
+    }
+
+    /// Queue the next root presentation for the update after this sheet is gone.
+    private func routeDismissed() {
+        if openSettingsAfterRoute {
+            openSettingsAfterRoute = false
+            route = .appSettings
+        } else if startGroupAfterRoute {
+            startGroupAfterRoute = false
+            route = .startGroupChat
+        } else if let room = pendingRoomAfterRoute {
+            pendingRoomAfterRoute = nil
+            open(room)
+        }
     }
 
     // MARK: Rows
@@ -503,7 +527,8 @@ struct BotListScreen: View {
                             .font(TypeScale.font(metrics.nameSize,
                                                  weight: model.hasUnread(bot.id) ? .semibold : .medium))
                             .foregroundStyle(Tokens.textPrimary)
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                            .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
 
                         if model.isPinned(botID: bot.id) {
                             Image(systemName: "pin.fill")
@@ -537,7 +562,8 @@ struct BotListScreen: View {
                         .font(TypeScale.font(metrics.previewSize,
                                              weight: model.hasUnread(bot.id) ? .medium : .regular))
                         .foregroundStyle(model.hasUnread(bot.id) ? Tokens.textSecondary : Tokens.textMuted)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                        .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
                         .truncationMode(.tail)
                 }
 
@@ -559,7 +585,7 @@ struct BotListScreen: View {
             // The icon and the soul are not here any more: a long press is a gesture nobody
             // discovers, and both are things a person changes rarely and deliberately. They live in
             // Bot Settings, with the description and the memory (reported 2026-11-14).
-            Button { settingsBot = bot } label: { Label("Bot Settings", systemImage: "gearshape") }
+            Button { route = .settings(bot) } label: { Label("Bot Settings", systemImage: "gearshape") }
             // Filing a bot is the one thing about it that is a list-wide act, so it is here as well
             // as in Manage bots: a long press on the row is where a person looks first.
             Menu {
@@ -655,6 +681,8 @@ struct BotListScreen: View {
         let unread = model.unreadCount(bot.id)
         if unread > 0 { parts.append(unread == 1 ? "1 unread" : "\(unread) unread") }
         if model.isPinned(botID: bot.id) { parts.append("pinned") }
+        let activity = model.botActivityStore.tracker.activity(for: bot.id)
+        if activity != .idle { parts.append(activity.label) }
         if bot.id == lastOpenedID { parts.append("last opened") }
         return parts.joined(separator: ", ")
     }
@@ -995,7 +1023,7 @@ struct BotListScreen: View {
                 await model.selectBot(bot.id)
             }
             try? await Task.sleep(nanoseconds: 80_000_000)
-            sessionsBot = bot
+            route = .sessions(bot)
         }
     }
 
@@ -1215,11 +1243,11 @@ struct BotListScreen: View {
     private var bottomPill: some View {
         HStack(spacing: 2) {
             pillButton("gauge.with.dots.needle.50percent", label: "Provider usage",
-                       identifier: "botList.usage", size: 17) { showUsage = true }
+                       identifier: "botList.usage", size: 17) { route = .usage }
             pillButton("gearshape", label: "Settings",
-                       identifier: "botList.settings", size: 17) { showAppSettings = true }
+                       identifier: "botList.settings", size: 17) { route = .appSettings }
             pillButton("square.grid.2x2", label: "More",
-                       identifier: "botList.more", size: 16) { showMoreHub = true }
+                       identifier: "botList.more", size: 16) { route = .moreHub }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -1234,7 +1262,7 @@ struct BotListScreen: View {
             Image(systemName: symbol)
                 .font(.system(size: size, weight: .medium))
                 .foregroundStyle(Tokens.textPrimary)
-                .frame(width: 48, height: 42)
+                .frame(width: 48, height: Geometry.touchTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1277,7 +1305,7 @@ struct BotListScreen: View {
                 // and the same behaviour as the Mac's bell — the same rows, the same tap, the same
                 // `markBotRead`. A dot, not a count: the sheet says how many.
                 Button {
-                    showWaiting = true
+                    route = .waiting
                 } label: {
                     Image(systemName: "bell")
                         .font(.system(size: 17, weight: .medium))
@@ -1300,10 +1328,10 @@ struct BotListScreen: View {
                 Menu {
                     // Adding comes first: the menu opens from a +, and the first rows should be the
                     // things that + promises.
-                    Button { showAddBot = true } label: {
+                    Button { route = .addBot } label: {
                         Label("Add bot", systemImage: "plus.circle")
                     }
-                    Button { showManageBots = true } label: {
+                    Button { route = .manageBots } label: {
                         Label("Manage bots", systemImage: "slider.horizontal.3")
                     }
                     Button {
@@ -1315,7 +1343,7 @@ struct BotListScreen: View {
 
                     Divider()
 
-                    Button { showStartGroupChat = true } label: {
+                    Button { route = .startGroupChat } label: {
                         Label("New group chat", systemImage: "person.3")
                     }
 

@@ -62,7 +62,7 @@ class TheLaunchCheckStaysButDrawsNothing(unittest.TestCase):
         self.assertIn("var supportsGentleScheduledUpdateReminders: Bool { true }", REMINDER)
 
     def test_the_controller_owns_that_delegate_in_both_slots(self) -> None:
-        self.assertIn("SPUStandardUpdaterController(startingUpdater: true", APP)
+        self.assertIn("SPUStandardUpdaterController(startingUpdater: !UITestFixture.isActive", APP)
         controller = block(APP, "updater = SPUStandardUpdaterController(", "        #endif")
         self.assertIn("userDriverDelegate: reminder", controller)
         # The updater's delegate is the same object: it is what reports "found nothing".

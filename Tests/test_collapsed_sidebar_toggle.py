@@ -51,9 +51,11 @@ class TheHeaderNoLongerCarriesIt(unittest.TestCase):
                         ".frame(width: width, height: Geometry.chatHeaderPill + 2)")
         self.assertIn("HStack(spacing: 8) {", leading)
         self.assertIn("Spacer(minLength: 12)", leading)
-        for gone in ('"sidebar.leading"', "DuneIconButton", "toggleSidebar", "isSidebarHidden"):
+        for gone in ('"sidebar.leading"', "toggleSidebar", "isSidebarHidden"):
             self.assertNotIn(gone, leading,
                              f"{gone} in the header is the control jumping to the title bar again")
+        # Find is deliberate header chrome now; it is not a sidebar toggle.
+        self.assertIn('accessibilityIdentifier("conversationFindButton")', leading)
 
     def test_the_traffic_light_padding_went_with_it(self) -> None:
         # The clearance only existed because a control was on the lights' own line. Nothing in the

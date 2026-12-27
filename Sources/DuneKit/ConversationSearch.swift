@@ -119,6 +119,15 @@ public enum ConversationSearch {
         return "\(clamped(index, count: matched) + 1) of \(matched)"
     }
 
+    /// The spoken form of the count: unambiguous about the unit (messages, not characters
+    /// inside one message) and useful without seeing the bar's layout.
+    public static func accessibleStatus(query: String, matched: Int, index: Int) -> String {
+        guard isActive(query) else { return "" }
+        guard matched > 0 else { return "No matching messages for \(trimmed(query))" }
+        let position = clamped(index, count: matched) + 1
+        return matched == 1 ? "1 matching message" : "Match \(position) of \(matched) messages"
+    }
+
     /// The query as the reader typed it, minus the edges: the empty-answer sentence quotes what was
     /// actually searched, not the folded form.
     public static func trimmed(_ query: String) -> String {

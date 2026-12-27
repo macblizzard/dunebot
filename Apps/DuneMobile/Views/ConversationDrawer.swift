@@ -156,7 +156,7 @@ struct ConversationDrawer: View {
                     .font(TypeScale.font(TypeScale.sm, weight: .medium))
                     .foregroundStyle(Tokens.textPrimary)
                     .padding(.horizontal, 18)
-                    .frame(height: 34)
+                    .frame(height: Geometry.touchTarget)
                     .duneGlass(Capsule(), interactive: true)
                     .contentShape(Capsule())
             }
@@ -183,19 +183,24 @@ struct ConversationDrawer: View {
                 rowDivider
                 // Where the model, effort and aux/vision model live now: they used to be buried in the
                 // Edit sheet, which is about who the bot *is* (asked for 2026-11-17).
-                row("Model", systemImage: "cpu", run: onModel)
+                row("Model", systemImage: "cpu", hint: "Choose the model and effort for this bot", run: onModel)
+                rowDivider
+                // Find is a common destination, so it sits with the other first-page verbs instead of
+                // below the persona documents.
+                row("Search conversations", systemImage: "magnifyingglass",
+                    hint: "Find messages in the loaded conversation", run: onSearch)
             }
 
             panel {
-                row("Skills", systemImage: "book.closed", run: onSkills)
+                row("Skills", systemImage: "book.closed", hint: "Folders the bot can load", run: onSkills)
                 rowDivider
                 // "MCP", not "MCP servers": the acronym already says what it is, and the row is a
                 // door, not a sentence.
-                row("MCP", systemImage: "puzzlepiece.extension", run: onMCP)
+                row("MCP", systemImage: "puzzlepiece.extension", hint: "Tool servers for this bot", run: onMCP)
                 rowDivider
                 // What the bot does without being asked. Its own row, above the search, because a
                 // schedule is host state and the two rows it sits between are about this device.
-                row("Routines", systemImage: "clock.arrow.circlepath", run: onRoutines)
+                row("Routines", systemImage: "clock.arrow.circlepath", hint: "Scheduled turns", run: onRoutines)
             }
 
             // What this bot *is*, as against what it can reach for: the prompt file it is built on,
@@ -208,18 +213,13 @@ struct ConversationDrawer: View {
             }
 
             panel {
-                row("Soul", systemImage: "doc.text", run: onSoul)
+                row("Soul", systemImage: "doc.text", hint: "Persona and soul document", run: onSoul)
                 rowDivider
-                row("Memory", systemImage: "brain", run: onMemory)
+                row("Memory", systemImage: "brain", hint: "What this bot remembers", run: onMemory)
             }
 
             // Settings is gone from this page: Edit, in the header, opens the same sheet, and two
             // doors to one room is one door too many.
-            panel {
-                // "Search conversations" — the scope, said out loud: it searches this bot's talk,
-                // not the host's files (that is Library) and not the app's settings.
-                row("Search this conversation", systemImage: "magnifyingglass", run: onSearch)
-            }
 
             // Compaction, the unread sweep and spoken replies are gone from this page: the first
             // two happen on their own (the host compacts at its own threshold; its sweep keeps the
@@ -276,7 +276,7 @@ struct ConversationDrawer: View {
     }
 
     private func row(_ label: String, systemImage: String, isDisabled: Bool = false,
-                     isBusy: Bool = false, tone: Color? = nil,
+                     isBusy: Bool = false, tone: Color? = nil, hint: String? = nil,
                      run: @escaping () -> Void) -> some View {
         Button {
             Haptics.selection()
@@ -300,15 +300,17 @@ struct ConversationDrawer: View {
                         .foregroundStyle(Tokens.textTertiary)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: Geometry.touchTarget, alignment: .leading)
             .padding(.horizontal, 14)
-            .padding(.vertical, 13)
+            .padding(.vertical, 10)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(isDisabled || isBusy)
         .opacity(isDisabled ? 0.45 : 1)
+        .accessibilityHint(hint ?? "")
         .duneFocusQuiet()
+        .duneQuietFocusRing(radius: Tokens.radiusControl)
     }
 }
 

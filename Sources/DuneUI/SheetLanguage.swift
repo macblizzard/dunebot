@@ -12,8 +12,9 @@ import SwiftUI
 ///
 /// * the canvas behind every sheet, ignoring the safe area, so a short one is not a pale card on a
 ///   dark page;
-/// * the app's own appearance, forced — Dunebot is a dark product, and following the system here is
-///   what made two sheets disagree inside one window;
+/// * the palette's own appearance — `duneThemeChrome()` follows the active theme (dark for
+///   Midnight and the dark palettes, light for Parchment), so a sheet can never draw a dark scheme
+///   over a light palette or disagree with the window behind it;
 /// * the same corner radius as every card (`Tokens.radiusGrouped`), and a matching presentation
 ///   background on iOS so the corners are not cut out of the system's grey.
 ///
@@ -66,7 +67,8 @@ public extension View {
     /// back to a view that was never hit-tested. So the band is gone: the same downward drag is
     /// attached with `simultaneousGesture` to the content itself, which **competes with nothing** and
     /// covers nothing — taps still reach every button, rows still scroll, and a drag of more than 90 pt
-    /// (or a flick the predictor says ends past 160) closes the sheet from anywhere on it.
+    /// (or a flick the predictor says ends past 160) closes the sheet only when the drag begins in
+    /// the top grab-handle region. A drag that starts mid-list belongs to the list's own scroll.
     ///
     /// Applied *inside* the sheet, on its root.
     func duneSwipeToDismiss() -> some View {
@@ -85,9 +87,11 @@ public struct DuneSwipeToDismiss: ViewModifier {
         content.simultaneousGesture(
             DragGesture(minimumDistance: 12)
                 .onEnded { value in
-                    // Downwards only: `translation` is what the finger did, `predictedEndTranslation`
-                    // is where the fling behind it would land. A drag that goes up — even one that
-                    // ends with a big downward fling — is the list's own scroll, not a dismissal.
+                    // Downwards only, and only from the sheet's top edge: a drag that begins in
+                    // the middle of a long list belongs to the list's own scroll. The system drag
+                    // still handles the grabber; this keeps the top-edge gesture without turning
+                    // middle-of-list scrolling into an accidental dismissal.
+                    guard value.startLocation.y >= 0, value.startLocation.y <= 96 else { return }
                     let travelled = value.translation.height
                     let fling = value.predictedEndTranslation.height
                     let shouldClose = travelled > 90 || (travelled > 0 && fling > 160)

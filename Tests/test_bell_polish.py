@@ -64,7 +64,7 @@ class ThePhoneSheetIsSizedToItsRows(unittest.TestCase):
     """`.medium` for one row was a page of empty space above `WAITING`."""
 
     def setUp(self) -> None:
-        self.sheet = block(IOS, ".sheet(isPresented: $showWaiting)", ".sheet(isPresented: $showStartGroupChat)")
+        self.sheet = block(IOS, "WaitingBotsInbox(bots: waitingBots,", "case .startGroupChat:")
 
     def test_the_detent_follows_the_row_count(self) -> None:
         # One `sheetHeight` call, and the host-update row declared to it: a sheet sized for the

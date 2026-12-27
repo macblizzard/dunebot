@@ -312,18 +312,20 @@ class TheChromeIsGlass(unittest.TestCase):
         self.assertIn("glassEffect(interactive ? .regular.interactive() : .regular, in: shape)",
                       self.GLASS)
         self.assertIn("#available(iOS 26.0, macOS 26.0, *)", self.GLASS)
-        self.assertNotIn("GlassSurface", self.GLASS, "no hand-painted glass")
+        # Accessibility settings replace the glass with a token surface and strong rim.
+        self.assertIn("@Environment(\\.accessibilityReduceTransparency)", self.GLASS)
+        self.assertIn("@Environment(\\.colorSchemeContrast)", self.GLASS)
+        self.assertIn("Tokens.surfaceRaised", self.GLASS)
         # The fallback is a material, not a flat theme fill.
         self.assertIn("shape.fill(.ultraThinMaterial)", self.GLASS)
-        self.assertNotIn("Tokens.surface", self.GLASS)
 
     def test_every_floating_pill_uses_it(self) -> None:
         self.assertIn(".duneGlass(Circle(), interactive: true)", self.CHAT)   # back pill
         self.assertIn(".duneGlass(Capsule(), interactive: true)", self.CHAT)  # bot pill
-        # Six: the two above, the ⋯ drawer button (same circle as the back pill), the way to the
-        # newest message, the search field, and the search-earlier pill under it.
+        # Seven: the two above, the Find circle, the ⋯ drawer button, the way to the newest
+        # message, the search field, and the search-earlier pill under it.
         presentation = source("Apps", "DuneMobile", "Chat", "ChatPresentation.swift")
-        self.assertEqual((self.CHAT + presentation).count("duneGlass"), 6)
+        self.assertEqual((self.CHAT + presentation).count("duneGlass"), 7)
 
     def test_the_floating_shape_has_one_radius(self) -> None:
         # The mismatched shapes left the canvas showing in every corner: a pill inside a rounded
@@ -371,7 +373,7 @@ class NoTabBarAndTwoFades(unittest.TestCase):
 
     def test_settings_still_has_a_door(self) -> None:
         # A button of its own in the trailing corner now, not the last row of the menu.
-        self.assertIn("showAppSettings = true", self.LIST)
+        self.assertIn("route = .appSettings", self.LIST)
         self.assertIn('pillButton("gearshape", label: "Settings"', self.LIST)
         self.assertIn('identifier: "botList.settings"', self.LIST)
         # And the door is a sheet with its own navigation stack: Settings pushes Caching and

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.847
+
+- **UI/UX audit batch** — typed single-root sheet routes for the phone conversation and roster with queued sheet-to-sheet transitions; 44 pt touch targets in the composer and shared controls; keyboard-reachable controls with a quiet Tab-only focus ring and VoiceOver default hands-free voice activation; visible Find on Mac and phone with loaded-history scope and spoken match counts; offline Mac UI-test fixture skips Sparkle, prefetch and launch update checks and fails on unexpected OS permission alerts; Settings quick-access overview; clearer drawer labels/hints; connecting banner and honest offline copy; Reduce Transparency / Increase Contrast glass fallback; web pin touch visibility and search focus ring; contract and Swift tests for the new behaviour.
+
 ## 0.1.842
 
 - **Native Markdown edge cases** — indented dividers are recognized before bullets (#104), tab-separated numbered steps interrupt prose and end tables (#105), triple-backtick inline code no longer stops a table row (#106), and ten-digit numeric identifiers stay literal while nine-digit steps still list (#107).

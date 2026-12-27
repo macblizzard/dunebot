@@ -127,6 +127,15 @@ struct ConversationHeader: View {
                 if let notice = model.compactionNotice {
                     StatusChip(notice, tone: .neutral, size: .small)
                 }
+
+                // Find is visible chrome, not only a menu shortcut: the same request the bot
+                // panel row and ⌘F send, so every door opens one conversation search.
+                DuneIconButton("magnifyingglass",
+                               label: "Find in conversation (⌘F)",
+                               size: .small) {
+                    store.openFindInChat()
+                }
+                .accessibilityIdentifier("conversationFindButton")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

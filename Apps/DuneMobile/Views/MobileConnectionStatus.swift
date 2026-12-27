@@ -32,8 +32,8 @@ extension View {
     /// The reconnect strip, as an inset rather than a modal: it never takes the screen,
     /// it scrolls with nothing, and it disappears the moment the socket is back.
     ///
-    /// `ConnectionBanner.kind(for:)` returns nil for idle/connecting/open, so a healthy
-    /// connection costs zero vertical space.
+    /// `ConnectionBanner.kind(for:)` returns nil for idle/open, so a healthy connection costs
+    /// zero vertical space; connecting, reconnecting and offline each get one compact strip.
     func mobileConnectionBanner(connection: AppModel.Connection,
                                 turnRunning: Bool,
                                 host: String,

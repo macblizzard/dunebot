@@ -9,6 +9,7 @@ import DuneKit
 /// always carries a way out (`Retry`) or a reason there is none.
 public struct ConnectionBanner: View {
     public enum Kind: Equatable {
+        case connecting
         case reconnecting(attempt: Int)
         case offline
         case protocolMismatch(server: String, client: String)
@@ -32,12 +33,13 @@ public struct ConnectionBanner: View {
         self.onRetry = onRetry
     }
 
-    /// A banner is only for a wire that is not open; `.open` and `.idle` map to nothing.
+    /// A banner is shown while the wire is not ready; `.open` and `.idle` map to nothing.
     public static func kind(for state: TransportState) -> Kind? {
         switch state {
         case .reconnecting(let attempt): return .reconnecting(attempt: attempt)
         case .closed(_), .failed(_): return .offline
-        case .open, .connecting, .idle: return nil
+        case .connecting: return .connecting
+        case .open, .idle: return nil
         }
     }
 
@@ -76,6 +78,10 @@ public struct ConnectionBanner: View {
 
     var message: String {
         switch kind {
+        case .connecting:
+            return turnRunning
+                ? "Connecting to \(host) — the turn is still running there."
+                : "Connecting to \(host)…"
         case .reconnecting(let attempt):
             if turnRunning {
                 return "Reconnecting — the turn is still running on \(host)."
@@ -86,8 +92,8 @@ public struct ConnectionBanner: View {
 
         case .offline:
             return turnRunning
-                ? "Offline — the turn is still running on \(host). Your next message queues."
-                : "Offline — check that \(host) is reachable on the tailnet."
+                ? "Offline — the turn is still running on \(host). Check the connection before sending."
+                : "Offline — check that \(host) is reachable on this network or the tailnet."
 
         case .protocolMismatch(let server, let client):
             return "Update the app — \(host) speaks protocol \(server), this build expects \(client)."
@@ -101,17 +107,15 @@ public struct ConnectionBanner: View {
 
     private var tint: Color {
         switch kind {
-        case .reconnecting: return Tokens.warning
+        case .connecting, .reconnecting, .protocolMismatch: return Tokens.warning
         case .offline: return Tokens.danger
-        case .protocolMismatch: return Tokens.warning
         }
     }
 
     private var tintSoft: Color {
         switch kind {
-        case .reconnecting: return Tokens.warningSoft
+        case .connecting, .reconnecting, .protocolMismatch: return Tokens.warningSoft
         case .offline: return Tokens.dangerSoft
-        case .protocolMismatch: return Tokens.warningSoft
         }
     }
 }
@@ -121,6 +125,7 @@ public struct ConnectionBanner: View {
 #if DEBUG
 #Preview("Connection banner") {
     VStack(spacing: 0) {
+        ConnectionBanner(.connecting, host: "dunebot")
         ConnectionBanner(.reconnecting(attempt: 2), host: "dunebot", turnRunning: true, onRetry: {})
         ConnectionBanner(.reconnecting(attempt: 1), host: "dunebot")
         ConnectionBanner(.offline, host: "dunebot", turnRunning: true, onRetry: {})

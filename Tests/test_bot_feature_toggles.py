@@ -40,8 +40,8 @@ class TheMenuHasBothPanels(unittest.TestCase):
         drawer, screen = read(DRAWER), read(SCREEN)
         self.assertIn('row("Skills", systemImage: "book.closed"', drawer)
         self.assertIn('row("MCP", systemImage: "puzzlepiece.extension"', drawer)
-        self.assertIn("onSkills: { closeDrawer(); showSkills = true }", screen)
-        self.assertIn("onMCP: { closeDrawer(); showMCP = true }", screen)
+        self.assertIn("onSkills: { openRoute(.skills) }", screen)
+        self.assertIn("onMCP: { openRoute(.mcp) }", screen)
         self.assertIn("BotToolsSheet(bot: bot, kind: .skills, model: model)", screen)
         self.assertIn("BotToolsSheet(bot: bot, kind: .mcp, model: model)", screen)
 

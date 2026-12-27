@@ -19,7 +19,7 @@ class VisibleBatchTests(unittest.TestCase):
                      "public final class ArtifactPins"):
             self.assertIn(text, hub)
         phone = read("Apps/DuneMobile/Views/BotListScreen.swift")
-        self.assertIn("showMoreHub = true", phone)
+        self.assertIn("route = .moreHub", phone)
         self.assertIn('identifier: "botList.more"', phone)
         self.assertIn("bottomPill", phone)
         self.assertIn(".duneGlass(Capsule(), interactive: true)", phone)
@@ -89,7 +89,7 @@ class VisibleBatchTests(unittest.TestCase):
                      'case json = "JSON"', "ShareLink(item: fileURL)", "Share Chat"):
             self.assertIn(text, sheet)
         screen = read("Apps/DuneMobile/Views/ConversationScreen.swift")
-        self.assertIn("onShareChat: { closeDrawer(); showExport = true }", screen)
+        self.assertIn("onShareChat: { openRoute(.export) }", screen)
         self.assertIn("ChatExportSheet(botName: title", screen)
         drawer = read("Apps/DuneMobile/Views/ConversationDrawer.swift")
         self.assertIn('row("Share chat", systemImage: "square.and.arrow.up", run: onShareChat)', drawer)

@@ -8,6 +8,15 @@ import DuneCards
 import DuneUI
 import DuneVoice
 
+/// The conversation's modal destinations. One typed route owns every bot-feature sheet, so a
+/// fast alternate tap or a dismissal cannot leave two presentations competing on the same root.
+private enum ConversationRoute: String, Identifiable {
+    case workspace, model, skills, mcp, notes, soul, memory, routines
+    case botSettings, approval, rename, archive, export
+
+    var id: String { rawValue }
+}
+
 /// The conversation with one bot — one endless thread, always.
 ///
 /// There is no session browser here and none anywhere else: opening a bot asks the model
@@ -40,27 +49,13 @@ struct ConversationScreen: View {
     @State private var surfaceFrames: [CGRect] = []
     @State private var sessionID: SessionID?
     @State private var isOpening = true
-    @State private var showApprovalSheet = false
+    /// One typed root sheet route for all bot-feature destinations.
+    @State private var route: ConversationRoute?
     /// The composer-docked request bar collapses to one line; arriving requests reopen it.
     @State private var promptDockMinimized = false
-    /// Share Chat sheet: whole-conversation export.
-    @State private var showExport = false
     @State private var showResetConfirm = false
-    /// The conversation's own name, edited in a sheet — the same field the Mac draws inline.
-    @State private var showRename = false
     @State private var renameDraft = ""
-    /// The archive, read-only: what a reset or an archive kept.
-    @State private var showArchive = false
     @State private var showComputer = false
-    @State private var showWorkspace = false
-    /// The model sheet: provider, model, effort and the aux/vision model, from the drawer's Model row.
-    @State private var showModel = false
-    @State private var showSkills = false
-    @State private var showMCP = false
-    @State private var showRoutines = false
-    @State private var showNotes = false
-    @State private var showSoul = false
-    @State private var showMemory = false
     @State private var notice: String?
     @State private var lastSeenRequestCount = 0
     /// The prepend counter this screen has already reacted to (see the transcript's onChange).
@@ -148,7 +143,6 @@ struct ConversationScreen: View {
     /// The row currently being read aloud by the screen's one speech controller, so its card can
     /// offer Stop and no other row claims to be speaking.
     @State private var readAloudEntryID: String?
-    @State private var showBotSettings = false
     @State private var isSearching = false
     @State private var searchText = ""
     @State private var searchIndex = 0
@@ -263,16 +257,16 @@ struct ConversationScreen: View {
                                 canSpeak: lastAssistantReply != nil,
                                 speakReplies: speakReplies,
                                 onComputer: { closeDrawer(); showComputer = true },
-                                onWorkspace: { closeDrawer(); showWorkspace = true },
-                                onModel: { closeDrawer(); showModel = true },
-                                onSkills: { closeDrawer(); showSkills = true },
-                                onMCP: { closeDrawer(); showMCP = true },
-                                onRoutines: { closeDrawer(); showRoutines = true },
-                                onNotes: { closeDrawer(); showNotes = true },
-                                onSoul: { closeDrawer(); showSoul = true },
-                                onMemory: { closeDrawer(); showMemory = true },
+                                onWorkspace: { openRoute(.workspace) },
+                                onModel: { openRoute(.model) },
+                                onSkills: { openRoute(.skills) },
+                                onMCP: { openRoute(.mcp) },
+                                onRoutines: { openRoute(.routines) },
+                                onNotes: { openRoute(.notes) },
+                                onSoul: { openRoute(.soul) },
+                                onMemory: { openRoute(.memory) },
                                 onSearch: { closeDrawer(); isSearching = true; searchFocused = true },
-                                onSettings: { closeDrawer(); showBotSettings = true },
+                                onSettings: { openRoute(.botSettings) },
                                 onCompact: { closeDrawer(); Task { await model.compressNow() } },
                                 onMarkAllRead: { closeDrawer(); model.markAllRead() },
                                 onSpeakChange: { enabled in
@@ -289,20 +283,18 @@ struct ConversationScreen: View {
                                 canArchive: model.isAvailable(.sessionArchive),
                                 archivedCount: model.archivedConversations.count,
                                 onRename: {
-                                    closeDrawer()
                                     renameDraft = model.hostConversationTitle ?? ""
-                                    showRename = true
+                                    openRoute(.rename)
                                 },
                                 onArchive: {
                                     closeDrawer()
                                     Task { await model.archiveConversation() }
                                 },
                                 onArchivedList: {
-                                    closeDrawer()
                                     Task { await model.loadArchivedConversations() }
-                                    showArchive = true
+                                    openRoute(.archive)
                                 },
-                                onShareChat: { closeDrawer(); showExport = true },
+                                onShareChat: { openRoute(.export) },
                                 onClose: { closeDrawer() })
                             }
                                 // Rises from the bottom: the page belongs to this chat, and one that slid in
@@ -481,43 +473,32 @@ struct ConversationScreen: View {
     /// The sheets get their own hop in the chain. Eleven `.sheet` modifiers on one expression is
     /// past what the type-checker will chew ("unable to type-check this expression in reasonable
     /// time"); two chains of a few each draw the same UI and compile in a second.
-    private var screenWithSheets: some View {
-        baseScreen
-        .sheet(isPresented: $showWorkspace) {
+    private func openRoute(_ destination: ConversationRoute) {
+        closeDrawer()
+        route = destination
+    }
+
+    /// One root sheet source: the switch owns every bot-feature destination, while the system
+    /// attachment picker, the computer cover and confirmation dialogs stay explicit siblings.
+    @ViewBuilder
+    private func conversationSheet(_ destination: ConversationRoute) -> some View {
+        switch destination {
+        case .workspace:
             WorkspaceSheet(bot: bot, client: app.workspace, model: app.model)
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showModel) {
+        case .model:
             BotModelSheet(bot: bot, model: model)
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showSkills) {
+        case .skills:
             BotToolsSheet(bot: bot, kind: .skills, model: model)
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showMCP) {
+        case .mcp:
             BotToolsSheet(bot: bot, kind: .mcp, model: model)
-            .duneSheetChrome()
-        }
-        // The bot's own prompt file, and what it remembers: both read from the host on open, for the
-        // same reason — an agent rewrites them whenever it learns something.
-        // The note is host state: read on every open, written whole on Save, so the phone and the
-        // Mac cannot drift apart.
-        .sheet(isPresented: $showNotes) {
+        case .notes:
             BotNotesSheet(botName: bot.displayName,
                           load: { try await model.notes(for: bot.id) },
                           save: { try await model.saveNotes($0, for: bot.id) })
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showSoul) {
-            SoulEditorSheet(
-                botName: bot.displayName,
-                fields: { await model.soulFields(for: bot.id) })
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showMemory) {
-            // The same pane the settings door opens: the conversation's own drawer must not offer a
-            // read-only copy of a screen that can now edit.
+        case .soul:
+            SoulEditorSheet(botName: bot.displayName,
+                            fields: { await model.soulFields(for: bot.id) })
+        case .memory:
             BotMemorySheet(botName: bot.displayName,
                            access: BotMemoryAccess(
                                load: { try await model.memory(for: bot.id) },
@@ -525,11 +506,7 @@ struct ConversationScreen: View {
                                save: { name, text in
                                    try await model.saveMemoryDocument(text, named: name, for: bot.id)
                                }))
-            .duneSheetChrome()
-        }
-        // The routines list reads the host each time it opens: a schedule paused on the desktop
-        // must not be drawn as running here just because the drawer was opened a minute ago.
-        .sheet(isPresented: $showRoutines) {
+        case .routines:
             BotRoutinesSheet(
                 botName: bot.displayName,
                 load: { try await model.routines(for: bot.id) },
@@ -543,7 +520,45 @@ struct ConversationScreen: View {
                 delete: { id in try await model.deleteRoutine(id, for: bot.id) },
                 deliveries: RoutineDelivery.options(
                     bots: model.bots.map { (profile: $0.id, name: $0.displayName) }))
-            .duneSheetChrome()
+        case .botSettings:
+            BotSettingsDoor(bot: bot, model: model)
+        case .approval:
+            MobileApprovalSheet(model: model, request: model.pendingRequests.first)
+        case .rename:
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Name this conversation")
+                    .font(TypeScale.font(TypeScale.md, weight: .semibold))
+                    .foregroundStyle(Tokens.textPrimary)
+                ConversationRenameField(draft: $renameDraft) {
+                    Task {
+                        let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        await model.renameConversation(name.isEmpty ? nil : name)
+                        route = nil
+                    }
+                } onCancel: {
+                    route = nil
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(18)
+            .presentationDetents([.height(190)])
+            .background(Tokens.canvas)
+        case .archive:
+            ArchivedConversationList(rows: model.archivedConversations,
+                                     problem: model.archivedProblem) {
+                Task { await model.loadArchivedConversations() }
+            }
+            .presentationDetents([.medium, .large])
+        case .export:
+            ChatExportSheet(botName: title, hostName: app.hostLabel, entries: model.visibleTranscript)
+        }
+    }
+
+    private var screenWithSheets: some View {
+        baseScreen
+        .sheet(item: $route) { destination in
+            conversationSheet(destination)
+                .duneSheetChrome()
         }
         .fullScreenCover(isPresented: $showComputer) {
             BotComputerPane(profile: bot.id,
@@ -551,13 +566,6 @@ struct ConversationScreen: View {
                             client: app.computer,
                             resources: BotComputerResources(),
                             onClose: { showComputer = false })
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showBotSettings) {
-            // The same door the bot list's long press opens. It was a hand-built copy here, and it had
-            // lost the icon picker, the soul editor and the memory pane — "the edit button lacks some
-            // settings like bot image edit, soul, etc." (reported 2026-11-17).
-            BotSettingsDoor(bot: bot, model: model)
             .duneSheetChrome()
         }
         // The choices live in the composer, anchored to the paperclip (`AttachmentMenu`); this
@@ -578,39 +586,6 @@ struct ConversationScreen: View {
                                     cancel: { attachmentSource = nil })
                 }
             }
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showApprovalSheet) {
-            MobileApprovalSheet(model: model, request: model.pendingRequests.first)
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showRename) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Name this conversation")
-                    .font(TypeScale.font(TypeScale.md, weight: .semibold))
-                    .foregroundStyle(Tokens.textPrimary)
-                ConversationRenameField(draft: $renameDraft) {
-                    Task {
-                        let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        await model.renameConversation(name.isEmpty ? nil : name)
-                        showRename = false
-                    }
-                } onCancel: {
-                    showRename = false
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(18)
-            .presentationDetents([.height(190)])
-            .background(Tokens.canvas)
-            .duneSheetChrome()
-        }
-        .sheet(isPresented: $showArchive) {
-            ArchivedConversationList(rows: model.archivedConversations,
-                                     problem: model.archivedProblem) {
-                Task { await model.loadArchivedConversations() }
-            }
-            .presentationDetents([.medium, .large])
             .duneSheetChrome()
         }
         .confirmationDialog("Reset this conversation?",
@@ -669,6 +644,26 @@ struct ConversationScreen: View {
                 pill
 
                 Spacer(minLength: 0)
+
+                // Find is a first-class chat action, not a hidden drawer row: one compact glyph
+                // beside the drawer door opens the same in-chat search the Mac reaches with ⌘F.
+                Button {
+                    Haptics.selection()
+                    showDrawer = false
+                    isSearching = true
+                    searchFocused = true
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .duneGlass(Circle(), interactive: true)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Search this conversation")
+                .accessibilityIdentifier("chatFindButton")
+                .duneFocusQuiet()
 
                 // The drawer's second door, matching the chevron's circle: ⋯ opens the same
                 // chat actions sheet the pill does.
@@ -867,31 +862,47 @@ struct ConversationScreen: View {
                 .foregroundStyle(found.isEmpty && ConversationSearch.isActive(searchText)
                                  ? Tokens.warning : Tokens.textSecondary)
                 .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                .layoutPriority(1)
+                .accessibilityLabel(ConversationSearch.accessibleStatus(query: searchText,
+                                                                         matched: found.count,
+                                                                         index: searchIndex))
+                .accessibilityValue(model.hasEarlierHistory ? "Searching loaded messages" : "All messages loaded")
                 .accessibilityIdentifier("conversationSearchCount")
             // Disabled on the count, not on a stored list: the answer is recomputed for the query
             // that is in the field right now, so the buttons cannot point at a previous one.
-            Button { moveSearch(-1) } label: { Image(systemName: "chevron.up") }
+            Button { moveSearch(-1) } label: {
+                Image(systemName: "chevron.up")
+                    .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
+                    .contentShape(Rectangle())
+            }
                 .disabled(found.isEmpty)
                 .accessibilityLabel("Previous search result")
                 .duneFocusQuiet()
-            Button { moveSearch(1) } label: { Image(systemName: "chevron.down") }
+                .duneQuietFocusRing(radius: Geometry.touchTarget / 2)
+            Button { moveSearch(1) } label: {
+                Image(systemName: "chevron.down")
+                    .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
+                    .contentShape(Rectangle())
+            }
                 .disabled(found.isEmpty)
                 .accessibilityLabel("Next search result")
                 .duneFocusQuiet()
+                .duneQuietFocusRing(radius: Geometry.touchTarget / 2)
             Button("Done") {
                 searchFocused = false
                 isSearching = false
                 searchText = ""
                 searchIndex = 0
             }
+            .frame(minWidth: Geometry.touchTarget, minHeight: Geometry.touchTarget)
             .duneFocusQuiet()
+            .duneQuietFocusRing(radius: Geometry.touchTarget / 2)
         }
         // The same glass the pill above it wears: the field used to be bare text on the
         // transcript, so it read as part of the conversation rather than as a control over it
         // (reported 2026-11-14). `interactive` because a finger lands in it.
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 2)
         .duneGlass(Capsule(), interactive: true)
         .contentShape(Capsule())
         .padding(.horizontal, 4)
@@ -1112,7 +1123,7 @@ struct ConversationScreen: View {
                     if let entry { readAloud(text, for: entry) }
                 },
                 onStopReadAloud: { stopReadingAloud() },
-                onExpandApproval: { showApprovalSheet = true },
+                onExpandApproval: { route = .approval },
                 onCardState: { rowID, state in
                     chatCardStates[rowID] = state
                 })
@@ -1258,7 +1269,7 @@ struct ConversationScreen: View {
             if let request = model.pendingRequests.first {
                 MobilePendingRequestCard(model: model,
                                          request: request,
-                                         onExpand: { showApprovalSheet = true })
+                                         onExpand: { route = .approval })
             }
 
             if model.pendingRequests.count > 1 {
@@ -1335,10 +1346,6 @@ struct ConversationScreen: View {
         composerAreaContent
             .onChange(of: model.replyTarget?.id) { _, target in
                 if target != nil { composerFocused = true }
-            }
-            .sheet(isPresented: $showExport) {
-                ChatExportSheet(botName: title, hostName: app.hostLabel, entries: model.visibleTranscript)
-                    .duneSheetChrome()
             }
     }
 
@@ -1525,7 +1532,7 @@ struct ConversationScreen: View {
                                                     session: model.sessionTokens,
                                                     turn: model.turnTokens,
                                                     isEnabled: sessionID != nil,
-                                                    onOpen: { showModel = true }),
+                                                    onOpen: { route = .model }),
                      onSend: { Task { await model.send() } },
                      onAttach: {
                          withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {

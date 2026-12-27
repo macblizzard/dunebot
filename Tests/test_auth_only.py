@@ -180,7 +180,7 @@ class LocalComputerRegistersFromAnAccount(unittest.TestCase):
         # same session id, so the row in `/v1/account/sessions` is the one to revoke.
         store = (APPS / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
         sign_in = store.split("func signIn(host rawHost: String", 1)[1].split("/// Store the record", 1)[0]
-        self.assertIn('label: "Mac · \\(ProcessInfo.processInfo.hostName)"', sign_in)
+        self.assertIn('label: "Mac · \\(DeviceName.local())"', sign_in)
         service = (APPS / "DuneMac" / "LocalComputer" / "LocalComputerService.swift").read_text(encoding="utf-8")
         self.assertIn("address.deviceID", service, "the local computer is keyed by the session id")
 

@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 
 /// The populated-workspace half of the macOS UI suite.
 ///
@@ -168,6 +169,17 @@ final class DuneMacConversationUITests: XCTestCase {
                       "Escape left the query behind: \(accessibleText(of: count))")
     }
 
+    /// The header carries a visible Find button, not only the menu shortcut.
+    func testHeaderFindButtonOpensTheConversationBar() {
+        launchFixture()
+
+        let find = button(identifier: "conversationFindButton")
+        XCTAssertTrue(find.waitForExistence(timeout: 10), "the header Find button is missing")
+        find.click()
+        XCTAssertTrue(textField(identifier: "conversationSearchField").waitForExistence(timeout: 10),
+                      "the header Find button did not open the conversation search")
+    }
+
     /// The bot panel's own row is the mouse door to the same bar.
     func testTheBotPanelRowOpensTheConversationBar() {
         launchFixture()
@@ -305,6 +317,27 @@ final class DuneMacConversationUITests: XCTestCase {
         // the search counts depend on it having landed.
         XCTAssertTrue(staticText(containing: Self.lastReply).waitForExistence(timeout: 30),
                       "the fixture host never attached")
+        assertNoBlockingSystemAlert()
+    }
+
+    /// A fixture launch is offline; any macOS permission alert over the fixtures is a failure,
+    /// not harmless chrome. Read the window server instead of `app.alerts`: an XCUI alert query
+    /// asks for a full accessibility snapshot of the transcript, which is the slow path this suite
+    /// already fights. Window owners are an O(windows) lookup and cannot stall the app.
+    private func assertNoBlockingSystemAlert() {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]] else { return }
+        let alerts = windows.filter { window in
+            let owner = window[kCGWindowOwnerName as String] as? String ?? ""
+            let layer = window[kCGWindowLayer as String] as? Int ?? 0
+            let bounds = window[kCGWindowBounds as String] as? [String: Any] ?? [:]
+            let width = bounds["Width"] as? Double ?? 0
+            let height = bounds["Height"] as? Double ?? 0
+            let owners = ["UserNotificationCenter", "coreauthd", "tccd", "CoreServicesUIAgent"]
+            return owners.contains(owner) && layer >= 0 && width >= 200 && height >= 80
+        }
+        XCTAssertTrue(alerts.isEmpty,
+                      "unexpected blocking system alert: \(alerts.map { $0[kCGWindowOwnerName as String] ?? "?" })")
     }
 
     private func captureTranscriptUnderHeader(named name: String) {
@@ -479,6 +512,7 @@ final class DuneMacConversationUITests: XCTestCase {
     }
 
     private func screenshot(_ name: String) {
+        assertNoBlockingSystemAlert()
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways

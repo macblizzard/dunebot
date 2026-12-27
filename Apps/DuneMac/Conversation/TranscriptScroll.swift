@@ -604,7 +604,22 @@ struct TranscriptScroll: View {
                 .foregroundStyle(search.isActive && found.isEmpty
                                  ? Tokens.warning : Tokens.textMuted)
                 .lineLimit(1)
+                .accessibilityLabel(ConversationSearch.accessibleStatus(query: search.query,
+                                                                         matched: found.count,
+                                                                         index: search.index))
+                .accessibilityValue(model.hasEarlierHistory
+                                     ? "Searching loaded messages; load earlier for older matches"
+                                     : "All messages loaded")
                 .accessibilityIdentifier("conversationSearchCount")
+
+            if model.hasEarlierHistory {
+                Text("loaded")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textTertiary)
+                    .lineLimit(1)
+                    .help("Searches messages loaded in this chat; load earlier to include older ones")
+                    .accessibilityLabel("Loaded messages only")
+            }
 
             DuneIconButton("chevron.up",
                               label: "Previous search result",

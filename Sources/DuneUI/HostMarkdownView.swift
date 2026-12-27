@@ -119,7 +119,7 @@ private struct HostMarkdownBlock: View {
             .padding(.horizontal, 8)
             .padding(.top, 6)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal, showsIndicators: true) {
                 Text(code.isEmpty ? " " : code)
                     .font(TypeScale.mono(codeSize))
                     .foregroundStyle(Tokens.textSecondary)
@@ -232,7 +232,7 @@ private struct HostMarkdownTable: View {
     let bodySize: CGFloat
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
                 row(table.header, isHeader: true)
                 ForEach(Array(table.rows.enumerated()), id: \.offset) { _, cells in

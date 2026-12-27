@@ -139,7 +139,12 @@ final class LocalComputerService: ObservableObject {
     private var takeoverCancellable: AnyCancellable?
 
     /// The machine name shown on the host's Computers list.
-    private let machineName = Host.current().localizedName ?? "Mac"
+    ///
+    /// Resolved lazily from the locally stored computer name. `Host.current()`/`ProcessInfo.hostName`
+    /// go through Bonjour/mDNS and raise macOS's Local Network prompt just from building the menu
+    /// bar extra that observes this singleton. The name is only needed once computer use actually
+    /// connects, so launch must not pay for it — including the offline UI-test fixture.
+    private lazy var machineName: String = DeviceName.local()
 
     init() {
         enabled = defaults.bool(forKey: enabledKey)

@@ -45,6 +45,28 @@ final class ConversationSearchTests: XCTestCase {
         XCTAssertFalse(ConversationSearch.matches("   ", in: "anything"))
     }
 
+    // MARK: - Spoken status
+
+    func testAccessibleStatusIsQuietWhenInactive() {
+        XCTAssertEqual(ConversationSearch.accessibleStatus(query: "  ", matched: 4, index: 1), "")
+    }
+
+    func testAccessibleStatusNamesMessagesAndPosition() {
+        XCTAssertEqual(ConversationSearch.accessibleStatus(query: "vault", matched: 0, index: 0),
+                       "No matching messages for vault")
+        XCTAssertEqual(ConversationSearch.accessibleStatus(query: "vault", matched: 1, index: 0),
+                       "1 matching message")
+        XCTAssertEqual(ConversationSearch.accessibleStatus(query: "vault", matched: 3, index: 1),
+                       "Match 2 of 3 messages")
+    }
+
+    func testAccessibleStatusClampsAnOutOfRangeIndexLikeTheVisualCount() {
+        XCTAssertEqual(ConversationSearch.accessibleStatus(query: "vault", matched: 3, index: 9),
+                       "Match 3 of 3 messages")
+        XCTAssertEqual(ConversationSearch.accessibleStatus(query: "vault", matched: 3, index: -4),
+                       "Match 1 of 3 messages")
+    }
+
     // MARK: - One, two, three, four characters
 
     func testOneCharacterIsAlreadyASearch() {

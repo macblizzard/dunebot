@@ -549,6 +549,10 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .pin-btn svg { width: 14px; height: 14px; display: block; }
 .row-item:hover .pin-btn, .pin-btn:focus-visible { opacity: 1; color: var(--db-text-primary); }
 .pin-btn[aria-pressed="true"] { opacity: 1; color: var(--db-accent); }
+/* Touch screens have no hover to reveal the pin: keep it fully visible where hover is unavailable. */
+@media (hover: none) {
+  .pin-btn { opacity: 1; }
+}
 
 /* Kept available to assistive technology while visually hidden. */
 .sr-only {
@@ -1323,9 +1327,19 @@ td.meta { color: var(--db-text-muted); }
 .search-form { display: flex; align-items: center; gap: 8px; }
 .search-form input[type="search"] {
   width: min(42ch, 56vw);
+  min-width: 0;
   background: var(--db-surface); color: var(--db-text-primary);
   border: 1px solid var(--db-border); border-radius: var(--radius-control);
   padding: 7px 10px; font: inherit; font-size: var(--text-md);
+}
+.search-form input[type="search"]:focus-visible {
+  outline: 2px solid var(--db-accent);
+  outline-offset: 1px;
+  border-color: var(--db-accent);
+}
+@media (max-width: 480px) {
+  .search-form { flex: 1 1 auto; min-width: 0; }
+  .search-form input[type="search"] { width: 100%; min-width: 0; }
 }
 .search-count { margin: 0 0 10px; }
 .search-groups { display: flex; flex-direction: column; gap: 18px; }

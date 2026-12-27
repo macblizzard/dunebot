@@ -195,7 +195,7 @@ private struct MobileMarkdownBlock: View {
             .padding(.horizontal, 8)
             .padding(.top, 4)
 
-            ScrollView(.horizontal, showsIndicators: false) {
+            ScrollView(.horizontal, showsIndicators: true) {
                 Text(body.isEmpty ? " " : body)
                     .font(.system(.footnote, design: .monospaced))
                     .foregroundStyle(Tokens.textSecondary)
@@ -260,7 +260,7 @@ private struct MobileMarkdownTable: View {
     private var bodySize: CGFloat { TypeScale.chatBody }
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 0) {
                 row(table.header, isHeader: true)
                 ForEach(Array(table.rows.enumerated()), id: \.offset) { _, cells in

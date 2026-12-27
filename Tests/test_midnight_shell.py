@@ -114,7 +114,7 @@ class MidnightGeometryTests(unittest.TestCase):
         # owner's chosen list size — so the numbers are still in `Tokens`/`Geometry`, not in the
         # row (asked for 2026-11-15).
         self.assertIn("size: metrics.avatar", ROSTER)
-        self.assertIn(".frame(height: metrics.rowHeight)", ROSTER)
+        self.assertIn(".frame(minHeight: metrics.rowHeight)", ROSTER)
         self.assertIn("spacing: metrics.gap", ROSTER)
         self.assertIn("public var avatar", (ROOT / "Sources" / "DuneUI" / "BotListMetrics.swift").read_text())
         self.assertIn("Geometry.rosterAvatar", (ROOT / "Sources" / "DuneUI" / "BotListMetrics.swift").read_text())
