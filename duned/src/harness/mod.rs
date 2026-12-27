@@ -1558,7 +1558,9 @@ async fn drive(
             id
         }
     };
-    timing.session_new = session_started.elapsed();
+    // A reused live session performs no session/new or session/load: report zero so the metric
+    // reflects the actual provider work instead of the tiny bookkeeping/drain loop around it.
+    timing.session_new = if timing.session_reuse { std::time::Duration::ZERO } else { session_started.elapsed() };
     timing.session = session_id.clone();
     // What the model is handed as text: the persona, the injected context and the owner's words.
     // `prompt_bytes` is the number that explains a cold session's cost — a reuse sends only the last
