@@ -251,12 +251,13 @@ struct ConversationScreen: View {
     private var drawerLayer: some View {
         ZStack {
                         if showDrawer {
-                            ConversationDrawer(
+                            BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+                                ConversationDrawer(
                                 title: title,
                                 subtitle: bot.description,
                                 face: app.botFaces[bot.id],
                                 botID: bot.id,
-                                activity: model.activity(forBot: bot.id),
+                                activity: activity,
                                 isCompressing: model.isCompressing,
                                 hasAnyUnread: model.hasAnyUnread,
                                 canSpeak: lastAssistantReply != nil,
@@ -303,6 +304,7 @@ struct ConversationScreen: View {
                                 },
                                 onShareChat: { closeDrawer(); showExport = true },
                                 onClose: { closeDrawer() })
+                            }
                                 // Rises from the bottom: the page belongs to this chat, and one that slid in
                                 // from the side read as a panel someone had pushed into it.
                                 .transition(.move(edge: .bottom))
@@ -725,11 +727,13 @@ struct ConversationScreen: View {
             withAnimation(Motion.sandSnap()) { showDrawer.toggle() }
         } label: {
             HStack(spacing: 7) {
-                BotAvatarView(identity: bot.id,
-                              color: app.botFaces[bot.id]?.raw,
-                              activity: model.activity(forBot: bot.id),
-                              size: 32,
-                              animates: model.activity(forBot: bot.id) != .idle)
+                BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+                    BotAvatarView(identity: bot.id,
+                                  color: app.botFaces[bot.id]?.raw,
+                                  activity: activity,
+                                  size: 32,
+                                  animates: activity != .idle)
+                }
                 Text(title)
                     .font(TypeScale.font(Tokens.chatHeaderTitle, weight: .semibold))
                     .foregroundStyle(Tokens.textPrimary)
@@ -1142,10 +1146,12 @@ struct ConversationScreen: View {
         VStack(spacing: 14) {
             Spacer(minLength: 0)
 
-            BotAvatarView(identity: bot.id,
-                          color: app.botFaces[bot.id]?.raw,
-                          activity: model.activity(forBot: bot.id),
-                          size: 72)
+            BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+                BotAvatarView(identity: bot.id,
+                              color: app.botFaces[bot.id]?.raw,
+                              activity: activity,
+                              size: 72)
+            }
 
             Text(title)
                 .font(TypeScale.font(TypeScale.sessionTitle, weight: .semibold))
@@ -1488,7 +1494,8 @@ struct ConversationScreen: View {
             // and the send arrow live in, as one pill that opens this bot's model picker. Same
             // view, same formatter as the desktop's pill — and a narrow phone drops the count and
             // keeps the model name and the chevron.
-            Composer(text: $model.draft,
+            ComposerDraftHost(store: model.composerDraft) { text in
+                Composer(text: text,
                      // Floating, like the desktop's: the field is a capsule over the transcript,
                      // not a bordered box standing on the floor of a bar.
                      floats: true,
@@ -1539,6 +1546,7 @@ struct ConversationScreen: View {
                      // conversation has opened can be honoured the moment it has.
                      focus: $composerFocused,
                      replyHeader: model.replyTarget.map { AnyView(replyBanner(for: $0)) })
+            }
                 // The same gutter the bubbles stop at: a composer 4 pt wider on each side is what
                 // made a chat look tilted against its own text.
                 .padding(.horizontal, Geometry.chatGutter)

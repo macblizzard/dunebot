@@ -156,19 +156,21 @@ struct MacBotSettingsSheet: View {
     /// its id derives, which is what Reset returns it to.
     @ViewBuilder
     private var avatarTab: some View {
-        OpenBotAvatarEditor(
-            botID: bot.id,
-            botName: bot.displayName,
-            stored: store.botAvatars[bot.id],
-            face: store.botFaces[bot.id],
-            previewState: OpenBotAvatarState(activity: store.activity(for: bot.id)),
-            // The header draws this same face: while the tab is open, what the person is choosing
-            // is what sits beside the bot's name, not the face they have not saved over yet.
-            onFaceChange: { liveFace = $0 },
-            save: { selection in
-                try await store.saveBotAvatar(botID: bot.id, selection: selection)
-            }
-        )
+        BotActivityHost(store: model.botActivityStore, botID: bot.id) { activity, _ in
+            OpenBotAvatarEditor(
+                botID: bot.id,
+                botName: bot.displayName,
+                stored: store.botAvatars[bot.id],
+                face: store.botFaces[bot.id],
+                previewState: OpenBotAvatarState(activity: activity),
+                // The header draws this same face: while the tab is open, what the person is choosing
+                // is what sits beside the bot's name, not the face they have not saved over yet.
+                onFaceChange: { liveFace = $0 },
+                save: { selection in
+                    try await store.saveBotAvatar(botID: bot.id, selection: selection)
+                }
+            )
+        }
     }
 
     // MARK: Chrome

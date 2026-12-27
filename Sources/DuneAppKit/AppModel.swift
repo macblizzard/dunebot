@@ -239,7 +239,10 @@ public final class AppModel: ObservableObject {
     /// disagree — and none of them re-derives the precedence from `isStreaming` and a tool name.
     /// Live per-bot activity for the avatar. Kept apart from `botActivity` below, which is the
     /// ordering clock (last message per bot) and has nothing to do with what a bot is doing now.
-    @Published public private(set) var botActivityTracker = BotActivityTracker()
+    public let botActivityStore = BotActivityStore()
+
+    /// Read-only compatibility view of the tracker; updates arrive through `botActivityStore`.
+    public var botActivityTracker: BotActivityTracker { botActivityStore.tracker }
 
     /// The wake-up that ends a bot's `done` hold.
     ///
@@ -920,12 +923,18 @@ public final class AppModel: ObservableObject {
     /// the host's order among themselves; anything unpinned stays in activity order.
     @Published public private(set) var pinnedBots: Set<String> = []
 
-    /// Unsent composer text. Parked per bot in `Self.defaults` on every change (see `storeDraft`),
-    /// so a half-typed message survives both a bot switch and a relaunch.
-    @Published public var draft: String = "" {
-        didSet {
-            guard draft != oldValue else { return }
-            storeDraft(draft, for: selectedBotID)
+    /// Unsent composer text. The text lives in its own observable store so a keystroke does not
+    /// invalidate every view observing this model; the composer's host view is its only subscriber.
+    /// Per-bot parking still runs through `storeDraft` via the store's change callback.
+    public let composerDraft = ComposerDraftStore()
+
+    /// Read and restore the draft without publishing `AppModel.objectWillChange`. Programmatic
+    /// writers keep using this accessor; SwiftUI binds through `composerDraft`.
+    public var draft: String {
+        get { composerDraft.draft }
+        set {
+            guard composerDraft.draft != newValue else { return }
+            composerDraft.draft = newValue
         }
     }
     /// Picked but not yet sent. Held locally so a cancelled composer leaves nothing on the host.
@@ -1020,6 +1029,10 @@ public final class AppModel: ObservableObject {
         // The last context this host reported per bot, so the composer can show it on the first
         // frame of a launch instead of only after a turn.
         loadContextUsage()
+        composerDraft.onChange = { [weak self] text in
+            guard let self else { return }
+            self.storeDraft(text, for: self.selectedBotID)
+        }
     }
 
     // MARK: Cache controls
@@ -2159,7 +2172,7 @@ public final class AppModel: ObservableObject {
             // The host knows when this turn began and this window may not have seen it: take its
             // instant so the clock beside the state word covers the whole turn, not this dial.
             if let started = status.startedAt {
-                botActivityTracker.anchorRun(botID: bot, startedAt: started)
+                botActivityStore.anchorRun(botID: bot, startedAt: started)
             }
             if !sending { isStreaming = true }
             if let sid = selectedSessionID { runningSessions.insert(sid) }
@@ -3230,7 +3243,7 @@ public final class AppModel: ObservableObject {
             // Nothing reached the host: take the turn back off the face. A `setStreaming(false)`
             // here would show "Done (00:00:00)" over a message that was never sent.
             if !isMidTurn, let bot = sessionBots[sid] ?? selectedBotID {
-                botActivityTracker.abandonRun(for: bot)
+                botActivityStore.abandonRun(for: bot)
             }
             lastSendError = error.localizedDescription
             ClientLog.note("send failed: \(error.localizedDescription)",
@@ -7278,10 +7291,7 @@ public final class AppModel: ObservableObject {
     /// reaches the reducer, including the first token, failures and tool progress. Comparing the
     /// full State (not just its face) also preserves turn-clock and waiting/terminal changes.
     private func updateActivity(for bot: BotID, _ update: (inout BotActivityTracker) -> Void) {
-        let before = botActivityTracker.state(for: bot)
-        var next = botActivityTracker
-        update(&next)
-        if next.state(for: bot) != before { botActivityTracker = next }
+        botActivityStore.update(for: bot, update)
     }
 
     /// Keep the `done` hold honest on screen: schedule the redraw that ends it, or cancel one a new
@@ -7290,7 +7300,7 @@ public final class AppModel: ObservableObject {
     /// The tracker's answer is the only authority here — this reads it rather than duplicating the
     /// four-second rule, so the timer cannot disagree with the face.
     private func holdDone(for botID: BotID) {
-        if botActivityTracker.activity(for: botID) == BotAvatarActivity.done {
+        if botActivityStore.activity(for: botID) == BotAvatarActivity.done {
             guard doneExpiry[botID] == nil else { return }
             doneExpiry[botID] = Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(BotActivityTracker.doneHold))
@@ -7298,7 +7308,7 @@ public final class AppModel: ObservableObject {
                 // this guard the task a *new* turn scheduled would be cleared by the old one.
                 guard !Task.isCancelled, let self else { return }
                 self.doneExpiry[botID] = nil
-                self.botActivityTracker.expireDone(for: botID)
+                self.botActivityStore.expireDone(for: botID)
             }
         } else if let pending = doneExpiry.removeValue(forKey: botID) {
             pending.cancel()
