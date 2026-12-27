@@ -165,7 +165,11 @@ class TheTurnSaysWhereItsTimeWent(unittest.TestCase):
         self.assertIn("timing.spawn = started.elapsed();", HARNESS)
         self.assertIn("timing.initialize = started.elapsed();", HARNESS)
         self.assertIn("let session_started = Instant::now();", HARNESS)
-        self.assertIn("timing.session_new = session_started.elapsed();", HARNESS)
+        self.assertIn(
+            "timing.session_new = if timing.session_reuse { std::time::Duration::ZERO } else { session_started.elapsed() };",
+            HARNESS,
+            "a reused live session did no session setup and must report zero",
+        )
         # `first_token` is the model's first word of any kind; `first_text` only the answer.
         notes = block(HARNESS, "fn note_first_text(timing: &mut TurnTiming", "\n}\n")
         self.assertIn("acp::UpdateClass::AssistantText => {", notes)
