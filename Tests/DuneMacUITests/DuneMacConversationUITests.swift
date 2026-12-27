@@ -142,7 +142,7 @@ final class DuneMacConversationUITests: XCTestCase {
         // Three rows mention "vault": the user turn, the assistant's answer, and the tool row.
         // The docs-only summary, the closing note, and the late reply do not.
         let count = staticText(identifier: "conversationSearchCount")
-        XCTAssertTrue(waitForText("1 of 3", on: count, timeout: 10),
+        XCTAssertTrue(waitForText("Match 1 of 3 messages", on: count, timeout: 10),
                       "expected 3 matches, got \(accessibleText(of: count))")
         screenshot("Search · vault · 3 matches")
 
@@ -182,7 +182,7 @@ final class DuneMacConversationUITests: XCTestCase {
         field.click()
         field.typeText("vault")
         let count = staticText(identifier: "conversationSearchCount")
-        XCTAssertTrue(waitForText("1 of 3", on: count, timeout: 10),
+        XCTAssertTrue(waitForText("Match 1 of 3 messages", on: count, timeout: 10),
                       "expected 3 matches, got \(accessibleText(of: count))")
 
         window.typeKey(.escape, modifierFlags: [])
