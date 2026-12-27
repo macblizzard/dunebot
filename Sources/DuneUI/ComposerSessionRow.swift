@@ -101,7 +101,8 @@ public struct ComposerSessionRow: View, Equatable {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(used == nil
                                     ? "Context usage not reported"
-                                    : Self.accessibility(gauge: gauge, used: used, total: session, turn: turn))
+                                    : Self.accessibility(gauge: gauge, used: used, limit: limit,
+                                                         total: session, turn: turn))
                 #if os(macOS)
                 .help(tooltip)
                 #endif
@@ -137,7 +138,8 @@ public struct ComposerSessionRow: View, Equatable {
 
     /// VoiceOver hears the gauge, the turn and the total, all named: "Context 123k of 1M, plus 150k
     /// this turn. 2.0M tokens spent in this conversation."
-    private static func accessibility(gauge: String, used: Int?, total: Int?, turn: Int?) -> String {
+    private static func accessibility(gauge: String, used: Int?, limit: Int?,
+                                      total: Int?, turn: Int?) -> String {
         var said: String
         if used == 0, let limit, limit > 0 {
             said = "Context 0 of \(limit) tokens, an empty conversation"

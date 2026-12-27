@@ -122,13 +122,13 @@ class TheCounterIsAUsedOfWindowGauge(unittest.TestCase):
         self.assertIn('used == nil', body)
         self.assertIn('"Context usage not reported"', body,
                       "an unreported context is spoken as unknown, not as zero")
-        self.assertIn("Self.accessibility(gauge: gauge, used: used, total: session, turn: turn)",
+        self.assertIn("Self.accessibility(gauge: gauge, used: used, limit: limit,",
                       body)
         tooltip = between(ROW, "private var tooltip: String {", "\n    }")
         self.assertIn("tokens in the last turn", tooltip,
                       "the turn's own tokens are named where they answer a question")
         self.assertIn("spent since it started", tooltip, "and so is the conversation's sum")
-        label = ROW.split("private static func accessibility(gauge: String, used: Int?, total: Int?, turn: Int?) -> String {", 1)[1]
+        label = ROW.split("private static func accessibility(gauge: String, used: Int?, limit: Int?,", 1)[1]
         self.assertIn("tokens spent in this conversation", label,
                       "VoiceOver hears the gauge *and* the total, both named")
         self.assertIn("plus \\(TokenCount.short(turn)) this turn", label,
