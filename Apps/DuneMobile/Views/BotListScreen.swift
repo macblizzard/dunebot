@@ -350,6 +350,15 @@ struct BotListScreen: View {
                 markdown: { markdownMessage($0) })
             .duneSheetChrome()
         }
+        .onChange(of: model.bots.map(\.id)) { _, _ in validateRouteAgainstCurrentState() }
+        .onChange(of: app.hostLabel) { _, _ in
+            // Host state never leaks into a sheet opened for the previous host.
+            route = nil
+            openSettingsAfterRoute = false
+            startGroupAfterRoute = false
+            pendingRoomAfterRoute = nil
+            openRoom = nil
+        }
         .mobileConnectionBanner(connection: app.visibleConnection,
                                 turnRunning: model.isStreaming,
                                 host: app.hostLabel,
@@ -477,6 +486,21 @@ struct BotListScreen: View {
         } else if let room = pendingRoomAfterRoute {
             pendingRoomAfterRoute = nil
             open(room)
+        }
+    }
+
+    /// The bot a sheet is about, so a deletion from another client can dismiss its sheet before
+    /// it is left editing a bot the host no longer serves.
+    private var routeBotID: String? {
+        switch route {
+        case .settings(let bot), .sessions(let bot): return bot.id
+        default: return nil
+        }
+    }
+
+    private func validateRouteAgainstCurrentState() {
+        if let id = routeBotID, !model.bots.contains(where: { $0.id == id }) {
+            route = nil
         }
     }
 
@@ -1111,9 +1135,28 @@ struct BotListScreen: View {
         Section {
             Group {
                 if !trimmedQuery.isEmpty {
-                    messageBlock(icon: "magnifyingglass",
-                                 title: AppSearch.emptyState(query: trimmedQuery) ?? "No matches",
-                                 body: AppSearch.emptyStateDetail(query: trimmedQuery) ?? "")
+                    VStack(spacing: 10) {
+                        messageBlock(icon: "magnifyingglass",
+                                     title: AppSearch.emptyState(query: trimmedQuery) ?? "No matches",
+                                     body: AppSearch.emptyStateDetail(query: trimmedQuery) ?? "")
+                        DuneButton("Clear search", systemImage: "xmark.circle",
+                                   kind: .secondary, corners: .capsule) {
+                            query = ""
+                            searchFocused = false
+                        }
+                        .accessibilityIdentifier("roster.clearSearch")
+                    }
+                } else if !hiddenBots.isEmpty && !showHidden {
+                    VStack(spacing: 10) {
+                        messageBlock(icon: "eye.slash",
+                                     title: "All bots are hidden",
+                                     body: "They are still on this host. Reveal them to open or unhide them.")
+                        DuneButton("Show hidden bots", systemImage: "eye",
+                                   kind: .secondary, corners: .capsule) {
+                            showHidden = true
+                        }
+                        .accessibilityIdentifier("roster.showHiddenBots")
+                    }
                 } else if !app.isPaired {
                     unpairedState
                 } else if model.botsError == nil && !model.rosterAnswered {

@@ -14,6 +14,36 @@ import CoreGraphics
 /// `conversationTranscript` and the transcript's per-block Markdown identifiers. Queries stay on
 /// narrow role collections (`staticTexts`, `buttons`, `textFields`, `scrollViews`) rather than a
 /// whole-window descendant scan, which timed out evaluating the macOS tree.
+/// Pure window-server predicate so the blocking-alert guard can be tested without an OS dialog.
+/// System consent dialogs are large, tall, layer-0 windows owned by the notification/TCC agents;
+/// notification banners and other apps' windows must not trip it.
+enum FixtureWindowGuard {
+    private static let consentOwners: Set<String> = [
+        "UserNotificationCenter", "coreauthd", "tccd", "CoreServicesUIAgent",
+    ]
+
+    static func isBlocking(_ window: [String: Any]) -> Bool {
+        let owner = window[kCGWindowOwnerName as String] as? String ?? ""
+        let layer = window[kCGWindowLayer as String] as? Int ?? 0
+        let bounds = window[kCGWindowBounds as String] as? [String: Any] ?? [:]
+        let width = bounds["Width"] as? Double ?? 0
+        let height = bounds["Height"] as? Double ?? 0
+        return consentOwners.contains(owner) && layer == 0 && width >= 300 && height >= 140
+    }
+
+    static func blocking(in windows: [[String: Any]]) -> [[String: Any]] {
+        windows.filter(isBlocking)
+    }
+
+    static func describe(_ window: [String: Any]) -> String {
+        let owner = window[kCGWindowOwnerName as String] as? String ?? "?"
+        let bounds = window[kCGWindowBounds as String] as? [String: Any] ?? [:]
+        let width = Int(bounds["Width"] as? Double ?? 0)
+        let height = Int(bounds["Height"] as? Double ?? 0)
+        return "\(owner) \(width)x\(height)"
+    }
+}
+
 final class DuneMacConversationUITests: XCTestCase {
 
     private var app: XCUIApplication!
@@ -324,20 +354,40 @@ final class DuneMacConversationUITests: XCTestCase {
     /// not harmless chrome. Read the window server instead of `app.alerts`: an XCUI alert query
     /// asks for a full accessibility snapshot of the transcript, which is the slow path this suite
     /// already fights. Window owners are an O(windows) lookup and cannot stall the app.
+    ///
+    /// A failed window-list read is a failed check, never a silent pass. Notification banners are
+    /// filtered out by their shorter height; permission dialogs are wide, tall, layer-0 windows
+    /// owned by one of the system consent processes.
     private func assertNoBlockingSystemAlert() {
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                       kCGNullWindowID) as? [[String: Any]] else { return }
-        let alerts = windows.filter { window in
-            let owner = window[kCGWindowOwnerName as String] as? String ?? ""
-            let layer = window[kCGWindowLayer as String] as? Int ?? 0
-            let bounds = window[kCGWindowBounds as String] as? [String: Any] ?? [:]
-            let width = bounds["Width"] as? Double ?? 0
-            let height = bounds["Height"] as? Double ?? 0
-            let owners = ["UserNotificationCenter", "coreauthd", "tccd", "CoreServicesUIAgent"]
-            return owners.contains(owner) && layer >= 0 && width >= 200 && height >= 80
+                                                       kCGNullWindowID) as? [[String: Any]] else {
+            XCTFail("window server list unavailable; cannot verify there is no blocking system alert")
+            return
         }
+        let alerts = FixtureWindowGuard.blocking(in: windows)
         XCTAssertTrue(alerts.isEmpty,
-                      "unexpected blocking system alert: \(alerts.map { $0[kCGWindowOwnerName as String] ?? "?" })")
+                      "unexpected blocking system alert: \(alerts.map(FixtureWindowGuard.describe).joined(separator: "; "))")
+    }
+
+    /// The predicate is separated from the window-server call so its false-positive and
+    /// false-negative edges are tested deterministically without waiting for a real OS alert.
+    func testFixtureWindowGuardDistinguishesPermissionDialogFromNotificationBanner() {
+        func window(owner: String, width: Double, height: Double, layer: Int = 0) -> [String: Any] {
+            [kCGWindowOwnerName as String: owner,
+             kCGWindowLayer as String: layer,
+             kCGWindowBounds as String: ["Width": width, "Height": height]]
+        }
+        XCTAssertTrue(FixtureWindowGuard.isBlocking(window(owner: "UserNotificationCenter", width: 460, height: 220)))
+        XCTAssertTrue(FixtureWindowGuard.isBlocking(window(owner: "tccd", width: 320, height: 150)))
+        XCTAssertFalse(FixtureWindowGuard.isBlocking(window(owner: "UserNotificationCenter", width: 350, height: 110)),
+                       "a notification banner is shorter than a permission dialog")
+        XCTAssertFalse(FixtureWindowGuard.isBlocking(window(owner: "Finder", width: 460, height: 220)),
+                       "an unrelated app window is not a system alert")
+        XCTAssertFalse(FixtureWindowGuard.isBlocking(window(owner: "UserNotificationCenter", width: 180, height: 220)),
+                       "a tiny window is not a blocking dialog")
+        XCTAssertFalse(FixtureWindowGuard.isBlocking(window(owner: "UserNotificationCenter",
+                                                            width: 460, height: 220, layer: 25)),
+                       "a high-layer overlay is not the alert window")
     }
 
     private func captureTranscriptUnderHeader(named name: String) {
@@ -511,7 +561,7 @@ final class DuneMacConversationUITests: XCTestCase {
         return (element.value as? String) ?? ""
     }
 
-    private func screenshot(_ name: String) {
+    private func screenshot(_ name: String) -> Void {
         assertNoBlockingSystemAlert()
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name

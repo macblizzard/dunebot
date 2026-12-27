@@ -180,14 +180,15 @@ class SettingsAndDrawerInformationArchitecture(unittest.TestCase):
     SETTINGS = read("Apps", "DuneMobile", "Views", "SettingsScreen.swift")
     DRAWER = read("Apps", "DuneMobile", "Views", "ConversationDrawer.swift")
 
-    def test_settings_root_states_host_and_connection_and_quick_links(self) -> None:
+    def test_settings_root_is_a_task_index_with_a_host_summary(self) -> None:
         body = block(self.SETTINGS, "List {", "            groupHeader(\"Host\")")
-        for part in ("Paired devices", "Agent runtime sign-ins",
-                     "Integrations", "Secrets vault", "MobileConnectionPill", "app.hostLabel"):
+        for part in ("Current host", "MobileConnectionPill", "app.hostLabel"):
             self.assertIn(part, body, part)
-        for part in ("Appearance", "voiceSection", "notificationsSection",
-                     "diagnosticsSection", "updateSection"):
+        for part in ("Connection & saved hosts", "Agent runtime sign-ins", "Paired devices",
+                     "Chat", "Voice", "Appearance", "Notifications", "Storage & cache",
+                     "Diagnostics", "Updates", "About"):
             self.assertIn(part, self.SETTINGS, part)
+        self.assertIn("private struct SettingsDetail", self.SETTINGS)
 
     def test_drawer_first_panel_puts_model_and_search_first(self) -> None:
         first = block(self.DRAWER, "panel {", "panel {")

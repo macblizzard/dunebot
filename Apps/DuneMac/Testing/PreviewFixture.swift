@@ -258,6 +258,8 @@ enum FixtureContent {
         Bot(id: "assistant", displayName: "Assistant", description: "Runs the workshop"),
         Bot(id: "ops", displayName: "Ops", description: "Reads the archives"),
         Bot(id: "charlie", displayName: "Scribe", description: "Keeps the minutes"),
+        Bot(id: "archivist", displayName: "Archivist of the Long-Term Records",
+            description: "Catalogues every snapshot and keeps the index"),
     ]
 
     static let sessions: [SessionSummary] = [

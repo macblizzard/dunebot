@@ -68,6 +68,7 @@ struct ConversationDrawer: View {
     /// the pan gesture. A plain `.gesture` on the page stopped firing; the dismiss drag has to live
     /// alongside the scroll and only close from the top of the content.
     @State private var scrollOffset: CGFloat = 0
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(spacing: 0) {
@@ -145,8 +146,9 @@ struct ConversationDrawer: View {
             Text(title)
                 .font(TypeScale.font(TypeScale.sessionTitle, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+                .multilineTextAlignment(.center)
 
             Button {
                 Haptics.selection()
@@ -290,7 +292,9 @@ struct ConversationDrawer: View {
                 Text(label)
                     .font(TypeScale.font(TypeScale.md))
                     .foregroundStyle(tone ?? Tokens.textPrimary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+                    .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
                 if isBusy {
                     ProgressView().controlSize(.mini)

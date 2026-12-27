@@ -239,7 +239,9 @@ class SettingsLoadsItOnBothShells(unittest.TestCase):
         self.assertIn("harnessBoard.filter(\\.hasUpdate).count", MAC_SETTINGS)
 
     def test_the_phone_settings_reads_the_board_on_arrival(self) -> None:
-        self.assertIn(".task { await model.refreshHarnesses() }", PHONE_SETTINGS)
+        # The root is now an index: opening Agent runtime sign-ins is the arrival that loads the board.
+        self.assertIn("ProviderLoginsScreen(model: model)", PHONE_SETTINGS)
+        self.assertIn(".task { await model.refreshHarnesses() }", PHONE_PANE)
         self.assertIn("harnessBoard.filter(\\.hasUpdate).count", PHONE_SETTINGS)
 
     def test_both_panes_refresh_and_stop_polling_when_they_go_away(self) -> None:

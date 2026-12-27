@@ -24,6 +24,8 @@ struct SidebarBotList: View {
     /// The live search text. Empty means "every bot"; otherwise name and id are matched
     /// case-insensitively, and hidden bots are matched by the same rule.
     var query: String = ""
+    /// Clears the live filter from the empty state; supplied by the panel that owns the field.
+    var onClearQuery: (() -> Void)? = nil
     /// True when this block *is* the left panel rather than a strip above a session list: the
     /// rows then take every point the window offers instead of stopping after about five.
     var fillsAvailableHeight: Bool = false
@@ -914,7 +916,7 @@ struct SidebarBotList: View {
                 .padding(.vertical, 2)
 
             case .noMatches:
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 5) {
                     // One sentence, from one place: `AppSearch.emptyState` is the same string the
                     // phone's list prints, so "nothing matches" means the same thing on both apps.
                     Text(AppSearch.emptyState(query: trimmedQuery) ?? "Nothing matches “\(trimmedQuery)”")
@@ -926,6 +928,10 @@ struct SidebarBotList: View {
                             .font(TypeScale.font(TypeScale.caption))
                             .foregroundStyle(Tokens.textDim.opacity(0.75))
                             .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let onClearQuery {
+                        TextButton("Clear search", tone: Tokens.accentText, action: onClearQuery)
+                            .accessibilityIdentifier("roster.clearSearch")
                     }
                 }
                 .padding(.horizontal, 8)
@@ -941,8 +947,19 @@ struct SidebarBotList: View {
             // drawn once the roster exists. Saying "no bots" mid-refresh would be the same lie in a
             // slower font, so the row simply says nothing until the answer lands.
             EmptyView()
+        } else if !hiddenBots.isEmpty && !showsHiddenBots {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("All bots are hidden. They are still on this host.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+                TextButton("Show hidden bots", tone: Tokens.accentText) { showsHiddenBots = true }
+                    .accessibilityIdentifier("roster.showHiddenBots")
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2)
         } else {
-            Text(hiddenBots.isEmpty ? "No bots found on this host." : "All bots are hidden. Use the filter to show them.")
+            Text("No bots found on this host.")
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

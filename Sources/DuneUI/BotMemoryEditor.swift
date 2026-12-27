@@ -32,6 +32,7 @@ struct BotMemoryEditor: View {
     @State private var error: String?
     @State private var savedAt: Date?
     @State private var confirming = false
+    @State private var confirmDiscard = false
     @FocusState private var editorFocused: Bool
 
     private var current: BotMemoryDocument { loaded ?? document }
@@ -61,21 +62,38 @@ struct BotMemoryEditor: View {
     private var lineCount: Int { text.components(separatedBy: "\n").count }
 
     var body: some View {
-        #if os(iOS)
-        NavigationStack {
-            content
-                .navigationTitle(current.name)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { dismiss() }
-                        .duneFocusQuiet()
+        Group {
+            #if os(iOS)
+            NavigationStack {
+                content
+                    .navigationTitle(current.name)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { requestClose() }
+                            .duneFocusQuiet()
+                        }
                     }
-                }
+            }
+            #else
+            content
+            #endif
         }
-        #else
-        content
-        #endif
+        .interactiveDismissDisabled(isDirty || isSaving)
+        .confirmationDialog("Discard your memory changes?",
+                            isPresented: $confirmDiscard,
+                            titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+                .duneFocusQuiet()
+            Button("Keep editing", role: .cancel) {}
+                .duneFocusQuiet()
+        } message: {
+            Text("The file on the host has not been changed.")
+        }
+    }
+
+    private func requestClose() {
+        if isDirty { confirmDiscard = true } else { dismiss() }
     }
 
     private var content: some View {
@@ -136,7 +154,7 @@ struct BotMemoryEditor: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            DuneButton("Done", kind: .secondary, size: .small) { dismiss() }
+            DuneButton("Done", kind: .secondary, size: .small) { requestClose() }
                 .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 16)

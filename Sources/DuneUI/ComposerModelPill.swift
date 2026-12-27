@@ -43,10 +43,9 @@ public enum SessionLine {
     /// build: gone. The turn's own tokens still answer a question, so they live in the row's tooltip
     /// and its accessibility label, not on the row.
     public static func context(used: Int?, limit: Int?) -> String? {
-        // `0` is not worth drawing: an empty window and "this driver never reports usage" look the
-        // same on screen, and `0/1M` beside a conversation full of turns reads as a fault. The host
-        // now answers `null` for the second case; this guard also covers an older host's `0`.
-        guard let used, used > 0 else { return nil }
+        // `nil` is "the host has not reported usage"; a measured zero is an answer and prints
+        // `0/1M` rather than being folded into the same blank as silence.
+        guard let used else { return nil }
         guard let limit, limit > 0 else { return TokenCount.short(used) }
         // A figure past the window is at limit, and says so: `9.5M/1M` is not a measurement any
         // window can have, and a row that prints it teaches the reader to stop trusting the row.
@@ -76,11 +75,9 @@ public enum SessionLine {
         return "\(total) · +\(TokenCount.short(turn))"
     }
 
-    /// What the row prints when the host has said nothing yet and there is no window to print
-    /// either: a measured zero, so the first number to land changes the digits and not the element.
-    /// The row is never blank, and nothing is invented — this is the zero the host would answer with
-    /// anyway (`GET /v1/bots/{bot}/usage` on a fresh bot).
-    public static let noCountYet = "0"
+    /// What the row prints when the host has not reported usage at all. Distinct from a measured
+    /// zero (`0/1M`): silence is not a number.
+    public static let unknownCount = "—"
 }
 
 /// The session's model — and the door to its picker — as a pill in the composer's own control row.

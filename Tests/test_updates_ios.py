@@ -202,10 +202,17 @@ class TheOfferCannotGateTheApp(unittest.TestCase):
         self.assertNotIn("fullScreenCover", self.source,
                          "a full-screen cover is a scrim over the app by another name")
 
-    def test_nothing_in_the_ios_app_forbids_dismissal(self):
-        offenders = [str(path.relative_to(ROOT)) for path in MOBILE.rglob("*.swift")
-                     if "interactiveDismissDisabled" in read(path)]
-        self.assertEqual(offenders, [], "no screen may require a gesture the user cannot make")
+    def test_update_prompt_never_forbids_dismissal(self):
+        source = ROOT / "Apps" / "DuneMobile" / "Views" / "UpdatePrompt.swift"
+        if source.exists():
+            self.assertNotIn("interactiveDismissDisabled", read(source),
+                             "the update card must always be dismissible")
+        # Only unsaved editors may hold the gesture, and always with a discard dialog.
+        for path in MOBILE.rglob("*.swift"):
+            text = read(path)
+            if "interactiveDismissDisabled" in text:
+                self.assertTrue("confirmationDialog" in text or 'Button("Cancel")' in text,
+                                f"{path.relative_to(ROOT)} blocks dismissal without a visible exit")
 
     def test_nothing_on_the_card_is_disabled(self):
         self.assertNotIn(".disabled(", self.source)

@@ -686,6 +686,7 @@ struct BotSidebarView: View {
                            store: store,
                            showsHiddenBots: $showsHiddenBots,
                            query: searchQuery,
+                           onClearQuery: { searchQuery = "" },
                            fillsAvailableHeight: true,
                            onOpenRoom: { room in model.openRoom(room) },
                            onDeleteRoom: { pendingRoomDelete = $0 },

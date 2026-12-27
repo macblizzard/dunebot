@@ -18,6 +18,7 @@ def test_the_host_says_unreported_rather_than_zero() -> None:
     assert 'let used = last.and_then(|turn| turn.get("input_tokens").and_then(Value::as_i64));' in source
 
 
-def test_the_composer_draws_no_zero() -> None:
+def test_the_composer_distinguishes_silence_from_measured_zero() -> None:
     source = (ROOT / "Sources" / "DuneUI" / "ComposerModelPill.swift").read_text(encoding="utf-8")
-    assert "guard let used, used > 0 else { return nil }" in source
+    assert "guard let used else { return nil }" in source
+    assert 'public static let unknownCount = "—"' in source

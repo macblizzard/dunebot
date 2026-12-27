@@ -132,25 +132,51 @@ class ThePhoneSettingsAreGrouped(unittest.TestCase):
         def order(*names: str) -> list[int]:
             return [body.index(name) for name in names]
 
-        host = order('groupHeader("Host")', "connectionSection", "desktopSection", "providersSection",
-                     "accountsSection", "savedHostsSection", 'groupHeader("Conversations")')
+        host = order('groupHeader("Host")', "Connection & saved hosts",
+                     "Agent runtime sign-ins", "Integrations", "Secrets vault",
+                     "Paired devices", 'groupHeader("Conversations")')
         self.assertEqual(host, sorted(host))
-        conversations = order('groupHeader("Conversations")', "chatSection", "rosterSection",
-                              "approvalsSection", 'groupHeader("Account")')
+        conversations = order('groupHeader("Conversations")', '"Chat"', '"Voice"',
+                              "Bots & backup", "Approvals", "Scheduled jobs",
+                              'groupHeader("Account")')
         self.assertEqual(conversations, sorted(conversations))
-        account = order('groupHeader("Account")', "vaultSection", "appearanceSection",
-                        "notificationsSection", "storageSection", 'groupHeader("This phone")')
+        account = order('groupHeader("Account")', '"Appearance"', '"Notifications"',
+                        "Storage & cache", 'groupHeader("This phone")')
         self.assertEqual(account, sorted(account))
-        self.assertGreater(body.index('groupHeader("This phone")'), body.index("storageSection"))
+        phone = order('groupHeader("This phone")', '"Diagnostics"', '"Updates"', '"About"')
+        self.assertEqual(phone, sorted(phone))
 
     def test_the_phone_has_not_lost_a_section(self):
         body = PHONE_SRC[PHONE_SRC.index("    var body: some View {"):]
         body = body[:body.index(".listStyle(.insetGrouped)")]
-        for section in ("chatSection", "rosterSection", "approvalsSection", "connectionSection",
-                        "desktopSection", "providersSection", "accountsSection", "vaultSection",
+        # Every previous settings section is reachable: either in a focused subpage or behind
+        # its existing dedicated screen.
+        for section in ("connectionSection", "desktopSection", "savedHostsSection",
+                        "setupInstructionsSection", "chatSection", "voiceSection",
+                        "rosterSection", "approvalsSection", "jobsSection",
                         "appearanceSection", "notificationsSection", "storageSection",
-                        "devicesSection", "diagnosticsSection", "updateSection", "aboutSection"):
-            self.assertIn(section, body, f"{section} is no longer on the screen")
+                        "diagnosticsSection", "updateSection", "aboutSection"):
+            self.assertIn(section, body, f"{section} is no longer reachable from Settings")
+        for screen in ("ProviderLoginsScreen(model: model)", "IntegrationsScreen(model: model)",
+                       "VaultScreen(model: model)", "DevicesScreen()"):
+            self.assertIn(screen, body, f"{screen} is no longer reachable from Settings")
+
+    def test_the_root_is_an_index_without_eager_detail_loads(self):
+        body = PHONE_SRC[PHONE_SRC.index("    var body: some View {"):]
+        body = body[:body.index(".listStyle(.insetGrouped)")]
+        for label in ("Appearance", "Chat", "Voice", "Notifications"):
+            self.assertIn(f'"{label}"', body, f"{label} is not a root destination")
+        # Root-level modifiers (after the List closes) must not start any of the seven detail loads.
+        root = PHONE_SRC[PHONE_SRC.index(".listStyle(.insetGrouped)"):]
+        root = root[:root.index(".sheet(isPresented: $showLog)")]
+        for eager in ("loadDevices", "loadBotDefaults", "loadCacheState", "loadApprovals",
+                      "loadReasoning", "loadVoice", "refreshHarnesses"):
+            self.assertNotIn(eager, root, f"{eager} still runs when Settings opens")
+        # Detail-specific loads live on their destinations.
+        self.assertIn(".task { await loadReasoning() }", body)
+        self.assertIn(".task { await loadVoice() }", body)
+        self.assertIn(".task { await loadApprovals() }", body)
+        self.assertIn(".task { await model.loadBotDefaults() }", body)
 
 
 class NoSettingsButtonPromisesASheetItDoesNotOpen(unittest.TestCase):

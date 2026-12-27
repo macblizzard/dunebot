@@ -107,6 +107,7 @@ public struct Composer: View {
     private let replyHeader: AnyView?
 
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// A screen that wants to drive the caret itself — the phone's conversation, which has to raise
     /// the keyboard the moment a resume lands — passes its own `@FocusState` here. The composer then
@@ -777,6 +778,8 @@ public struct Composer: View {
                     .font(.system(size: 9, weight: .medium))
                 Text(ComposerPreferences.voiceHintText)
                     .font(TypeScale.font(TypeScale.caption))
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 Button { voiceHintSeen = true } label: {
                     Image(systemName: "xmark")

@@ -71,22 +71,28 @@ public extension View {
     /// the top grab-handle region. A drag that starts mid-list belongs to the list's own scroll.
     ///
     /// Applied *inside* the sheet, on its root.
-    func duneSwipeToDismiss() -> some View {
-        modifier(DuneSwipeToDismiss())
+    /// - Parameter enabled: false while a form holds unsaved work, so a downward pull cannot
+    ///   discard it. The caller pairs this with `.interactiveDismissDisabled` for the system drag.
+    func duneSwipeToDismiss(enabled: Bool = true) -> some View {
+        modifier(DuneSwipeToDismiss(isEnabled: enabled))
     }
 }
 
 /// See `duneSwipeToDismiss()`. iOS only: on macOS a sheet is a window with its own close control.
 public struct DuneSwipeToDismiss: ViewModifier {
     @Environment(\.dismiss) private var dismiss
+    private let isEnabled: Bool
 
-    public init() {}
+    public init(isEnabled: Bool = true) {
+        self.isEnabled = isEnabled
+    }
 
     public func body(content: Content) -> some View {
         #if os(iOS)
         content.simultaneousGesture(
             DragGesture(minimumDistance: 12)
                 .onEnded { value in
+                    guard isEnabled else { return }
                     // Downwards only, and only from the sheet's top edge: a drag that begins in
                     // the middle of a long list belongs to the list's own scroll. The system drag
                     // still handles the grabber; this keeps the top-edge gesture without turning

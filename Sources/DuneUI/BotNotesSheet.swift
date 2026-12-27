@@ -26,6 +26,7 @@ public struct BotNotesSheet: View {
     @State private var isSaving = false
     @State private var error: String?
     @State private var savedAt: Date?
+    @State private var confirmDiscard = false
     @FocusState private var editorFocused: Bool
 
     public init(botName: String,
@@ -43,21 +44,38 @@ public struct BotNotesSheet: View {
         // screens with an inline title and a Done control in the navigation bar; this one used to use
         // the Mac panel on iOS too, which is why it looked unlike every sheet beside it (reported
         // 2026-11-17).
-        #if os(iOS)
-        NavigationStack {
-            sheetContent
-                .navigationTitle("Notes")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button("Done") { dismiss() }
-                        .duneFocusQuiet()
+        Group {
+            #if os(iOS)
+            NavigationStack {
+                sheetContent
+                    .navigationTitle("Notes")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Done") { requestClose() }
+                            .duneFocusQuiet()
+                        }
                     }
-                }
+            }
+            #else
+            sheetContent
+            #endif
         }
-        #else
-        sheetContent
-        #endif
+        .interactiveDismissDisabled(isDirty || isSaving)
+        .confirmationDialog("Discard your note changes?",
+                            isPresented: $confirmDiscard,
+                            titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+                .duneFocusQuiet()
+            Button("Keep editing", role: .cancel) {}
+                .duneFocusQuiet()
+        } message: {
+            Text("The note on the host has not been changed.")
+        }
+    }
+
+    private func requestClose() {
+        if isDirty { confirmDiscard = true } else { dismiss() }
     }
 
     private var sheetContent: some View {
@@ -108,7 +126,7 @@ public struct BotNotesSheet: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            DuneButton("Done", kind: .secondary, size: .small) { dismiss() }
+            DuneButton("Done", kind: .secondary, size: .small) { requestClose() }
                 .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, 16)

@@ -236,15 +236,15 @@ class TheCounterShowsATruthfulZero(unittest.TestCase):
         # that replaced its second half went the same way on 2026-12-01 (0.1.718). One pair, one
         # number.
         self.assertIn("SessionLine.context(used: used, limit: limit)", COUNT)
-        self.assertIn("SessionLine.context(used: 0, limit: limit)", COUNT,
-                      "before any turn: a measured zero of the model's window")
-        self.assertIn("?? SessionLine.noCountYet", COUNT)
-        self.assertIn('public static let noCountYet = "0"', PILL)
+        self.assertIn("?? SessionLine.unknownCount", COUNT,
+                      "no answer is drawn distinctly from a measured zero")
+        self.assertIn("SessionLine.context(used: used, limit: limit) ?? SessionLine.unknownCount", COUNT)
+        self.assertIn('public static let unknownCount = "—"', PILL)
         # One `Text`, always: not a branch that draws and a branch that draws nothing.
         body = between(ROW, "public var body: some View {", "/// `123k/1M`")
         self.assertEqual(body.count("Text("), 1, "the gauge is one element in every state")
         self.assertIn("Text(gauge)", body)
-        self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", body,
+        self.assertIn(".frame(width: gaugeWidth, alignment: .trailing)", body,
                       "a fixed box: the number changes, the row does not")
         self.assertIn(".monospacedDigit()", body)
         self.assertIn("Spacer(minLength: 8)", body)

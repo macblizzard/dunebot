@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.848
+
+- **UI/UX follow-up batch** — the phone's search bar, drawer title/rows, voice hint, delivery notices and error bars adapt to accessibility text sizes; the context gauge scales with its text style and distinguishes an unreported context (`—`) from a measured zero (`0/window`).
+- **Safe sheet dismissal** — Notes, Soul/Memory editors and the new skill/MCP forms confirm before discarding unsaved edits; typed conversation routes and roster sheets reset when the bot changes or a bot disappears, and host changes close stale sheets.
+- **Reading and Find** — a phone Find match inside a folded tool run expands that run and scrolls to the actual row; pending attachment chips show overflow and have 44 pt remove targets.
+- **Roster and Settings** — empty roster states offer Clear search / Show hidden bots on both platforms; the Mac fixture includes a long bot title; phone Settings is now a task index with a host summary, grouped destinations, and detail loads moved from the root to their subpages.
+- **Fixture diagnostics** — the blocking-alert window guard fails closed when the window list is unavailable and its permission-dialog predicate is covered by a deterministic test.
+
 ## 0.1.847
 
 - **UI/UX audit batch** — typed single-root sheet routes for the phone conversation and roster with queued sheet-to-sheet transitions; 44 pt touch targets in the composer and shared controls; keyboard-reachable controls with a quiet Tab-only focus ring and VoiceOver default hands-free voice activation; visible Find on Mac and phone with loaded-history scope and spoken match counts; offline Mac UI-test fixture skips Sparkle, prefetch and launch update checks and fails on unexpected OS permission alerts; Settings quick-access overview; clearer drawer labels/hints; connecting banner and honest offline copy; Reduce Transparency / Increase Contrast glass fallback; web pin touch visibility and search focus ring; contract and Swift tests for the new behaviour.

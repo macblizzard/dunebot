@@ -203,7 +203,7 @@ class TheCounterShowsTurnAndSession(unittest.TestCase):
                       "a measured zero is an answer; only `nil` (the host has not said) is not")
         self.assertIn("guard let turn, turn > 0 else { return total }", tokens)
         # One line, fixed width, tabular digits: a number landing cannot move the row.
-        self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", ROW)
+        self.assertIn(".frame(width: gaugeWidth, alignment: .trailing)", ROW)
         self.assertIn(".monospacedDigit()", ROW)
         # The previous turn's number goes when the next send starts (it is the tooltip's, not the
         # row's, but a `+150k` under a hover must not outlive its turn either).

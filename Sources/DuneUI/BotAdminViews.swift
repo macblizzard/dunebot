@@ -418,6 +418,7 @@ public struct SoulEditorSheet: View {
     @State private var saving = false
     @State private var failure: String?
     @State private var saved = false
+    @State private var confirmDiscard = false
 
     /// The floor of one editor: six to eight lines at the body size. **A floor, not a height** — the
     /// soul document grows past it into whatever the pane has left, because two fixed boxes left the
@@ -476,7 +477,7 @@ public struct SoulEditorSheet: View {
                 // Once the file on the host is the file in the editor, the way out is Done: the
                 // button that closed without saving is no longer the only exit.
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(dirty || saving ? "Cancel" : "Done") { dismiss() }.duneFocusQuiet()
+                    Button(dirty || saving ? "Cancel" : "Done") { requestClose() }.duneFocusQuiet()
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
@@ -491,6 +492,21 @@ public struct SoulEditorSheet: View {
                 await readFresh()
             }
         }
+        .interactiveDismissDisabled(dirty || saving)
+        .confirmationDialog("Discard your unsaved edits?",
+                            isPresented: $confirmDiscard,
+                            titleVisibility: .visible) {
+            Button("Discard changes", role: .destructive) { dismiss() }
+                .duneFocusQuiet()
+            Button("Keep editing", role: .cancel) {}
+                .duneFocusQuiet()
+        } message: {
+            Text("The documents on the host have not been changed.")
+        }
+    }
+
+    private func requestClose() {
+        if dirty && !saving { confirmDiscard = true } else { dismiss() }
     }
 
     /// One document: its name, its text — and, while it holds nothing, the sentence that names the

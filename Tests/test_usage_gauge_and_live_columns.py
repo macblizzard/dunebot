@@ -105,13 +105,13 @@ class TheCounterIsAUsedOfWindowGauge(unittest.TestCase):
         self.assertNotIn('"+"', pair)
 
     def test_before_any_turn_it_reads_zero_of_the_window(self) -> None:
-        self.assertIn("SessionLine.context(used: 0, limit: limit)", ROW)
-        self.assertIn('public static let noCountYet = "0"', PILL)
+        self.assertIn("SessionLine.context(used: used, limit: limit) ?? SessionLine.unknownCount", ROW)
+        self.assertIn('public static let unknownCount = "—"', PILL)
 
     def test_it_cannot_move_when_a_number_lands(self) -> None:
         body = code(ROW)
         self.assertIn(".monospacedDigit()", body)
-        self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", body,
+        self.assertIn(".frame(width: gaugeWidth, alignment: .trailing)", body,
                       "a fixed box, right-aligned: the edge the eye tracks never moves")
 
     def test_the_session_total_and_the_turn_moved_to_the_tooltip_and_the_label(self) -> None:
@@ -119,13 +119,16 @@ class TheCounterIsAUsedOfWindowGauge(unittest.TestCase):
         self.assertIn("SessionLine.tokens(session: session, turn: nil)", body,
                       "the total is still available, on hover")
         self.assertIn(".help(tooltip)", body)
-        self.assertIn("accessibilityLabel(Self.accessibility(gauge: gauge, total: session, turn: turn))",
+        self.assertIn('used == nil', body)
+        self.assertIn('"Context usage not reported"', body,
+                      "an unreported context is spoken as unknown, not as zero")
+        self.assertIn("Self.accessibility(gauge: gauge, used: used, total: session, turn: turn)",
                       body)
         tooltip = between(ROW, "private var tooltip: String {", "\n    }")
         self.assertIn("tokens in the last turn", tooltip,
                       "the turn's own tokens are named where they answer a question")
         self.assertIn("spent since it started", tooltip, "and so is the conversation's sum")
-        label = ROW.split("private static func accessibility(gauge: String, total: Int?, turn: Int?) -> String {", 1)[1]
+        label = ROW.split("private static func accessibility(gauge: String, used: Int?, total: Int?, turn: Int?) -> String {", 1)[1]
         self.assertIn("tokens spent in this conversation", label,
                       "VoiceOver hears the gauge *and* the total, both named")
         self.assertIn("plus \\(TokenCount.short(turn)) this turn", label,

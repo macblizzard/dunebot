@@ -145,7 +145,8 @@ class BothAppsDrawTheOneSection(unittest.TestCase):
 
         body = self.PHONE.split("var body: some View {", 1)[1].split("groupHeader(\"Account\")", 1)[0]
         self.assertLess(body.index("connectionSection"), body.index("desktopSection"))
-        self.assertLess(body.index("desktopSection"), body.index("providersSection"))
+        self.assertLess(body.index("Connection & saved hosts"), body.index("Agent runtime sign-ins"))
+        self.assertLess(body.index("Agent runtime sign-ins"), body.index("Paired devices"))
 
     def test_each_app_has_the_client_under_its_own_credential(self) -> None:
         # The Mac resolves the token per request against the host paired now; the phone hands the

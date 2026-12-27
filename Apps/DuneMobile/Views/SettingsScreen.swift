@@ -287,7 +287,7 @@ struct SettingsScreen: View {
                             .font(TypeScale.font(TypeScale.md, weight: .semibold))
                             .foregroundStyle(Tokens.textPrimary)
                             .lineLimit(1)
-                        Text(app.isPaired ? "Paired host · settings below apply to this account or phone"
+                        Text(app.isPaired ? "Paired host · settings apply to this account or phone"
                                           : "Not signed in · connect a host to start")
                             .font(TypeScale.font(TypeScale.caption))
                             .foregroundStyle(Tokens.textGroupedSecondary)
@@ -296,13 +296,28 @@ struct SettingsScreen: View {
                     Spacer(minLength: 0)
                 }
                 .listRowBackground(Tokens.surface)
+            } header: {
+                Text("Current host")
+                    .font(TypeScale.font(TypeScale.label))
+                    .foregroundStyle(Tokens.textGroupedSecondary)
+                    .textCase(nil)
+            }
+
+            groupHeader("Host")
+            Section {
                 NavigationLink {
-                    DevicesScreen()
+                    SettingsDetail(title: "Connection") {
+                        connectionSection
+                        desktopSection
+                        savedHostsSection
+                        setupInstructionsSection
+                    }
                 } label: {
-                    Label("Paired devices", systemImage: "laptopcomputer.and.iphone")
+                    Label("Connection & saved hosts", systemImage: "network")
                 }
                 .listRowBackground(Tokens.surface)
                 .duneFocusQuiet()
+
                 NavigationLink {
                     ProviderLoginsScreen(model: model)
                 } label: {
@@ -310,6 +325,7 @@ struct SettingsScreen: View {
                 }
                 .listRowBackground(Tokens.surface)
                 .duneFocusQuiet()
+
                 NavigationLink {
                     IntegrationsScreen(model: model)
                 } label: {
@@ -317,6 +333,7 @@ struct SettingsScreen: View {
                 }
                 .listRowBackground(Tokens.surface)
                 .duneFocusQuiet()
+
                 NavigationLink {
                     VaultScreen(model: model)
                 } label: {
@@ -324,53 +341,121 @@ struct SettingsScreen: View {
                 }
                 .listRowBackground(Tokens.surface)
                 .duneFocusQuiet()
-            } header: {
-                Text("Quick access")
-                    .font(TypeScale.font(TypeScale.label))
-                    .foregroundStyle(Tokens.textGroupedSecondary)
-                    .textCase(nil)
+
+                NavigationLink {
+                    DevicesScreen()
+                } label: {
+                    Label("Paired devices", systemImage: "laptopcomputer.and.iphone")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
             }
 
-            groupHeader("Host")
-            connectionSection
-            desktopSection
-            providersSection
-            accountsSection
-            savedHostsSection
-            setupInstructionsSection
-
             groupHeader("Conversations")
-            chatSection
-            voiceSection
-            rosterSection
-            approvalsSection
-            jobsSection
+            Section {
+                NavigationLink {
+                    SettingsDetail(title: "Chat") { chatSection }
+                        .task { await loadReasoning() }
+                } label: {
+                    Label("Chat", systemImage: "bubble.left.and.bubble.right")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+
+                NavigationLink {
+                    SettingsDetail(title: "Voice") { voiceSection }
+                        .task { await loadVoice() }
+                } label: {
+                    Label("Voice", systemImage: "waveform")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+
+                NavigationLink {
+                    SettingsDetail(title: "Bots & backup") { rosterSection }
+                        .task { await model.loadBotDefaults() }
+                } label: {
+                    Label("Bots & backup", systemImage: "shippingbox")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+
+                NavigationLink {
+                    SettingsDetail(title: "Approvals") { approvalsSection }
+                        .task { await loadApprovals() }
+                } label: {
+                    Label("Approvals", systemImage: "checkmark.shield")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+
+                NavigationLink {
+                    SettingsDetail(title: "Scheduled jobs") { jobsSection }
+                } label: {
+                    Label("Scheduled jobs", systemImage: "clock.arrow.circlepath")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+            }
 
             groupHeader("Account")
-            vaultSection
-            appearanceSection
-            notificationsSection
-            storageSection
+            Section {
+                NavigationLink {
+                    SettingsDetail(title: "Appearance") { appearanceSection }
+                } label: {
+                    Label("Appearance", systemImage: "paintpalette")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+
+                NavigationLink {
+                    SettingsDetail(title: "Notifications") { notificationsSection }
+                } label: {
+                    Label("Notifications", systemImage: "bell")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+
+                NavigationLink {
+                    SettingsDetail(title: "Storage") { storageSection }
+                } label: {
+                    Label("Storage & cache", systemImage: "internaldrive")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+            }
 
             groupHeader("This phone")
-            devicesSection
-            diagnosticsSection
-            updateSection
-            aboutSection
+            Section {
+                NavigationLink {
+                    SettingsDetail(title: "Diagnostics") { diagnosticsSection }
+                } label: {
+                    Label("Diagnostics", systemImage: "stethoscope")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+
+                NavigationLink {
+                    SettingsDetail(title: "Updates") { updateSection }
+                } label: {
+                    Label("Updates", systemImage: "arrow.down.circle")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+
+                NavigationLink {
+                    SettingsDetail(title: "About") { aboutSection }
+                } label: {
+                    Label("About", systemImage: "info.circle")
+                }
+                .listRowBackground(Tokens.surface)
+                .duneFocusQuiet()
+            }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Tokens.canvas)
         .navigationTitle("Settings")
-        .task { await app.loadDevices() }
-        .task { await model.loadBotDefaults() }
-        .task { await model.loadCacheState() }
-        .task { await loadApprovals() }
-        .task { await loadReasoning() }
-        .task { await loadVoice() }
-        // The version board, read beside the other panes' facts so the Agent runtimes row can say
-        // whether anything is waiting before the pane behind it is opened.
-        .task { await model.refreshHarnesses() }
         .sheet(isPresented: $showLog) {
             ClientLogView(title: "Log", header: logHeader, uploader: model.clientLogUploader)
             .duneSheetChrome()
@@ -1285,6 +1370,26 @@ struct SettingsScreen: View {
             .font(TypeScale.font(TypeScale.label))
             .foregroundStyle(Tokens.textGroupedSecondary)
             .textCase(nil)
+    }
+}
+
+/// One settings subpage: the root is an index of tasks, and each section keeps the same grouped
+/// List chrome it had when the root held everything.
+private struct SettingsDetail<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        List { content }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(Tokens.canvas)
+            .navigationTitle(title)
     }
 }
 

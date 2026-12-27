@@ -180,7 +180,7 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
                          "no `· +N` tail: the pair is the whole count")
         self.assertIn("Text(gauge)", self.ROW_SOURCE,
                       "one element, always drawn: no branch can leave the row blank")
-        self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", count,
+        self.assertIn(".frame(width: gaugeWidth, alignment: .trailing)", count,
                       "a fixed box: the number changes, the row does not")
         self.assertNotIn(".truncationMode", count,
                          "the count is not the half that gives way")

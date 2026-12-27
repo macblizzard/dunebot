@@ -41,12 +41,10 @@ public struct ComposerSessionRow: View, Equatable {
     /// phone the sheet its drawer does. This row knows none of that.
     private let onOpen: () -> Void
 
-    /// The width reserved for the gauge, in points. Fixed, so `0/1M` and `999k/1M` occupy the same
-    /// box and a number landing never moves the row: the text is trailing-aligned inside it and its
-    /// right edge — the edge the eye tracks — is the frame's edge. Wide enough for `999k/1M`, the
-    /// widest this row can plausibly print, at the largest text step the app offers; there is no
-    /// `· +N` tail to make room for any more.
-    private static let gaugeWidth: CGFloat = 68
+    /// The width reserved for the gauge, scaled with the text style so accessibility sizes do not
+    /// clip or shrink the open-window figure. Trailing-aligned so a changing digit does not move
+    /// the row's outer edge.
+    @ScaledMetric(relativeTo: .caption) private var gaugeWidth: CGFloat = 68
 
     public init(provider: String?,
                 model: String?,
@@ -96,13 +94,14 @@ public struct ComposerSessionRow: View, Equatable {
             // size whatever it says, so the right edge never moves.
             Text(gauge)
                 .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
+                .foregroundStyle(used == nil ? Tokens.textDim : Tokens.textMuted)
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(width: Self.gaugeWidth, alignment: .trailing)
+                .frame(width: gaugeWidth, alignment: .trailing)
                 .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(Self.accessibility(gauge: gauge, total: session, turn: turn))
+                .accessibilityLabel(used == nil
+                                    ? "Context usage not reported"
+                                    : Self.accessibility(gauge: gauge, used: used, total: session, turn: turn))
                 #if os(macOS)
                 .help(tooltip)
                 #endif
@@ -114,9 +113,7 @@ public struct ComposerSessionRow: View, Equatable {
     /// iPhone and the web page print. With no window from the host it is `123k` alone — a made-up
     /// `1M` would be a number a reader would trust.
     private var gauge: String {
-        SessionLine.context(used: used, limit: limit)
-            ?? SessionLine.context(used: 0, limit: limit)
-            ?? SessionLine.noCountYet
+        SessionLine.context(used: used, limit: limit) ?? SessionLine.unknownCount
     }
 
     /// What the pointer learns on hover: the gauge spelled out, this turn's own tokens, and the
@@ -140,8 +137,13 @@ public struct ComposerSessionRow: View, Equatable {
 
     /// VoiceOver hears the gauge, the turn and the total, all named: "Context 123k of 1M, plus 150k
     /// this turn. 2.0M tokens spent in this conversation."
-    private static func accessibility(gauge: String, total: Int?, turn: Int?) -> String {
-        var said = "Context \(gauge)"
+    private static func accessibility(gauge: String, used: Int?, total: Int?, turn: Int?) -> String {
+        var said: String
+        if used == 0, let limit, limit > 0 {
+            said = "Context 0 of \(limit) tokens, an empty conversation"
+        } else {
+            said = "Context \(gauge)"
+        }
         if let turn, turn > 0 { said += ", plus \(TokenCount.short(turn)) this turn" }
         if let total, total >= 0 { said += ". \(total) tokens spent in this conversation" }
         return said

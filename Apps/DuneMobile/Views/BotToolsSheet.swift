@@ -652,6 +652,11 @@ private struct NewSkillSheet: View {
         !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSaving
     }
 
+    /// Typing anything makes the form unsaved work; a swipe must not discard it silently.
+    private var hasDraft: Bool {
+        !name.isEmpty || !summary.isEmpty || !prose.isEmpty
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -715,7 +720,8 @@ private struct NewSkillSheet: View {
                 }
             }
         }
-        .duneSwipeToDismiss()
+        .interactiveDismissDisabled(hasDraft || isSaving)
+        .duneSwipeToDismiss(enabled: !hasDraft && !isSaving)
     }
 
     private func save() async {
@@ -757,6 +763,12 @@ private struct NewMCPServerSheet: View {
     @State private var isSaving = false
 
     private var canSave: Bool { draft.isReady && !isSaving }
+
+    /// Any filled transport, argument, URL or header is unsaved work.
+    private var hasDraft: Bool {
+        !draft.name.isEmpty || !draft.command.isEmpty || !draft.args.isEmpty || !draft.url.isEmpty
+            || !draft.env.isEmpty || !draft.headers.isEmpty
+    }
 
     var body: some View {
         NavigationStack {
@@ -859,7 +871,8 @@ private struct NewMCPServerSheet: View {
                 }
             }
         }
-        .duneSwipeToDismiss()
+        .interactiveDismissDisabled(hasDraft || isSaving)
+        .duneSwipeToDismiss(enabled: !hasDraft && !isSaving)
     }
 
     /// One block of key/value rows, with a delete per row and a button to add one. The rows are

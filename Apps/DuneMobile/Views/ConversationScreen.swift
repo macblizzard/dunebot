@@ -55,6 +55,7 @@ struct ConversationScreen: View {
     @State private var promptDockMinimized = false
     @State private var showResetConfirm = false
     @State private var renameDraft = ""
+    @State private var renameOriginal = ""
     @State private var showComputer = false
     @State private var notice: String?
     @State private var lastSeenRequestCount = 0
@@ -283,7 +284,9 @@ struct ConversationScreen: View {
                                 canArchive: model.isAvailable(.sessionArchive),
                                 archivedCount: model.archivedConversations.count,
                                 onRename: {
-                                    renameDraft = model.hostConversationTitle ?? ""
+                                    let original = model.hostConversationTitle ?? ""
+                                    renameOriginal = original
+                                    renameDraft = original
                                     openRoute(.rename)
                                 },
                                 onArchive: {
@@ -478,6 +481,8 @@ struct ConversationScreen: View {
         route = destination
     }
 
+    private var renameDirty: Bool { renameDraft != renameOriginal }
+
     /// One root sheet source: the switch owns every bot-feature destination, while the system
     /// attachment picker, the computer cover and confirmation dialogs stay explicit siblings.
     @ViewBuilder
@@ -543,6 +548,7 @@ struct ConversationScreen: View {
             .padding(18)
             .presentationDetents([.height(190)])
             .background(Tokens.canvas)
+            .interactiveDismissDisabled(renameDirty)
         case .archive:
             ArchivedConversationList(rows: model.archivedConversations,
                                      problem: model.archivedProblem) {
@@ -587,6 +593,13 @@ struct ConversationScreen: View {
                 }
             }
             .duneSheetChrome()
+        }
+        .onChange(of: bot.id) { _, _ in
+            // A routed sheet belongs to the bot it was opened for; switching bots must not leave
+            // the old bot's editor or approval on screen over the new conversation.
+            route = nil
+            attachmentSource = nil
+            showComputer = false
         }
         .confirmationDialog("Reset this conversation?",
                             isPresented: $showResetConfirm,
@@ -842,32 +855,83 @@ struct ConversationScreen: View {
         // One pass over the transcript per render, not one per reference: the count, the two
         // buttons and the highlight all read the same answer.
         let found = searchMatches
+        return searchBarContent(found)
+        // The same glass the pill above it wears: the field used to be bare text on the
+        // transcript, so it read as part of the conversation rather than as a control over it
+        // (reported 2026-11-14). `interactive` because a finger lands in it.
+        .padding(.horizontal, 10)
+        .padding(.vertical, 2)
+        .duneGlass(Capsule(), interactive: true)
+        .contentShape(Capsule())
+        .padding(.horizontal, 4)
+        .onAppear { searchFocused = true }
+    }
+
+    @ViewBuilder
+    private func searchBarContent(_ found: [String]) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            // At accessibility sizes the count and the three 44 pt actions wrap onto their own
+            // row instead of squeezing the field to a sliver.
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    searchGlyph
+                    searchField(minWidth: 120)
+                }
+                HStack(spacing: 4) {
+                    searchStatus(found)
+                    Spacer(minLength: 4)
+                    searchActionButtons(found)
+                }
+            }
+            .padding(.vertical, 4)
+        } else {
+            HStack(spacing: 10) {
+                searchGlyph
+                searchField(minWidth: 80)
+                searchStatus(found)
+                searchActionButtons(found)
+            }
+        }
+    }
+
+    private var searchGlyph: some View {
+        Image(systemName: "magnifyingglass")
+            .foregroundStyle(Tokens.textMuted)
+    }
+
+    private func searchField(minWidth: CGFloat) -> some View {
+        // "Search this conversation", not "Search messages": the bot list's field is the one
+        // that searches the host's conversations, and the two fields read as the same control
+        // (reported 2026-11-15). This one is deliberately scoped to the chat on screen.
+        TextField(ConversationSearch.prompt, text: $searchText)
+            .focused($searchFocused)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .submitLabel(.search)
+            .frame(minWidth: minWidth)
+            .accessibilityIdentifier("conversationSearchField")
+    }
+
+    private func searchStatus(_ found: [String]) -> some View {
         let status = ConversationSearch.status(query: searchText,
                                                matched: found.count,
                                                index: searchIndex)
-        return HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(Tokens.textMuted)
-            // "Search this conversation", not "Search messages": the bot list's field is the one
-            // that searches the host's conversations, and the two fields read as the same control
-            // (reported 2026-11-15). This one is deliberately scoped to the chat on screen.
-            TextField(ConversationSearch.prompt, text: $searchText)
-                .focused($searchFocused)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .accessibilityIdentifier("conversationSearchField")
-            Text(status)
-                .font(TypeScale.font(TypeScale.sm))
-                .foregroundStyle(found.isEmpty && ConversationSearch.isActive(searchText)
-                                 ? Tokens.warning : Tokens.textSecondary)
-                .lineLimit(1)
-                .layoutPriority(1)
-                .accessibilityLabel(ConversationSearch.accessibleStatus(query: searchText,
-                                                                         matched: found.count,
-                                                                         index: searchIndex))
-                .accessibilityValue(model.hasEarlierHistory ? "Searching loaded messages" : "All messages loaded")
-                .accessibilityIdentifier("conversationSearchCount")
+        return Text(status)
+            .font(TypeScale.font(TypeScale.sm))
+            .foregroundStyle(found.isEmpty && ConversationSearch.isActive(searchText)
+                             ? Tokens.warning : Tokens.textSecondary)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
+            .layoutPriority(1)
+            .accessibilityLabel(ConversationSearch.accessibleStatus(query: searchText,
+                                                                     matched: found.count,
+                                                                     index: searchIndex))
+            .accessibilityValue(model.hasEarlierHistory ? "Searching loaded messages" : "All messages loaded")
+            .accessibilityIdentifier("conversationSearchCount")
+    }
+
+    private func searchActionButtons(_ found: [String]) -> some View {
+        HStack(spacing: 4) {
             // Disabled on the count, not on a stored list: the answer is recomputed for the query
             // that is in the field right now, so the buttons cannot point at a previous one.
             Button { moveSearch(-1) } label: {
@@ -898,15 +962,6 @@ struct ConversationScreen: View {
             .duneFocusQuiet()
             .duneQuietFocusRing(radius: Geometry.touchTarget / 2)
         }
-        // The same glass the pill above it wears: the field used to be bare text on the
-        // transcript, so it read as part of the conversation rather than as a control over it
-        // (reported 2026-11-14). `interactive` because a finger lands in it.
-        .padding(.horizontal, 10)
-        .padding(.vertical, 2)
-        .duneGlass(Capsule(), interactive: true)
-        .contentShape(Capsule())
-        .padding(.horizontal, 4)
-        .onAppear { searchFocused = true }
     }
 
     private func moveSearch(_ direction: Int) {
@@ -920,7 +975,30 @@ struct ConversationScreen: View {
 
     private func scrollToSearchResult() {
         guard let id = selectedSearchID else { return }
-        scrollController.scrollTo(id: id, anchor: .center, animated: true)
+        // A match inside a folded tool run has no row of its own until the run is opened. Expand
+        // that run, then scroll to the inner row on the next runloop so the match is actually
+        // readable rather than merely anchoring the collapsed summary.
+        let grouped = rowCache.rows(model.visibleTranscript,
+                                    generation: model.transcriptGeneration,
+                                    appending: model.visibleLiveTurnEntries,
+                                    running: runningToolIDs)
+        var target = id
+        var expandedRun = false
+        for row in grouped {
+            if case .toolRun(let run) = row, run.entries.contains(where: { $0.id == id }) {
+                if chatExpansions.expandedToolRuns.insert(run.id).inserted {
+                    expandedRun = true
+                }
+                target = run.id
+                break
+            }
+        }
+        scrollController.scrollTo(id: target, anchor: .center, animated: true)
+        if expandedRun {
+            DispatchQueue.main.async {
+                scrollController.scrollTo(id: id, anchor: .center, animated: true)
+            }
+        }
     }
 
     /// The transcript, hosted in the fresh fixed-height flipped table. Row heights are premeasured
@@ -1482,7 +1560,8 @@ struct ConversationScreen: View {
                 Text(notice)
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.accentText)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16)
                     .padding(.top, 4)
@@ -1617,10 +1696,10 @@ struct ConversationScreen: View {
 
     /// Picked attachments wait here until the user sends, so cancelling the composer uploads nothing.
     private var pendingAttachmentsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal, showsIndicators: true) {
             HStack(spacing: 8) {
                 ForEach(model.pendingAttachments) { attachment in
-                    HStack(spacing: 6) {
+                    HStack(spacing: 2) {
                         if attachment.isImage {
                             AttachmentThumbnail(data: attachment.data, size: 26)
                         } else {
@@ -1636,21 +1715,26 @@ struct ConversationScreen: View {
                             model.removePendingAttachment(attachment.id)
                         } label: {
                             Image(systemName: "xmark")
-                                .font(.system(size: 10, weight: .semibold))
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Remove \(attachment.name)")
                         .duneFocusQuiet()
+                        .duneQuietFocusRing(radius: Geometry.touchTarget / 2)
                     }
                     .foregroundStyle(Tokens.textSecondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 0)
                     .background(Tokens.surface, in: Capsule())
+                    .accessibilityElement(children: .contain)
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.top, 8)
+            .padding(.top, 4)
         }
+        .accessibilityLabel("Pending attachments")
     }
 
     private func sendErrorBar(_ error: String) -> some View {
@@ -1662,7 +1746,8 @@ struct ConversationScreen: View {
             Text(error)
                 .font(TypeScale.font(TypeScale.sm))
                 .foregroundStyle(Tokens.textSecondary)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
+                .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 8)
 
@@ -1690,7 +1775,8 @@ struct ConversationScreen: View {
             Text(failure.message)
                 .font(TypeScale.font(TypeScale.sm))
                 .foregroundStyle(Tokens.textSecondary)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 4 : 2)
+                .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 8)
 

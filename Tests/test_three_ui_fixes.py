@@ -216,7 +216,7 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
         # Nothing is invented: no used, no count; no limit, no denominator.
         # A zero numerator is not drawn any more: an empty window and an unreported one look the
         # same on screen, and the host answers null for the second.
-        self.assertIn("guard let used, used > 0 else { return nil }", self.LINE)
+        self.assertIn("guard let used else { return nil }", self.LINE)
         self.assertIn("guard let limit, limit > 0 else", self.LINE)
 
     def test_the_provider_travels_with_the_model(self) -> None:
@@ -264,7 +264,7 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
                          "no `· +N` wrapper: the row prints the pair and nothing beside it")
         self.assertIn("Text(gauge)", self.ROW)
         gauge = between(self.ROW, "Text(gauge)", ".accessibilityLabel")
-        self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", gauge)
+        self.assertIn(".frame(width: gaugeWidth, alignment: .trailing)", gauge)
         self.assertNotIn(".truncationMode", gauge)
         self.assertIn("Spacer(minLength: 8)", self.ROW)
         self.assertLess(self.ROW.index("ComposerModelPill("), self.ROW.index("Text(gauge)"))
