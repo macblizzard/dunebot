@@ -318,6 +318,12 @@ jobs:
       - name: Test macOS transcript and search UI
         run: |
           set -o pipefail
+          # macOS 26 Intel runners crash-loop iconservicesagent on a Metal assertion; any AppKit
+          # icon lookup (including the menu-bar accessibility snapshot XCUITest takes) then blocks
+          # until the 30 s timeout. Unloading the broken agent makes requests fail fast to the
+          # generic icon. See actions/runner-images#14751.
+          launchctl bootout "gui/$(id -u)/com.apple.iconservices.iconservicesagent" || true
+          launchctl disable "gui/$(id -u)/com.apple.iconservices.iconservicesagent" || true
           xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMac -configuration Debug \
             -destination 'platform=macOS' -derivedDataPath build/ui-test-derived \
             -parallel-testing-enabled NO \

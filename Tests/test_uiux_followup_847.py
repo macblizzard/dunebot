@@ -117,6 +117,8 @@ class F03ModalFocusGestureSafety(unittest.TestCase):
         workflow = read(".github", "workflows", "ci.yml")
         self.assertIn("testFixtureWindowGuardDistinguishesPermissionDialogFromNotificationBanner", workflow,
                       "the negative alert-detection test must run on the Mac runner")
+        self.assertIn("launchctl bootout", workflow,
+                      "the macOS 26 icon-services crash-loop must be neutralized before XCUITest")
 
 
 class F04ReadingSurfaceAndFind(unittest.TestCase):
