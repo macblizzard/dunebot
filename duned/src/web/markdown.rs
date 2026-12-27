@@ -320,8 +320,8 @@ fn delimiter_alignments(line: &str) -> Option<Vec<Align>> {
         }
         let leading = text.starts_with(':');
         let trailing = text.ends_with(':');
-        let body = text.trim_start_matches(':');
-        let body = body.trim_end_matches(':');
+        let body = text.strip_prefix(':').unwrap_or(text);
+        let body = body.strip_suffix(':').unwrap_or(body);
         if body.is_empty() || !body.chars().all(|c| c == '-') {
             return None;
         }
@@ -1198,6 +1198,10 @@ mod tests {
 
     #[test]
     fn a_pipe_table_is_a_table() {
+        for invalid in ["::---", "---::"] {
+            let body = html_of(&format!("Name | Status\n{invalid} | ---\na | b"));
+            assert!(!body.contains("<table>") && body.contains(invalid), "{body}");
+        }
         let body = html_of("| a | b |\n| --- | ---: |\n| 1 | 2 |");
         assert!(body.contains("<table>"), "{body}");
         assert!(body.contains("<th class=\"\">a</th>"), "{body}");
