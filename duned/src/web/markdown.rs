@@ -198,7 +198,8 @@ fn quote_line(line: &str) -> Option<&str> {
     if line.len() - trimmed.len() > 3 {
         return None;
     }
-    trimmed.strip_prefix("> ")
+    let rest = trimmed.strip_prefix('>')?;
+    Some(rest.strip_prefix([' ', '\t']).unwrap_or(rest))
 }
 
 /// `- text`, `* text`, or `+ text`.
@@ -1199,6 +1200,14 @@ mod tests {
         assert!(body.contains("<th class=\"\">a</th>"), "{body}");
         assert!(body.contains("<th class=\"md-right\">b</th>"), "{body}");
         assert!(body.contains("<td class=\"\">1</td>"), "{body}");
+    }
+
+    #[test]
+    fn quotes_accept_an_optional_separator() {
+        for marker in [">", "> ", ">\t"] {
+            let body = html_of(&format!("Intro\n  {marker}quoted words"));
+            assert!(body.contains(r#"<blockquote class="md-quote">quoted words</blockquote>"#), "{body}");
+        }
     }
 
     #[test]
