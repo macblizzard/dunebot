@@ -367,7 +367,6 @@ fn is_row_line(line: &str) -> bool {
     }
     if heading_line(trimmed).is_some()
         || trimmed.starts_with('>')
-        || trimmed.starts_with("```")
         || opening_fence(line).is_some()
         || trimmed.starts_with("- ")
         || trimmed.starts_with("* ")
@@ -1190,6 +1189,14 @@ mod tests {
     fn escaped_backticks_do_not_join_table_cells() {
         let body = html_of("| Key | Example |\n| --- | --- |\n| \\` | \\`x |");
         assert!(body.contains(r#"<td class="">`</td><td class="">`x</td>"#), "{body}");
+    }
+
+    #[test]
+    fn inline_code_at_row_start_does_not_end_a_table() {
+        assert!(!is_row_line("```rust | example"));
+        let body = html_of("Name | State\n--- | ---\n```foo``` | Ready\nbar | Done");
+        assert_eq!(body.matches("<td").count(), 4, "{body}");
+        assert!(body.contains("<code>foo</code>"), "{body}");
     }
 
     #[test]
