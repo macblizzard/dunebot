@@ -149,7 +149,7 @@ final class DuneMacConversationUITests: XCTestCase {
         // Narrow the same query: only the answer's table row mentions attachments.
         field.typeKey("a", modifierFlags: .command)
         field.typeText("attachments")
-        XCTAssertTrue(waitForText("1 of 1", on: count, timeout: 10),
+        XCTAssertTrue(waitForText("1 matching message", on: count, timeout: 10),
                       "expected 1 match, got \(accessibleText(of: count))")
         screenshot("Search · attachments · 1 match")
 
@@ -195,7 +195,7 @@ final class DuneMacConversationUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 10), "⌘F did not reopen the bar")
         field.click()
         field.typeText("vault")
-        XCTAssertTrue(waitForText("1 of 3", on: count, timeout: 10),
+        XCTAssertTrue(waitForText("Match 1 of 3 messages", on: count, timeout: 10),
                       "Escape left the query behind: \(accessibleText(of: count))")
     }
 
