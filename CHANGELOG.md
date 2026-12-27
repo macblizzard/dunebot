@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.849
+
+- **No false login on launch** — the phone keeps a saved host open while its Keychain credential is temporarily unreadable (locked device/protected data), showing Connecting and retrying automatically instead of flashing the sign-in screen; a genuinely missing or revoked credential still signs out. The first paired/cached launch now reveals the shell immediately while network reads continue behind the banner, rather than holding a splash for the host.
+- **Transparent glass header on iOS chat** — the top band is a real blur of the live transcript from the status bar/Dynamic Island through the floating header, with a soft spatial fade and no painted canvas strip in normal mode. Reduce Transparency/Increase Contrast keep a designed solid fallback; the effect never intercepts touches.
+- **Home pill and notifications drawer** — home order is Provider usage → More → Settings (Settings rightmost). Mark all as read moved from the + menu into the bell/waiting drawer, disabled when nothing is unread.
+- **Edit and resend on own messages** — long-pressing an eligible own persisted message now offers Edit and resend, opening a prefilled editor that explains the original stays in the transcript, confirms before replacing an existing draft, and places the edited text in the composer for a deliberate send (the host protocol has no in-place edit).
+- **Identity-scoped routes and writes** — route invalidation keys on the canonical paired origin instead of the display name; rename, reset and attachment picker results are checked against the captured host/bot/session before applying.
+- **Find and Settings polish** — phone Find targets the exact premeasured tool card inside a long expanded run, reveals a collapsed match body, and adds an accessible one-tap clear; Storage measures usage on entry (showing — until measured) and the runtime sign-in row shows an authoritative update count only after the board is read.
+
 ## 0.1.848
 
 - **UI/UX follow-up batch** — the phone's search bar, drawer title/rows, voice hint, delivery notices and error bars adapt to accessibility text sizes; the context gauge scales with its text style and distinguishes an unreported context (`—`) from a measured zero (`0/window`).

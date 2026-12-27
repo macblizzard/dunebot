@@ -124,16 +124,26 @@ public struct WaitingBotsInbox: View {
     /// The ✕ on a settled row (updated, rolled back, failed).
     public var onDismissHostUpdate: () -> Void
 
+    /// Optional phone-only footer action: clear every unread badge from the notifications drawer.
+    /// The Mac popover never supplies it, so its existing behaviour stays unchanged.
+    public var onMarkAllRead: (() -> Void)?
+    /// Disabled when nothing is unread; the action stays visible so the affordance is discoverable.
+    public var canMarkAllRead: Bool
+
     public init(bots: [WaitingBot],
                 hostUpdate: HostUpdate? = nil,
                 onOpen: @escaping (String) -> Void,
                 onUpdateHost: @escaping () -> Void = {},
-                onDismissHostUpdate: @escaping () -> Void = {}) {
+                onDismissHostUpdate: @escaping () -> Void = {},
+                onMarkAllRead: (() -> Void)? = nil,
+                canMarkAllRead: Bool = true) {
         self.bots = bots
         self.hostUpdate = hostUpdate
         self.onOpen = onOpen
         self.onUpdateHost = onUpdateHost
         self.onDismissHostUpdate = onDismissHostUpdate
+        self.onMarkAllRead = onMarkAllRead
+        self.canMarkAllRead = canMarkAllRead
     }
 
     /// The panel's own inset, so the rows line up with the bot list behind the popover.
@@ -183,6 +193,24 @@ public struct WaitingBotsInbox: View {
                 // `ScrollView`'s ideal height collapses to nothing, and a fixed cap is the one
                 // height that works in both a popover and a sheet.
                 .frame(height: listHeight)
+            }
+
+            if let onMarkAllRead {
+                Button(action: onMarkAllRead) {
+                    Label("Mark all as read", systemImage: "checkmark.circle")
+                        .font(TypeScale.font(Tokens.rosterMeta, weight: .medium))
+                        .frame(maxWidth: .infinity, minHeight: Geometry.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(canMarkAllRead ? Tokens.accentText : Tokens.textTertiary)
+                .disabled(!canMarkAllRead)
+                .accessibilityLabel("Mark all as read")
+                .accessibilityHint(canMarkAllRead ? "Clears every unread badge" : "Nothing is unread")
+                .accessibilityIdentifier("waiting.markAllRead")
+                .duneFocusQuiet()
+                .padding(.horizontal, Self.rowInset)
+                .padding(.top, 2)
             }
         }
         .padding(.bottom, Self.bottomInset)
@@ -277,11 +305,13 @@ public struct WaitingBotsInbox: View {
     /// page of empty space. The detent is the header, the rows and the footer, plus the handle;
     /// a long list still caps and scrolls rather than growing past the screen. `hostUpdate` adds the
     /// one non-bot row, which is a fixed height rather than a row pitch.
-    public static func sheetHeight(for rowCount: Int, hostUpdate: Bool = false) -> CGFloat {
+    public static func sheetHeight(for rowCount: Int, hostUpdate: Bool = false,
+                                   markAllRead: Bool = false) -> CGFloat {
         let list = min(CGFloat(max(rowCount, 1)) * Self.rowPitch + 4, Self.listCap)
         let header = Self.headerTop + 12 + 2 + 6
         let update = hostUpdate ? HostUpdateRow.sheetHeight : 0
-        return max(header + list + update + Self.bottomInset + Self.grabberInset, 120)
+        let clear = markAllRead ? Geometry.touchTarget + 2 : 0
+        return max(header + list + update + clear + Self.bottomInset + Self.grabberInset, 120)
     }
 
     private var listHeight: CGFloat {

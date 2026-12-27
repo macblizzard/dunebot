@@ -56,17 +56,23 @@ public struct LaunchReadiness: Equatable, Sendable {
         public var rosterAnswered: Bool
         /// `session.list` has returned for the bot that was selected when it was asked.
         public var sessionsAnswered: Bool
+        /// Local pairing identity is verified and the saved shell can be shown now. Network reads
+        /// continue behind the shell with a truthful connecting/offline banner; a warm launch must
+        /// not sit on a splash waiting for a slow host.
+        public var hasLocalShell: Bool
 
         public init(isPaired: Bool,
                     isConnected: Bool,
                     connectionFailed: Bool,
                     rosterAnswered: Bool,
-                    sessionsAnswered: Bool) {
+                    sessionsAnswered: Bool,
+                    hasLocalShell: Bool = false) {
             self.isPaired = isPaired
             self.isConnected = isConnected
             self.connectionFailed = connectionFailed
             self.rosterAnswered = rosterAnswered
             self.sessionsAnswered = sessionsAnswered
+            self.hasLocalShell = hasLocalShell
         }
 
         /// Everything answered, nothing failed: the app behind the splash is usable.
@@ -191,6 +197,13 @@ public struct LaunchReadiness: Equatable, Sendable {
         }
         if signals.connectionFailed {
             phase = .failed(.connection)
+            return phase
+        }
+        // A verified saved host can show its shell at once. The launch gate is not a login wall;
+        // network waits belong in the shell's own connecting/offline banner, never in front of an
+        // owner who already paired this phone.
+        if signals.hasLocalShell {
+            phase = .ready
             return phase
         }
         let elapsed = now - (startedAt ?? now)

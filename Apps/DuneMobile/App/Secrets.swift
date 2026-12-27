@@ -16,6 +16,23 @@ protocol SecretStore {
     func data(for key: String) -> Data?
     func set(_ data: Data, for key: String)
     func remove(_ key: String)
+    /// A lookup that keeps "the item is not there" separate from "the Keychain cannot be read
+    /// right now" (device locked, protected data not yet available). A launch must never treat a
+    /// temporarily unreadable credential as a signed-out host.
+    func lookup(_ key: String) -> SecretLookup
+}
+
+enum SecretLookup: Equatable {
+    case found(Data)
+    case missing
+    case unavailable
+}
+
+extension SecretStore {
+    func lookup(_ key: String) -> SecretLookup {
+        if let data = data(for: key) { return .found(data) }
+        return .missing
+    }
 }
 
 #if canImport(Security)
@@ -23,6 +40,11 @@ struct KeychainSecretStore: SecretStore {
     var service: String = "dev.dunebot.app.mobile"
 
     func data(for key: String) -> Data? {
+        if case .found(let data) = lookup(key) { return data }
+        return nil
+    }
+
+    func lookup(_ key: String) -> SecretLookup {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -31,8 +53,19 @@ struct KeychainSecretStore: SecretStore {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess else { return nil }
-        return item as? Data
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        switch status {
+        case errSecSuccess:
+            return (item as? Data).map(SecretLookup.found) ?? .missing
+        case errSecItemNotFound:
+            return .missing
+        case errSecInteractionNotAllowed, errSecNotAvailable:
+            return .unavailable
+        default:
+            // Any other Keychain failure is not proof the owner signed out. Refuse to discard a
+            // saved pairing because the secure store was momentarily unhappy.
+            return .unavailable
+        }
     }
 
     func set(_ data: Data, for key: String) {
@@ -71,6 +104,10 @@ struct KeychainSecretStore: SecretStore {
 struct KeychainSecretStore: SecretStore {
     private static var values: [String: Data] = [:]
     func data(for key: String) -> Data? { Self.values[key] }
+    func lookup(_ key: String) -> SecretLookup {
+        if let data = Self.values[key] { return .found(data) }
+        return .missing
+    }
     func set(_ data: Data, for key: String) { Self.values[key] = data }
     func remove(_ key: String) { Self.values[key] = nil }
 }
@@ -81,6 +118,10 @@ final class MemorySecretStore: SecretStore {
     private var values: [String: Data] = [:]
 
     func data(for key: String) -> Data? { values[key] }
+    func lookup(_ key: String) -> SecretLookup {
+        if let data = values[key] { return .found(data) }
+        return .missing
+    }
     func set(_ data: Data, for key: String) { values[key] = data }
     func remove(_ key: String) { values[key] = nil }
 }

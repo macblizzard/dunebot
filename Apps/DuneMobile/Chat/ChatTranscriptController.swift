@@ -34,8 +34,10 @@ final class ChatTranscriptController {
         coordinator?.scrollToBottom(animated: animated)
     }
 
-    func scrollTo(id: String, anchor: ChatTableAnchor, animated: Bool) {
-        coordinator?.scrollTo(id: id, anchor: anchor, animated: animated)
+    func scrollTo(id: String, anchor: ChatTableAnchor, animated: Bool,
+                  memberCenterFromTop: CGFloat? = nil) {
+        coordinator?.scrollTo(id: id, anchor: anchor, animated: animated,
+                              memberCenterFromTop: memberCenterFromTop)
     }
 
     func noteUserBeganDragging() {
@@ -156,7 +158,8 @@ final class ChatTranscriptContainerView: UIView {
         let safeTop = safeAreaInsets.top
         topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
                                       height: min(safeTop, bounds.height))
-        standIn.frame = topEdgeElement.frame
+        let headerBand = min(bounds.height, safeTop + 92)
+        standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
         if bounds.size != lastSize {
             lastSize = bounds.size
             onLayout?()
@@ -567,7 +570,8 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         if !parent.followsStream { parent.followsStream = true }
     }
 
-    func scrollTo(id: String, anchor: ChatTableAnchor, animated: Bool) {
+    func scrollTo(id: String, anchor: ChatTableAnchor, animated: Bool,
+                  memberCenterFromTop: CGFloat? = nil) {
         guard let table = tableView, let index = rowIndex(containing: id) else { return }
         let indexPath = IndexPath(row: index, section: 0)
         table.layoutIfNeeded()
@@ -578,7 +582,11 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         let desired: CGFloat
         switch anchor {
         case .top: desired = rect.maxY - parent.topInset - 8
-        case .center: desired = rect.midY - table.bounds.height / 2
+        case .center:
+            // The table is flipped, so the visual top of a row is rect.maxY. Offsetting the focus
+            // point by the premeasured card center lets a tall run land on the selected member.
+            let focusY = rect.maxY - (memberCenterFromTop ?? rect.height / 2)
+            desired = focusY - table.bounds.height / 2
         case .bottom: desired = rect.minY - table.bounds.height + parent.bottomInset + 8
         }
         let offset = CGPoint(x: 0, y: min(maxOffset, max(minOffset, desired)))

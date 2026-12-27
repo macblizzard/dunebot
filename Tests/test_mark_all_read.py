@@ -46,26 +46,28 @@ class MarkAllRead(unittest.TestCase):
         self.assertIn("!unreadCounts.isEmpty || !roomUnreadCounts.isEmpty",
                       MODEL.split("public var hasAnyUnread", 1)[1].split("\n", 1)[0])
 
-    def test_the_verb_is_in_both_apps_menus(self) -> None:
+    def test_the_verb_is_in_the_menus_and_phone_notifications_drawer(self) -> None:
         # Not the phone's chat page: it was a row there and it is gone, because the unread sweep
-        # runs on the host and a chat is not the place to manage other chats.
-        for name, text in (("Mac sidebar", MAC_SIDEBAR), ("Mac bot panel", MAC_PANEL),
-                           ("phone list", IOS_LIST)):
+        # runs on the host and a chat is not the place to manage other chats. On the phone the
+        # verb lives in the bell/notifications drawer, not the + menu.
+        for name, text in (("Mac sidebar", MAC_SIDEBAR), ("Mac bot panel", MAC_PANEL)):
             self.assertIn("Mark all as read", text, f"{name} menu is missing the verb")
-        self.assertNotIn("Mark all as read", IOS_CHAT_VERBS)
-        for name, text in (("Mac sidebar", MAC_SIDEBAR), ("Mac bot panel", MAC_PANEL),
-                           ("phone list", IOS_LIST)):
             self.assertIn("markAllRead()", text, f"{name} menu does not call the model")
-        # The phone's chat page no longer carries the row, but the screen still passes the closure
-        # the page takes — the parameter stayed so the page's signature did not churn for a row that
-        # is not drawn.
-        self.assertIn("onMarkAllRead: { closeDrawer(); model.markAllRead() }", IOS_CHAT)
+        inbox = (ROOT / "Sources/DuneUI/WaitingBotsInbox.swift").read_text(encoding="utf-8")
+        self.assertIn("Mark all as read", inbox, "the shared notifications drawer lost the verb")
+        self.assertIn("onMarkAllRead", inbox)
+        self.assertIn("canMarkAllRead", inbox)
+        self.assertIn(".disabled(!canMarkAllRead)", inbox)
+        self.assertIn("onMarkAllRead: { model.markAllRead() }", IOS_LIST)
+        self.assertIn("canMarkAllRead: model.hasAnyUnread", IOS_LIST)
+        self.assertNotIn("Label(\"Mark all as read\", systemImage: \"checkmark.circle\")", IOS_LIST,
+                         "mark-all must not be duplicated in the + menu")
+        self.assertNotIn("Mark all as read", IOS_CHAT_VERBS)
         # A disabled state, so the item never promises a no-op. The Mac sidebar is an `NSMenu` item
-        # (AppKit has no SwiftUI `.disabled`), so its flag is `isEnabled`; the phone uses `.disabled`.
+        # (AppKit has no SwiftUI `.disabled`), so its flag is `isEnabled`.
         self.assertIn("read.isEnabled = hasUnread", MAC_SIDEBAR)
         self.assertIn("menu(showsHidden: showsHiddenBots, hasUnread: store.model.hasAnyUnread)",
                       MAC_SIDEBAR)
-        self.assertIn(".disabled(!model.hasAnyUnread)", IOS_LIST)
         # The Mac's panel row is a `row(...)` with the flag, so the disabled state is a parameter.
         self.assertIn("isDisabled: !model.hasAnyUnread", MAC_PANEL)
 

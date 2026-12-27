@@ -115,18 +115,16 @@ class TheBarHasSettingsAndACreateMenu(unittest.TestCase):
 
     def test_the_menu_still_holds_everything_that_adds_or_maintains(self) -> None:
         for row in ("Hidden bots", "Add bot", "Manage bots", "Add category",
-                    "New group chat", "Mark all as read"):
+                    "New group chat"):
             self.assertIn(row, self.menu, f"the menu lost {row!r} when Settings moved out")
+        self.assertNotIn("Mark all as read", self.menu,
+                         "mark-all moved to the notifications drawer")
 
-
-    def test_hidden_bots_sits_at_the_foot_beside_mark_all_as_read(self) -> None:
-        # "put the hidden bots option before the mark all as read on the + buttons list, right now it
-        # comes on top": the menu opens from a +, so it opens with the things that add; the two
-        # list-wide switches close it together.
+    def test_hidden_bots_sits_at_the_foot_of_the_create_menu(self) -> None:
+        # The menu opens from a +, so it opens with the things that add; the list-wide switch
+        # closes it. Mark all as read is now in the bell drawer, not this menu.
         hidden = self.menu.index("Hidden bots")
-        mark = self.menu.index("Mark all as read")
         group = self.menu.index("New group chat")
         self.assertLess(group, hidden, "Hidden bots moved below the create actions")
-        self.assertLess(hidden, mark, "Hidden bots sits immediately above Mark all as read")
         tail = self.menu[hidden:]
-        self.assertNotIn("Add bot", tail, "the two switches are the last thing in the menu")
+        self.assertNotIn("Add bot", tail, "the switch is the last thing in the menu")

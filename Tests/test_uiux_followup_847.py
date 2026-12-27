@@ -103,7 +103,7 @@ class F03ModalFocusGestureSafety(unittest.TestCase):
         self.assertIn("private func validateRouteAgainstCurrentState()", PHONE_ROSTER)
         self.assertIn("model.bots.contains(where: { $0.id == id })", PHONE_ROSTER)
         self.assertIn(".onChange(of: model.bots.map(\\.id))", PHONE_ROSTER)
-        self.assertIn(".onChange(of: app.hostLabel)", PHONE_ROSTER)
+        self.assertIn(".onChange(of: app.hostOrigin)", PHONE_ROSTER)
 
     def test_mac_search_field_keeps_escape_exit(self) -> None:
         self.assertIn(".onExitCommand { closeSearch() }", MAC_TRANSCRIPT)
@@ -126,8 +126,9 @@ class F04ReadingSurfaceAndFind(unittest.TestCase):
         body = between(PHONE_CONVERSATION, "private func scrollToSearchResult()", "private var transcriptScroll")
         self.assertIn("if case .toolRun(let run) = row", body)
         self.assertIn("chatExpansions.expandedToolRuns.insert(run.id)", body)
-        self.assertIn("DispatchQueue.main.async", body)
-        self.assertIn("scrollController.scrollTo(id: id, anchor: .center, animated: true)", body)
+        self.assertIn("await Task.yield()", body)
+        self.assertIn("memberCenterFromTop: memberCenter", body)
+        self.assertIn("ChatRowModelBuilder.memberCenterOffset", body)
 
     def test_both_search_implementations_share_one_matcher(self) -> None:
         self.assertIn("ConversationSearch.ids(matching: searchText", PHONE_CONVERSATION)

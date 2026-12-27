@@ -333,6 +333,13 @@ jobs:
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testHeaderFadeShowsTranscriptUnderGlassInMidnight \
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testHeaderFadeShowsTranscriptUnderGlassInParchment \
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testInChatSearchReportsAndNarrowsTheMatchCount \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testFindInConversationDoesNotOpenTheSidebarField \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testEscapeClosesTheBarAndClearsTheQuery \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testHeaderFindButtonOpensTheConversationBar \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testTheBotPanelRowOpensTheConversationBar \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testMessageContextMenuOffersShareAndCopy \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testSidebarBotListShowsPinnedAndUnreadAffordances \
+            -only-testing:DuneMacUITests/DuneMacConversationUITests/testNormalLaunchDoesNotShowFixtureContent \
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testFixtureWindowGuardDistinguishesPermissionDialogFromNotificationBanner \
             MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" test
       - name: Export XCTest screenshot attachments

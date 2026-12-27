@@ -294,7 +294,7 @@ class TheCheckRunsOnLaunchAndOnASchedule(unittest.TestCase):
     def test_the_phone_asks_at_every_launch(self) -> None:
         source = IOS_APP.read_text(encoding="utf-8")
         self.assertIn("await app.updates.check(atLaunch: true)", source)
-        self.assertIn("if phase == .active { Task { await app.updates.check() } }", source,
+        self.assertIn("Task { await app.updates.check() }", source,
                       "a return to the foreground is the phone's usual 'launch'")
 
     def test_the_mac_asks_at_every_launch(self) -> None:

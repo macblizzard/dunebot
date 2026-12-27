@@ -77,6 +77,16 @@ final class LaunchReadinessTests: XCTestCase {
 
     // MARK: - Ready
 
+    func testAVerifiedLocalShellLeavesTheSplashWithoutWaitingForTheHost() {
+        var readiness = LaunchReadiness()
+        readiness.begin(at: t0)
+        let signals = LaunchReadiness.Signals(isPaired: true, isConnected: false,
+                                              connectionFailed: false, rosterAnswered: false,
+                                              sessionsAnswered: false, hasLocalShell: true)
+        XCTAssertEqual(readiness.advance(signals, at: t0), .ready)
+        XCTAssertFalse(readiness.showsBootScreen)
+    }
+
     func testEveryAnswerEndsTheSplash() {
         var readiness = LaunchReadiness()
         readiness.begin(at: t0)

@@ -351,8 +351,10 @@ struct BotListScreen: View {
             .duneSheetChrome()
         }
         .onChange(of: model.bots.map(\.id)) { _, _ in validateRouteAgainstCurrentState() }
-        .onChange(of: app.hostLabel) { _, _ in
-            // Host state never leaks into a sheet opened for the previous host.
+        .onChange(of: app.hostOrigin) { _, _ in
+            // Host state never leaks into a sheet opened for the previous host. Keyed by the
+            // canonical paired origin, never the editable display label: a rename is not a host
+            // switch, while two hosts sharing a label are still kept apart.
             route = nil
             openSettingsAfterRoute = false
             startGroupAfterRoute = false
@@ -430,13 +432,17 @@ struct BotListScreen: View {
                                  // on a schedule or on launch.
                                  Task { await model.beginHostUpdate() }
                              },
-                             onDismissHostUpdate: { model.dismissHostUpdate() })
-            // The sheet is exactly as tall as what is waiting: the header, one row per bot and
-            // the handle. A mid-height detent was a page of empty space above a single row; a long
-            // list stops at the shared cap and scrolls instead. A host update is one fixed row
-            // taller, and it is the shared row's own height rather than a second measurement.
+                             onDismissHostUpdate: { model.dismissHostUpdate() },
+                             onMarkAllRead: { model.markAllRead() },
+                             canMarkAllRead: model.hasAnyUnread)
+            // The sheet is exactly as tall as what is waiting: the header, one row per bot, the
+            // mark-all footer and the handle. A mid-height detent was a page of empty space above
+            // a single row; a long list stops at the shared cap and scrolls instead. A host update
+            // is one fixed row taller, and it is the shared row's own height rather than a second
+            // measurement.
             .presentationDetents([.height(WaitingBotsInbox.sheetHeight(for: waitingBots.count,
-                                                                      hostUpdate: model.hostUpdate != nil))])
+                                                                      hostUpdate: model.hostUpdate != nil,
+                                                                      markAllRead: true))])
         case .startGroupChat:
             StartGroupChatSheet(
                 bots: model.bots,
@@ -1280,17 +1286,18 @@ struct BotListScreen: View {
 
     // MARK: Floating bottom pill
 
-    /// Usage, Settings and More: the three utility buttons that moved out of the top bar, floating
-    /// near the thumb in the same liquid-glass capsule language as the chat's composer. Home list
-    /// only; the Mac keeps its sidebar floor.
+    /// Usage, More and Settings: the three utility buttons that moved out of the top bar, floating
+    /// near the thumb in the same liquid-glass capsule language as the chat's composer. Settings is
+    /// the rightmost control, matching the owner's requested layout. Home list only; the Mac keeps
+    /// its sidebar floor.
     private var bottomPill: some View {
         HStack(spacing: 2) {
             pillButton("gauge.with.dots.needle.50percent", label: "Provider usage",
                        identifier: "botList.usage", size: 17) { route = .usage }
-            pillButton("gearshape", label: "Settings",
-                       identifier: "botList.settings", size: 17) { route = .appSettings }
             pillButton("square.grid.2x2", label: "More",
                        identifier: "botList.more", size: 16) { route = .moreHub }
+            pillButton("gearshape", label: "Settings",
+                       identifier: "botList.settings", size: 17) { route = .appSettings }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -1401,13 +1408,6 @@ struct BotListScreen: View {
                         Label("Hidden bots", systemImage: showHidden ? "checkmark" : "circle")
                     }
                     .accessibilityValue(showHidden ? "On" : "Off")
-
-                    // Clears every badge on the list at once: a person who is done with the app
-                    // should not have to open each chat to say so.
-                    Button { model.markAllRead() } label: {
-                        Label("Mark all as read", systemImage: "checkmark.circle")
-                    }
-                    .disabled(!model.hasAnyUnread)
                 } label: {
                     // A bare glyph: the bar already draws its own control chrome, and a second
                     // surface inside it reads as a box in a circle. The accent tint stays as the

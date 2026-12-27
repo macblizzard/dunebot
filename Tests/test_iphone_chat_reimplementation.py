@@ -67,22 +67,26 @@ class TheNewPresentationIsActive(unittest.TestCase):
         for text in ("final class TranscriptEdgeStandIn: UIView",
                      "UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))",
                      "blurHost.backgroundColor = .clear", "backgroundColor = .clear",
-                     "blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]",
-                     "blurMask.locations = [0, 0.55, 1]",
-                     "wash.locations = [0, 0.45, 1]",
-                     "page.withAlphaComponent(0.18)", "page.withAlphaComponent(0.08)",
-                     "page.withAlphaComponent(0)", "resolvedColor(with: traitCollection)",
+                     "blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor,",
+                     "blurMask.locations = [0, 0.42, 0.72, 1]",
+                     "wash.locations = [0, 0.7, 1]",
+                     "wash.isHidden = !solid",
+                     "UIAccessibility.isDarkerSystemColorsEnabled",
+                     "UIAccessibility.darkerSystemColorsStatusDidChangeNotification",
+                     "page.withAlphaComponent(0.85)",
+                     "resolvedColor(with: traitCollection)",
                      "blurHost.layer.mask = blurMask",
                      "UIAccessibility.isReduceTransparencyEnabled",
                      "UIAccessibility.reduceTransparencyStatusDidChangeNotification",
                      "traitCollectionDidChange", "blurHost.layer.mask = solid ? nil : blurMask"):
             self.assertIn(text, VIEW_TABLE, text)
 
-    def test_the_table_fade_height_is_exact_safe_area_top_with_no_header_extra(self) -> None:
+    def test_the_table_fade_covers_status_bar_and_full_header_band(self) -> None:
         for source in (VIEW_TABLE, TABLE):
             self.assertIn("safeAreaInsets.top", source)
             self.assertIn("height: min(safeTop, bounds.height)", source)
-            self.assertIn("standIn.frame = topEdgeElement.frame", source)
+            self.assertIn("let headerBand = min(bounds.height, safeTop + 92)", source)
+            self.assertIn("standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)", source)
             self.assertNotIn("topEdgeHeight", source)
             self.assertNotIn("+ safeTop, bounds.height", source)
             self.assertNotIn("edgeHost.bottomEdgeEffect.style", source)
@@ -370,11 +374,12 @@ class CrashSafeTranscriptUpdates(unittest.TestCase):
 class RepositoryHygiene(unittest.TestCase):
     def test_changelog_names_the_release(self) -> None:
         changelog = read("CHANGELOG.md")
+        self.assertIn("## 0.1.849", changelog)
         self.assertIn("## 0.1.848", changelog)
         self.assertIn("## 0.1.847", changelog)
         self.assertIn("## 0.1.842", changelog)
         # Newest entry first, directly under the title; history stays below it.
-        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.1.848"),
+        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.1.849"),
                         "the newest changelog section must sit directly under the title")
 
 

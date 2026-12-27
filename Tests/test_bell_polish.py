@@ -76,10 +76,10 @@ class ThePhoneSheetIsSizedToItsRows(unittest.TestCase):
         self.assertNotIn(".large", self.sheet)
 
     def test_the_height_is_computed_from_the_shared_row_pitch(self) -> None:
-        self.assertIn("public static func sheetHeight(for rowCount: Int, hostUpdate: Bool = false) -> CGFloat",
+        self.assertIn("public static func sheetHeight(for rowCount: Int, hostUpdate: Bool = false,",
                       SHARED)
         height = block(SHARED,
-                       "public static func sheetHeight(for rowCount: Int, hostUpdate: Bool = false) -> CGFloat {",
+                       "public static func sheetHeight(for rowCount: Int, hostUpdate: Bool = false,",
                        "    private var listHeight")
         self.assertIn("CGFloat(max(rowCount, 1)) * Self.rowPitch", height,
                       "one row must be one row tall, and zero rows must not be negative")

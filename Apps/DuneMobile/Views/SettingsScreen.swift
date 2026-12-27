@@ -174,10 +174,13 @@ struct SettingsScreen: View {
                         .font(TypeScale.font(TypeScale.md))
                         .foregroundStyle(Tokens.textPrimary)
                     Spacer(minLength: 8)
-                    Text(CacheFormat.size(model.cacheUsage.totalBytes))
+                    Text(model.cacheUsageMeasured ? CacheFormat.size(model.cacheUsage.totalBytes) : "—")
                         .font(.system(size: TypeScale.caption, design: .monospaced))
                         .foregroundStyle(Tokens.textGroupedSecondary)
                         .monospacedDigit()
+                        .accessibilityLabel(model.cacheUsageMeasured
+                            ? CacheFormat.size(model.cacheUsage.totalBytes)
+                            : "Storage usage not measured yet")
                 }
             }
             .listRowBackground(Tokens.surface)
@@ -321,7 +324,17 @@ struct SettingsScreen: View {
                 NavigationLink {
                     ProviderLoginsScreen(model: model)
                 } label: {
-                    Label("Agent runtime sign-ins", systemImage: "key.horizontal")
+                    HStack(spacing: 8) {
+                        Label("Agent runtime sign-ins", systemImage: "key.horizontal")
+                        Spacer(minLength: 8)
+                        if model.harnessBoardMeasured,
+                           model.harnessBoard.contains(where: { $0.hasUpdate }) {
+                            Text("\(model.harnessBoard.filter(\.hasUpdate).count)")
+                                .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                                .foregroundStyle(Tokens.warning)
+                                .accessibilityLabel("\(model.harnessBoard.filter(\.hasUpdate).count) runtime updates available")
+                        }
+                    }
                 }
                 .listRowBackground(Tokens.surface)
                 .duneFocusQuiet()
@@ -418,6 +431,7 @@ struct SettingsScreen: View {
 
                 NavigationLink {
                     SettingsDetail(title: "Storage") { storageSection }
+                        .task { await model.loadCacheState() }
                 } label: {
                     Label("Storage & cache", systemImage: "internaldrive")
                 }

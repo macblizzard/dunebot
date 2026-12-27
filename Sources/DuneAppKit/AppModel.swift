@@ -148,6 +148,9 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var harnessBoard: [HostHarness] = []
     /// Why the board could not be read, in one line — or `nil` when it was read.
     @Published public private(set) var harnessBoardError: String?
+    /// True only after an authoritative harness board arrived for this host. The Settings summary
+    /// must not infer "no updates" from a board that was never fetched.
+    @Published public private(set) var harnessBoardMeasured = false
     /// A read is in flight. The guard that makes `refreshHarnesses()` cheap to spam.
     @Published public private(set) var harnessBoardLoading = false
     /// Per driver, what the row is doing about its version. Absent is `idle`, so the ordinary state
@@ -659,6 +662,11 @@ public final class AppModel: ObservableObject {
     /// model only publishes what it says, because the state that matters lives on disk.
     @Published public private(set) var cachePreferences = CachePreferences.standard
     @Published public private(set) var cacheUsage = CacheUsage.empty
+    /// Whether `cacheUsage` is a real measurement for the current host. A fresh or host-switched
+    /// model shows unknown rather than pretending the disk total is zero.
+    @Published public private(set) var cacheUsageMeasured = false
+    private var cacheStateLoading = false
+    private var lastCacheMeasure: Date?
     /// True while a reset is being applied; the screen disables the destructive button rather than
     /// letting a second reset race the first. The switches and the limit are not gated: they are
     /// absolute writes that the store serialises, and dropping one would lose the user's choice.
@@ -1049,9 +1057,21 @@ public final class AppModel: ObservableObject {
     ///
     /// Cheap enough to call when the Caching screen appears, and the only place `cacheUsage` is
     /// refreshed: counting files on every turn would be I/O for a number nobody is looking at.
-    public func loadCacheState() async {
-        cachePreferences = await diskCache.preferences()
-        cacheUsage = await diskCache.usage()
+    public func loadCacheState(force: Bool = false) async {
+        guard !cacheStateLoading else { return }
+        if !force, cacheUsageMeasured, let lastCacheMeasure,
+           Date().timeIntervalSince(lastCacheMeasure) < 3 { return }
+        cacheStateLoading = true
+        defer { cacheStateLoading = false }
+        let cache = diskCache
+        let preferences = await cache.preferences()
+        guard diskCache === cache else { return }
+        let usage = await cache.usage()
+        guard diskCache === cache else { return }
+        cachePreferences = preferences
+        cacheUsage = usage
+        cacheUsageMeasured = true
+        lastCacheMeasure = Date()
     }
 
     /// Point the device cache — and the name the shell calls this host — at one host.
@@ -1065,6 +1085,11 @@ public final class AppModel: ObservableObject {
         diskCache = DuneCacheStore(host: host)
         cachePreferences = .standard
         cacheUsage = CacheUsage()
+        cacheUsageMeasured = false
+        lastCacheMeasure = nil
+        harnessBoard = []
+        harnessBoardError = nil
+        harnessBoardMeasured = false
         if let name, !name.isEmpty { hostName = name }
     }
 
@@ -1084,6 +1109,8 @@ public final class AppModel: ObservableObject {
     public func setCacheSection(_ section: CacheSection, enabled: Bool) async {
         cachePreferences = await diskCache.setSection(section, enabled: enabled)
         cacheUsage = await diskCache.usage()
+        cacheUsageMeasured = true
+        lastCacheMeasure = Date()
     }
 
     /// Set how many chats are kept — one of `CacheChatLimit.options`; anything else lands on the
@@ -1094,6 +1121,8 @@ public final class AppModel: ObservableObject {
     public func setCacheChatLimit(_ chats: Int) async {
         cachePreferences = await diskCache.setChatLimit(chats)
         cacheUsage = await diskCache.usage()
+        cacheUsageMeasured = true
+        lastCacheMeasure = Date()
     }
 
     /// Delete everything this device cached. Switches and the limit stay as the user left them,
@@ -1107,7 +1136,11 @@ public final class AppModel: ObservableObject {
         // No pending snapshot may repopulate the cache after a user reset.
         await cacheWrites.flush()
         await cache.reset()
-        if diskCache === cache { cacheUsage = await cache.usage() }
+        if diskCache === cache {
+            cacheUsage = await cache.usage()
+            cacheUsageMeasured = true
+            lastCacheMeasure = Date()
+        }
         ClientLog.note("cache reset on \(name)", level: .info, category: "cache")
     }
 
@@ -3884,10 +3917,20 @@ public final class AppModel: ObservableObject {
     ///
     /// A rename is not a message: the host writes the title beside the conversation, so the bot
     /// never reads its own name in its transcript. `nil` clears the name.
-    public func renameConversation(_ title: String?) async {
-        guard let bot = selectedBotID, let events = botEvents else { return }
+    /// Rename the open conversation. When `expecting`/`session` are supplied, the call is scoped
+    /// to the bot and session the rename sheet was opened for: a switch during the request cancels
+    /// the result instead of retargeting or painting the old answer onto the new chat.
+    @discardableResult
+    public func renameConversation(_ title: String?,
+                                   expecting expectedBot: String? = nil,
+                                   session expectedSession: SessionID? = nil) async -> Bool {
+        guard let bot = selectedBotID, let events = botEvents else { return false }
+        if let expectedBot, expectedBot != bot { return false }
+        if let expectedSession, expectedSession != selectedSessionID { return false }
+        let epoch = navigationEpoch
         do {
             let record = try await events.setConversationTitle(bot: bot, title: title)
+            guard epoch == navigationEpoch, bot == selectedBotID else { return false }
             noteConversation(record, for: bot)
             await loadBotPreviews(force: true)
             if let name = record.displayTitle {
@@ -3895,10 +3938,12 @@ public final class AppModel: ObservableObject {
             } else {
                 announceNote("Name cleared")
             }
+            return true
         } catch {
             let why = Self.retireReason(error)
             lastSendError = why
             announceNote(why)
+            return false
         }
     }
 
@@ -5139,19 +5184,23 @@ public final class AppModel: ObservableObject {
         guard let botEvents else {
             harnessBoard = []
             harnessBoardError = "Not signed in to a host, so there are no harness versions to read."
+            harnessBoardMeasured = false
             return
         }
         do {
             guard let board = try await botEvents.harnessBoard() else {
                 harnessBoard = []
                 harnessBoardError = BotEventsError.harnessesUnavailable.message
+                harnessBoardMeasured = false
                 return
             }
             harnessBoard = board
             harnessBoardError = nil
+            harnessBoardMeasured = true
         } catch {
             harnessBoard = []
             harnessBoardError = error.localizedDescription
+            harnessBoardMeasured = false
         }
     }
 

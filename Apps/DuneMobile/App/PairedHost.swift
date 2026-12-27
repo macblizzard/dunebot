@@ -140,6 +140,11 @@ final class HostStore: ObservableObject {
     /// host must not overwrite another's row, and signing out of one must not remove it.
     @Published private(set) var hosts: [PairedHost] = []
 
+    /// The saved active host's credential could not be read yet (device locked / protected data
+    /// not available). The host stays open so a warm launch never flashes a login screen; the
+    /// session starts once the Keychain answers.
+    @Published private(set) var credentialRestorePending = false
+
     private let defaults: UserDefaults
     private let secrets: SecretStore
     /// The host that was open last, so a launch with one saved host needs no question.
@@ -168,9 +173,19 @@ final class HostStore: ObservableObject {
         }
         migrateLegacyCredentialIfNeeded()
         // Only a host with something to present is "open": a signed-out row is a row, and the
-        // connect step is where it belongs until a password arrives.
-        if let candidate = active, hasCredential(candidate) {
-            host = candidate
+        // connect step is where it belongs until a password arrives. A Keychain that cannot be
+        // read yet is NOT a signed-out row: keep the verified saved host open in a restoring state
+        // rather than mistaking protected-data unavailability for missing credentials.
+        if let candidate = active {
+            switch credentialState(for: candidate) {
+            case .present:
+                host = candidate
+            case .unavailable:
+                host = candidate
+                credentialRestorePending = true
+            case .absent:
+                break
+            }
         }
     }
 
@@ -207,9 +222,58 @@ final class HostStore: ObservableObject {
         return nil
     }
 
-    /// Whether this row can connect without asking for a password. A signed-out row cannot.
+    enum CredentialState: Equatable {
+        case present
+        case absent
+        case unavailable
+    }
+
+    /// Whether the host has a readable credential, is genuinely signed out, or has a Keychain that
+    /// cannot be read right now.
+    func credentialState(for record: PairedHost) -> CredentialState {
+        if credential(for: record) != nil { return .present }
+        let sessionKey = sessionKey(for: record)
+        let tokenKey = tokenKey(for: record)
+        let legacyKey = record.credentialKind == .account ? accountTokenKey : self.tokenKey
+        for key in [sessionKey, tokenKey, legacyKey] {
+            if case .unavailable = secrets.lookup(key) { return .unavailable }
+        }
+        return .absent
+    }
+
+    /// Retry a pending credential read once protected data is available. Returns true only when the
+    /// credential is now present. A genuinely absent credential clears the pending state (an
+    /// explicit sign-out/revocation is still shown as the sign-in screen).
+    @discardableResult
+    func retryCredentialRestore() -> Bool {
+        guard credentialRestorePending else {
+            guard let current = host else { return false }
+            return credential(for: current) != nil
+        }
+        guard let current = host else {
+            credentialRestorePending = false
+            return false
+        }
+        switch credentialState(for: current) {
+        case .present:
+            credentialRestorePending = false
+            return true
+        case .unavailable:
+            return false
+        case .absent:
+            credentialRestorePending = false
+            if host?.baseURL.absoluteString == current.baseURL.absoluteString {
+                host = nil
+                defaults.removeObject(forKey: hostKey)
+            }
+            return false
+        }
+    }
+
+    /// Whether this row can connect without asking for a password. A temporarily unreadable
+    /// credential still counts as saved; it is not a signed-out row.
     func hasCredential(_ record: PairedHost) -> Bool {
-        credential(for: record) != nil
+        credentialState(for: record) != .absent
     }
 
     /// The open host's credential, for the mirror the transport factory reads.
@@ -251,6 +315,7 @@ final class HostStore: ObservableObject {
         record.signedOutAt = nil
         upsert(record)
         self.host = record
+        credentialRestorePending = credentialState(for: record) == .unavailable
         defaults.set(try? JSONEncoder().encode(record), forKey: hostKey)
         if let data = refreshToken.data(using: .utf8) {
             secrets.set(data, for: tokenKey(for: record))
@@ -273,6 +338,7 @@ final class HostStore: ObservableObject {
         record.signedOutAt = nil
         upsert(record)
         self.host = record
+        credentialRestorePending = false
         defaults.set(try? JSONEncoder().encode(record), forKey: hostKey)
         if let data = session.token.data(using: .utf8) {
             secrets.set(data, for: sessionKey(for: record))
@@ -284,6 +350,7 @@ final class HostStore: ObservableObject {
     func activate(_ record: PairedHost) {
         guard hosts.contains(where: { $0.baseURL.absoluteString == record.baseURL.absoluteString }) else { return }
         host = record
+        credentialRestorePending = credentialState(for: record) == .unavailable
         if let data = try? JSONEncoder().encode(record) {
             defaults.set(data, forKey: hostKey)
         }
@@ -298,6 +365,7 @@ final class HostStore: ObservableObject {
         secrets.remove(sessionKey(for: record))
         if host?.baseURL.absoluteString == record.baseURL.absoluteString {
             host = nil
+            credentialRestorePending = false
             defaults.removeObject(forKey: hostKey)
         }
         // The account name survives; the session it named does not.

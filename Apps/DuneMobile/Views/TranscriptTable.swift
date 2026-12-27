@@ -104,6 +104,7 @@ final class TranscriptEdgeStandIn: UIView {
     private let blurMask = CAGradientLayer()
     private let wash = CAGradientLayer()
     private var reduceToken: NSObjectProtocol?
+    private var contrastToken: NSObjectProtocol?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -114,14 +115,25 @@ final class TranscriptEdgeStandIn: UIView {
         blur.backgroundColor = .clear
         addSubview(blurHost)
         blurHost.addSubview(blur)
-        blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-        blurMask.locations = [0, 0.55, 1]
+        // A real backdrop blur masked by a spatial fade: strongest under the status bar/Dynamic
+        // Island, thinning smoothly through the floating header instead of ending in a painted
+        // band. The material samples the live transcript underneath; the transcript itself is
+        // never erased by a coloured gradient in the normal (transparent) path.
+        blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor,
+                           UIColor.black.withAlphaComponent(0.45).cgColor, UIColor.clear.cgColor]
+        blurMask.locations = [0, 0.42, 0.72, 1]
         blurHost.layer.mask = blurMask
         layer.addSublayer(wash)
-        wash.locations = [0, 0.45, 1]
+        wash.locations = [0, 0.7, 1]
         updateColors()
         reduceToken = NotificationCenter.default.addObserver(
             forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+            object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.updateColors() }
+        }
+        contrastToken = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
             object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in self?.updateColors() }
@@ -132,17 +144,20 @@ final class TranscriptEdgeStandIn: UIView {
 
     deinit {
         if let reduceToken { NotificationCenter.default.removeObserver(reduceToken) }
+        if let contrastToken { NotificationCenter.default.removeObserver(contrastToken) }
     }
 
     private func updateColors() {
+        // Reduce Transparency / Increase Contrast get an explicitly designed solid fallback.
+        // Normal mode uses only the real blur so content visibly moves through the glass.
         let solid = UIAccessibility.isReduceTransparencyEnabled
+            || UIAccessibility.isDarkerSystemColorsEnabled
         blur.isHidden = solid
         blurHost.layer.mask = solid ? nil : blurMask
         let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
-        wash.colors = solid
-            ? [page.cgColor, page.cgColor, page.withAlphaComponent(0).cgColor]
-            : [page.withAlphaComponent(0.18).cgColor, page.withAlphaComponent(0.08).cgColor,
-               page.withAlphaComponent(0).cgColor]
+        wash.isHidden = !solid
+        wash.colors = [page.cgColor, page.withAlphaComponent(0.85).cgColor,
+                       page.withAlphaComponent(0).cgColor]
         setNeedsLayout()
     }
 
@@ -233,7 +248,8 @@ final class TranscriptContainerView: UIView {
         }
         topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
                                       height: min(safeTop, bounds.height))
-        standIn.frame = topEdgeElement.frame
+        let headerBand = min(bounds.height, safeTop + 92)
+        standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
         onLayout?()
     }
 }

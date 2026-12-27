@@ -804,6 +804,24 @@ enum ChatRowModelBuilder {
         }
     }
 
+    /// Exact inner-card target helper: the builder already premeasures every expanded tool card, so
+    /// search uses the same heights instead of centering the whole (possibly viewport-tall) run.
+    static func memberCenterOffset(run: ToolRun, entryID: String, width: CGFloat) -> CGFloat? {
+        guard let index = run.entries.firstIndex(where: { $0.id == entryID }) else { return nil }
+        var cursor: CGFloat = 40 + 8
+        for (position, entry) in run.entries.enumerated() {
+            let summaryHeight = ChatRowTextMetrics.measure(
+                text: entry.text,
+                font: ChatRowTextMetrics.monoFont,
+                width: max(1, width - ChatLayout.gutter * 2 - 44),
+                lineSpacing: 2).height
+            let cardHeight = max(40, summaryHeight + 26) + 8
+            if position == index { return cursor + cardHeight / 2 }
+            cursor += cardHeight
+        }
+        return nil
+    }
+
     private static func toolRunHeight(_ run: ToolRun, expanded: Bool, width: CGFloat) -> CGFloat {
         let collapsed: CGFloat = 40
         guard expanded else { return collapsed }

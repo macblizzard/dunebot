@@ -144,7 +144,8 @@ public extension AppModel {
                                 isConnected: connection.isLive,
                                 connectionFailed: connection.isFailed,
                                 rosterAnswered: rosterAnswered,
-                                sessionsAnswered: sessionsAnswered)
+                                sessionsAnswered: sessionsAnswered,
+                                hasLocalShell: isPaired)
     }
 }
 #endif

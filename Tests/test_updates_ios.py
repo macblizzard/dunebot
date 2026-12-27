@@ -312,7 +312,7 @@ class TheEntryPointsAsk(unittest.TestCase):
 
     def test_foreground_checks_even_when_unpaired(self):
         handler = block(self.source, ".onChange(of: scenePhase) { phase in", "MobileReplyNotifier.shared.refreshAuthorization()")
-        self.assertIn("if phase == .active { Task { await app.updates.check() } }", handler)
+        self.assertIn("Task { await app.updates.check() }", handler)
         # It must sit above the pairing guard, or an unpaired phone never checks again.
         self.assertLess(handler.index("await app.updates.check()"), handler.index("guard phase == .active"))
 

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import DuneKit
 import DuneAppKit
 import DuneUI
@@ -143,6 +144,11 @@ struct RootView: View {
                 MobileCredentialCardSheet(card: card, model: app.model, center: credentialCards)
                     .duneSheetChrome()
             }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                // The Keychain becomes readable here after a locked/early launch. Resume the saved
+                // host instead of making the owner close and reopen the app.
+                Task { await app.restoreCredentialIfNeeded() }
+            }
             .task { credentialCards.watch(model: app.model) }
             .onChange(of: app.model.badgeCount) { _, count in
                 // The icon badge follows every change, not just new banners: reading a chat clears
@@ -159,7 +165,10 @@ struct RootView: View {
                 // user-visible event — on iOS it is what "opening the app" usually means — so it is
                 // never refused by a clock; the only guard is a fifteen-minute repeat window inside
                 // this session, which folds a foreground toggle loop into one request.
-                if phase == .active { Task { await app.updates.check() } }
+                if phase == .active {
+                    Task { await app.updates.check() }
+                    Task { await app.restoreCredentialIfNeeded() }
+                }
                 guard phase == .active, app.isPaired, !app.isDisconnectedByUser else { return }
                 MobileReplyNotifier.shared.refreshAuthorization()
                 // A reaction made on the Mac while this phone was asleep has no live frame to

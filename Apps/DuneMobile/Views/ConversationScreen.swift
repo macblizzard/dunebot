@@ -12,7 +12,7 @@ import DuneVoice
 /// fast alternate tap or a dismissal cannot leave two presentations competing on the same root.
 private enum ConversationRoute: String, Identifiable {
     case workspace, model, skills, mcp, notes, soul, memory, routines
-    case botSettings, approval, rename, archive, export
+    case botSettings, approval, rename, archive, export, edit
 
     var id: String { rawValue }
 }
@@ -161,7 +161,10 @@ struct ConversationScreen: View {
     /// the order it was chosen, and each one queues itself. A batch where some items failed still
     /// lands the ones that did not.
     private func accept(_ result: Result<[AttachmentPayload], Error>) {
+        let sourceIdentity = attachmentIdentity
         attachmentSource = nil
+        attachmentIdentity = nil
+        guard sourceIdentity == currentIdentity else { return }
         switch result {
         case .success(let payloads):
             let before = model.pendingAttachments.count
@@ -182,6 +185,7 @@ struct ConversationScreen: View {
     /// overlay must not sit on top of a system sheet.
     private func pick(_ source: AttachmentSource) {
         closeAttachmentMenu()
+        attachmentIdentity = currentIdentity
         switch source {
         case .camera:
             guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
@@ -287,6 +291,7 @@ struct ConversationScreen: View {
                                     let original = model.hostConversationTitle ?? ""
                                     renameOriginal = original
                                     renameDraft = original
+                                    renameIdentity = currentIdentity
                                     openRoute(.rename)
                                 },
                                 onArchive: {
@@ -430,9 +435,10 @@ struct ConversationScreen: View {
                 try? await Task.sleep(nanoseconds: 25_000_000_000)
             }
         }
-        .onChange(of: app.store.host) { _, _ in
+        .onChange(of: app.hostOrigin) { _, _ in
             // A re-pair or host switch changes the endpoint the controller may talk to — and must
-            // not leave a conversation making requests to the host that just went away.
+            // not leave a conversation making requests to the host that just went away. Keyed by
+            // the origin, not the display name: a host rename does not restart voice.
             voiceLoop.stop()
             voice.cancel()
             voice.transport = app.makeVoiceTransport()
@@ -482,6 +488,26 @@ struct ConversationScreen: View {
     }
 
     private var renameDirty: Bool { renameDraft != renameOriginal }
+
+    /// The host, bot and session a modal route was opened for. Applying a result is only allowed
+    /// while all three still describe what is on screen.
+    private struct RouteIdentity: Equatable {
+        let origin: String
+        let botID: String
+        let sessionID: SessionID?
+    }
+
+    @State private var renameIdentity: RouteIdentity?
+    @State private var attachmentIdentity: RouteIdentity?
+    @State private var editText = ""
+    @State private var editEntryID: String?
+    @State private var editIdentity: RouteIdentity?
+    @State private var showReplaceDraftConfirm = false
+
+    private var currentIdentity: RouteIdentity {
+        RouteIdentity(origin: app.hostOrigin, botID: model.selectedBotID ?? bot.id,
+                      sessionID: model.selectedSessionID)
+    }
 
     /// One root sheet source: the switch owns every bot-feature destination, while the system
     /// attachment picker, the computer cover and confirmation dialogs stay explicit siblings.
@@ -537,7 +563,16 @@ struct ConversationScreen: View {
                 ConversationRenameField(draft: $renameDraft) {
                     Task {
                         let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        await model.renameConversation(name.isEmpty ? nil : name)
+                        let target = renameIdentity ?? currentIdentity
+                        guard target == currentIdentity else {
+                            route = nil
+                            return
+                        }
+                        let changed = await model.renameConversation(
+                            name.isEmpty ? nil : name,
+                            expecting: target.botID,
+                            session: target.sessionID)
+                        guard changed, target == currentIdentity else { return }
                         route = nil
                     }
                 } onCancel: {
@@ -557,6 +592,8 @@ struct ConversationScreen: View {
             .presentationDetents([.medium, .large])
         case .export:
             ChatExportSheet(botName: title, hostName: app.hostLabel, entries: model.visibleTranscript)
+        case .edit:
+            editAndResendSheet
         }
     }
 
@@ -600,6 +637,27 @@ struct ConversationScreen: View {
             route = nil
             attachmentSource = nil
             showComputer = false
+            renameIdentity = nil
+            attachmentIdentity = nil
+        }
+        .onChange(of: app.hostOrigin) { _, _ in
+            // Origin changes (including sign-out/re-pair) own the same cleanup: the label alone
+            // never invalidates a route.
+            route = nil
+            attachmentSource = nil
+            showComputer = false
+            renameIdentity = nil
+            attachmentIdentity = nil
+        }
+        .confirmationDialog("Replace your current draft?",
+                            isPresented: $showReplaceDraftConfirm,
+                            titleVisibility: .visible) {
+            Button("Replace draft") { applyEditedText() }
+            .duneFocusQuiet()
+            Button("Keep editing", role: .cancel) {}
+            .duneFocusQuiet()
+        } message: {
+            Text("The edited message will replace the unsent text in the composer. The original message stays in the transcript.")
         }
         .confirmationDialog("Reset this conversation?",
                             isPresented: $showResetConfirm,
@@ -622,6 +680,76 @@ struct ConversationScreen: View {
     }
 
     // MARK: Header
+
+    /// Edit an own message into the composer. The host protocol has no in-place message edit, so
+    /// this is explicit rather than fake: the original transcript row is retained and the edited
+    /// text is placed in the composer for the owner to send as a new turn.
+    private var editAndResendSheet: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Edit and resend")
+                .font(TypeScale.font(TypeScale.md, weight: .semibold))
+                .foregroundStyle(Tokens.textPrimary)
+            Text("The original message stays in this conversation. Sending adds a new turn with your edited text.")
+                .font(TypeScale.font(TypeScale.sm))
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $editText)
+                .font(TypeScale.font(TypeScale.md))
+                .foregroundStyle(Tokens.textPrimary)
+                .scrollContentBackground(.hidden)
+                .background(Tokens.surface, in: RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
+                .frame(minHeight: 120)
+                .accessibilityLabel("Edited message")
+                .accessibilityIdentifier("conversation.editText")
+            if !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Your current unsent draft will be replaced when you continue.")
+                    .font(TypeScale.font(TypeScale.label))
+                    .foregroundStyle(Tokens.textTertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Button("Cancel") {
+                    editEntryID = nil
+                    editIdentity = nil
+                    route = nil
+                }
+                .buttonStyle(.bordered)
+                .duneFocusQuiet()
+                Spacer(minLength: 0)
+                Button("Use in composer") {
+                    guard !editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                    let pendingDraft = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !pendingDraft.isEmpty && model.draft != editText {
+                        showReplaceDraftConfirm = true
+                    } else {
+                        applyEditedText()
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .duneFocusQuiet()
+            }
+        }
+        .padding(18)
+        .presentationDetents([.height(340), .large])
+        .background(Tokens.canvas)
+    }
+
+    private func applyEditedText() {
+        let target = editIdentity ?? currentIdentity
+        guard target == currentIdentity, target.botID == bot.id,
+              target.sessionID == model.selectedSessionID, !model.isStreaming else {
+            editEntryID = nil
+            editIdentity = nil
+            route = nil
+            return
+        }
+        let text = editText
+        editEntryID = nil
+        editIdentity = nil
+        route = nil
+        model.draft = text
+    }
 
     /// The header's second line, directly under the bot name: what is answering, over what
     /// wire, and how much of the window the thread has used. All three are facts the host
@@ -932,6 +1060,21 @@ struct ConversationScreen: View {
 
     private func searchActionButtons(_ found: [String]) -> some View {
         HStack(spacing: 4) {
+            if ConversationSearch.isActive(searchText) {
+                Button {
+                    searchText = ""
+                    searchIndex = 0
+                    searchFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Clear search")
+                .accessibilityIdentifier("conversationSearchClear")
+                .duneFocusQuiet()
+                .duneQuietFocusRing(radius: Geometry.touchTarget / 2)
+            }
             // Disabled on the count, not on a stored list: the answer is recomputed for the query
             // that is in the field right now, so the buttons cannot point at a previous one.
             Button { moveSearch(-1) } label: {
@@ -982,22 +1125,37 @@ struct ConversationScreen: View {
                                     generation: model.transcriptGeneration,
                                     appending: model.visibleLiveTurnEntries,
                                     running: runningToolIDs)
-        var target = id
+        var memberCenter: CGFloat?
         var expandedRun = false
+        var alreadyExpanded = false
         for row in grouped {
             if case .toolRun(let run) = row, run.entries.contains(where: { $0.id == id }) {
+                alreadyExpanded = chatExpansions.expandedToolRuns.contains(run.id)
                 if chatExpansions.expandedToolRuns.insert(run.id).inserted {
                     expandedRun = true
                 }
-                target = run.id
+                // A match inside a tool's collapsed body must reveal that body as well as the run.
+                chatExpansions.expandedTools.insert(id)
+                memberCenter = ChatRowModelBuilder.memberCenterOffset(run: run, entryID: id,
+                                                                      width: transcriptWidth)
                 break
             }
         }
-        scrollController.scrollTo(id: target, anchor: .center, animated: true)
-        if expandedRun {
-            DispatchQueue.main.async {
-                scrollController.scrollTo(id: id, anchor: .center, animated: true)
+        guard memberCenter != nil else {
+            scrollController.scrollTo(id: id, anchor: .center, animated: true)
+            return
+        }
+        // Expanding changes the run's measured height; yield one main-actor turn so the table has
+        // the committed height before the member-focused scroll lands. No fixed sleep.
+        if expandedRun && !alreadyExpanded {
+            Task { @MainActor in
+                await Task.yield()
+                scrollController.scrollTo(id: id, anchor: .center, animated: true,
+                                          memberCenterFromTop: memberCenter)
             }
+        } else {
+            scrollController.scrollTo(id: id, anchor: .center, animated: true,
+                                      memberCenterFromTop: memberCenter)
         }
     }
 
@@ -1201,6 +1359,14 @@ struct ConversationScreen: View {
                     if let entry { readAloud(text, for: entry) }
                 },
                 onStopReadAloud: { stopReadingAloud() },
+                onEditAndResend: { entry in
+                    guard entry.rowID != nil, model.selectedSessionID != nil,
+                          !model.isStreaming else { return }
+                    editEntryID = entry.rowID
+                    editText = entry.text
+                    editIdentity = currentIdentity
+                    openRoute(.edit)
+                },
                 onExpandApproval: { route = .approval },
                 onCardState: { rowID, state in
                     chatCardStates[rowID] = state
@@ -1859,17 +2025,21 @@ struct ConversationScreen: View {
     /// the host — resetting is a phone-side decision about what to continue from.
     private func resetConversation() async {
         Haptics.impact()
+        let target = currentIdentity
         // A bot the host serves resets *on the host* (`POST /v1/bots/{bot}/conversation/reset`):
         // the model makes the call, re-reads the conversation and refreshes the roster, so this
         // screen only follows the id it lands on. No local bookkeeping — the host's transcript
         // route is what says the pane is empty, and it is the same read a turn ending uses.
         if case .host = model.path(for: .sessionCreate, bot: bot.id) {
+            guard target == currentIdentity else { return }
             await model.resetConversation()
+            guard target == currentIdentity else { return }
             sessionID = model.selectedSessionID
             lastSeenRequestCount = model.pendingRequests.count
             isOpening = false
             return
         }
+        guard target == currentIdentity, target.botID == bot.id else { return }
         // Clears this bot's stored id and the thread on screen; the next open creates and
         // stores a new session, so the composer is disabled until that lands.
         model.resetEndlessSession(for: bot.id)

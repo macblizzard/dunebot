@@ -208,7 +208,15 @@ final class AppEnvironment: ObservableObject {
         store.host?.host ?? model.hostName
     }
 
+    /// Canonical local host identity: the paired origin, never its editable display label. Two
+    /// hosts may share a name, and a rename must not look like a host switch.
+    var hostOrigin: String {
+        store.host?.baseURL.absoluteString ?? ""
+    }
+
     var isPaired: Bool { store.host != nil }
+
+    var isCredentialRestorePending: Bool { store.credentialRestorePending }
 
     // MARK: - What the app shows before the list
 
@@ -236,7 +244,8 @@ final class AppEnvironment: ObservableObject {
     /// What the banner and the pill are allowed to say. An unpaired app is `.idle`, never
     /// "offline" — there is no host to be offline from.
     var visibleConnection: AppModel.Connection {
-        store.isPaired ? model.connection : .idle
+        guard store.isPaired else { return .idle }
+        return store.credentialRestorePending ? .connecting : model.connection
     }
 
     /// `AppModel.refreshLatency()` owns the measurement; the pill reads it, never invents
@@ -407,11 +416,57 @@ final class AppEnvironment: ObservableObject {
         // A launch with several hosts asks which one before dialling any: connecting the first
         // and hiding the rest is how an owner concludes the rest are gone.
         guard store.isPaired, !isHostChoicePending else { return }
+        if store.credentialRestorePending {
+            scheduleCredentialRestore()
+            return
+        }
+        await beginHostSession()
+    }
+
+    /// Start the wire and the background facts for the open host. Split from `start()` so a
+    /// credential restored after launch follows the exact same path.
+    private func beginHostSession() async {
+        guard store.isPaired, !isHostChoicePending else { return }
         isDisconnectedByUser = false
         await model.start()
         await loadBotFaces()
         await loadDevices()
         await model.refreshLatency()
+    }
+
+    private var credentialRestoreTask: Task<Void, Never>?
+
+    /// Retry a temporarily unavailable Keychain read without showing a login screen. The saved host
+    /// record is the verified local identity; the credential is only the network key. A bounded
+    /// retry covers protected-data becoming available shortly after launch, and foreground/
+    /// protected-data notifications call `restoreCredentialIfNeeded()` immediately.
+    private func scheduleCredentialRestore() {
+        guard credentialRestoreTask == nil, store.credentialRestorePending else { return }
+        credentialRestoreTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for _ in 0..<80 {
+                if Task.isCancelled { break }
+                if self.store.retryCredentialRestore() {
+                    await self.syncCredentials()
+                    await self.beginHostSession()
+                    break
+                }
+                if !self.store.credentialRestorePending { break }
+                try? await Task.sleep(nanoseconds: 150_000_000)
+            }
+            self.credentialRestoreTask = nil
+        }
+    }
+
+    /// Called when the app returns to the foreground or protected data becomes available.
+    func restoreCredentialIfNeeded() async {
+        guard store.credentialRestorePending else { return }
+        if store.retryCredentialRestore() {
+            await syncCredentials()
+            await beginHostSession()
+        } else if store.isPaired {
+            scheduleCredentialRestore()
+        }
     }
 
     // MARK: - Notifications
@@ -474,6 +529,10 @@ final class AppEnvironment: ObservableObject {
             isSignInPresented = true
             return
         }
+        if store.credentialRestorePending {
+            await restoreCredentialIfNeeded()
+            return
+        }
         isDisconnectedByUser = false
         await syncCredentials()
         // `retryConnection` keeps the open session selected across the reconnect.
@@ -496,7 +555,7 @@ final class AppEnvironment: ObservableObject {
     /// them behind any dead-socket timeout. Warming on foreground mints while the list is already
     /// on screen and the tap is still a moment away.
     func warmCredential() async {
-        guard let creds = await box.credentials() else { return }
+        guard !store.credentialRestorePending, let creds = await box.credentials() else { return }
         let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
         _ = try? await credential.bearer()
     }
@@ -652,6 +711,10 @@ final class AppEnvironment: ObservableObject {
         devicesError = nil
         isDisconnectedByUser = false
         await syncCredentials()
+        guard !store.credentialRestorePending else {
+            scheduleCredentialRestore()
+            return false
+        }
         Haptics.selection()
         await model.start()
         await loadBotFaces()
