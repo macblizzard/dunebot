@@ -500,7 +500,6 @@ struct ConversationScreen: View {
     @State private var renameIdentity: RouteIdentity?
     @State private var attachmentIdentity: RouteIdentity?
     @State private var editText = ""
-    @State private var editEntryID: String?
     @State private var editIdentity: RouteIdentity?
     @State private var showReplaceDraftConfirm = false
 
@@ -709,7 +708,6 @@ struct ConversationScreen: View {
             }
             HStack(spacing: 10) {
                 Button("Cancel") {
-                    editEntryID = nil
                     editIdentity = nil
                     route = nil
                 }
@@ -739,13 +737,11 @@ struct ConversationScreen: View {
         let target = editIdentity ?? currentIdentity
         guard target == currentIdentity, target.botID == bot.id,
               target.sessionID == model.selectedSessionID, !model.isStreaming else {
-            editEntryID = nil
             editIdentity = nil
             route = nil
             return
         }
         let text = editText
-        editEntryID = nil
         editIdentity = nil
         route = nil
         model.draft = text
@@ -1362,7 +1358,6 @@ struct ConversationScreen: View {
                 onEditAndResend: { entry in
                     guard entry.rowID != nil, model.selectedSessionID != nil,
                           !model.isStreaming else { return }
-                    editEntryID = entry.rowID
                     editText = entry.text
                     editIdentity = currentIdentity
                     openRoute(.edit)
