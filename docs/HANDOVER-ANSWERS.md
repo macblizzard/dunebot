@@ -78,8 +78,8 @@ in the workflow.
 
 ## 7. Release rhythm
 
-Latest published cut: **duned `0.11.38`** (tag `duned-v0.11.38`, 2026-12-08, all four binaries) and
-the reference host runs it. The next change under `duned/src/` or `duned/assets/` cuts `0.11.39`. The
+Latest published cut: **duned `0.11.70`** (tag `duned-v0.11.70`, 2026-12-27, all four binaries) with
+app **0.1.848 (build 848)**. The next change under `duned/src/` or `duned/assets/` cuts `0.11.71`. The
 app's build number is its own (`v0.1.<n>`, bumped by whoever ships that app build) and does not move
 the service. The rules around them:
 

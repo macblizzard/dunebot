@@ -8,7 +8,7 @@ Run AI agents on your own host and work with them from the browser, macOS, or iO
 
 [Get started](#get-started) · [Harnesses](#agent-harnesses) · [Documentation](https://dunebot.app/docs/) · [Releases](https://github.com/macblizzard/dunebot-releases/releases)
 
-**Current releases (16 Dec 2026):** the web app ships with host service `duned 0.11.48`. The current published macOS and iOS app is `0.1.784` (build `784`); the next build, `0.1.785` (build `785`), is prepared but not yet published. [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.48) · [All releases](https://github.com/macblizzard/dunebot-releases/releases)
+**Current releases (28 Dec 2026):** the web app ships with host service `duned 0.11.70`. The current published macOS and iOS app is `0.1.848` (build `848`). This cut brings the phone and Mac UI/UX accessibility pass, Find in a conversation, the More hub (Jobs, Usage, Status, Tasks, Artifacts), queued messages behind a turn, Share chat export, and faster transcript rendering. [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.70) · [Apple app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.848) · [All releases](https://github.com/macblizzard/dunebot-releases/releases)
 
 ![MIT licensed](https://img.shields.io/badge/license-MIT-blue) ![Apple client requirements](https://img.shields.io/badge/Apple%20clients-macOS%2014%2B%20%7C%20iOS%2017%2B-black)
 
@@ -20,13 +20,14 @@ Run AI agents on your own host and work with them from the browser, macOS, or iO
 | --- | --- |
 | **Run a fleet of bots** | Give bots their own instructions, skills, conversations, and workspaces. Pick a harness and configure its provider and model. |
 | **Keep its own memory** | Each bot replays its own memory document every turn and can edit it mid-turn with a `memory` tool. The Memory pane saves the same document. |
-| **Work across devices** | Open the built-in web app or connect the native macOS and iOS apps. Follow streaming responses and tool activity. Native clients also offer bot rooms and message reactions. |
+| **Work across devices** | Open the built-in web app or connect the native macOS and iOS apps. Follow streaming responses and tool activity. Native clients also offer bot rooms, message reactions, Find in a conversation, quoting, and Share chat export as Markdown, HTML or JSON. |
 | **Work with files** | Send images, PDFs, Word documents, and Excel spreadsheets, including while a turn is running. A harness that negotiates image input receives an `image_blocks` content block; otherwise the host sends a `text_fallback` notice naming the host path, and the bot can still read the file through its tools. Open files the bot returns from the conversation. In the Library, read Markdown as formatted text and preview PDFs without leaving the app. |
-| **Review actions and answer questions** | Respond to permission requests and owner questions, or send a correction, while a turn is running. A correction can carry the same pictures and files as a first message. Supported clients render interactive cards for approvals, task progress, and email drafts. |
+| **Review actions and answer questions** | Respond to permission requests and owner questions, or send a correction, while a turn is running. A correction can carry the same pictures and files as a first message. Supported clients render interactive cards for approvals, task progress, and email drafts; a card choice acts silently as the bot's next instruction, with its resolved tick remembered across reloads. |
 | **Give a bot a computer** | Run a desktop and Chromium on a host with the required packages, or grant access to a paired Mac for computer use. The bot's Chromium loads the sign-in extension, so a login from a credential card is typed into the page and the bot is told only that it worked. |
-| **Schedule recurring work** | Configure routines for repeat tasks and manage bot notes and instructions. Availability and controls vary by backend and client. |
+| **Schedule recurring work** | Configure routines for repeat tasks and manage bot notes and instructions. The Jobs hub groups every bot's schedules, run history and errors in one place. |
+| **See the host at a glance** | The More hub collects Jobs, token usage and cost, host Status, shared Tasks, workspace Artifacts and Settings in one searchable grid on both apps. |
 | **Connect external services** | Connect Gmail, Google Calendar, Drive, Docs, Sheets, Maps, Cloudflare, and Vercel through your own Composio configuration. |
-| **Use native device features** | Dictate prompts and play replies with host speech services, follow a turn in an iPhone Live Activity, or keep a bot on your Mac desktop as an animated pet. |
+| **Use native device features** | Dictate prompts and play replies with host speech services, follow a turn in an iPhone Live Activity, share text or links into Dunebot from another iPhone app, or keep a bot on your Mac desktop as an animated pet. |
 | **Move bots between hosts** | Export and restore bot configuration and content, or use the import workflow to bring bots from another platform. |
 
 DuneBot itself is free under the MIT license. Model inference and connected services follow the terms and pricing of the providers you configure.
