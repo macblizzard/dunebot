@@ -10,17 +10,22 @@ struct QueuedStrip: View {
     let onEdit: (TranscriptEntry) -> Void
     let onSendNow: (TranscriptEntry) -> Void
     let onDelete: (TranscriptEntry) -> Void
+    /// While a queue operation or reconcile is in flight, or the cache is offline, every remote
+    /// queue control is disabled so a tap cannot double-remove or double-promote.
+    var busy: Bool = false
+    /// Queued rows painted from local cache; still readable, never a live claim.
+    var cached: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.system(size: 11, weight: .semibold))
-                Text("QUEUED · \(entries.count)")
+                Text(cached ? "CACHED QUEUE · \(entries.count)" : "QUEUED · \(entries.count)")
                     .font(TypeScale.font(TypeScale.caption, weight: .semibold))
                     .tracking(0.5)
                 Spacer(minLength: 0)
-                Text("Waiting behind this turn")
+                Text(cached ? "Reconnect to change" : (busy ? "Updating queue…" : "Waiting behind this turn"))
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textTertiary)
             }
@@ -46,6 +51,7 @@ struct QueuedStrip: View {
                     }
                     .buttonStyle(.plain)
                     .duneFocusQuiet()
+                    .disabled(busy || cached)
                     .accessibilityLabel("Edit queued message")
                     Button {
                         onSendNow(entry)
@@ -55,6 +61,7 @@ struct QueuedStrip: View {
                     }
                     .buttonStyle(.plain)
                     .duneFocusQuiet()
+                    .disabled(busy || cached)
                     .accessibilityLabel("Send queued message now")
                     Button {
                         onDelete(entry)
@@ -64,6 +71,7 @@ struct QueuedStrip: View {
                     }
                     .buttonStyle(.plain)
                     .duneFocusQuiet()
+                    .disabled(busy || cached)
                     .accessibilityLabel("Delete queued message")
                 }
                 .foregroundStyle(Tokens.textSecondary)

@@ -50,7 +50,8 @@ class O01FalseLoginAndCredentialRestore(unittest.TestCase):
     def test_environment_retries_without_showing_login_and_exposits_pending(self) -> None:
         env = read("Apps", "DuneMobile", "App", "AppEnvironment.swift")
         self.assertIn("var isCredentialRestorePending: Bool { store.credentialRestorePending }", env)
-        self.assertIn("return store.credentialRestorePending ? .connecting : model.connection", env)
+        self.assertIn("if store.credentialRestorePending { return .connecting }", env)
+        self.assertIn("if model.connection.isLive, model.hostAuthorization == .unknown, model.botEvents != nil {", env)
         self.assertIn("private func scheduleCredentialRestore()", env)
         self.assertIn("func restoreCredentialIfNeeded() async", env)
         self.assertIn("if store.credentialRestorePending {\n            scheduleCredentialRestore()\n            return\n        }", env)

@@ -64,7 +64,7 @@ class TheHostOwnsTheGroups(unittest.TestCase):
         self.assertIn("await loadBotCategories()", MODEL.split("private func writeBotCategories", 1)[1])
 
     def test_the_last_document_is_cached_per_host_and_read_before_the_wire(self) -> None:
-        self.assertIn('private var botCategoriesKey: String { "dunebot.botCategories.\\(hostName)" }', MODEL)
+        self.assertIn('private var botCategoriesKey: String { "dunebot.botCategories.\\(storageScope)" }', MODEL)
         self.assertIn("loadCachedBotCategories()", MODEL.split("public init(client:", 1)[1])
         # Offline is a read cache, never a second place a group can be created.
         self.assertIn("guard let data = Self.defaults.data(forKey: botCategoriesKey)", MODEL)

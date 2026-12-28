@@ -362,9 +362,10 @@ class TwoHostsKeepTheirOwnState(unittest.TestCase):
         # Phone: one model, re-pointed when the host changes.
         self.assertIn("public func pointCache(at host: String, name: String? = nil)", APP_MODEL)
         self.assertIn("private var diskCache: DuneCacheStore", APP_MODEL)
-        self.assertIn("model.pointCache(at: record.baseURL.absoluteString, name: record.displayName)",
+        self.assertIn("model.pointCache(at: record.cacheScope, name: record.displayName)",
                       MOBILE_ENV)
-        self.assertIn("model.pointCache(at: base.absoluteString, name: host.displayName)", MOBILE_ENV)
+        self.assertIn("model.pointCache(at: store.host?.cacheScope ?? host.cacheScope, name: host.displayName)", MOBILE_ENV)
+        self.assertIn("var cacheScope: String {", MOBILE_HOST)
 
     def test_switching_is_a_credential_switch_not_a_rebuild(self):
         mac = block(MAC_STORE, "func activate(_ record: PairingAddress) async -> Bool", "/// The picker's tap")

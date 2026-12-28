@@ -161,6 +161,21 @@ public actor DuneCacheStore {
         return write(trimmed.document, to: chatListURL)
     }
 
+    /// Store the host-owned category definitions with the same roster snapshot, so a cold
+    /// launch restores bots and groups from one coherent document. The document is rewritten
+    /// atomically; only the category document is compared for redundancy with the existing one.
+    @discardableResult
+    public func storeCategories(_ categories: BotCategoryState) -> Bool {
+        prepare()
+        let existing = loadChatList()
+        guard existing?.categories != categories else { return false }
+        var document = existing ?? CachedChatList()
+        document.schema = CachedChatList.currentSchema
+        document.savedAt = clock().timeIntervalSince1970
+        document.categories = categories
+        return write(document, to: chatListURL)
+    }
+
     /// Store the preview/unread snapshot — the rows the bridge reads off the host's message table.
     ///
     /// Previews are per chat, so they are trimmed with the rows: a preview for a chat the limit has

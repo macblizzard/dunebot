@@ -55,6 +55,23 @@ final class ScriptedHost: HostClientProtocol, @unchecked Sendable {
     /// on a bot nobody is looking at rewrites this and calls `loadBotPreviews()`.
     var previewFeed = BotPreviewFeed()
 
+    /// Queue endpoint script (I01): errors and a call log so tests can prove delete/promote
+    /// operations are addressed to the captured row and never accidentally become a send.
+    var queueDeleteError: Error?
+    var queuePromoteError: Error?
+    private(set) var queueDeletes: [(bot: String, row: Int64)] = []
+    private(set) var queuePromotes: [(bot: String, row: Int64)] = []
+
+    func deleteQueuedMessage(bot: String, row: Int64) async throws {
+        queueDeletes.append((bot, row))
+        if let queueDeleteError { throw queueDeleteError }
+    }
+
+    func sendQueuedMessageNow(bot: String, row: Int64) async throws {
+        queuePromotes.append((bot, row))
+        if let queuePromoteError { throw queuePromoteError }
+    }
+
     func previews() async throws -> [String: BotConversationPreview] { previewFeed.previews }
 
     func previews(since marks: [String: Double]) async throws -> BotPreviewFeed { previewFeed }

@@ -53,6 +53,22 @@ struct PairedHost: Codable, Equatable, Identifiable {
     /// Which way this phone got in.
     var credentialKind: Kind { kind ?? (account == nil ? .device : .account) }
 
+    /// Stable non-secret scope for this identity's private on-device caches: canonical origin plus
+    /// the authenticated account name (or the paired device identity when there is no account).
+    /// Another account on the same origin (or a re-pair) gets its own directory, so cached chats,
+    /// previews, category state and attachments can never cross accounts.
+    var cacheScope: String {
+        let origin = baseURL.absoluteString
+        switch credentialKind {
+        case .account:
+            let name = account?.username?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let who = name.isEmpty ? (account?.sessionID ?? "account") : name
+            return origin + "#account:" + who
+        case .device:
+            return origin + "#device:" + deviceID
+        }
+    }
+
     var id: String { deviceID }
 
     /// The name this host goes by: the owner's, when they gave it one, and otherwise the first DNS

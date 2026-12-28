@@ -12,6 +12,23 @@ public enum AttachmentImageStore {
     private static let folder = "attachment-images"
     /// Enough for a long conversation's worth of pictures, small enough to stay a cache.
     private static let keep = 240
+    private static let scopeLock = NSLock()
+    private static var scope = ""
+
+    /// Namespace the image cache by the current host/account scope. Called on every host switch/
+    /// sign-in; clears the memory tier so another account's bytes are never served by key.
+    public static func setScope(_ value: String) {
+        scopeLock.lock()
+        scope = value
+        scopeLock.unlock()
+        AttachmentByteCache.removeAll()
+    }
+
+    private static var currentScope: String {
+        scopeLock.lock()
+        defer { scopeLock.unlock() }
+        return scope
+    }
 
     /// Records the bytes under the name the host will quote in the transcript.
     public static func save(_ data: Data, as name: String) {
@@ -52,7 +69,11 @@ public enum AttachmentImageStore {
     private static func directory() -> URL? {
         guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
         else { return nil }
-        let directory = caches.appendingPathComponent(folder, isDirectory: true)
+        var directory = caches.appendingPathComponent(folder, isDirectory: true)
+        let activeScope = currentScope
+        if !activeScope.isEmpty {
+            directory = directory.appendingPathComponent(CacheKey.fileName(for: activeScope), isDirectory: true)
+        }
         if !FileManager.default.fileExists(atPath: directory.path) {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }

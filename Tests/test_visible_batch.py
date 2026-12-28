@@ -49,7 +49,9 @@ class VisibleBatchTests(unittest.TestCase):
 
     def test_queue_strip_and_host_queue_routes(self) -> None:
         strip = read("Apps/DuneMobile/Views/QueuedStrip.swift")
-        self.assertIn('Text("QUEUED · \\(entries.count)")', strip)
+        self.assertIn('"CACHED QUEUE · \\(entries.count)"', strip)
+        self.assertIn('"QUEUED · \\(entries.count)"', strip)
+        self.assertIn(".disabled(busy || cached)", strip)
         self.assertIn('accessibilityLabel("Edit queued message")', strip)
         self.assertIn('accessibilityLabel("Send queued message now")', strip)
         self.assertIn('accessibilityLabel("Delete queued message")', strip)

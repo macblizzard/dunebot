@@ -185,7 +185,7 @@ final class AppEnvironment: ObservableObject {
         // The first host the app opens is the one the cache is namespaced by; `activate` re-points
         // it when the owner picks another, so two hosts are two directories.
         if let open = self.store.host {
-            self.model.pointCache(at: open.baseURL.absoluteString)
+            self.model.pointCache(at: open.cacheScope, name: open.displayName)
         }
         // A launch with more than one saved host asks which one first. Set here rather than in a
         // view: it is a fact about what is stored, not about what has been drawn.
@@ -245,7 +245,13 @@ final class AppEnvironment: ObservableObject {
     /// "offline" — there is no host to be offline from.
     var visibleConnection: AppModel.Connection {
         guard store.isPaired else { return .idle }
-        return store.credentialRestorePending ? .connecting : model.connection
+        if store.credentialRestorePending { return .connecting }
+        // A public health 200 is not authenticated readiness yet: show the debounced connecting
+        // state until an authenticated host route answers, so no "direct" claim precedes it.
+        if model.connection.isLive, model.hostAuthorization == .unknown, model.botEvents != nil {
+            return .connecting
+        }
+        return model.connection
     }
 
     /// `AppModel.refreshLatency()` owns the measurement; the pill reads it, never invents
@@ -612,7 +618,7 @@ final class AppEnvironment: ObservableObject {
             devicesError = nil
             isDisconnectedByUser = false
             // This is the host on screen now: its own cache directory, and no picker waiting.
-            model.pointCache(at: base.absoluteString, name: host.displayName)
+            model.pointCache(at: store.host?.cacheScope ?? host.cacheScope, name: host.displayName)
             isHostChoicePending = false
             connectPrefill = nil
             isAddHostPresented = false
@@ -702,7 +708,7 @@ final class AppEnvironment: ObservableObject {
         // still presenting host A while the phone says host B is the one thing this must not do.
         await model.stop()
         store.activate(record)
-        model.pointCache(at: record.baseURL.absoluteString, name: record.displayName)
+        model.pointCache(at: record.cacheScope, name: record.displayName)
         iconGeneration += 1
         botFaces = [:]
         botAvatars = [:]

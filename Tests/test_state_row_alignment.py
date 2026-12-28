@@ -154,9 +154,10 @@ class TheStateRowIsOneLine(unittest.TestCase):
     # -- one row, two shells ---------------------------------------------------------------------
 
     def test_both_shells_draw_this_one_row(self) -> None:
-        for shell, name in ((MAC_SCROLL, "Mac"), (PHONE_MARKDOWN, "phone")):
-            self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)", shell,
-                          f"the {name} shell no longer draws the state row this file guards")
+        self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)",
+                      MAC_SCROLL)
+        self.assertIn("step: step, stepToken: stepToken)", PHONE_MARKDOWN,
+                      "the phone shell draws the state row plus the active call's token")
 
 
 if __name__ == "__main__":

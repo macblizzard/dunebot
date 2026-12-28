@@ -10,6 +10,8 @@ struct ChatTableRow: Identifiable {
     let fingerprint: String
     let layoutFingerprint: String
     let height: CGFloat
+    /// Visual content height below the row's top gap; Find compares this with ToolCardLayout.
+    let contentHeight: CGFloat
     let anchorIDs: [String]
     let view: AnyView
 
@@ -487,7 +489,9 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         guard pendingRows == nil, !isApplying,
               let table = tableView, !table.isTracking, !table.isDragging, !table.isDecelerating,
               let index = rowIndex(containing: anchor) else { return nil }
-        return heightTable[rows[index].id] ?? rows[index].height
+        // Find's ToolCardLayout height is the visual content height, not `gap + contentHeight`.
+        // Comparing the table's full row height to it made the exact-member wait never satisfy.
+        return rows[index].contentHeight
     }
 
     private func finishApply() {

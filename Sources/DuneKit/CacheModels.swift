@@ -282,6 +282,10 @@ public struct CachedBot: Codable, Hashable, Sendable {
     public var label: String
     public var avatarInitials: String
     public var description: String?
+    /// The owner's group for this bot on a host-owned grouping. Optional so a document written
+    /// before this field existed still decodes; after the next fresh roster it is preserved and
+    /// the cached home can draw the real groups on the first frame instead of "Uncategorized".
+    public var category: String?
 
     public init(bot: Bot) {
         id = bot.id
@@ -290,11 +294,12 @@ public struct CachedBot: Codable, Hashable, Sendable {
         label = bot.label
         avatarInitials = bot.avatarInitials
         description = bot.description
+        category = bot.category
     }
 
     public var bot: Bot {
         Bot(id: id, name: name, displayName: displayName, label: label,
-            avatarInitials: avatarInitials, description: description)
+            avatarInitials: avatarInitials, description: description, category: category)
     }
 }
 
@@ -329,17 +334,22 @@ public struct CachedChatList: Codable, Sendable {
     /// painted from the cache: a badge is a claim about right now, and a stale one is a lie the user
     /// reads as "something arrived".
     public var unread: [String: Int]
+    /// The category definitions/order last answered for this host, stored with the roster so the
+    /// first frame draws bots and their groups from one coherent snapshot.
+    public var categories: BotCategoryState?
 
     public init(schema: Int = CachedChatList.currentSchema,
                 savedAt: Double = 0,
                 bots: [CachedBot] = [],
                 previews: [String: CachedPreview] = [:],
-                unread: [String: Int] = [:]) {
+                unread: [String: Int] = [:],
+                categories: BotCategoryState? = nil) {
         self.schema = schema
         self.savedAt = savedAt
         self.bots = bots
         self.previews = previews
         self.unread = unread
+        self.categories = categories
     }
 }
 

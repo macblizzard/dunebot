@@ -444,6 +444,13 @@ struct ConversationScreen: View {
             }
         }
         .onChange(of: app.hostOrigin) { _, _ in
+            model.clearQueueActionFailure()
+        }
+        .onChange(of: model.queuedEditedText) { _, text in
+            guard let text = model.consumeQueuedEditedText(), !text.isEmpty else { return }
+            adoptQueuedText(text)
+        }
+        .onChange(of: app.hostOrigin) { _, _ in
             // A re-pair or host switch changes the endpoint the controller may talk to — and must
             // not leave a conversation making requests to the host that just went away. Keyed by
             // the origin, not the display name: a host rename does not restart voice.
@@ -510,6 +517,9 @@ struct ConversationScreen: View {
     @State private var editText = ""
     @State private var editIdentity: RouteIdentity?
     @State private var showReplaceDraftConfirm = false
+    /// Text from a successful queued-message Edit or an explicit "Copy as new message" that will
+    /// replace a non-empty draft only after the person confirms. Never written automatically then.
+    @State private var queuedReplacement: String?
 
     private var currentIdentity: RouteIdentity {
         RouteIdentity(origin: app.hostOrigin, botID: model.selectedBotID ?? bot.id,
@@ -659,12 +669,20 @@ struct ConversationScreen: View {
         .confirmationDialog("Replace your current draft?",
                             isPresented: $showReplaceDraftConfirm,
                             titleVisibility: .visible) {
-            Button("Replace draft") { applyEditedText() }
+            Button("Replace draft") {
+                if let replacement = queuedReplacement {
+                    queuedReplacement = nil
+                    model.draft = replacement
+                    composerFocused = true
+                } else {
+                    applyEditedText()
+                }
+            }
             .duneFocusQuiet()
-            Button("Keep editing", role: .cancel) {}
+            Button("Keep editing", role: .cancel) { queuedReplacement = nil }
             .duneFocusQuiet()
         } message: {
-            Text("The edited message will replace the unsent text in the composer. The original message stays in the transcript.")
+            Text("The new text will replace the unsent text in the composer. Your current draft is kept until you confirm.")
         }
         .confirmationDialog("Reset this conversation?",
                             isPresented: $showResetConfirm,
@@ -1353,6 +1371,7 @@ struct ConversationScreen: View {
         let liveText = model.visibleStreamingText
         let activeToolIDs = runningToolIDs
         let liveToolPhrase = model.currentLiveTool?.phrase
+        let liveToolToken = model.currentLiveTool?.id
         let rows = chatRowModels(visibleTranscript: visibleTranscript, liveText: liveText,
                                  runningToolIDs: activeToolIDs, liveToolPhrase: liveToolPhrase,
                                  measurementEnvironment: measurementEnvironment)
@@ -1387,6 +1406,7 @@ struct ConversationScreen: View {
                 streamingText: row.id == Self.streamingSearchID ? liveText : "",
                 runningToolIDs: activeToolIDs,
                 liveToolPhrase: row.id == Self.streamingSearchID ? liveToolPhrase : nil,
+                liveToolToken: row.id == Self.streamingSearchID ? liveToolToken : nil,
                 readAloudIsActive: entry.map { readAloudEntryID == $0.id } ?? false,
                 onReadAloud: { text in
                     if let entry { readAloud(text, for: entry) }
@@ -1418,6 +1438,7 @@ struct ConversationScreen: View {
                                 fingerprint: "\(row.fingerprint)|\(layoutFingerprint)",
                                 layoutFingerprint: layoutFingerprint,
                                 height: row.height,
+                                contentHeight: row.layout.contentHeight,
                                 anchorIDs: row.anchorIDs,
                                 view: AnyView(view))
         }
@@ -1725,7 +1746,9 @@ struct ConversationScreen: View {
             // The open did not finish inside its deadline, or the host refused it. This is *the*
             // difference between "stuck for 20 seconds" and "this screen is waiting, and here is
             // the tap that asks again" — the cached rows are still behind it.
-            if let failure = model.openFailure, failure.botID == bot.id {
+            if let failure = model.queueActionFailure {
+                queueActionFailureBar(failure)
+            } else if let failure = model.openFailure, failure.botID == bot.id {
                 openFailureBar(failure)
             } else if let error = model.lastSendError {
                 sendErrorBar(error)
@@ -1733,13 +1756,11 @@ struct ConversationScreen: View {
 
             if !model.queuedEntries.isEmpty {
                 QueuedStrip(entries: model.queuedEntries,
-                            onEdit: { entry in
-                                model.draft = entry.text
-                                composerFocused = true
-                                Task { await model.cancelQueued(entry) }
-                            },
+                            onEdit: { entry in Task { await model.editQueuedMessage(entry) } },
                             onSendNow: { entry in Task { await model.sendQueuedNow(entry) } },
-                            onDelete: { entry in Task { await model.cancelQueued(entry) } })
+                            onDelete: { entry in Task { await model.cancelQueued(entry) } },
+                            busy: model.queueOperationInFlight != nil || !model.canPerformRemoteActions,
+                            cached: !model.canPerformRemoteActions)
             }
 
             // Waiting approvals and questions live here, docked above the composer, instead of
@@ -1973,6 +1994,73 @@ struct ConversationScreen: View {
             .padding(.top, 4)
         }
         .accessibilityLabel("Pending attachments")
+    }
+
+    /// Put an edited queued message (or an explicit copy) into the composer. A non-empty current
+    /// draft is never replaced silently: the person confirms in the shared dialog.
+    private func adoptQueuedText(_ text: String) {
+        let existing = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if existing.isEmpty || model.draft == text {
+            model.draft = text
+            composerFocused = true
+        } else {
+            queuedReplacement = text
+            showReplaceDraftConfirm = true
+        }
+    }
+
+    /// Queue operations have their own error slot: the generic Retry below sends the composer
+    /// draft and is never wired to a queue operation.
+    private func queueActionFailureBar(_ failure: AppModel.QueueActionFailure) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Tokens.danger)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(failure.message)
+                        .font(TypeScale.font(TypeScale.sm, weight: .semibold))
+                        .foregroundStyle(Tokens.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail = failure.detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 8)
+                TextButton("Dismiss", tone: Tokens.textMuted) {
+                    model.clearQueueActionFailure()
+                }
+            }
+            HStack(spacing: 14) {
+                if let copy = failure.copyText, !copy.isEmpty {
+                    TextButton("Copy as new message", tone: Tokens.accentText) {
+                        adoptQueuedText(copy)
+                    }
+                    .accessibilityIdentifier("queueFailure.copyAsNew")
+                }
+                if failure.canRefresh {
+                    TextButton("Refresh queue", tone: Tokens.accentText) {
+                        Task { await model.refreshQueueAction() }
+                    }
+                    .accessibilityIdentifier("queueFailure.refresh")
+                }
+                if let label = failure.retryLabel {
+                    TextButton(label, tone: Tokens.accentText) {
+                        Task { await model.retryQueueAction() }
+                    }
+                    .disabled(model.queueOperationInFlight != nil)
+                    .accessibilityIdentifier("queueFailure.retry")
+                }
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tokens.dangerSoft)
+        .accessibilityIdentifier("queueActionFailureBar")
     }
 
     private func sendErrorBar(_ error: String) -> some View {

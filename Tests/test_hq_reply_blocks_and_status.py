@@ -128,8 +128,8 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
                      "Apps/DuneMac/Conversation/TranscriptScroll.swift"):
             source = read(path)
             self.assertNotIn("TurnStatusLine(activity: activity", source, path)
-            self.assertEqual(source.count("WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)"),
-                             1, path)
+            self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color, clock: clock,", source, path)
+            self.assertEqual(source.count("step: step"), 1, path)
 
     def test_the_run_group_header_does_not_repeat_the_status_line(self) -> None:
         # The folded run's header is a count, not a second status row: no face and no phrase there,
@@ -153,9 +153,9 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
     def test_a_live_call_is_held_for_a_second_and_kept_between_calls(self) -> None:
         row = read("Sources/DuneUI/WorkingStatus.swift")
         self.assertIn("public static let minimumDwell: TimeInterval = 1.0", row)
-        self.assertIn("await holdStep(step)", row)
-        self.assertIn("let wait = reel.offer(next, at: Date())", row)
-        self.assertIn("reel.accept(next, at: Date())", row)
+        self.assertIn("await holdStep(step, token: stepToken)", row)
+        self.assertIn("let wait = reel.offer(next, token: token, at: Date())", row)
+        self.assertIn("reel.accept(next, token: token, at: Date())", row)
         self.assertIn("WorkingStatus.line(for: activity, step: reel.shown)", row)
         self.assertIn("if WorkingStatus.isTerminal(now) { reel.clear() }", row)
         self.assertIn("public struct WorkingStepReel: Equatable, Sendable", row)

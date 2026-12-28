@@ -92,7 +92,8 @@ class S02OfflineReading(unittest.TestCase):
 
     def test_offline_sends_are_blocked_and_explained(self) -> None:
         send = between(self.MODEL, "public func send() async {", "public func ")
-        self.assertIn("if isOffline || (botEvents != nil && connection != .connected && connection != .idle)", send)
+        self.assertIn("if !canPerformRemoteActions {", send)
+        self.assertIn("public var canPerformRemoteActions: Bool", self.MODEL)
         self.assertIn("read-only until the host reconnects", send)
         self.assertIn("public var isOffline: Bool", self.MODEL)
 
@@ -112,7 +113,7 @@ class S03BoundedReconnect(unittest.TestCase):
         self.assertIn("private static let reconnectMaxCooldown: TimeInterval = 300", self.MODEL)
         recovery = between(self.MODEL, "private func scheduleLaunchRecovery() {",
                            "/// The one place a socket transition may touch the connection.")
-        self.assertIn("let burstDeadline = Date().addingTimeInterval(Self.launchRecoveryWindow)", recovery)
+        self.assertIn("let burstDeadline = ContinuousClock.now.advanced(by: .seconds(Self.launchRecoveryWindow))", recovery)
         self.assertIn("for delay in Self.reconnectBackoff {", recovery)
         self.assertIn("try? await Task.sleep(for: .seconds(wait))", recovery)
         self.assertIn("self.nextReconnectAt = Date().addingTimeInterval(wait)", recovery)
@@ -188,7 +189,7 @@ class S10TruthfulStatus(unittest.TestCase):
     ROWS = read("Apps", "DuneMobile", "Chat", "ChatRowModel.swift")
 
     def test_no_running_call_clears_the_old_phrase(self) -> None:
-        hold = between(self.STATUS, "private func holdStep(_ step: String?) async {", "public static func trimmedStep")
+        hold = between(self.STATUS, "private func holdStep(_ step: String?, token: String? = nil) async {", "public static func trimmedStep")
         self.assertIn("reel.clear()", hold)
         self.assertIn("if candidate == shown", self.STATUS)
         self.assertNotIn("guard let candidate, !candidate.isEmpty else { return 0 }", self.STATUS)

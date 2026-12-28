@@ -23,6 +23,7 @@ struct ChatRowView: View {
     var streamingText: String = ""
     var runningToolIDs: Set<String> = []
     var liveToolPhrase: String? = nil
+    var liveToolToken: String? = nil
     var readAloudIsActive: Bool = false
     var onReadAloud: (String) -> Void = { _ in }
     var onStopReadAloud: () -> Void = {}
@@ -916,7 +917,8 @@ struct ChatRowView: View {
                                   color: app.model.selectedBot.flatMap { app.botFaces[$0.id]?.raw },
                                   activity: activity,
                                   clock: clock,
-                                  step: liveToolPhrase)
+                                  step: liveToolPhrase,
+                                  stepToken: liveToolToken)
         }
             .padding(.horizontal, Geometry.chatGutter)
             .padding(.top, row.layout.gap)

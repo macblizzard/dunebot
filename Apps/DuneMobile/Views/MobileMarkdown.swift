@@ -363,6 +363,8 @@ struct MobileStreamingBubble: View {
     /// `AppModel.currentLiveTool?.phrase`. While it is here, the status row beside the face says
     /// what the bot is doing rather than only that it is working.
     var step: String? = nil
+    /// The live call id behind `step`; a different id replaces the phrase immediately.
+    var stepToken: String? = nil
 
     @State private var markdown = IncrementalMarkdown()
     @State private var caretOn = false
@@ -373,7 +375,8 @@ struct MobileStreamingBubble: View {
             // One status row for the whole turn: the face, the state or the call in flight, and
             // the clock. It stays the same view from the first moment to the last so the state
             // word and the live tool line never swap places or fight each other.
-            WorkingStatus(bot: bot, activity: activity, color: color, clock: clock, step: step)
+            WorkingStatus(bot: bot, activity: activity, color: color, clock: clock,
+                          step: step, stepToken: stepToken)
             if !markdown.blocks.isEmpty {
                 MobileMarkdownText(blocks: markdown.blocks)
                     .textSelection(.enabled)

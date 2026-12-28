@@ -34,6 +34,16 @@ final class WorkingStatusLineTests: XCTestCase {
         XCTAssertEqual(reel.shown, "reading c.swift")
     }
 
+    func testADifferentActiveCallReplacesThePhraseImmediately() {
+        var reel = WorkingStepReel()
+        let t0 = Date(timeIntervalSince1970: 300)
+        reel.offer("running npm test", token: "call-a", at: t0)
+        // A different call finishing/starting is not a phrase refresh of the same call: dwell may
+        // not keep call A's completed phrase while call B is already the active representative.
+        XCTAssertEqual(reel.offer("reading package.json", token: "call-b", at: t0.addingTimeInterval(0.1)), 0)
+        XCTAssertEqual(reel.shown, "reading package.json")
+    }
+
     func testAFinishedCallIsNeverHeldAsCurrent() {
         var reel = WorkingStepReel()
         let t0 = Date(timeIntervalSince1970: 200)

@@ -63,7 +63,18 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    public enum HostAuthorization: Equatable, Sendable {
+        /// A health 200 only proves the daemon is up; no authenticated route has answered yet.
+        case unknown
+        /// An authenticated host route has answered for this scope.
+        case authorized
+        /// The host answered 401/403 for the current credential. Stop automatic retries; the
+        /// account sign-in flow owns recovery. Cached reading stays off for private content.
+        case authRequired
+    }
+
     @Published public private(set) var connection: Connection = .idle
+    @Published public private(set) var hostAuthorization: HostAuthorization = .unknown
     @Published public private(set) var hostName: String = "dunebot"
     /// Round-trip time of the last `ping`, for the connection chip.
     @Published public private(set) var latencyMS: Int?
@@ -94,6 +105,7 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var cachedTranscriptSavedAt: Date?
     /// When the bounded reconnect coordinator will next probe, if it is waiting out a cooldown.
     @Published public private(set) var nextReconnectAt: Date?
+    private var probeWasPermanentFailure = false
     /// The bot whose sessions and transcript are on screen. `nil` means "not chosen yet", which
     /// is also what an unscoped `session.list` means.
     @Published public private(set) var selectedBotID: String? {
@@ -695,6 +707,9 @@ public final class AppModel: ObservableObject {
     /// chosen when one is opened: two hosts mean two copies, and a transcript from one can never be
     /// painted over the other's. `pointCache(at:)` is the one move between them.
     private var diskCache: DuneCacheStore
+    /// Scope for local preferences/pins/read marks/drafts (origin+account via pointCache; the
+    /// hostName in unit tests). Kept separate from the editable display label.
+    private var storageScope: String
     private var localRosterHydrated = false
     private var localRosterGeneration = 0
     private var rosterReadFailed = false
@@ -973,6 +988,84 @@ public final class AppModel: ObservableObject {
     /// Set when a send failed, so the UI can offer "retry" instead of losing the draft.
     @Published public private(set) var lastSendError: String?
 
+    // MARK: Queue action state (I01)
+
+    public enum QueueActionKind: String, Sendable, Equatable {
+        case edit, delete, promote
+    }
+
+    public struct QueueOperationInFlight: Equatable, Sendable {
+        public let kind: QueueActionKind
+        public let row: Int64
+        public let entryID: String
+        public let token: UUID
+    }
+
+    /// A queue operation's own failure/notice state. Never placed in `lastSendError`, whose Retry
+    /// sends the composer draft: one failed removal must never turn into a duplicate send.
+    public struct QueueActionFailure: Identifiable, Equatable, Sendable {
+        public let id: UUID
+        public let kind: QueueActionKind
+        /// Human-readable primary sentence, never truncated by the view.
+        public let message: String
+        /// The host's own sentence, kept separate and readable.
+        public let detail: String?
+        /// Label for an explicitly safe retry, e.g. "Retry removal"; nil means no retry button.
+        public let retryLabel: String?
+        public let canRefresh: Bool
+        /// Text the person may explicitly copy into the composer as a new message (never automatic).
+        public let copyText: String?
+        public init(id: UUID = UUID(), kind: QueueActionKind, message: String, detail: String?,
+                    retryLabel: String?, canRefresh: Bool, copyText: String?) {
+            self.id = id
+            self.kind = kind
+            self.message = message
+            self.detail = detail
+            self.retryLabel = retryLabel
+            self.canRefresh = canRefresh
+            self.copyText = copyText
+        }
+        public var canRetry: Bool { retryLabel != nil }
+    }
+
+    @Published public private(set) var queueActionFailure: QueueActionFailure?
+    @Published public private(set) var queueOperationInFlight: QueueOperationInFlight?
+    /// Set only after a queued row was definitively removed by Edit; the screen owns draft safety.
+    @Published public private(set) var queuedEditedText: String?
+
+    private struct QueueTarget: Equatable, Sendable {
+        let bot: String
+        let row: Int64
+        let entryID: String
+        let text: String
+        let session: String
+        let cacheGeneration: Int
+        let botEpoch: Int
+        let openGeneration: Int
+        let navigationEpoch: Int
+    }
+
+    private enum QueueReconcileOutcome: String {
+        case stillQueued, promoted, gone, failed, stale
+    }
+
+    private var lastQueueTarget: QueueTarget?
+    private var lastQueueKind: QueueActionKind?
+    /// Test hook: reads the authoritative transcript page for queue reconciliation without a
+    /// live `botEvents` connection. Production leaves this nil and uses `botEvents.transcript`.
+    var queueTranscriptReader: ((String, Int) async throws -> HarnessTranscript)?
+
+    /// Test-only seed for queue operations. Sets the visible route/transcript coherently so the
+    /// failure and retry paths can be exercised against a scripted host.
+    func installQueueFixtureForTesting(bot: String, session: SessionID,
+                                       entries: [TranscriptEntry]) {
+        selectedBotID = bot
+        selectedSessionID = session
+        transcript = entries
+        transcriptOwner = bot
+        transcriptReloads += 1
+    }
+
     private let client: HostClientProtocol
     /// The slow clock that asks the host what the bots nobody is looking at have said.
     private var unreadSweepTask: Task<Void, Never>?
@@ -1046,6 +1139,7 @@ public final class AppModel: ObservableObject {
         self.client = client
         self.hostName = hostName
         self.diskCache = cache ?? DuneCacheStore(host: hostName)
+        self.storageScope = hostName
         self.reactionLocal = localReactions ?? ReactionLocalStore(key: Self.defaultReactionLocalKey)
         // A default only applies to a key nobody wrote: `defaults.bool(forKey:)` answers `false`
         // for an unset key, which would ship reasoning and tool output hidden on first launch.
@@ -1114,6 +1208,7 @@ public final class AppModel: ObservableObject {
     /// display name the banner and About print, which is a different thing and is kept apart.
     public func pointCache(at host: String, name: String? = nil) {
         diskCache = DuneCacheStore(host: host)
+        storageScope = host
         cachePreferences = .standard
         cacheUsage = CacheUsage()
         cacheUsageMeasured = false
@@ -1121,6 +1216,11 @@ public final class AppModel: ObservableObject {
         harnessBoard = []
         harnessBoardError = nil
         harnessBoardMeasured = false
+        hostAuthorization = .unknown
+        queueActionFailure = nil
+        queueOperationInFlight = nil
+        lastQueueRetry = nil
+        queuedEditedText = nil
         harnessBoardLoadingGeneration = nil
         harnessBoardLoading = false
         cacheStateLoadingStore = nil
@@ -1150,8 +1250,15 @@ public final class AppModel: ObservableObject {
         conversationCacheHostStamp.removeAll()
         conversationCacheReadFromHost.removeAll()
         pendingRequests = []
+        pendingAttachments = []
         isStreaming = false
         runningSessions = []
+        pinnedSessionPicks = [:]
+        // Attachment bytes and sent-file records live outside DuneCacheStore; namespace them to
+        // the same origin+account scope and clear their in-memory tiers so no old-account image
+        // can be drawn or uploaded under the new host.
+        AttachmentImageStore.setScope(host)
+        SentAttachmentVault.setScope(host)
         if let name, !name.isEmpty { hostName = name }
     }
 
@@ -1582,6 +1689,7 @@ public final class AppModel: ObservableObject {
         // gate on a roster that has not been read yet.
         rosterAnswered = false
         sessionsAnswered = false
+        hostAuthorization = .unknown
         // The device's own marks and pins, before the roster asks about them: the read is where a
         // bot's unread count comes from, and asking without them would draw every badge as zero and
         // then correct it a moment later.
@@ -1611,8 +1719,22 @@ public final class AppModel: ObservableObject {
             return
         }
         observeHarnessEvents()
-        // One roster read, not two: `loadBots` asks `GET /v1/bots` itself and paints it.
+        // One roster read, not two: `loadBots` asks `GET /v1/bots` itself and paints it. This is
+        // the first authenticated route: health alone never authorizes remote actions.
         await loadBots()
+        if hostAuthorization == .authRequired {
+            connection = .failed("Sign-in required for \(hostName)")
+            ClientLog.note("authenticated roster read refused (401/403); not scheduling retries",
+                           level: .warning, category: "connection")
+            return
+        }
+        if hostAuthorization == .unknown {
+            // Health answered but no authenticated route did: keep cached reading, refuse remote
+            // writes, and let the one bounded coordinator retry the full start pass.
+            connection = .failed("Could not verify sign-in with \(hostName)")
+            scheduleLaunchRecovery()
+            return
+        }
         // The launch gate's second answer is this bot's session, known without a request; it
         // comes before the enrichment reads so the splash lifts as soon as the list is in hand
         // rather than after the categories, the model pill and the update check each went out in
@@ -1633,12 +1755,30 @@ public final class AppModel: ObservableObject {
     /// One base URL, and no credential: the route answers anyone. A model with no HTTP client
     /// injected (the unpaired preview, a test) has no host to ask.
     private func probeHost() async -> Bool {
+        probeWasPermanentFailure = false
         guard let botEvents else { return false }
         do {
             return try await botEvents.health()
         } catch {
+            if let url = error as? URLError, Self.isPermanentTransportFailure(url) {
+                probeWasPermanentFailure = true
+            }
             ClientLog.note("health probe failed: \(error.localizedDescription)",
                            level: .warning, category: "connection")
+            return false
+        }
+    }
+
+    /// Transport errors that retrying cannot fix: a rejected certificate/trust chain or an
+    /// explicitly cancelled request. Never weaken TLS to recover; surface the failure instead.
+    static func isPermanentTransportFailure(_ error: URLError) -> Bool {
+        switch error.code {
+        case .serverCertificateUntrusted, .serverCertificateHasBadDate,
+             .serverCertificateNotYetValid, .serverCertificateHasUnknownRoot,
+             .clientCertificateRejected, .clientCertificateRequired,
+             .secureConnectionFailed, .cancelled:
+            return true
+        default:
             return false
         }
     }
@@ -1669,11 +1809,13 @@ public final class AppModel: ObservableObject {
                 // One bounded burst: immediate probe, then 3/6/12/24 s, with the whole burst capped
                 // at the 60 s monotonic deadline. A reachable host hands back to `start()`; only an
                 // authenticated live connection ends recovery.
-                let burstDeadline = Date().addingTimeInterval(Self.launchRecoveryWindow)
+                let burstDeadline = ContinuousClock.now.advanced(by: .seconds(Self.launchRecoveryWindow))
                 for delay in Self.reconnectBackoff {
                     if Task.isCancelled { return }
                     if self.connection.isLive { return }
-                    if Date() >= burstDeadline { break }
+                    // Monotonic absolute burst deadline: slow probes count against the same 60 s
+                    // budget as sleeps, so a host that times out cannot extend the burst.
+                    if ContinuousClock.now >= burstDeadline { break }
                     if delay > 0 {
                         try? await Task.sleep(for: .seconds(delay))
                         guard !Task.isCancelled else { return }
@@ -1684,8 +1826,16 @@ public final class AppModel: ObservableObject {
                     self.nextReconnectAt = nil
                     let reachable = await self.probeHost()
                     guard !Task.isCancelled else { return }
+                    if !reachable, self.probeWasPermanentFailure {
+                        // A certificate/TLS refusal or a cancelled dial is not transient: do not
+                        // loop it in a burst or a cooldown. Manual Retry remains available.
+                        ClientLog.note("probe hit a permanent transport failure; automatic retry paused",
+                                       level: .warning, category: "connection")
+                        return
+                    }
                     guard reachable else { continue }
                     await self.start()
+                    if self.hostAuthorization == .authRequired { return }
                     if self.connection.isLive { return }
                 }
                 guard !Task.isCancelled else { return }
@@ -1877,6 +2027,45 @@ public final class AppModel: ObservableObject {
 
     // MARK: Sessions
 
+    /// True for a host refusal that means the credential, not the network, is the problem.
+    static func isAuthenticationRefusal(_ error: Error) -> Bool {
+        switch error {
+        case BotEventsError.hostRefused(let status, _), BotEventsError.rejected(let status, _):
+            return status == 401 || status == 403
+        default:
+            return false
+        }
+    }
+
+    static func hostStatus(of error: Error) -> Int? {
+        switch error {
+        case BotEventsError.hostRefused(let status, _), BotEventsError.rejected(let status, _):
+            return status
+        default:
+            return nil
+        }
+    }
+
+    /// Whether a remote mutation may be sent at all: a live host connection AND an authenticated
+    /// host route (a public `/v1/health` 200 is only reachability, not authorization). A model with
+    /// no `botEvents` is a preview/test double with no real host, so it is not blocked here.
+    public var canPerformRemoteActions: Bool {
+        guard botEvents != nil else { return true }
+        return connection.isLive && hostAuthorization == .authorized && !isOffline
+    }
+
+    /// User-facing reason remote ops are unavailable right now, or nil when they are available.
+    public var remoteActionBlockReason: String? {
+        guard botEvents != nil else { return nil }
+        if hostAuthorization == .authRequired {
+            return "Sign in again to continue — the host no longer accepts this credential."
+        }
+        if isOffline { return "You're offline — cached conversations are read-only until the host reconnects." }
+        if !connection.isLive { return "Still connecting to \(hostName) — cache is readable, actions are paused." }
+        if hostAuthorization != .authorized { return "Checking your sign-in with \(hostName)…" }
+        return nil
+    }
+
     /// True only when the host is known unreachable or deliberately disconnected. Cached reading
     /// remains available; remote writes are disabled.
     public var isOffline: Bool {
@@ -1886,6 +2075,24 @@ public final class AppModel: ObservableObject {
     }
 
     // MARK: - Cache-first local roster (S01/S02)
+
+    /// Legacy cached rosters (or a missing category document) still carry each bot's category
+    /// name. Never show those bots as Uncategorized just because the separate definitions copy is
+    /// absent: add a definition only for names the bots themselves state, preserving host order.
+    private func ensureCategoryDefinitionsForCachedBots(_ cached: [Bot]) {
+        let known = Set(botCategoryState.categories.map(\.id))
+        var extras: [BotCategory] = []
+        var seen = Set<String>()
+        for bot in cached {
+            guard let name = bot.category, !name.isEmpty, !known.contains(name),
+                  seen.insert(name).inserted else { continue }
+            extras.append(BotCategory(id: name, name: name))
+        }
+        guard !extras.isEmpty else { return }
+        botCategoryState = BotCategoryState(categories: botCategoryState.categories + extras,
+                                            assignments: botCategoryState.assignments,
+                                            order: botCategoryState.order)
+    }
 
     /// Load this host's cached bot roster, previews and saved-at stamp before any network read.
     ///
@@ -1917,6 +2124,13 @@ public final class AppModel: ObservableObject {
                 selectedBotID = Self.defaultBot(in: cached, hostName: hostName)?.id
             }
             applyCachedPreviews(document)
+            if let categories = document.categories {
+                // The roster and its group definitions came from one cached document: draw the
+                // grouped home immediately instead of showing every bot as Uncategorized while a
+                // separate category request is still in flight.
+                botCategoryState = categories
+            }
+            ensureCategoryDefinitionsForCachedBots(cached)
             cachedRosterSavedAt = Date(timeIntervalSince1970: document.savedAt)
             rosterFromCache = true
             ClientLog.note("local roster cache hit: \(cached.count) bots saved "
@@ -2003,11 +2217,15 @@ public final class AppModel: ObservableObject {
         do {
             let document = try await events.roster(since: marks)
             hostServesHarness = document.harness
+            hostAuthorization = .authorized
             return document.bots
         } catch BotEventsError.notHarnessBacked {
+            // The authenticated route answered that this host does not serve harness bots.
+            hostAuthorization = .authorized
             return []
         } catch {
             rosterReadFailed = true
+            if Self.isAuthenticationRefusal(error) { hostAuthorization = .authRequired }
             ClientLog.note("GET /v1/bots failed: \(error.localizedDescription)",
                            level: .warning, category: "bots")
             return []
@@ -2052,7 +2270,7 @@ public final class AppModel: ObservableObject {
         harnessRoster = roster
         harnessUnread = roster.reduce(into: [:]) { into, row in into[row.id] = row.unread }
         for row in roster {
-            if let line = row.previewLine { botPreviews[row.id] = line }
+            if let line = Self.previewLine(row.previewLine) { botPreviews[row.id] = line }
             if let at = row.lastAt {
                 recordActivity(for: row.id, at: at)
                 // Only the bot's own answer is an incoming reply. The newest row may be the
@@ -2464,12 +2682,10 @@ public final class AppModel: ObservableObject {
     /// The one line a bot row has room for: first non-blank line, clipped.
     public static func previewLine(_ text: String?) -> String? {
         guard let text else { return nil }
-        let line = text
-            .split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty }
-        guard let line, !line.isEmpty else { return nil }
-        return String(line.prefix(120))
+        // Markdown-aware projection, bounded after semantic extraction: bold/italic/code markers,
+        // headings, lists, quotes and link destinations do not leak into home rows. Raw message
+        // text is untouched. Works for cached, fresh, feed and completed-reply paths alike.
+        return MarkdownPreview.line(text, limit: 120)
     }
 
     /// Begin **one** open of a bot: the synchronous half, before any screen is pushed.
@@ -2988,6 +3204,11 @@ public final class AppModel: ObservableObject {
         compactionNotice = nil
         sending = false
         lastSendError = nil
+        queueActionFailure = nil
+        queueOperationInFlight = nil
+        lastQueueTarget = nil
+        lastQueueKind = nil
+        queuedEditedText = nil
         // A badge belongs to the conversation it was put on: the previous bot's must not survive
         // the switch even for the frame it takes to load the new one.
         reactionsTask?.cancel()
@@ -3341,8 +3562,9 @@ public final class AppModel: ObservableObject {
               !text.isEmpty || !pendingAttachments.isEmpty else { return }
         // The cached conversation is readable offline, but writes need an authorized live host.
         // Do not queue, replay or optimistically send anything while disconnected.
-        if isOffline || (botEvents != nil && connection != .connected && connection != .idle) {
-            lastSendError = "You're offline — this cached conversation is read-only until the host reconnects."
+        if !canPerformRemoteActions {
+            lastSendError = remoteActionBlockReason
+                ?? "You're offline — this cached conversation is read-only until the host reconnects."
             return
         }
         // Looking up the live turn crosses actors. Block a second Send before that
@@ -3812,6 +4034,7 @@ public final class AppModel: ObservableObject {
         // running, so a stale (or absent) `message.start` can no longer turn the button into a
         // no-op. The relay's `session.interrupt` is the engine's, and with no engine there is
         // nothing behind it — the button looked live and did nothing.
+        guard canPerformRemoteActions else { lastSendError = remoteActionBlockReason; return }
         guard let bot = selectedBotID, let events = botEvents else { return }
         announceNote("Stopping…")
         do {
@@ -3968,6 +4191,7 @@ public final class AppModel: ObservableObject {
     }
 
     public func resetConversation() async {
+        guard canPerformRemoteActions else { lastSendError = remoteActionBlockReason; return }
         guard let bot = selectedBotID else { return }
         // One bot, one conversation: a reset is the daemon's own route — archive this conversation,
         // start an empty one, keep every row.
@@ -4126,6 +4350,7 @@ public final class AppModel: ObservableObject {
     /// The host refuses an empty conversation with `409 empty_conversation` — a sentence, not a
     /// silent no-op: archiving nothing would fill the archive with conversations nobody had.
     public func archiveConversation() async {
+        guard canPerformRemoteActions else { lastSendError = remoteActionBlockReason; return }
         guard let bot = selectedBotID, let events = botEvents else { return }
         do {
             let answer = try await events.archiveConversation(bot: bot)
@@ -4157,6 +4382,7 @@ public final class AppModel: ObservableObject {
     public func renameConversation(_ title: String?,
                                    expecting expectedBot: String? = nil,
                                    session expectedSession: SessionID? = nil) async -> Bool {
+        guard canPerformRemoteActions else { lastSendError = remoteActionBlockReason; return false }
         guard let bot = selectedBotID, let events = botEvents else { return false }
         if let expectedBot, expectedBot != bot { return false }
         if let expectedSession, expectedSession != selectedSessionID { return false }
@@ -4187,6 +4413,7 @@ public final class AppModel: ObservableObject {
 
     /// Hide or show the conversation in the roster (`PATCH …/conversation` with `hidden`).
     public func setConversationHidden(_ hidden: Bool) async {
+        guard canPerformRemoteActions else { lastSendError = remoteActionBlockReason; return }
         guard let bot = selectedBotID, let events = botEvents else { return }
         do {
             let record = try await events.setHidden(bot: bot, hidden: hidden)
@@ -5018,7 +5245,7 @@ public final class AppModel: ObservableObject {
         Self.defaults.set(lastRead.mapValues(\.timeIntervalSince1970), forKey: lastReadKey)
     }
 
-    private var lastReadKey: String { "dunebot.lastRead.\(hostName)" }
+    private var lastReadKey: String { "dunebot.lastRead.\(storageScope)" }
 
     private func loadLastRead() {
         guard let raw = Self.defaults.dictionary(forKey: lastReadKey) as? [String: Double] else { return }
@@ -5144,7 +5371,7 @@ public final class AppModel: ObservableObject {
         BotOrdering.order(bots, activity: botActivity, pinned: pinnedBots, hidden: hiddenBots)
     }
 
-    private var hiddenKey: String { "dunebot.hiddenBots.\(hostName)" }
+    private var hiddenKey: String { "dunebot.hiddenBots.\(storageScope)" }
 
     private func loadHiddenBots() {
         hiddenBots = Set(Self.defaults.stringArray(forKey: hiddenKey) ?? [])
@@ -5157,7 +5384,7 @@ public final class AppModel: ObservableObject {
         persistBotActivity()
     }
 
-    private var botActivityKey: String { "dunebot.botActivity.\(hostName)" }
+    private var botActivityKey: String { "dunebot.botActivity.\(storageScope)" }
 
     private func loadBotActivity() {
         guard let raw = Self.defaults.dictionary(forKey: botActivityKey) as? [String: Double] else { return }
@@ -5189,7 +5416,7 @@ public final class AppModel: ObservableObject {
 
     public func categoryID(for botID: String) -> String? { drawnCategoryState.categoryID(for: botID) }
 
-    private var botCategoriesKey: String { "dunebot.botCategories.\(hostName)" }
+    private var botCategoriesKey: String { "dunebot.botCategories.\(storageScope)" }
 
     /// Which category read is the newest. A slow answer for a document that has since been written
     /// over must not be published, exactly like `botEpoch` for the session list.
@@ -5208,6 +5435,18 @@ public final class AppModel: ObservableObject {
     private func applyBotCategories(_ state: BotCategoryState) {
         botCategoryState = state
         if let data = state.encoded() { Self.defaults.set(data, forKey: botCategoriesKey) }
+        cacheCategoriesSoon(state)
+    }
+
+    /// Persist the category definitions inside this host/account's cache document alongside the
+    /// roster snapshot, fenced to the store it was read for.
+    private func cacheCategoriesSoon(_ state: BotCategoryState) {
+        let cache = diskCache
+        let generation = cacheGeneration
+        Task { [weak self] in
+            guard let self, self.cacheGeneration == generation, self.diskCache === cache else { return }
+            _ = await cache.storeCategories(state)
+        }
     }
 
     /// Read the host's groups.
@@ -5662,6 +5901,10 @@ public final class AppModel: ObservableObject {
     /// unchanged.
     public func setReaction(_ emoji: String?, for key: ReactionKey) async {
         guard ReactionKey.isValidMessage(key.message) else { return }
+        guard canPerformRemoteActions else {
+            lastSendError = remoteActionBlockReason ?? "Reconnect to react to a message."
+            return
+        }
         guard true else {
             reactionLocal.set(emoji, for: key.storageKey)
             apply(emoji, to: key.storageKey)
@@ -6119,13 +6362,13 @@ public final class AppModel: ObservableObject {
 
     public func isPinned(botID: String) -> Bool { pinnedBots.contains(botID) }
 
-    private var pinnedBotsKey: String { "dunebot.pinnedBots.\(hostName)" }
+    private var pinnedBotsKey: String { "dunebot.pinnedBots.\(storageScope)" }
 
     // MARK: Drafts
 
     /// The key one bot's draft is parked under. Host-scoped: two hosts can serve bots with the
     /// same id, and a draft typed on one must not appear on the other.
-    private func draftKey(_ botID: String) -> String { "dunebot.draft.\(hostName).\(botID)" }
+    private func draftKey(_ botID: String) -> String { "dunebot.draft.\(storageScope).\(botID)" }
 
     /// The draft stored for one bot on this host, or "" when none was ever typed.
     public func storedDraft(for botID: String?) -> String {
@@ -6624,26 +6867,342 @@ public final class AppModel: ObservableObject {
             .sorted { ($0.queued ?? 0) < ($1.queued ?? 0) }
     }
 
-    /// Drop a waiting message before the model ever sees it.
-    public func cancelQueued(_ entry: TranscriptEntry) async {
-        guard let bot = selectedBotID, let row = entry.rowID else { return }
+    /// Choose which queued row an explicit "copy as new message" uses, with draft replacement
+    /// confirmed by the screen. The model never writes the draft automatically for a failed edit.
+    public func consumeQueuedEditedText() -> String? {
+        let text = queuedEditedText
+        queuedEditedText = nil
+        return text
+    }
+
+    public func clearQueueActionFailure() {
+        queueActionFailure = nil
+        lastQueueTarget = nil
+        lastQueueKind = nil
+    }
+
+    private func queueTarget(for entry: TranscriptEntry) -> QueueTarget? {
+        guard entry.queued != nil, let bot = selectedBotID, let row = entry.rowID,
+              let session = selectedSessionID else { return nil }
+        return QueueTarget(bot: bot, row: row, entryID: entry.id, text: entry.text,
+                           session: session, cacheGeneration: cacheGeneration, botEpoch: botEpoch,
+                           openGeneration: openGeneration, navigationEpoch: navigationEpoch)
+    }
+
+    private func queueTargetIsCurrent(_ target: QueueTarget) -> Bool {
+        cacheGeneration == target.cacheGeneration && botEpoch == target.botEpoch
+            && selectedBotID == target.bot
+    }
+
+    private func queueTargetIsViewing(_ target: QueueTarget) -> Bool {
+        queueTargetIsCurrent(target) && selectedSessionID == target.session
+            && openGeneration == target.openGeneration && navigationEpoch == target.navigationEpoch
+    }
+
+    private static func queueElapsedMS(since start: ContinuousClock.Instant) -> Int {
+        let d = start.duration(to: .now)
+        return Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)
+    }
+
+    private func beginQueueOperation(kind: QueueActionKind, target: QueueTarget) -> UUID? {
+        guard queueOperationInFlight == nil else { return nil }
+        let token = UUID()
+        queueOperationInFlight = QueueOperationInFlight(kind: kind, row: target.row,
+                                                        entryID: target.entryID, token: token)
+        queueActionFailure = nil
+        return token
+    }
+
+    private func endQueueOperation(token: UUID) {
+        if queueOperationInFlight?.token == token { queueOperationInFlight = nil }
+    }
+
+    private func publishQueueFailure(_ kind: QueueActionKind, target: QueueTarget,
+                                     message: String, detail: String?, retryLabel: String?,
+                                     canRefresh: Bool, copyText: String?) {
+        queueActionFailure = QueueActionFailure(kind: kind, message: message, detail: detail,
+                                                retryLabel: retryLabel, canRefresh: canRefresh,
+                                                copyText: copyText)
+        lastQueueTarget = target
+        lastQueueKind = kind
+    }
+
+    private func offlineQueueFailure(_ kind: QueueActionKind, target: QueueTarget) {
+        publishQueueFailure(kind, target: target,
+                            message: remoteActionBlockReason ?? "You're offline — queued messages can't be changed until the host reconnects.",
+                            detail: nil, retryLabel: nil, canRefresh: false, copyText: nil)
+    }
+
+    /// Edit a waiting message through a safe remove-then-draft transaction. The composer is not
+    /// touched until the host has definitively removed the queued row; on conflict/404 the local
+    /// row and draft stay intact and the typed failure bar offers Refresh queue / explicit copy.
+    public func editQueuedMessage(_ entry: TranscriptEntry) async {
+        guard let target = queueTarget(for: entry) else { return }
+        guard canPerformRemoteActions else { offlineQueueFailure(.edit, target: target); return }
+        guard beginQueueOperation(kind: .edit, target: target) != nil else { return }
+        guard let token = queueOperationInFlight?.token else { return }
+        defer { endQueueOperation(token: token) }
+        let started = ContinuousClock.now
         do {
-            try await client.deleteQueuedMessage(bot: bot, row: row)
-            transcript.removeAll { $0.id == entry.id }
+            try await client.deleteQueuedMessage(bot: target.bot, row: target.row)
+            guard queueTargetIsViewing(target) else {
+                ClientLog.note("queue edit token \(token.uuidString.prefix(8)) finished after route changed; result ignored",
+                               level: .info, category: "queue")
+                return
+            }
+            transcript.removeAll { $0.rowID == target.row }
+            queueActionFailure = nil
+            lastQueueTarget = nil
+            lastQueueKind = nil
+            queuedEditedText = target.text
+            ClientLog.note("queue edit row \(target.row) bot \(target.bot) outcome removed \(Self.queueElapsedMS(since: started))ms token \(token.uuidString.prefix(8))",
+                           level: .info, category: "queue")
         } catch {
-            lastSendError = "Could not remove that queued message: \(error.localizedDescription)"
+            await handleQueueFailure(kind: .edit, target: target, error: error,
+                                     token: token, started: started)
         }
     }
 
-    /// Promote a waiting message and stop the running turn so it fires next.
-    public func sendQueuedNow(_ entry: TranscriptEntry) async {
-        guard let bot = selectedBotID, let row = entry.rowID else { return }
+    /// Delete a waiting message. Only an acknowledged deletion (or an authoritative reconciled
+    /// absence) removes the local row; a 409 is reconciled rather than assumed to mean anything.
+    public func cancelQueued(_ entry: TranscriptEntry) async {
+        guard let target = queueTarget(for: entry) else { return }
+        guard canPerformRemoteActions else { offlineQueueFailure(.delete, target: target); return }
+        guard beginQueueOperation(kind: .delete, target: target) != nil else { return }
+        guard let token = queueOperationInFlight?.token else { return }
+        defer { endQueueOperation(token: token) }
+        let started = ContinuousClock.now
         do {
-            try await client.sendQueuedMessageNow(bot: bot, row: row)
-            announceNote("Sending that message next…")
+            try await client.deleteQueuedMessage(bot: target.bot, row: target.row)
+            guard queueTargetIsViewing(target) else {
+                ClientLog.note("queue delete token \(token.uuidString.prefix(8)) finished after route changed; result ignored",
+                               level: .info, category: "queue")
+                return
+            }
+            transcript.removeAll { $0.rowID == target.row }
+            queueActionFailure = nil
+            lastQueueTarget = nil
+            lastQueueKind = nil
+            ClientLog.note("queue delete row \(target.row) bot \(target.bot) outcome removed \(Self.queueElapsedMS(since: started))ms token \(token.uuidString.prefix(8))",
+                           level: .info, category: "queue")
         } catch {
-            lastSendError = "Could not send that message now: \(error.localizedDescription)"
+            await handleQueueFailure(kind: .delete, target: target, error: error,
+                                     token: token, started: started)
         }
+    }
+
+    /// Promote a waiting message and stop the running turn so it fires next. Never promotes twice
+    /// from one tap: duplicate taps coalesce on `queueOperationInFlight` and this row is only
+    /// removed/refreshed from authoritative state.
+    public func sendQueuedNow(_ entry: TranscriptEntry) async {
+        guard let target = queueTarget(for: entry) else { return }
+        guard canPerformRemoteActions else { offlineQueueFailure(.promote, target: target); return }
+        guard beginQueueOperation(kind: .promote, target: target) != nil else { return }
+        guard let token = queueOperationInFlight?.token else { return }
+        defer { endQueueOperation(token: token) }
+        let started = ContinuousClock.now
+        do {
+            try await client.sendQueuedMessageNow(bot: target.bot, row: target.row)
+            guard queueTargetIsViewing(target) else {
+                ClientLog.note("queue promote token \(token.uuidString.prefix(8)) finished after route changed; result ignored",
+                               level: .info, category: "queue")
+                return
+            }
+            announceNote("Sending that message next…")
+            ClientLog.note("queue promote row \(target.row) bot \(target.bot) outcome accepted \(Self.queueElapsedMS(since: started))ms token \(token.uuidString.prefix(8))",
+                           level: .info, category: "queue")
+            _ = await reconcileQueue(after: target)
+            if queueActionFailure == nil { queueActionFailure = nil }
+        } catch {
+            await handleQueueFailure(kind: .promote, target: target, error: error,
+                                     token: token, started: started)
+        }
+    }
+
+    /// Re-run only the safe operation this typed failure names (edit/delete after an authoritative
+    /// still-queued check, or a promote whose row is still queued). Never sends the composer draft.
+    public func retryQueueAction() async {
+        guard let failure = queueActionFailure, failure.canRetry,
+              let target = lastQueueTarget, let kind = lastQueueKind,
+              kind == failure.kind else { return }
+        queueActionFailure = nil
+        guard queueTargetIsViewing(target), canPerformRemoteActions else {
+            offlineQueueFailure(kind, target: target)
+            return
+        }
+        guard beginQueueOperation(kind: kind, target: target) != nil else { return }
+        guard let token = queueOperationInFlight?.token else { return }
+        defer { endQueueOperation(token: token) }
+        let started = ContinuousClock.now
+        do {
+            if kind == .promote {
+                try await client.sendQueuedMessageNow(bot: target.bot, row: target.row)
+                guard queueTargetIsViewing(target) else { return }
+                announceNote("Sending that message next…")
+                _ = await reconcileQueue(after: target)
+            } else {
+                try await client.deleteQueuedMessage(bot: target.bot, row: target.row)
+                guard queueTargetIsViewing(target) else { return }
+                transcript.removeAll { $0.rowID == target.row }
+                queueActionFailure = nil
+                lastQueueTarget = nil
+                lastQueueKind = nil
+                if kind == .edit { queuedEditedText = target.text }
+            }
+            ClientLog.note("queue retry \(kind.rawValue) row \(target.row) outcome ok \(Self.queueElapsedMS(since: started))ms token \(token.uuidString.prefix(8))",
+                           level: .info, category: "queue")
+        } catch {
+            await handleQueueFailure(kind: kind, target: target, error: error,
+                                     token: token, started: started)
+        }
+    }
+
+    /// Refresh the queue authoritatively from the host for the failed operation's captured scope.
+    public func refreshQueueAction() async {
+        guard let failure = queueActionFailure, failure.canRefresh,
+              let target = lastQueueTarget, let kind = lastQueueKind,
+              kind == failure.kind else { return }
+        queueActionFailure = nil
+        guard queueTargetIsViewing(target) else { return }
+        let outcome = await reconcileQueue(after: target)
+        publishQueueOutcome(kind: kind, target: target, outcome: outcome,
+                            status: nil, sentence: failure.detail,
+                            token: nil, started: nil)
+    }
+
+    private func reconcileQueue(after target: QueueTarget) async -> QueueReconcileOutcome {
+        guard queueTargetIsViewing(target) else { return .stale }
+        let reader = queueTranscriptReader
+        guard reader != nil || botEvents != nil else { return .failed }
+        do {
+            let limit = max(Self.harnessTranscriptPage, transcript.count + 20)
+            let page: HarnessTranscript
+            if let reader {
+                page = try await reader(target.bot, limit)
+            } else if let events = botEvents {
+                page = try await events.transcript(bot: target.bot, limit: limit)
+            } else {
+                return .failed
+            }
+            guard queueTargetIsViewing(target) else { return .stale }
+            applyQueueReconcilePage(page, target: target)
+            guard let row = page.rows.first(where: { $0.id == target.row }) else { return .gone }
+            return row.queued == nil ? .promoted : .stillQueued
+        } catch {
+            if Self.isAuthenticationRefusal(error) { hostAuthorization = .authRequired }
+            ClientLog.note("queue reconcile failed for bot \(target.bot) row \(target.row): status \(Self.hostStatus(of: error).map(String.init) ?? "none")",
+                           level: .warning, category: "queue")
+            return .failed
+        }
+    }
+
+    private func applyQueueReconcilePage(_ page: HarnessTranscript, target: QueueTarget) {
+        let rows = page.rows.compactMap(Self.harnessEntry)
+        let hostIDs = Set(rows.map(\.id))
+        let said = Set(rows.filter { $0.role == .assistant }
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
+        let pending = transcript.filter { entry in
+            guard !hostIDs.contains(entry.id) else { return false }
+            guard entry.role == .assistant else { return true }
+            return !said.contains(entry.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
+        transcript = rows + pending
+        transcriptOwner = target.bot
+        historyTotal = max(page.total, rows.count)
+        earlierCursor = page.cursor.map { Int($0) }
+        if let newest = page.rows.last?.at { transcriptHostStamp[target.bot] = newest }
+        cacheTranscriptSoon(selectedSessionID)
+    }
+
+    private func handleQueueFailure(kind: QueueActionKind, target: QueueTarget, error: Error,
+                                    token: UUID, started: ContinuousClock.Instant) async {
+        let status = Self.hostStatus(of: error)
+        let sentence = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        let elapsed = Self.queueElapsedMS(since: started)
+        if Self.isAuthenticationRefusal(error) {
+            hostAuthorization = .authRequired
+        }
+        let conflictOrAmbig = status == 409 || status == 404 || status == nil
+        if conflictOrAmbig {
+            let outcome = await reconcileQueue(after: target)
+            publishQueueOutcome(kind: kind, target: target, outcome: outcome,
+                                status: status, sentence: sentence, token: token, started: started)
+            return
+        }
+        let message: String
+        switch kind {
+        case .edit, .delete: message = "Could not remove that queued message."
+        case .promote: message = "Could not send that message now."
+        }
+        publishQueueFailure(kind, target: target, message: message, detail: sentence,
+                            retryLabel: nil, canRefresh: status == 500, copyText: nil)
+        ClientLog.note("queue \(kind.rawValue) row \(target.row) outcome refused status \(status.map(String.init) ?? "none") \(elapsed)ms token \(token.uuidString.prefix(8))",
+                       level: .warning, category: "queue")
+    }
+
+    private func publishQueueOutcome(kind: QueueActionKind, target: QueueTarget,
+                                     outcome: QueueReconcileOutcome, status: Int?,
+                                     sentence: String?, token: UUID?, started: ContinuousClock.Instant?) {
+        let elapsed = started.map { Self.queueElapsedMS(since: $0) } ?? 0
+        let tokenText = token.map { "\($0.uuidString.prefix(8))" } ?? "-"
+        switch outcome {
+        case .stale:
+            ClientLog.note("queue \(kind.rawValue) reconcile token \(tokenText) stale scope; no UI change",
+                           level: .info, category: "queue")
+            return
+        case .failed:
+            let message: String
+            switch kind {
+            case .edit, .delete: message = "Could not confirm whether that queued message changed — \(hostName) could not be reached."
+            case .promote: message = "Could not confirm whether that message is now sending — \(hostName) could not be reached."
+            }
+            publishQueueFailure(kind, target: target, message: message, detail: sentence,
+                                retryLabel: nil, canRefresh: true, copyText: nil)
+        case .stillQueued:
+            if kind == .promote {
+                publishQueueFailure(kind, target: target,
+                                    message: "That message is still queued — the host refused to send it now.",
+                                    detail: sentence, retryLabel: "Try send now again",
+                                    canRefresh: true, copyText: nil)
+            } else {
+                publishQueueFailure(kind, target: target,
+                                    message: "Could not remove that queued message — it is still queued.",
+                                    detail: sentence, retryLabel: "Retry removal",
+                                    canRefresh: true, copyText: nil)
+            }
+        case .promoted:
+            if kind == .promote {
+                queueActionFailure = nil
+                lastQueueTarget = nil
+                lastQueueKind = nil
+                announceNote("Sending that message next…")
+            } else if kind == .edit {
+                publishQueueFailure(kind, target: target,
+                                    message: "This message is no longer queued.",
+                                    detail: sentence ?? "It reached the host before it could be removed; you can copy your text as a new message.",
+                                    retryLabel: nil, canRefresh: true, copyText: target.text)
+            } else {
+                publishQueueFailure(kind, target: target,
+                                    message: "That message is no longer queued.",
+                                    detail: sentence ?? "It was sent to the model before it could be removed.",
+                                    retryLabel: nil, canRefresh: true, copyText: nil)
+            }
+        case .gone:
+            if kind == .delete {
+                queueActionFailure = nil
+                lastQueueTarget = nil
+                lastQueueKind = nil
+                announceNote("That queued message was already removed.")
+            } else {
+                publishQueueFailure(kind, target: target,
+                                    message: "This message is no longer queued.",
+                                    detail: sentence ?? "It was removed or sent elsewhere.",
+                                    retryLabel: nil, canRefresh: true,
+                                    copyText: kind == .edit ? target.text : nil)
+            }
+        }
+        ClientLog.note("queue \(kind.rawValue) row \(target.row) bot \(target.bot) outcome \(outcome.rawValue) status \(status.map(String.init) ?? "none") \(elapsed)ms token \(tokenText)",
+                       level: outcome == .stillQueued || outcome == .failed ? .warning : .info, category: "queue")
     }
 
     public func hostUsageSummary() async throws -> HostUsageSummary {
@@ -7172,6 +7731,10 @@ public final class AppModel: ObservableObject {
     /// The row is cleared on success and on `409 request_not_waiting` — both mean "this card is
     /// finished with" — and only a real transport failure leaves it on screen with a banner.
     private func deliver(_ result: JSONValue, for request: ServerRequest, failure: String) async {
+        guard canPerformRemoteActions else {
+            lastSendError = remoteActionBlockReason ?? "Reconnect to answer this request."
+            return
+        }
         // The route of the bot that *asked*, not necessarily the one on screen: a card can outlive
         // a bot switch, and its answer belongs to the turn that opened it.
         guard let bot = botFor(request), let events = botEvents else {

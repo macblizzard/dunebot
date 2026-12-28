@@ -52,6 +52,28 @@ public enum SentAttachmentVault {
     }
 
     private static let folder = "sent-attachments"
+    private static let scopeLock = NSLock()
+    private static var scope = ""
+    private static var currentScope: String {
+        scopeLock.lock()
+        defer { scopeLock.unlock() }
+        return scope
+    }
+    private static func memoryKey(_ sessionID: String) -> String {
+        currentScope + "\u{1F}" + sessionID
+    }
+
+    /// Namespace sent-attachment records and bytes by host/account scope; clears the in-memory
+    /// tiers so a previous account's pictures cannot be decorated onto the next one's chat.
+    public static func setScope(_ value: String) {
+        scopeLock.lock()
+        scope = value
+        scopeLock.unlock()
+        cacheLock.lock()
+        recordCache.removeAll()
+        imageCache.removeAll()
+        cacheLock.unlock()
+    }
 
     // MARK: Writing
 
@@ -197,15 +219,24 @@ public enum SentAttachmentVault {
     }
 
     private static func url(sessionID: String) -> URL? {
-        guard let directory = directory() else { return nil }
+        guard let base = directory() else { return nil }
+        var directory = base
+        let activeScope = currentScope
+        if !activeScope.isEmpty {
+            directory = base.appendingPathComponent(CacheKey.fileName(for: activeScope), isDirectory: true)
+            if !FileManager.default.fileExists(atPath: directory.path) {
+                try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            }
+        }
         // Session ids are hex-ish, but a name is never allowed to walk out of the directory.
         let safe = sessionID.replacingOccurrences(of: "/", with: "_")
         return directory.appendingPathComponent("\(safe).json")
     }
 
     private static func read(sessionID: String) -> [Record] {
+        let key = memoryKey(sessionID)
         cacheLock.lock()
-        if let hit = recordCache[sessionID] {
+        if let hit = recordCache[key] {
             cacheLock.unlock()
             return hit
         }
@@ -216,7 +247,7 @@ public enum SentAttachmentVault {
         else { return [] }
         cacheLock.lock()
         if recordCache.count >= cacheLimit { recordCache.removeAll(keepingCapacity: true) }
-        recordCache[sessionID] = records
+        recordCache[key] = records
         cacheLock.unlock()
         return records
     }
@@ -226,7 +257,7 @@ public enum SentAttachmentVault {
         try? data.write(to: url, options: .atomic)
         // The file just changed under the cache: a later `decorate` must read this, not yesterday's.
         cacheLock.lock()
-        recordCache[sessionID] = records
+        recordCache[memoryKey(sessionID)] = records
         cacheLock.unlock()
     }
 }

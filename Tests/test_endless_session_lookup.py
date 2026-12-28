@@ -89,7 +89,8 @@ class TheDoorsAreApart(unittest.TestCase):
         # `pointCache` resets the selection to nil when the paired host changes: that is a
         # navigation door of its own (another host's bots must never stay selected).
         navigation = {"loadBots", "beginOpen", "selectBot", "openSession", "endlessSession",
-                      "openPreviousConversation", "deleteBot", "pointCache", "hydrateLocalRoster"}
+                      "openPreviousConversation", "deleteBot", "pointCache", "hydrateLocalRoster",
+                      "installQueueFixtureForTesting"}
         lines = SOURCE.splitlines()
         writes = [index for index, line in enumerate(lines)
                   if re.search(r"\bselectedBotID = ", line) and not line.lstrip().startswith("//")]

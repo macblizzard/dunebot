@@ -1405,12 +1405,22 @@ enum Failure: Error, Equatable, LocalizedError {
 
     public func deleteQueuedMessage(bot: String, row: Int64) async throws {
         let name = try Self.pathComponent(bot)
-        _ = try await bridgeDELETE("v1/bots/\(name)/queue/\(row)", timeout: 20)
+        do {
+            _ = try await bridgeDELETE("v1/bots/\(name)/queue/\(row)", timeout: 20)
+        } catch Failure.rejected(let status, let detail) {
+            throw BotEventsError.hostRefused(status: status,
+                                             detail: detail ?? "the host refused the queue change")
+        }
     }
 
     public func sendQueuedMessageNow(bot: String, row: Int64) async throws {
         let name = try Self.pathComponent(bot)
-        _ = try await bridgePOST("v1/bots/\(name)/queue/\(row)/send-now", body: [:], timeout: 30)
+        do {
+            _ = try await bridgePOST("v1/bots/\(name)/queue/\(row)/send-now", body: [:], timeout: 30)
+        } catch Failure.rejected(let status, let detail) {
+            throw BotEventsError.hostRefused(status: status,
+                                             detail: detail ?? "the host refused the queue promotion")
+        }
     }
 
 

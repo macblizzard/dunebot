@@ -24,6 +24,9 @@ public struct WorkingStatus: View {
     /// `AppModel.currentLiveTool?.phrase`. While it is here it replaces the bare state word, so the
     /// line says what the bot is doing rather than only that it is doing something.
     public var step: String?
+    /// Identity of the live call the phrase came from. A different call replaces the phrase at
+    /// once; the dwell may only coalesce phrase updates from the same still-active call.
+    public var stepToken: String? = nil
 
 
     /// One line of the phrase, in points.
@@ -113,12 +116,14 @@ public struct WorkingStatus: View {
                 activity: BotAvatarActivity = .working,
                 color: String? = nil,
                 clock: TurnClock? = nil,
-                step: String? = nil) {
+                step: String? = nil,
+                stepToken: String? = nil) {
         self.bot = bot
         self.activity = activity
         self.color = color
         self.clock = clock
         self.step = step
+        self.stepToken = stepToken
     }
 
     public var body: some View {
@@ -165,8 +170,8 @@ public struct WorkingStatus: View {
         // A live call is held on the line until the next one can replace it; between calls the
         // last call stays visible instead of falling back to the state word. Ending the turn
         // clears the hold so the next turn starts crisp.
-        .task(id: "\(activity.rawValue)|\(step ?? "")") {
-            await holdStep(step)
+        .task(id: "\(activity.rawValue)|\(step ?? "")|\(stepToken ?? "")") {
+            await holdStep(step, token: stepToken)
         }
         .onChange(of: activity) { _, now in
             if WorkingStatus.isTerminal(now) { reel.clear() }
@@ -176,7 +181,7 @@ public struct WorkingStatus: View {
     /// Feed the view's current live call into the hold. The `.task(id: step)` cancellation makes a
     /// newer call supersede a pending swap; the old phrase stays until the dwell has passed.
     @MainActor
-    private func holdStep(_ step: String?) async {
+    private func holdStep(_ step: String?, token: String? = nil) async {
         guard let next = WorkingStatus.trimmedStep(step) else {
             // No call is running this instant: immediately drop the present-tense phrase and go
             // back to the real phase word. The dwell may only coalesce two *running* call swaps;
@@ -184,11 +189,11 @@ public struct WorkingStatus: View {
             reel.clear()
             return
         }
-        let wait = reel.offer(next, at: Date())
+        let wait = reel.offer(next, token: token, at: Date())
         guard wait > 0 else { return }
         try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
         guard !Task.isCancelled else { return }
-        reel.accept(next, at: Date())
+        reel.accept(next, token: token, at: Date())
     }
 
     /// The step with its edges cut, or nil when there is nothing to say.
@@ -250,20 +255,36 @@ public struct WorkingStatus: View {
 public struct WorkingStepReel: Equatable, Sendable {
     public private(set) var shown: String?
     private var shownAt: Date?
+    private var shownToken: String?
 
     public init() {}
 
-    /// Offer the current live call. Returns 0 when it is accepted now (first call, same call, or
-    /// the previous call has had its dwell) and otherwise the seconds to wait before accepting it.
-    /// `nil` (no tool running this moment) keeps the held call on the line.
+    /// Offer the current live call. When `token` identifies a *different* call than the one on
+    /// the line, the new phrase is accepted at once: dwell is only allowed between updates of
+    /// the same genuinely active call. `nil` candidate clears, because no tool is running.
     @discardableResult
-    public mutating func offer(_ candidate: String?, at now: Date) -> TimeInterval {
+    public mutating func offer(_ candidate: String?, token: String? = nil, at now: Date) -> TimeInterval {
         guard let candidate, !candidate.isEmpty else {
-            // Nil means nothing is running now, so the held call is no longer true.
             clear()
             return 0
         }
-        if candidate == shown { return 0 }
+        if candidate == shown {
+            if let token { shownToken = token }
+            return 0
+        }
+        if let token, let shownToken, token != shownToken {
+            // The representative tool changed: the previous call is no longer current.
+            shown = candidate
+            shownAt = now
+            self.shownToken = token
+            return 0
+        }
+        if token == nil, shownToken != nil {
+            shown = candidate
+            shownAt = now
+            self.shownToken = nil
+            return 0
+        }
         if shown != nil, let shownAt {
             let elapsed = max(0, now.timeIntervalSince(shownAt))
             if elapsed < WorkingStatus.minimumDwell {
@@ -272,17 +293,20 @@ public struct WorkingStepReel: Equatable, Sendable {
         }
         shown = candidate
         shownAt = now
+        shownToken = token
         return 0
     }
 
     /// Take the pending candidate once the dwell has passed.
-    public mutating func accept(_ candidate: String, at now: Date) {
+    public mutating func accept(_ candidate: String, token: String? = nil, at now: Date) {
         shown = candidate
         shownAt = now
+        shownToken = token
     }
 
     public mutating func clear() {
         shown = nil
         shownAt = nil
+        shownToken = nil
     }
 }
