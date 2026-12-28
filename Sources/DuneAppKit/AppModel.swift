@@ -7131,7 +7131,12 @@ public final class AppModel: ObservableObject {
             }
             guard queueTargetIsViewing(target) else { return .stale }
             applyQueueReconcilePage(page, target: target)
-            guard let row = page.rows.first(where: { $0.id == target.row }) else { return .gone }
+            guard let row = page.rows.first(where: { $0.id == target.row }) else {
+                // Authoritative absence means the queued row is gone — remove its local row too
+                // rather than preserving it as a pending optimistic user message.
+                transcript.removeAll { $0.rowID == target.row || $0.id == target.entryID }
+                return .gone
+            }
             return row.queued == nil ? .promoted : .stillQueued
         } catch {
             if Self.isAuthenticationRefusal(error) { hostAuthorization = .authRequired }
