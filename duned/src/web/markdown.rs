@@ -274,6 +274,9 @@ fn parse_table(lines: &[&str], start: usize) -> Option<(Block, usize)> {
         return None;
     }
     let aligns = delimiter_alignments(lines[start + 1])?;
+    if heading_line(lines[start]).is_some() {
+        return None;
+    }
     let header = split_cells(lines[start], true)?;
     if header.len() != aligns.len() {
         return None;
@@ -1175,6 +1178,8 @@ mod tests {
 
     #[test]
     fn blank_table_headers_require_a_matching_delimiter() {
+        let heading = html_of("# a | b\n--- | ---");
+        assert!(!heading.contains("<table>") && heading.contains(r#"<h1 class="md-heading">a | b</h1>"#), "{heading}");
         let body = html_of("| | |\n| --- | ---: |\n| a | b |");
         assert!(body.contains(r#"<th class=""></th><th class="md-right"></th>"#), "{body}");
         assert!(body.contains(r#"<td class="md-right">b</td>"#), "{body}");
