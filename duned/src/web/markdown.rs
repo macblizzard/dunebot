@@ -274,6 +274,9 @@ fn parse_table(lines: &[&str], start: usize) -> Option<(Block, usize)> {
         return None;
     }
     let aligns = delimiter_alignments(lines[start + 1])?;
+    if quote_line(lines[start]).is_some() {
+        return None;
+    }
     let header = split_cells(lines[start], true)?;
     if header.len() != aligns.len() {
         return None;
@@ -1117,6 +1120,8 @@ mod tests {
 
     #[test]
     fn headings_lists_code_and_links_are_elements() {
+        let quote = html_of("> a | b\n--- | ---");
+        assert!(quote.contains("<blockquote"), "{quote}");
         let body = html_of("# Title\n\n- one\n- two\n\n1. first\n2. second\n\n```rust\nfn main() {}\n```");
         assert!(body.contains("<h1 class=\"md-heading\">Title</h1>"), "{body}");
         assert!(body.contains("<ul class=\"md-list\"><li>one</li><li>two</li></ul>"), "{body}");
