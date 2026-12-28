@@ -70,4 +70,3 @@ Host routes exercised by the fixture shape (existing endpoints, no host code cha
 - Artifact: `Dunebot-debug-ipa`, id `18036368547`, size 19,421,789 bytes, not expired.
 - IPA file: `Dunebot-debug-1932caf.ipa` — 19,628,013 bytes; Info.plist verified: bundle `dev.dunebot.app.mobile`, `CFBundleShortVersionString` **0.1.851**, `CFBundleVersion` **851**, `MinimumOSVersion` **17.0**; unsigned Debug (requires re-signing for physical sideloading).
 - SHA-256: `4c5da1bbfb4348c703eed5141b49718f26765a94facd44cda59ce31e3d8dfb00`.
-- Stored delivery (HTTP 200 verified on both endpoints): https://hermes.corvus-vibes.ts.net:9446/cody/dunebot-0.1.851/2026-12-28-dunebot-0.1.851-b851-debug.ipa
