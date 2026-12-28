@@ -7144,10 +7144,14 @@ public final class AppModel: ObservableObject {
     private func applyQueueReconcilePage(_ page: HarnessTranscript, target: QueueTarget) {
         let rows = page.rows.compactMap(Self.harnessEntry)
         let hostIDs = Set(rows.map(\.id))
+        let hostRowIDs = Set(page.rows.map(\.id))
         let said = Set(rows.filter { $0.role == .assistant }
             .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
         let pending = transcript.filter { entry in
             guard !hostIDs.contains(entry.id) else { return false }
+            // A local row for the same host row id (e.g. a freshly queued message whose wire
+            // projection has a different presentation id) is the same message, not a second one.
+            if let rowID = entry.rowID, hostRowIDs.contains(rowID) { return false }
             guard entry.role == .assistant else { return true }
             return !said.contains(entry.text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
