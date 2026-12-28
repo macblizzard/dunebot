@@ -3,8 +3,8 @@
 **Date:** 28 December 2026  
 **Scope:** iOS only (macOS app/UI deliberately deferred by owner)  
 **Starting ref:** `0116efc1aefe7976d49493d0d8798b66b60c0687` (build 850, branch `uiux/completion-849`)  
-**Tested candidate ref:** `1932cafb8b03e6e2c07fbb6246df23b56161d63e`  
-**CI run:** [`52258751553`](https://github.com/macblizzard/dunebot/actions/runs/52258751553) — **success**, iOS-only Debug, version 0.1.851 / build 851
+**Tested candidate ref (build 852):** `c647912cd4ab2b771ceb90aa50999560a5e8c673`  
+**CI run (build 852):** [`52273267065`](https://github.com/macblizzard/dunebot/actions/runs/52273267065) — **success** after re-running the Swift-packages job cancelled mid-build by pool starvation; iOS-only Debug, version 0.1.852 / build 852
 
 Status language: **FIXED & TESTED** = implementation plus automated tests in this repo (source/fixture level); **IMPLEMENTED — VALIDATION PENDING** = code and guards in place, physical-device evidence still required; **NOT RUN** = no physical iPhone 16 Pro recording; **DEFERRED BY OWNER** = macOS work. No physical-device claim is implied by CI success.
 
@@ -70,3 +70,21 @@ Host routes exercised by the fixture shape (existing endpoints, no host code cha
 - Artifact: `Dunebot-debug-ipa`, id `18036368547`, size 19,421,789 bytes, not expired.
 - IPA file: `Dunebot-debug-1932caf.ipa` — 19,628,013 bytes; Info.plist verified: bundle `dev.dunebot.app.mobile`, `CFBundleShortVersionString` **0.1.851**, `CFBundleVersion` **851**, `MinimumOSVersion` **17.0**; unsigned Debug (requires re-signing for physical sideloading).
 - SHA-256: `4c5da1bbfb4348c703eed5141b49718f26765a94facd44cda59ce31e3d8dfb00`.
+
+
+## Build 852 — composer activation fix after owner validation of 851
+
+**Owner report on 851:** opening a chat showed the restored/cached transcript, but the composer stayed inactive (field disabled, no keyboard).
+
+**Root cause (source-confirmed):** the 851 I02 post-open fence in `endlessSession` checked `navigationIsCurrent(epoch, bot:)` against the epoch captured *before* `openHarnessConversation`. The first successful host read legitimately assigns the conversation's session id, which bumps `navigationEpoch`; the check then failed and `endlessSession` returned `nil`, so `ConversationScreen.sessionID` stayed nil and `Composer(isDisabled: sessionID == nil)` swallowed every tap. The transcript was already on screen, which is why the log looked healthy.
+
+**Fix:** after `openHarnessConversation`, fence on `selectedBotID`, task cancellation and the visit `openGeneration`, adopt the new `navigationEpoch`, then return the opened session id (or the cached session id when the host read failed offline). Also deduped the memory restore attempt per visit, so context usage is not logged/restored twice for the same visit.
+
+**Verification:** automated guard added (`I02ComposerOpenRegression`); full Python suite passed; Swift packages passed; iOS simulator build, unsigned archive and IPA packaging passed; CI run `52273267065` **success** on `c647912cd4ab2b771ceb90aa50999560a5e8c673`. Physical device validation of composer activation remains with the owner.
+
+### Build 852 artifact facts
+
+- Run: [`52273267065`](https://github.com/macblizzard/dunebot/actions/runs/52273267065), iOS-only Debug, conclusion **success**.
+- Artifact `Dunebot-debug-ipa`, id `18043152300`, 19,421,663 bytes, not expired.
+- IPA `Dunebot-debug-c647912.ipa`, 19,628,935 bytes; Info.plist: bundle `dev.dunebot.app.mobile`, version **0.1.852**, build **852**, minimum iOS **17.0**; unsigned Debug (re-sign for physical sideloading).
+- SHA-256 `9701e184af6074413b6c6a6d56052cbdb61573555a846d9645a909808bea8bf3`.
