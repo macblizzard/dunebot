@@ -81,6 +81,30 @@ public enum BotAvatarActivity: String, CaseIterable, Hashable, Sendable {
         "browse": .searching,
     ]
 
+    /// Fold a provider/tool name onto its canonical spelling. The one normalization table both
+    /// the activity word here and `ToolPhrase` in the main app read.
+    public static func canonicalToolName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unwrapped = trimmed.hasPrefix("functions.") ? String(trimmed.dropFirst("functions.".count)) : trimmed
+        return toolAliases[unwrapped] ?? toolAliases[unwrapped.lowercased()] ?? unwrapped
+    }
+
+    /// Provider/harness tool-name aliases, shared by the activity word and `ToolPhrase`. Kept in
+    /// this file (rather than ToolPhrase) because the widget extension compiles BotAvatarActivity
+    /// alone and must still classify names identically.
+    public static let toolAliases: [String: String] = [
+        "bash": "terminal", "shell": "terminal", "command": "terminal", "run_shell": "terminal",
+        "read": "read_file", "Read": "read_file", "read_file": "read_file", "view_file": "read_file",
+        "write": "write_file", "Write": "write_file", "write_file": "write_file", "create_file": "write_file",
+        "edit": "patch", "Edit": "patch", "patch": "patch", "apply_patch": "patch", "str_replace": "patch",
+        "grep": "search_files", "Grep": "search_files", "glob": "search_files", "Glob": "search_files",
+        "search_files": "search_files", "find_files": "search_files", "ripgrep": "search_files",
+        "websearch": "web_search", "WebSearch": "web_search", "web_search": "web_search",
+        "webfetch": "web_extract", "WebFetch": "web_extract", "web_extract": "web_extract", "fetch": "web_extract",
+        "execute": "execute_code", "code_interpreter": "execute_code",
+        "task": "delegate_task", "Task": "delegate_task", "delegate_task": "delegate_task",
+    ]
+
     /// Tools that drive a machine: a screen, a browser.
     ///
     /// Exactly the reference's set, `shell` included: it is asked after `runningTools`, so the one
@@ -147,7 +171,7 @@ public enum BotAvatarActivity: String, CaseIterable, Hashable, Sendable {
         if let tool = toolNames.last {
             // One normalized semantic vocabulary with ToolPhrase: provider aliases and
             // `functions.` wrappers land on the canonical tool before either table is consulted.
-            let canonical = ToolPhrase.canonicalName(tool)
+            let canonical = Self.canonicalToolName(tool)
             switch canonical {
             case "terminal", "execute_code": return .running
             case "read_file", "search_files", "web_extract", "skill_view": return .reading

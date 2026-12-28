@@ -29,19 +29,6 @@ public enum ToolPhrase {
     ]
 
     /// Tool names as the harness drivers spell them, folded onto the canonical names above.
-    private static let aliases: [String: String] = [
-        "bash": "terminal", "shell": "terminal", "command": "terminal", "run_shell": "terminal",
-        "read": "read_file", "Read": "read_file", "read_file": "read_file", "view_file": "read_file",
-        "write": "write_file", "Write": "write_file", "write_file": "write_file", "create_file": "write_file",
-        "edit": "patch", "Edit": "patch", "patch": "patch", "apply_patch": "patch", "str_replace": "patch",
-        "grep": "search_files", "Grep": "search_files", "glob": "search_files", "Glob": "search_files",
-        "search_files": "search_files", "find_files": "search_files", "ripgrep": "search_files",
-        "websearch": "web_search", "WebSearch": "web_search", "web_search": "web_search",
-        "webfetch": "web_extract", "WebFetch": "web_extract", "web_extract": "web_extract", "fetch": "web_extract",
-        "execute": "execute_code", "code_interpreter": "execute_code",
-        "task": "delegate_task", "Task": "delegate_task", "delegate_task": "delegate_task",
-    ]
-
     private static let verbs: [String: String] = [
         "web_search": "searching the web", "web_extract": "reading", "browser_navigate": "opening",
         "browser_type": "typing", "read_file": "reading", "write_file": "writing", "patch": "editing",
@@ -72,9 +59,7 @@ public enum ToolPhrase {
     /// activity word and the status phrase classify "Read", "functions.Read", "bash" and the rest
     /// identically instead of maintaining two unrelated lists.
     public static func canonicalName(_ name: String) -> String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let unwrapped = trimmed.hasPrefix("functions.") ? String(trimmed.dropFirst("functions.".count)) : trimmed
-        return aliases[unwrapped] ?? aliases[unwrapped.lowercased()] ?? unwrapped
+        BotAvatarActivity.canonicalToolName(name)
     }
 
     /// "running npm test", "reading package.json", "searching the web for swift actors" (no capital,
@@ -107,7 +92,7 @@ public enum ToolPhrase {
         if tool == "tool_call", let calls = args["calls"] as? [Any], calls.count > 1 {
             return "running \(calls.count) tools"
         }
-        tool = aliases[tool] ?? tool
+        tool = BotAvatarActivity.canonicalToolName(tool)
         if let words = plain[tool] { return words }
         switch tool {
         case "terminal":
