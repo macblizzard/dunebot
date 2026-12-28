@@ -16,7 +16,9 @@ public struct LiveTurnLedger: Equatable, Sendable {
     @discardableResult
     public mutating func begin(botID: String, sessionID: SessionID?, startedAt: Date) -> LiveTurnActivity? {
         guard !botID.isEmpty else { return nil }
-        if let current = active, current.botID == botID, current.sessionID == sessionID {
+        if let current = active, current.botID == botID, current.sessionID == sessionID,
+           startedAt <= current.startedAt {
+            // Same turn (or an earlier host start for it): keep the immutable identity.
             if startedAt < current.startedAt {
                 let earlier = LiveTurnActivity(id: current.id, botID: botID,
                                                sessionID: sessionID, startedAt: startedAt)
@@ -25,6 +27,8 @@ public struct LiveTurnLedger: Equatable, Sendable {
             }
             return current
         }
+        // A later start, a different bot or a different session is a new represented turn with a
+        // fresh identity, so an old terminal can never settle it.
         let turn = LiveTurnActivity(botID: botID, sessionID: sessionID, startedAt: startedAt)
         active = turn
         return turn
