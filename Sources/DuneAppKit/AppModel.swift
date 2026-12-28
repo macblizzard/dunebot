@@ -5894,11 +5894,11 @@ public final class AppModel: ObservableObject {
     /// exists. The value never passes through this call — only the name and the labels do.
     public func createVaultEntryCard(name: String, site: String?, note: String?) async throws -> CredentialCard {
         try requireRemoteAction()
-        try await client.createCredentialCard(site: site ?? "this host",
-                                              fields: ["secret"],
-                                              store: true,
-                                              saveAs: name,
-                                              note: note)
+        return try await client.createCredentialCard(site: site ?? "this host",
+                                                     fields: ["secret"],
+                                                     store: true,
+                                                     saveAs: name,
+                                                     note: note)
     }
 
     // MARK: - The host's harnesses, and the login each one holds
@@ -6424,7 +6424,7 @@ public final class AppModel: ObservableObject {
     @discardableResult
     public func setIntegrationKey(_ name: String, key: String) async throws -> IntegrationKeyState {
         try requireRemoteAction()
-        try await client.setIntegrationKey(name, key: key)
+        return try await client.setIntegrationKey(name, key: key)
     }
 
     /// `DELETE /v1/integrations/{name}` — remove the stored key. An environment key is a different
@@ -6432,7 +6432,7 @@ public final class AppModel: ObservableObject {
     @discardableResult
     public func removeIntegrationKey(_ name: String) async throws -> IntegrationKeyState {
         try requireRemoteAction()
-        try await client.deleteIntegrationKey(name)
+        return try await client.deleteIntegrationKey(name)
     }
 
     /// What a key-based service asks for, as Composio declares it.
@@ -6449,7 +6449,7 @@ public final class AppModel: ObservableObject {
     /// The hosted Composio page for one service, ready to open in a browser.
     public func connectIntegration(slug: String, alias: String? = nil) async throws -> String {
         try requireRemoteAction()
-        try await client.connectIntegration(slug: slug, alias: alias)
+        return try await client.connectIntegration(slug: slug, alias: alias)
     }
 
     /// Name a connected account: "personal", "work" — what the owner will call it later.
@@ -7128,7 +7128,7 @@ public final class AppModel: ObservableObject {
 
     public func setApprovalMode(_ mode: ApprovalMode) async throws -> ApprovalSettings {
         try requireRemoteAction()
-        try await client.setApprovalMode(mode)
+        return try await client.setApprovalMode(mode)
     }
 
     /// The host's Settings → Chat switch: run every harness without thinking.
@@ -7142,7 +7142,7 @@ public final class AppModel: ObservableObject {
 
     public func setReasoningDisabled(_ disabled: Bool) async throws -> Bool {
         try requireRemoteAction()
-        try await client.setReasoningDisabled(disabled)
+        return try await client.setReasoningDisabled(disabled)
     }
 
     /// Settings → Voice: which provider hears and which speaks, and whether each has a key.
