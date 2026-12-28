@@ -273,6 +273,9 @@ fn parse_table(lines: &[&str], start: usize) -> Option<(Block, usize)> {
     if start + 1 >= lines.len() {
         return None;
     }
+    if bullet_line(lines[start]).is_some() || numbered_line(lines[start]).is_some() {
+        return None;
+    }
     let aligns = delimiter_alignments(lines[start + 1])?;
     let header = split_cells(lines[start], true)?;
     if header.len() != aligns.len() {
@@ -1051,9 +1054,11 @@ mod tests {
     }
 
     #[test]
-    fn tab_separated_lists_end_tables() {
+    fn list_items_are_neither_table_rows_nor_headers() {
         for marker in ["-", "+", "*", "2."] {
             let body = html_of(&format!("Key | Value\n--- | ---\na | b\n{marker}\tleft | right"));
+            assert!(body.contains("<li>left | right</li>"), "{body}");
+            let body = html_of(&format!("{marker} left | right\n--- | ---"));
             assert!(body.contains("<li>left | right</li>"), "{body}");
         }
     }
