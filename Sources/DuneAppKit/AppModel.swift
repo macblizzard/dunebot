@@ -883,6 +883,8 @@ public final class AppModel: ObservableObject {
     private var conversationCacheReadFromHost: [String: Bool] = [:]
     private var lastCacheMissBot: String?
     private var lastCacheMissVisit = -1
+    private var lastRestoreAttemptBot: String?
+    private var lastRestoreAttemptVisit = -1
 
     /// The host's newest-message stamp the transcript on screen already contains, per bot.
     ///
@@ -3152,6 +3154,11 @@ public final class AppModel: ObservableObject {
     @discardableResult
     public func restoreConversation(for botID: String) -> Bool {
         guard mayOwn(botID, writing: "a cached conversation") else { return false }
+        // One memory-restore attempt per visit: beginOpen and endlessSession both ask, and the
+        // second ask used to re-run usage restore and log twice for the same bot/visit.
+        if lastRestoreAttemptBot == botID, lastRestoreAttemptVisit == openGeneration { return false }
+        lastRestoreAttemptBot = botID
+        lastRestoreAttemptVisit = openGeneration
         // The count first, and synchronously: it is the half of the row that a fresh launch used to
         // lose. `restoreContextUsage` paints from the last number this device heard for the bot —
         // keyed to the session it was measured on — or draws nothing at all when it never had one.
@@ -4171,7 +4178,11 @@ public final class AppModel: ObservableObject {
         await loadModelLabel()
         guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }
         let opened = await openHarnessConversation(botID)
-        guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }
+        // `openHarnessConversation` assigning this conversation's session id legitimately bumps
+        // the navigation epoch. Fence on the bot and visit generation here (not the old epoch), and
+        // adopt the new epoch — otherwise the first open returns nil and the composer stays disabled.
+        guard !Task.isCancelled, selectedBotID == botID, generation == openGeneration else { return nil }
+        epoch = navigationEpoch
         if opened == nil, transcriptOwner == botID, !transcript.isEmpty, let cachedID = selectedSessionID {
             // The cached conversation stays readable (and its draft composable) while offline; the
             // host read failed, not the open. Send is separately blocked while disconnected.

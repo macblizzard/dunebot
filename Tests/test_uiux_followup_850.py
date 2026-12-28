@@ -314,3 +314,23 @@ class I09ResidualScopeAndCancellation(unittest.TestCase):
         for call in ('noteRefreshFailure("GET /v1/bots"', 'noteRefreshFailure("bots.previews"',
                      'noteRefreshFailure("categories read"'):
             self.assertIn(call, self.MODEL)
+
+
+class I02ComposerOpenRegression(unittest.TestCase):
+    """Build 851 regression: the post-open guard rejected a legitimate session-id epoch bump."""
+
+    MODEL = read("Sources", "DuneAppKit", "AppModel.swift")
+
+    def test_open_returns_session_after_the_host_assigns_it(self) -> None:
+        endless = between(self.MODEL, "public func endlessSession(for botID: String, select: Bool = true) async -> SessionID? {",
+                          "public func resetEndlessSession(for botID: String)")
+        after = endless.split("let opened = await openHarnessConversation(botID)", 1)[1]
+        self.assertIn("guard !Task.isCancelled, selectedBotID == botID, generation == openGeneration else { return nil }", after)
+        self.assertIn("epoch = navigationEpoch", after)
+        self.assertNotIn("guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }", after)
+
+    def test_memory_restore_is_once_per_visit(self) -> None:
+        restore = between(self.MODEL, "public func restoreConversation(for botID: String) -> Bool {", "/// Put the pill's memory")
+        self.assertIn("if lastRestoreAttemptBot == botID, lastRestoreAttemptVisit == openGeneration { return false }", restore)
+        self.assertIn("lastRestoreAttemptBot = botID", restore)
+        self.assertIn("lastRestoreAttemptVisit = openGeneration", restore)
