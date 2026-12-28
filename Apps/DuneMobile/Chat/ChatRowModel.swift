@@ -337,7 +337,7 @@ enum ChatRowModelBuilder {
                 let memberExpansion = run.entries.map {
                     config.expandedTools.contains($0.id) ? "1" : "0"
                 }.joined()
-                let height = ToolCardLayout.runHeight(run,
+                let height = ToolCardLayout.runHeight(run: run,
                                                       expanded: expanded,
                                                       expandedTools: config.expandedTools,
                                                       rowWidth: config.rowWidth)

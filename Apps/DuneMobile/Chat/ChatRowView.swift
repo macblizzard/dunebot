@@ -835,7 +835,8 @@ struct ChatRowView: View {
         ChatToolCard(entry: entry,
                      isRunning: runningToolIDs.contains(entry.id),
                      expanded: expansions.expandedTools.contains(entry.id),
-                     messageID: entry.id) {
+                     messageID: entry.id,
+                     cardWidth: max(1, rowWidth - Geometry.chatGutter * 2)) {
             expansions.toggleTool(entry.id)
         }
         .cardColumn()
