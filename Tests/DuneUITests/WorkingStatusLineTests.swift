@@ -34,16 +34,15 @@ final class WorkingStatusLineTests: XCTestCase {
         XCTAssertEqual(reel.shown, "reading c.swift")
     }
 
-    func testABetweenCallsGapKeepsTheLastCall() {
+    func testAFinishedCallIsNeverHeldAsCurrent() {
         var reel = WorkingStepReel()
         let t0 = Date(timeIntervalSince1970: 200)
         reel.offer("running npm test", at: t0)
-        // Nil means no tool running this instant; the held call stays on the line.
+        // Nil means no tool is running this instant: the presented-tense call must clear at once,
+        // not linger while the bot is thinking or writing.
         XCTAssertEqual(reel.offer(nil, at: t0.addingTimeInterval(3)), 0)
-        XCTAssertEqual(reel.shown, "running npm test")
-        // A new turn's first call after the terminal clear is accepted at once.
-        reel.clear()
         XCTAssertNil(reel.shown)
+        // A new turn's first call after the clear is accepted at once.
         XCTAssertEqual(reel.offer("searching the web", at: t0.addingTimeInterval(10)), 0)
         XCTAssertEqual(reel.shown, "searching the web")
     }

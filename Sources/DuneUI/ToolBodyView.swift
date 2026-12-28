@@ -52,7 +52,11 @@ public struct ToolBodyView: View {
 
     /// `["1|import AppKit", "2|", …]` → numbered pairs. Every line has to carry the prefix, otherwise
     /// this is ordinary text that happens to contain a pipe.
-    private var numbered: [(line: Int, text: String)]? {
+    private var numbered: [(line: Int, text: String)]? { Self.numberedLines(text) }
+
+    /// The same parser the view draws with, exposed so a premeasuring row model can measure each
+    /// numbered line with the same font and gutter instead of guessing from the whole string.
+    public static func numberedLines(_ text: String) -> [(line: Int, text: String)]? {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
         guard lines.count > 1, lines.count <= Self.maxNumberedLines else { return nil }
         var entries: [(line: Int, text: String)] = []

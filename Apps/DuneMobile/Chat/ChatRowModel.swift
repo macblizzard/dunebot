@@ -334,19 +334,26 @@ enum ChatRowModelBuilder {
             case .toolRun(let run):
                 let fp = run.entries.map { entryFingerprint($0, config: config) }.joined(separator: "~")
                 let expanded = config.expandedToolRuns.contains(run.id)
-                let height = toolRunHeight(run, expanded: expanded, width: config.rowWidth)
+                let memberExpansion = run.entries.map {
+                    config.expandedTools.contains($0.id) ? "1" : "0"
+                }.joined()
+                let height = ToolCardLayout.runHeight(run,
+                                                      expanded: expanded,
+                                                      expandedTools: config.expandedTools,
+                                                      rowWidth: config.rowWidth)
+                let layout = "\(run.id)|\(expanded)|\(run.isRunning)|\(memberExpansion)|\(fp.hashValue)"
                 let member = ChatRunMember(speaker: "tool", isMessage: false,
                                            at: run.entries.last?.at, breaksRun: true)
                 drafts.append(Draft(
                     id: run.id,
                     kind: .toolRun(run),
-                    fingerprint: fp,
-                    layoutFingerprint: "\(run.id)|\(expanded)|\(run.isRunning)|\(fp.hashValue)",
+                    fingerprint: fp + "|" + memberExpansion,
+                    layoutFingerprint: layout,
                     anchorIDs: run.entries.map(\.id),
                     member: member,
                     finish: { placement, _ in
-                        makeFixedRow(id: run.id, kind: .toolRun(run), fingerprint: fp,
-                                     layoutFingerprint: "\(run.id)|\(expanded)|\(run.isRunning)|\(fp.hashValue)",
+                        makeFixedRow(id: run.id, kind: .toolRun(run), fingerprint: fp + "|" + memberExpansion,
+                                     layoutFingerprint: layout,
                                      gap: placement.gap, contentHeight: height,
                                      anchorIDs: run.entries.map(\.id))
                     }))
@@ -804,37 +811,17 @@ enum ChatRowModelBuilder {
         }
     }
 
-    /// Exact inner-card target helper: the builder already premeasures every expanded tool card, so
-    /// search uses the same heights instead of centering the whole (possibly viewport-tall) run.
+    /// Exact inner-card target helper: the builder and the card view share `ToolCardLayout`, so
+    /// search targets the same rects the table is laid out with.
     static func memberCenterOffset(run: ToolRun, entryID: String, width: CGFloat) -> CGFloat? {
-        guard let index = run.entries.firstIndex(where: { $0.id == entryID }) else { return nil }
-        var cursor: CGFloat = 40 + 8
-        for (position, entry) in run.entries.enumerated() {
-            let summaryHeight = ChatRowTextMetrics.measure(
-                text: entry.text,
-                font: ChatRowTextMetrics.monoFont,
-                width: max(1, width - ChatLayout.gutter * 2 - 44),
-                lineSpacing: 2).height
-            let cardHeight = max(40, summaryHeight + 26) + 8
-            if position == index { return cursor + cardHeight / 2 }
-            cursor += cardHeight
-        }
-        return nil
+        ToolCardLayout.memberCenterOffset(run: run, entryID: entryID,
+                                          expandedTools: [], rowWidth: width)
     }
 
-    private static func toolRunHeight(_ run: ToolRun, expanded: Bool, width: CGFloat) -> CGFloat {
-        let collapsed: CGFloat = 40
-        guard expanded else { return collapsed }
-        var height = collapsed + 8
-        for entry in run.entries {
-            let summaryHeight = ChatRowTextMetrics.measure(
-                text: entry.text,
-                font: ChatRowTextMetrics.monoFont,
-                width: max(1, width - ChatLayout.gutter * 2 - 44),
-                lineSpacing: 2).height
-            height += max(40, summaryHeight + 26) + 8
-        }
-        return height
+    static func memberCenterOffset(run: ToolRun, entryID: String,
+                                   expandedTools: Set<String>, rowWidth: CGFloat) -> CGFloat? {
+        ToolCardLayout.memberCenterOffset(run: run, entryID: entryID,
+                                          expandedTools: expandedTools, rowWidth: rowWidth)
     }
 
     // MARK: Card splitting and measurements
@@ -875,14 +862,17 @@ enum ChatRowModelBuilder {
         let textHeight = config.streamingText.isEmpty
             ? 0
             : ChatRowTextMetrics.measureMarkdown(config.streamingText, width: width).height
-        let statusHeight: CGFloat = 26
+        // The status row scales with Dynamic Type (avatar + line height + 4 pt row padding),
+        // matching `WorkingStatus`; the old fixed 26 pt clipped large text. It still never
+        // changes height on every tick of the phrase.
+        let statusHeight = max(26, ceil(max(WorkingStatus.avatarSide, WorkingStatus.lineHeight) + 4))
         let height = statusHeight + (textHeight > 0 ? 8 + textHeight + 8 : 0)
-        let fp = "\(config.streamingText.hashValue)|\(config.streamingText.count)|\(config.liveToolPhrase ?? "")|\(config.selectedSearchID == Self.streamingSearchID)"
+        let fp = "\(config.streamingText.hashValue)|\(config.streamingText.count)|\(config.liveToolPhrase ?? "")|\(config.selectedSearchID == Self.streamingSearchID)|\(statusHeight)"
         return makeFixedRow(
             id: Self.streamingSearchID,
             kind: .streaming,
             fingerprint: fp,
-            layoutFingerprint: "stream|\(config.rowWidth)|\(config.streamingText.hashValue)|\(config.liveToolPhrase ?? "")",
+            layoutFingerprint: "stream|\(config.rowWidth)|\(config.streamingText.hashValue)|\(config.liveToolPhrase ?? "")|\(statusHeight)",
             gap: 8,
             contentHeight: ceil(max(44, height)),
             anchorIDs: [Self.streamingSearchID])
@@ -987,5 +977,105 @@ enum ChatCardMetrics {
             total += 10 + CGFloat((card.actions.count + 1) / 2) * 46
         }
         return ceil(total)
+    }
+}
+
+
+/// One exact geometry contract for grouped tool cards: the renderer, the premeasuring row model
+/// and Find all read these numbers. The header is measured as its real single line (not the raw
+/// multiline entry text), only an expanded card with output reserves a body, and there is no
+/// trailing inter-card gap after the final member.
+enum ToolCardLayout {
+    /// The body viewport cap (the output scrolls past it rather than growing without bound).
+    static let bodyLimit: CGFloat = 280
+    /// 10 pt inner + 10 pt outer vertical padding around `ToolBodyView`.
+    static let bodyChromeHeight: CGFloat = 40
+    static let bodyHairlineHeight: CGFloat = 1
+    /// `VStack(alignment: .leading, spacing: 8)` between the group header and its cards.
+    static let interCardGap: CGFloat = 8
+
+    static func cardWidth(rowWidth: CGFloat) -> CGFloat {
+        max(1, rowWidth - ChatLayout.gutter * 2 - 2)
+    }
+
+    /// The run's summary header (chevron + one line, 6 pt vertical padding).
+    static func groupHeaderHeight() -> CGFloat {
+        max(9, ceil(ChatRowTextMetrics.smallFont.lineHeight)) + 12
+    }
+
+    /// A member card's header: one-line monospaced name/summary, 8 pt vertical padding, 14 pt icon.
+    static func headerHeight() -> CGFloat {
+        max(14, ceil(ChatRowTextMetrics.monoFont.lineHeight)) + 16
+    }
+
+    static func name(for entry: TranscriptEntry) -> String {
+        let parsed = MobileToolRow.parse(entry.text).name
+        if let explicit = entry.tool?.name, !explicit.isEmpty { return explicit }
+        return parsed
+    }
+
+    static func summary(for entry: TranscriptEntry) -> String? {
+        ToolPayload.headline(raw: entry.tool?.args)
+            ?? ToolPayload.headline(raw: entry.tool?.context)
+            ?? MobileToolRow.parse(entry.text).summary
+    }
+
+    static func output(for entry: TranscriptEntry) -> String? {
+        guard let detail = entry.tool?.detail,
+              !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return ToolPayload.info(raw: detail)?.body ?? detail
+    }
+
+    /// The visible text height of an expanded body at the exact width it renders in.
+    static func bodyContentHeight(output: String, cardWidth: CGFloat) -> CGFloat {
+        let textWidth = max(1, cardWidth - 40)
+        if let numbered = ToolBodyView.numberedLines(output), !numbered.isEmpty {
+            let gutterAndGap: CGFloat = 32
+            let lineWidth = max(1, textWidth - gutterAndGap)
+            var height: CGFloat = 0
+            for (index, line) in numbered.enumerated() {
+                let value = line.text.isEmpty ? " " : line.text
+                height += max(1, ceil(ChatRowTextMetrics.measure(text: value,
+                                                                 font: ChatRowTextMetrics.monoFont,
+                                                                 width: lineWidth).height))
+                if index < numbered.count - 1 { height += 1 }
+            }
+            return ceil(height)
+        }
+        return ceil(ChatRowTextMetrics.measure(text: output,
+                                               font: ChatRowTextMetrics.monoFont,
+                                               width: textWidth).height)
+    }
+
+    static func cardHeight(entry: TranscriptEntry, expanded: Bool, cardWidth: CGFloat) -> CGFloat {
+        let header = headerHeight()
+        guard expanded, let output = output(for: entry) else { return header }
+        let visible = min(bodyLimit, bodyContentHeight(output: output, cardWidth: cardWidth))
+        return header + bodyHairlineHeight + bodyChromeHeight + visible
+    }
+
+    static func runHeight(run: ToolRun, expanded: Bool, expandedTools: Set<String>,
+                          rowWidth: CGFloat) -> CGFloat {
+        let header = groupHeaderHeight()
+        guard expanded, !run.entries.isEmpty else { return header }
+        let width = cardWidth(rowWidth: rowWidth)
+        let cards = run.entries.reduce(CGFloat.zero) { total, entry in
+            total + cardHeight(entry: entry, expanded: expandedTools.contains(entry.id), cardWidth: width)
+        }
+        let gaps = interCardGap + CGFloat(max(0, run.entries.count - 1)) * interCardGap
+        return ceil(header + gaps + cards)
+    }
+
+    static func memberCenterOffset(run: ToolRun, entryID: String,
+                                   expandedTools: Set<String>, rowWidth: CGFloat) -> CGFloat? {
+        guard let index = run.entries.firstIndex(where: { $0.id == entryID }) else { return nil }
+        let width = cardWidth(rowWidth: rowWidth)
+        var cursor = groupHeaderHeight() + interCardGap
+        for (position, entry) in run.entries.enumerated() {
+            let height = cardHeight(entry: entry, expanded: expandedTools.contains(entry.id), cardWidth: width)
+            if position == index { return cursor + height / 2 }
+            cursor += height + interCardGap
+        }
+        return nil
     }
 }

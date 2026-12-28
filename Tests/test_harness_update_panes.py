@@ -99,9 +99,11 @@ class TheBoardIsPublishedAndCheapToRead(unittest.TestCase):
         self.assertIn("@Published public private(set) var harnessUpdates: [String: HarnessUpdateState]",
                       MODEL)
         self.assertIn("public func refreshHarnesses() async", MODEL)
-        # One read at a time: a second call while one is running is dropped, not queued.
+        # One read at a time per host generation: a second call for the same host is dropped,
+        # while a switched host starts its own board read instead of being blocked by the old one.
         refresh = block(MODEL, "public func refreshHarnesses() async {", "/// What one driver's row")
-        self.assertIn("guard !harnessBoardLoading else { return }", refresh)
+        self.assertIn("guard harnessBoardLoadingGeneration != generation else { return }", refresh)
+        self.assertIn("guard generation == cacheGeneration, ObjectIdentifier(diskCache) == store else { return }", refresh)
 
     def test_a_failed_read_leaves_no_numbers(self) -> None:
         refresh = block(MODEL, "public func refreshHarnesses() async {", "/// What one driver's row")

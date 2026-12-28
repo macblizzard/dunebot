@@ -159,9 +159,11 @@ class StatusNamesTheToolInFlight(unittest.TestCase):
         self.assertIn("WorkingStatus.line(for: activity, step: reel.shown)", row)
         self.assertIn("if WorkingStatus.isTerminal(now) { reel.clear() }", row)
         self.assertIn("public struct WorkingStepReel: Equatable, Sendable", row)
-        # Nil (no tool this instant) keeps the held call rather than blanking the line.
+        # Build 849 follow-up S10: nil (no tool this instant) clears the held call at once, so a
+        # completed/aborted tool is never shown as current. The dwell only coalesces running swaps.
         reel = row[row.index("public struct WorkingStepReel"):]
-        self.assertIn("guard let candidate, !candidate.isEmpty else { return 0 }", reel)
+        self.assertIn("guard let candidate, !candidate.isEmpty else {", reel)
+        self.assertIn("clear()", reel.split("public mutating func offer", 1)[1].split("if candidate == shown", 1)[0])
 
     def test_the_phrase_masks_secrets(self) -> None:
         phrase = read("Sources/DuneKit/ToolPhrase.swift")

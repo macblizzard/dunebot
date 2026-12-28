@@ -71,7 +71,9 @@ class O05FastReadyLaunch(unittest.TestCase):
         self.assertIn("public var hasLocalShell: Bool", readiness)
         self.assertIn("if signals.hasLocalShell {\n            phase = .ready\n            return phase\n        }", readiness)
         gate = read("Sources", "DuneAppKit", "LaunchGateView.swift")
-        self.assertIn("hasLocalShell: isPaired", gate)
+        # Build 849 follow-up S01: the gate lifts when the local roster consult finishes, not
+        # merely because a host is paired (which showed an empty shell before the cache painted).
+        self.assertIn("hasLocalShell: localRosterLoaded", gate)
         tests = read("Tests", "DuneKitTests", "LaunchReadinessTests.swift")
         self.assertIn("testAVerifiedLocalShellLeavesTheSplashWithoutWaitingForTheHost", tests)
         self.assertIn("hasLocalShell: true", tests)
@@ -178,7 +180,8 @@ class G01CanonicalIdentity(unittest.TestCase):
         self.assertIn("session expectedSession: SessionID? = nil", rename)
         self.assertIn("if let expectedBot, expectedBot != bot { return false }", rename)
         self.assertIn("if let expectedSession, expectedSession != selectedSessionID { return false }", rename)
-        self.assertIn("guard epoch == navigationEpoch, bot == selectedBotID else { return false }", rename)
+        self.assertIn("guard epoch == navigationEpoch, ownerEpoch == botEpoch, ownerCache == cacheGeneration,", rename)
+        self.assertIn("bot == selectedBotID else { return false }", rename)
         self.assertIn("return true", rename)
         self.assertIn("return false", rename)
 
@@ -190,7 +193,10 @@ class G01CanonicalIdentity(unittest.TestCase):
         self.assertIn("await model.renameConversation(", screen)
         self.assertIn("expecting: target.botID,", screen)
         self.assertIn("session: target.sessionID)", screen)
-        self.assertIn("let target = currentIdentity", between(screen, "private func resetConversation()", "// Clears this bot's stored id"))
+        reset = between(screen, "private func resetConversation(presenting presented: RouteIdentity? = nil) async {", "// Clears this bot's stored id")
+        self.assertIn("let target = presented ?? currentIdentity", reset)
+        self.assertIn("resetIdentity = currentIdentity", screen)
+        self.assertIn("now.origin == target.origin, now.botID == bot.id", reset)
 
 
 class G02MobileFind(unittest.TestCase):
@@ -208,17 +214,21 @@ class G02MobileFind(unittest.TestCase):
     def test_tool_run_find_targets_the_selected_member_not_the_parent_row(self) -> None:
         screen = read("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
         body = between(screen, "private func scrollToSearchResult()", "private var transcriptScroll")
-        self.assertIn("ChatRowModelBuilder.memberCenterOffset", body)
+        self.assertIn("ToolCardLayout.memberCenterOffset", body)
         self.assertIn("chatExpansions.expandedTools.insert(id)", body)
         self.assertIn("scrollController.scrollTo(id: id, anchor: .center, animated: true,", body)
         self.assertIn("memberCenterFromTop: memberCenter", body)
-        self.assertIn("await Task.yield()", body)
+        # S05: wait for the table's real layout commit and re-check the visit/query token; one
+        # Task.yield() did not prove the expanded row height had landed.
+        self.assertIn("scrollController.committedHeight(containing: targetRunID)", body)
+        self.assertIn("token == searchScrollToken", body)
         self.assertNotIn("DispatchQueue.main.async", body)
         controller = read("Apps", "DuneMobile", "Chat", "ChatTranscriptController.swift")
         self.assertIn("let focusY = rect.maxY - (memberCenterFromTop ?? rect.height / 2)", controller)
         self.assertIn("func scrollTo(id: String, anchor: ChatTableAnchor, animated: Bool,\n                  memberCenterFromTop: CGFloat? = nil)", controller)
         rows = read("Apps", "DuneMobile", "Chat", "ChatRowModel.swift")
         self.assertIn("static func memberCenterOffset(run: ToolRun, entryID: String, width: CGFloat) -> CGFloat?", rows)
+        self.assertIn("enum ToolCardLayout", rows)
 
 
 class G03SettingsScopedSummaries(unittest.TestCase):
@@ -238,9 +248,9 @@ class G03SettingsScopedSummaries(unittest.TestCase):
     def test_cache_state_is_single_flight_and_host_safe(self) -> None:
         model = read("Sources", "DuneAppKit", "AppModel.swift")
         load = between(model, "public func loadCacheState(force: Bool = false) async", "public func pointCache")
-        self.assertIn("guard !cacheStateLoading else { return }", load)
+        self.assertIn("guard cacheStateLoadingStore != storeID else { return }", load)
         self.assertIn("if !force, cacheUsageMeasured", load)
-        self.assertIn("guard diskCache === cache else { return }", load)
+        self.assertIn("guard diskCache === cache, generation == cacheGeneration else { return }", load)
         self.assertIn("cacheUsageMeasured = true", load)
         point = between(model, "public func pointCache(at host: String", "public func nameHost")
         self.assertIn("cacheUsageMeasured = false", point)

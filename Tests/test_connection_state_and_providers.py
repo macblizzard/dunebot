@@ -140,7 +140,7 @@ class HealthDecidesTheConnection(unittest.TestCase):
         self.assertIn("private static let launchRecoveryBeat: TimeInterval = 3", MODEL)
         self.assertIn("let reachable = await self.probeHost()", MODEL)
         # The retry the person can press, in both shells.
-        self.assertIn('TextButton("Retry"', BANNER)
+        self.assertIn('TextButton("Retry now"', BANNER)
         self.assertIn('"Try again"', SIDEBAR)
         self.assertIn("Task { await store.reconnect() }", SIDEBAR)
         # And the notice above the composer: an unreachable host is retried, not re-paired.

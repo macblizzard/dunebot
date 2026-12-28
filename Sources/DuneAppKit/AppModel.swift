@@ -83,6 +83,17 @@ public final class AppModel: ObservableObject {
     /// launch screen has to know the difference: the first is a usable app, the second is a splash
     /// that should still be up. Reset by `start()`, so a reconnect starts a fresh question.
     @Published public private(set) var rosterAnswered = false
+    /// Whether the local device cache has been consulted for this launch/host, so the shell can
+    /// appear with whatever this device already holds without waiting for the network.
+    @Published public private(set) var localRosterLoaded = false
+    /// True when `bots` is the cached roster, not a fresh host answer. Cleared by a fresh roster.
+    @Published public private(set) var rosterFromCache = false
+    /// When the cached roster was last written, when known — shown beside offline cached data.
+    @Published public private(set) var cachedRosterSavedAt: Date?
+    /// When the transcript currently painted from disk was saved, when known.
+    @Published public private(set) var cachedTranscriptSavedAt: Date?
+    /// When the bounded reconnect coordinator will next probe, if it is waiting out a cooldown.
+    @Published public private(set) var nextReconnectAt: Date?
     /// The bot whose sessions and transcript are on screen. `nil` means "not chosen yet", which
     /// is also what an unscoped `session.list` means.
     @Published public private(set) var selectedBotID: String? {
@@ -666,6 +677,11 @@ public final class AppModel: ObservableObject {
     /// model shows unknown rather than pretending the disk total is zero.
     @Published public private(set) var cacheUsageMeasured = false
     private var cacheStateLoading = false
+    /// Which cache store owns the in-flight measurement. A host switch starts its own instead of
+    /// joining (or being dropped by) the previous host's read.
+    private var cacheStateLoadingStore: ObjectIdentifier?
+    private var cacheGeneration = 0
+    private var harnessBoardLoadingGeneration: Int?
     private var lastCacheMeasure: Date?
     /// True while a reset is being applied; the screen disables the destructive button rather than
     /// letting a second reset race the first. The switches and the limit are not gated: they are
@@ -679,6 +695,9 @@ public final class AppModel: ObservableObject {
     /// chosen when one is opened: two hosts mean two copies, and a transcript from one can never be
     /// painted over the other's. `pointCache(at:)` is the one move between them.
     private var diskCache: DuneCacheStore
+    private var localRosterHydrated = false
+    private var localRosterGeneration = 0
+    private var rosterReadFailed = false
     /// A destination includes the host cache instance, not just a session id. Pending writes for
     /// one destination replace older snapshots; writes and discards still serialize across hosts.
     private struct CacheWriteKey: Hashable {
@@ -844,6 +863,8 @@ public final class AppModel: ObservableObject {
     /// the owner was away then stays invisible for the whole freshness window, which is the reported
     /// "message arrived, the thread does not show it until I switch away and back".
     private var conversationCacheReadFromHost: [String: Bool] = [:]
+    private var lastCacheMissBot: String?
+    private var lastCacheMissVisit = -1
 
     /// The host's newest-message stamp the transcript on screen already contains, per bot.
     ///
@@ -1058,16 +1079,26 @@ public final class AppModel: ObservableObject {
     /// Cheap enough to call when the Caching screen appears, and the only place `cacheUsage` is
     /// refreshed: counting files on every turn would be I/O for a number nobody is looking at.
     public func loadCacheState(force: Bool = false) async {
-        guard !cacheStateLoading else { return }
+        let cache = diskCache
+        let storeID = ObjectIdentifier(cache)
+        let generation = cacheGeneration
+        // Single-flight is scoped to this store/host: a new host must not be dropped because the
+        // old host's read is still in flight.
+        guard cacheStateLoadingStore != storeID else { return }
         if !force, cacheUsageMeasured, let lastCacheMeasure,
            Date().timeIntervalSince(lastCacheMeasure) < 3 { return }
+        cacheStateLoadingStore = storeID
         cacheStateLoading = true
-        defer { cacheStateLoading = false }
-        let cache = diskCache
+        defer {
+            if cacheStateLoadingStore == storeID {
+                cacheStateLoadingStore = nil
+                cacheStateLoading = false
+            }
+        }
         let preferences = await cache.preferences()
-        guard diskCache === cache else { return }
+        guard diskCache === cache, generation == cacheGeneration else { return }
         let usage = await cache.usage()
-        guard diskCache === cache else { return }
+        guard diskCache === cache, generation == cacheGeneration else { return }
         cachePreferences = preferences
         cacheUsage = usage
         cacheUsageMeasured = true
@@ -1090,6 +1121,37 @@ public final class AppModel: ObservableObject {
         harnessBoard = []
         harnessBoardError = nil
         harnessBoardMeasured = false
+        harnessBoardLoadingGeneration = nil
+        harnessBoardLoading = false
+        cacheStateLoadingStore = nil
+        cacheStateLoading = false
+        cacheGeneration &+= 1
+        // Another host must never inherit this one's local roster, cache status or conversations.
+        localRosterGeneration &+= 1
+        localRosterHydrated = false
+        localRosterLoaded = false
+        rosterFromCache = false
+        cachedRosterSavedAt = nil
+        cachedTranscriptSavedAt = nil
+        rosterAnswered = false
+        bots = []
+        botsError = nil
+        botPreviews = [:]
+        botPreviewTimes = [:]
+        selectedBotID = nil
+        selectedSessionID = nil
+        transcript = []
+        transcriptOwner = nil
+        recentTranscripts.removeAll()
+        recentTranscriptOrder.removeAll()
+        conversationCache.removeAll()
+        conversationCacheOrder.removeAll()
+        conversationCacheStamp.removeAll()
+        conversationCacheHostStamp.removeAll()
+        conversationCacheReadFromHost.removeAll()
+        pendingRequests = []
+        isStreaming = false
+        runningSessions = []
         if let name, !name.isEmpty { hostName = name }
     }
 
@@ -1489,6 +1551,11 @@ public final class AppModel: ObservableObject {
     /// really away still says so once and stops.
     private static let launchRecoveryWindow: TimeInterval = 60
     private static let launchRecoveryBeat: TimeInterval = 3
+    /// Delays after a failed probe inside one bounded burst (first probe is immediate), followed by
+    /// a cooldown before the next burst. All attempts are coalesced in the one coordinator below.
+    private static let reconnectBackoff: [TimeInterval] = [3, 6, 12, 24]
+    private static let reconnectCooldown: TimeInterval = 60
+    private static let reconnectMaxCooldown: TimeInterval = 300
 
     /// Connect, then learn the bots, then read the selected bot's sessions.
     ///
@@ -1515,13 +1582,6 @@ public final class AppModel: ObservableObject {
         // gate on a roster that has not been read yet.
         rosterAnswered = false
         sessionsAnswered = false
-        // **The host, over HTTP.** `GET /v1/health` is what "connected" means: the daemon answered.
-        let started = Date()
-        hostReachable = await probeHost()
-        if hostReachable {
-            connection = .connected
-            latencyMS = max(0, Int(Date().timeIntervalSince(started) * 1000))
-        }
         // The device's own marks and pins, before the roster asks about them: the read is where a
         // bot's unread count comes from, and asking without them would draw every badge as zero and
         // then correct it a moment later.
@@ -1530,6 +1590,18 @@ public final class AppModel: ObservableObject {
         loadRoomReadSeq()
         loadHiddenBots()
         loadPinnedBots()
+        // Cache-first: consult this host's local roster BEFORE the health probe, so a cold launch
+        // paints the last known bots (and the launch gate can lift) without waiting for any network
+        // round trip. A failure/timeout later never clears these rows.
+        await hydrateLocalRoster()
+        // **The host, over HTTP.** `GET /v1/health` is what "connected" means: the daemon answered.
+        let started = Date()
+        hostReachable = await probeHost()
+        if hostReachable {
+            connection = .connected
+            nextReconnectAt = nil
+            latencyMS = max(0, Int(Date().timeIntervalSince(started) * 1000))
+        }
         if !hostReachable {
             connection = .failed("\(hostName) is not answering. Check that it is reachable, "
                                  + "then try again.")
@@ -1588,25 +1660,50 @@ public final class AppModel: ObservableObject {
         launchRecoveryTask = Task { [weak self] in
             guard let self else { return }
             defer {
-                // Only the current probe clears the slot. A cancelled one that wakes after its
+                // Only the current coordinator clears the slot. A cancelled one that wakes after its
                 // replacement was scheduled must leave that one its handle.
                 if self.launchRecoveryGeneration == generation { self.launchRecoveryTask = nil }
             }
-            let deadline = Date().addingTimeInterval(Self.launchRecoveryWindow)
-            while Date() < deadline, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(Self.launchRecoveryBeat))
+            var cycle = 0
+            while !Task.isCancelled {
+                // One bounded burst: immediate probe, then 3/6/12/24 s, with the whole burst capped
+                // at the 60 s monotonic deadline. A reachable host hands back to `start()`; only an
+                // authenticated live connection ends recovery.
+                let burstDeadline = Date().addingTimeInterval(Self.launchRecoveryWindow)
+                for delay in Self.reconnectBackoff {
+                    if Task.isCancelled { return }
+                    if self.connection.isLive { return }
+                    if Date() >= burstDeadline { break }
+                    if delay > 0 {
+                        try? await Task.sleep(for: .seconds(delay))
+                        guard !Task.isCancelled else { return }
+                    }
+                    // A pass that began after this coordinator (a Retry, a foreground return) owns
+                    // the question now; do not race it with a second dial.
+                    if self.startTask != nil { continue }
+                    self.nextReconnectAt = nil
+                    let reachable = await self.probeHost()
+                    guard !Task.isCancelled else { return }
+                    guard reachable else { continue }
+                    await self.start()
+                    if self.connection.isLive { return }
+                }
                 guard !Task.isCancelled else { return }
                 if self.connection.isLive { return }
-                // A pass that began after this probe (a Retry, a foreground return) owns the
-                // question now; do not race it with a second dial.
-                if self.startTask != nil { continue }
-                let reachable = await self.probeHost()
-                // The probe can take seconds; a window that closed or a person who disconnected
-                // while it was out is an answer, and this task must not dial over it.
-                guard !Task.isCancelled else { return }
-                guard reachable else { continue }
-                await self.start()
-                if self.connection.isLive { return }
+                // Burst exhausted: wait out a bounded cooldown (60 s, then 120/240/300 s, with a
+                // small jitter), then begin another burst for as long as the app is active. This is
+                // one host-scoped loop, cancelled by Disconnect, sign-out, host switch and stop().
+                cycle += 1
+                let base = min(Self.reconnectMaxCooldown,
+                               Self.reconnectCooldown * pow(2, Double(min(cycle - 1, 3))))
+                let jitter = Double.random(in: 0...0.1) * base
+                let wait = base + jitter
+                self.nextReconnectAt = Date().addingTimeInterval(wait)
+                ClientLog.note("host still unreachable after burst; next reconnect attempt in "
+                               + "\(Int(wait))s", level: .info, category: "connection")
+                try? await Task.sleep(for: .seconds(wait))
+                if Task.isCancelled { return }
+                self.nextReconnectAt = nil
             }
         }
     }
@@ -1640,6 +1737,7 @@ public final class AppModel: ObservableObject {
         // A press in flight keeps its poll: the owner asked for an update, and cancelling here would
         // leave the row frozen at "Downloading…" with nothing looking for the answer.
         connection = .offline
+        nextReconnectAt = nil
     }
 
     // MARK: The slow clock
@@ -1779,6 +1877,60 @@ public final class AppModel: ObservableObject {
 
     // MARK: Sessions
 
+    /// True only when the host is known unreachable or deliberately disconnected. Cached reading
+    /// remains available; remote writes are disabled.
+    public var isOffline: Bool {
+        if case .failed = connection { return true }
+        if case .offline = connection { return true }
+        return false
+    }
+
+    // MARK: - Cache-first local roster (S01/S02)
+
+    /// Load this host's cached bot roster, previews and saved-at stamp before any network read.
+    ///
+    /// The cache is scoped by the canonical origin (`pointCache(at:)`) and the read is guarded by
+    /// a generation so a host switch or credential change during the disk hop cannot paint another
+    /// host's roster. A missing, disabled, evicted or corrupt cache is an honest `.empty` local
+    /// state, not an error and not a reason to invent bots.
+    public func hydrateLocalRoster() async {
+        if localRosterHydrated { localRosterLoaded = true; return }
+        localRosterGeneration &+= 1
+        let generation = localRosterGeneration
+        let cache = diskCache
+        let preferences = await cache.preferences()
+        guard generation == localRosterGeneration, diskCache === cache else { return }
+        guard preferences.chatListEnabled else {
+            localRosterHydrated = true
+            localRosterLoaded = true
+            rosterFromCache = false
+            cachedRosterSavedAt = nil
+            ClientLog.note("offline roster cache disabled for this host", level: .info, category: "cache")
+            return
+        }
+        let document = await cache.chatList()
+        guard generation == localRosterGeneration, diskCache === cache else { return }
+        if let document, !document.bots.isEmpty {
+            let cached = document.bots.map(\.bot)
+            if bots.isEmpty {
+                bots = cached
+                selectedBotID = Self.defaultBot(in: cached, hostName: hostName)?.id
+            }
+            applyCachedPreviews(document)
+            cachedRosterSavedAt = Date(timeIntervalSince1970: document.savedAt)
+            rosterFromCache = true
+            ClientLog.note("local roster cache hit: \(cached.count) bots saved "
+                           + "\(Int(max(0, Date().timeIntervalSince1970 - document.savedAt)))s ago",
+                           level: .info, category: "cache")
+        } else {
+            rosterFromCache = false
+            cachedRosterSavedAt = nil
+            ClientLog.note("local roster cache miss for this host", level: .info, category: "cache")
+        }
+        localRosterHydrated = true
+        localRosterLoaded = true
+    }
+
     /// Read the bot directory (Dunebot profiles) and settle on a default selection.
     ///
     /// Not fatal on failure: an older host answers `session.list` but not `profiles.list`, and one
@@ -1795,25 +1947,34 @@ public final class AppModel: ObservableObject {
         // `GET /v1/bots` is the roster: every bot a harness host serves is listed there.
         let roster = await readHarnessRoster()
         let merged = Self.mergedBots(harness: roster)
-        if !merged.isEmpty {
+        if !merged.isEmpty && !rosterReadFailed {
             bots = merged
             botsError = nil
+            rosterFromCache = false
+            cachedRosterSavedAt = Date()
             await diskCache.storeBots(merged)
         } else if botEvents == nil {
             // A window with no HTTP client (the unpaired preview, a test) keeps the cached copy it
             // already drew, with `botsError` set by the caller if that host cannot be reached.
             botsError = botsError ?? "no host client for this window"
         } else {
-            bots = []
-            // Read-through: a host that cannot answer does not mean the user has no bots.
-            if let cached = await diskCache.chatList(), !cached.bots.isEmpty {
+            // A timeout, parse error or unauthenticated answer is NOT an authoritative empty
+            // roster. Keep the rows already painted from the cache (or freshly loaded), and only
+            // read through when this launch has nothing yet. A genuine empty host answer replaces
+            // the cache only through the successful branch above.
+            if bots.isEmpty, let cached = await diskCache.chatList(), !cached.bots.isEmpty {
                 bots = cached.bots.map(\.bot)
                 applyCachedPreviews(cached)
+                cachedRosterSavedAt = Date(timeIntervalSince1970: cached.savedAt)
+                rosterFromCache = true
                 ClientLog.note("drawing \(bots.count) cached bots for \(hostName)",
                                level: .info, category: "cache")
             }
+            if rosterReadFailed {
+                ClientLog.note("roster read failed; keeping \(bots.count) known bots", level: .warning, category: "bots")
+            }
         }
-        applyHarnessRoster(roster)
+        if !rosterReadFailed { applyHarnessRoster(roster) }
         if selectedBotID == nil || !bots.contains(where: { $0.id == selectedBotID }) {
             // [B2 bootstrap] The first roster after a cold start picks a bot to draw; nothing is
             // on screen to be moved, and the branch cannot fire while a bot is selected.
@@ -1834,6 +1995,7 @@ public final class AppModel: ObservableObject {
     /// it lists its own bots, which is what lets the app stop asking the engine for a roster on a
     /// host that has none.
     private func readHarnessRoster() async -> [HarnessBot] {
+        rosterReadFailed = false
         guard let events = botEvents else { return [] }
         let marks: [String: Double] = lastRead.reduce(into: [:]) { into, pair in
             into[pair.key] = pair.value.timeIntervalSince1970
@@ -1845,8 +2007,9 @@ public final class AppModel: ObservableObject {
         } catch BotEventsError.notHarnessBacked {
             return []
         } catch {
+            rosterReadFailed = true
             ClientLog.note("GET /v1/bots failed: \(error.localizedDescription)",
-                           level: .info, category: "bots")
+                           level: .warning, category: "bots")
             return []
         }
     }
@@ -2259,6 +2422,11 @@ public final class AppModel: ObservableObject {
 
     /// Retry a dropped connection without losing the open session.
     public func retryConnection() async {
+        // Manual Retry bypasses any cooldown and starts a fresh bounded burst on failure.
+        launchRecoveryGeneration &+= 1
+        launchRecoveryTask?.cancel()
+        launchRecoveryTask = nil
+        nextReconnectAt = nil
         let previous = selectedSessionID
         await start()
         guard connection.isLive else { return }
@@ -2276,9 +2444,12 @@ public final class AppModel: ObservableObject {
         ClientLog.note("probing now (\(reason); \(connection.label))", level: .info, category: "connection")
         guard await probeHost() else { return false }
         hostReachable = true
-        connection = .connected
+        // A public health 200 is proof the process is up, not proof the roster, credential and
+        // stream are ready. Run the one full start pass so recovery refreshes the list/session
+        // and re-arms auth instead of latching a half-connected shell.
+        await start()
         await checkHostUpdate()
-        return true
+        return connection.isLive
     }
 
     /// A host timestamp as a `Date`. Hosts write epoch seconds; a value that large in milliseconds
@@ -2448,6 +2619,10 @@ public final class AppModel: ObservableObject {
         let watchdog = Task { @MainActor in
             try? await Task.sleep(for: .seconds(Self.openDeadline))
             guard !Task.isCancelled, generation == self.openGeneration else { return }
+            // A cached transcript already on screen stays readable: the connection banner owns a
+            // slow/offline host, and the pane is not replaced by an "open failed" bar over rows
+            // the person is reading. With nothing to read, the deadline still offers Retry.
+            guard self.transcriptOwner != botID || self.transcript.isEmpty else { return }
             self.openFailure = OpenFailure(botID: botID,
                                            message: "the host has not answered in "
                                                     + "\(Int(Self.openDeadline))s",
@@ -2470,11 +2645,17 @@ public final class AppModel: ObservableObject {
             // It answered after all, possibly after the deadline: take the sentence away.
             openFailure = nil
         } else if !work.isCancelled {
-            // Not a cancellation: the host answered, and refused. The reason is already in
-            // `lastSendError` (see `reportOpenFailure`).
-            openFailure = OpenFailure(botID: botID,
-                                      message: lastSendError ?? "the conversation could not be opened",
-                                      timedOut: false)
+            // Not a cancellation: the host answered, and refused. When this device already painted
+            // a cached transcript, keep reading it: the offline banner owns the connection error,
+            // and the chat is not replaced by a failure notice that looks like the conversation is
+            // unavailable. With nothing on screen, show the failure and its Retry as before.
+            if transcript.isEmpty || transcriptOwner != botID {
+                openFailure = OpenFailure(botID: botID,
+                                          message: lastSendError ?? "the conversation could not be opened",
+                                          timedOut: false)
+            } else {
+                openFailure = nil
+            }
         }
         return opened
     }
@@ -2729,17 +2910,23 @@ public final class AppModel: ObservableObject {
         // keyed to the session it was measured on — or draws nothing at all when it never had one.
         // When a snapshot is here too, its own numbers (captured with its session) outrank the disk.
         restoreContextUsage(for: botID, session: conversationCache[botID]?.sessionID)
+        guard let snapshot = conversationCache[botID] else {
+            // One log per visit, not one per lookup: beginOpen and endlessSession both ask about
+            // the same visit after process death. The disk tier then reports its own hit/miss.
+            if lastCacheMissBot != botID || lastCacheMissVisit != openGeneration {
+                lastCacheMissBot = botID
+                lastCacheMissVisit = openGeneration
+                ClientLog.note("no cached conversation for \(botID) in memory (visit \(openGeneration)); checking disk",
+                               level: .info, category: "cache")
+            }
+            return false
+        }
         // …and the durable sum, off the host's own route, without blocking the paint: the number a
         // harness host reports is the conversation's total (`GET /v1/bots/{bot}/usage`), and a
         // launch that has never heard a frame still draws it a moment later. Started, never waited
         // on: this method is synchronous on purpose (see `docs/APPS.md`), and a host that cannot
-        // answer leaves the row as it was.
+        // answer leaves the row as it was. Only after a real hit, never on a miss.
         requestUsageRefresh(for: botID)
-        guard let snapshot = conversationCache[botID] else {
-            ClientLog.note("no cached conversation for \(botID): the pane has to wait for a resume",
-                           level: .info, category: "cache")
-            return false
-        }
         ClientLog.note("restored \(snapshot.entries.count) cached rows for \(botID)",
                        level: .info, category: "cache")
         selectedSessionID = snapshot.sessionID
@@ -3013,10 +3200,12 @@ public final class AppModel: ObservableObject {
         // A pane that already holds rows is a warm return or a pick in All Sessions; neither is
         // this path's to overwrite.
         guard transcript.isEmpty else { return false }
-        let hint = pinnedSessionPicks[botID] ?? Self.defaults.string(forKey: Self.endlessKey(botID))
-        guard let hint, !hint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return false
-        }
+        // Native harness conversations are keyed by the canonical route id the host transcript
+        // writes use (`harness-<bot>`), even when no legacy defaults hint was ever stored.
+        let remembered = pinnedSessionPicks[botID] ?? Self.defaults.string(forKey: Self.endlessKey(botID))
+        let hint: String = (remembered?.isEmpty == false ? remembered : nil)
+            ?? BotEventsClient.transcriptSession(for: botID)
+        guard !hint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         return await paintCachedConversation(hint, botID: botID)
     }
 
@@ -3052,6 +3241,7 @@ public final class AppModel: ObservableObject {
         transcriptOwner = owner
         earlierCursor = cached.cursor
         historyTotal = cached.total
+        cachedTranscriptSavedAt = Date(timeIntervalSince1970: cached.savedAt)
         turnRowStart = transcript.count
         ClientLog.note("painted \(cached.entries.count) cached rows before the resume",
                        level: .info, category: "cache")
@@ -3149,6 +3339,12 @@ public final class AppModel: ObservableObject {
         // to send, and refusing it here made "attach a file, tap send" look like a dead button.
         guard let sid = selectedSessionID, !sending,
               !text.isEmpty || !pendingAttachments.isEmpty else { return }
+        // The cached conversation is readable offline, but writes need an authorized live host.
+        // Do not queue, replay or optimistically send anything while disconnected.
+        if isOffline || (botEvents != nil && connection != .connected && connection != .idle) {
+            lastSendError = "You're offline — this cached conversation is read-only until the host reconnects."
+            return
+        }
         // Looking up the live turn crosses actors. Block a second Send before that
         // lookup so both corrections and ordinary sends hold the same claim.
         sending = true
@@ -3410,6 +3606,9 @@ public final class AppModel: ObservableObject {
             earlierAnchor = nil
             if let newest = page.rows.last?.at { transcriptHostStamp[botID] = newest }
             selectedSessionID = session
+            // Keep the bounded recent-chat copy current: a host page read is real conversation
+            // content and is what an offline launch later paints.
+            cacheTranscriptSoon(session)
             return session
         } catch {
             guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }
@@ -3461,6 +3660,7 @@ public final class AppModel: ObservableObject {
             earlierCursor = page.cursor.map { Int($0) }
             if let newest = page.rows.last?.at { transcriptHostStamp[botID] = newest }
             transcriptReloads += 1
+            cacheTranscriptSoon(selectedSessionID)
             return true
         } catch {
             // One line per disconnect: a sweep that lands while the host is unreachable fails the
@@ -3674,11 +3874,24 @@ public final class AppModel: ObservableObject {
                            level: .info, category: "session")
         }
         // Cached, so the pane has something the instant it is asked; the HTTP read then replaces it.
+        // The in-memory snapshot is instant, but after process death it is empty: paint the
+        // durable disk copy before any network await, fenced by the same visit generation.
         let restored = (transcriptOwner == botID && !transcript.isEmpty)
             || restoreConversation(for: botID)
-        isOpeningConversation = !restored
-        let epoch = navigationEpoch
+        var hasCachedRows = restored
+        var epoch = navigationEpoch
         let generation = openGeneration
+        if !hasCachedRows {
+            hasCachedRows = await paintDiskCopy(for: botID)
+            // Painting the cached copy assigns its session id, which is a legitimate bump of the
+            // navigation epoch within this same visit; fence on the bot/open generation here and
+            // adopt the new epoch for the rest of the read.
+            guard !Task.isCancelled, selectedBotID == botID, generation == openGeneration else {
+                return nil
+            }
+            epoch = navigationEpoch
+        }
+        isOpeningConversation = !hasCachedRows
         defer {
             // The nested open settles its own session assignment. Only clear this outer marker
             // if the selection is still the one that entered it.
@@ -3688,7 +3901,14 @@ public final class AppModel: ObservableObject {
         }
         await loadModelLabel()
         guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }
-        return await openHarnessConversation(botID)
+        let opened = await openHarnessConversation(botID)
+        guard navigationIsCurrent(epoch, bot: botID), generation == openGeneration else { return nil }
+        if opened == nil, transcriptOwner == botID, !transcript.isEmpty, let cachedID = selectedSessionID {
+            // The cached conversation stays readable (and its draft composable) while offline; the
+            // host read failed, not the open. Send is separately blocked while disconnected.
+            return cachedID
+        }
+        return opened
     }
 
     public func resetEndlessSession(for botID: String) {
@@ -3860,18 +4080,30 @@ public final class AppModel: ObservableObject {
             announceNote(why)
             return
         }
+        let ownerEpoch = botEpoch
+        let ownerCache = cacheGeneration
+        guard selectedBotID == bot else { return }
         do {
             let answer = try await events.resetConversation(bot: bot)
+            // Late response from a bot/host that is no longer the one on screen is discarded: no
+            // conversation mutation, no reopen, no note.
+            guard ownerEpoch == botEpoch, ownerCache == cacheGeneration, selectedBotID == bot else {
+                ClientLog.note("discarded a stale conversation reset response for \(bot)", level: .info, category: "conversation")
+                return
+            }
             noteConversation(answer.conversation, for: bot)
             // The device's copy goes first: a row left in `transcript` would be kept by the next
             // read as "not on the host's page yet", which is how a reset would appear to do
             // nothing at all.
             resetEndlessSession(for: bot)
             _ = await openHarnessConversation(bot)
+            guard ownerEpoch == botEpoch, ownerCache == cacheGeneration, selectedBotID == bot else { return }
             // The sidebar preview and the unread badge follow the same rule the host applies: the
             // conversation it had is not the one it is having, so the bot has no last line.
             await loadBotPreviews(force: true)
+            guard ownerEpoch == botEpoch, ownerCache == cacheGeneration, selectedBotID == bot else { return }
             await loadArchivedConversations()
+            guard ownerEpoch == botEpoch, ownerCache == cacheGeneration, selectedBotID == bot else { return }
             if let kept = answer.archived, kept.messages > 0 {
                 announceNote("\(announced) · \(kept.messages) messages archived")
             } else {
@@ -3881,6 +4113,7 @@ public final class AppModel: ObservableObject {
                            level: .info, category: "conversation")
         } catch {
             let why = Self.retireReason(error)
+            guard ownerEpoch == botEpoch, ownerCache == cacheGeneration, selectedBotID == bot else { return }
             lastSendError = why
             announceNote(why)
             ClientLog.note("conversation reset for \(bot) failed: \(why)",
@@ -3928,11 +4161,15 @@ public final class AppModel: ObservableObject {
         if let expectedBot, expectedBot != bot { return false }
         if let expectedSession, expectedSession != selectedSessionID { return false }
         let epoch = navigationEpoch
+        let ownerEpoch = botEpoch
+        let ownerCache = cacheGeneration
         do {
             let record = try await events.setConversationTitle(bot: bot, title: title)
-            guard epoch == navigationEpoch, bot == selectedBotID else { return false }
+            guard epoch == navigationEpoch, ownerEpoch == botEpoch, ownerCache == cacheGeneration,
+                  bot == selectedBotID else { return false }
             noteConversation(record, for: bot)
             await loadBotPreviews(force: true)
+            guard ownerEpoch == botEpoch, ownerCache == cacheGeneration, bot == selectedBotID else { return false }
             if let name = record.displayTitle {
                 announceNote("Renamed to “\(name)”")
             } else {
@@ -3941,6 +4178,7 @@ public final class AppModel: ObservableObject {
             return true
         } catch {
             let why = Self.retireReason(error)
+            guard ownerEpoch == botEpoch, ownerCache == cacheGeneration, bot == selectedBotID else { return false }
             lastSendError = why
             announceNote(why)
             return false
@@ -5178,17 +5416,31 @@ public final class AppModel: ObservableObject {
     /// is running is dropped rather than queued. Every failure clears the board and sets one
     /// sentence — a pane must never draw a version it could not read.
     public func refreshHarnesses() async {
-        guard !harnessBoardLoading else { return }
+        let generation = cacheGeneration
+        let store = ObjectIdentifier(diskCache)
+        // Single-flight is host-scoped: a fresh host's board is never dropped waiting on the old.
+        guard harnessBoardLoadingGeneration != generation else { return }
+        harnessBoardLoadingGeneration = generation
         harnessBoardLoading = true
-        defer { harnessBoardLoading = false }
+        defer {
+            if harnessBoardLoadingGeneration == generation {
+                harnessBoardLoadingGeneration = nil
+                harnessBoardLoading = false
+            }
+        }
         guard let botEvents else {
+            guard generation == cacheGeneration else { return }
             harnessBoard = []
             harnessBoardError = "Not signed in to a host, so there are no harness versions to read."
             harnessBoardMeasured = false
             return
         }
         do {
-            guard let board = try await botEvents.harnessBoard() else {
+            let answer = try await botEvents.harnessBoard()
+            // A late answer or failure from the old host must never overwrite the new
+            // host's board (or claim it was measured).
+            guard generation == cacheGeneration, ObjectIdentifier(diskCache) == store else { return }
+            guard let board = answer else {
                 harnessBoard = []
                 harnessBoardError = BotEventsError.harnessesUnavailable.message
                 harnessBoardMeasured = false
@@ -5198,6 +5450,7 @@ public final class AppModel: ObservableObject {
             harnessBoardError = nil
             harnessBoardMeasured = true
         } catch {
+            guard generation == cacheGeneration, ObjectIdentifier(diskCache) == store else { return }
             harnessBoard = []
             harnessBoardError = error.localizedDescription
             harnessBoardMeasured = false

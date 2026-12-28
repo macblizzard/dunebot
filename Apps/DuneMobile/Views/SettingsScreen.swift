@@ -477,6 +477,8 @@ struct SettingsScreen: View {
         .mobileConnectionBanner(connection: app.visibleConnection,
                                 turnRunning: model.isStreaming,
                                 host: app.hostLabel,
+                                cachedSince: model.cachedRosterSavedAt,
+                                nextRetryAt: model.nextReconnectAt,
                                 retry: { Task { await app.reconnect() } })
         .confirmationDialog("Sign out this phone?",
                             isPresented: $showUnpairConfirm,

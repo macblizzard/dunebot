@@ -882,7 +882,8 @@ struct ChatRowView: View {
                         ChatToolCard(entry: entry,
                                      isRunning: run.isRunning && runningToolIDs.contains(entry.id),
                                      expanded: expansions.expandedTools.contains(entry.id),
-                                     messageID: entry.id) {
+                                     messageID: entry.id,
+                                     cardWidth: ToolCardLayout.cardWidth(rowWidth: rowWidth)) {
                             expansions.toggleTool(entry.id)
                         }
                     }
@@ -1018,27 +1019,13 @@ struct ChatToolCard: View {
     let isRunning: Bool
     let expanded: Bool
     let messageID: String
+    /// The card's own measured width, from the same `ToolCardLayout` contract the row model uses.
+    let cardWidth: CGFloat
     let onToggle: () -> Void
 
-    private var parsed: (name: String, summary: String?) {
-        MobileToolRow.parse(entry.text)
-    }
-
-    private var name: String {
-        entry.tool?.name.isEmpty == false ? (entry.tool?.name ?? parsed.name) : parsed.name
-    }
-
-    private var summary: String? {
-        ToolPayload.headline(raw: entry.tool?.args)
-            ?? ToolPayload.headline(raw: entry.tool?.context)
-            ?? parsed.summary
-    }
-
-    private var output: String? {
-        guard let detail = entry.tool?.detail,
-              !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return ToolPayload.info(raw: detail)?.body ?? detail
-    }
+    private var name: String { ToolCardLayout.name(for: entry) }
+    private var summary: String? { ToolCardLayout.summary(for: entry) }
+    private var output: String? { ToolCardLayout.output(for: entry) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1090,14 +1077,23 @@ struct ChatToolCard: View {
 
             if expanded, let output {
                 Hairline()
-                ToolBodyView(text: output,
-                             font: Tokens.mono,
-                             color: Tokens.textSecondary,
-                             gutterColor: Tokens.textMuted)
-                    .padding(10)
-                    .background(RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous)
-                        .fill(Tokens.sheetInset))
-                    .padding(10)
+                // The body is measured by the same `ToolCardLayout` helper as the row height: the
+                // visible viewport is content height (capped at `bodyLimit`) plus the fixed 40 pt
+                // padding, and anything beyond scrolls instead of being clipped.
+                let visible = min(ToolCardLayout.bodyLimit,
+                                  ToolCardLayout.bodyContentHeight(output: output, cardWidth: cardWidth))
+                ScrollView(.vertical, showsIndicators: visible > 0 && ToolCardLayout.bodyContentHeight(output: output, cardWidth: cardWidth) > ToolCardLayout.bodyLimit) {
+                    ToolBodyView(text: output,
+                                 font: Tokens.mono,
+                                 color: Tokens.textSecondary,
+                                 gutterColor: Tokens.textMuted)
+                        .padding(10)
+                        .background(RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous)
+                            .fill(Tokens.sheetInset))
+                        .padding(10)
+                }
+                .frame(height: visible + ToolCardLayout.bodyChromeHeight)
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .cardSurface()

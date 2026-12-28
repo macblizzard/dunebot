@@ -86,8 +86,10 @@ class TheDoorsAreApart(unittest.TestCase):
         # The B2 rule, said structurally now that the per-line comments have moved with the code:
         # only a door that *moves* the screen writes `selectedBotID`, and the lookup door never
         # does. A write in a helper that did not name itself a door is the B2 regression.
+        # `pointCache` resets the selection to nil when the paired host changes: that is a
+        # navigation door of its own (another host's bots must never stay selected).
         navigation = {"loadBots", "beginOpen", "selectBot", "openSession", "endlessSession",
-                      "openPreviousConversation", "deleteBot"}
+                      "openPreviousConversation", "deleteBot", "pointCache", "hydrateLocalRoster"}
         lines = SOURCE.splitlines()
         writes = [index for index, line in enumerate(lines)
                   if re.search(r"\bselectedBotID = ", line) and not line.lstrip().startswith("//")]

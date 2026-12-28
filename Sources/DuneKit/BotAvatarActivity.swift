@@ -145,6 +145,17 @@ public enum BotAvatarActivity: String, CaseIterable, Hashable, Sendable {
         if isWaitingOnUser(status: status) { return .waiting }
         if !isWorking(status: status) { return .idle }
         if let tool = toolNames.last {
+            // One normalized semantic vocabulary with ToolPhrase: provider aliases and
+            // `functions.` wrappers land on the canonical tool before either table is consulted.
+            let canonical = ToolPhrase.canonicalName(tool)
+            switch canonical {
+            case "terminal", "execute_code": return .running
+            case "read_file", "search_files", "web_extract", "skill_view": return .reading
+            case "web_search": return .searching
+            case "browser_navigate", "browser_type": return .computer
+            case "write_file", "patch": return .writing
+            default: break
+            }
             if runningTools.contains(tool) { return .running }
             if computerTools.contains(tool) { return .computer }
             if let word = toolWords[tool] { return word }

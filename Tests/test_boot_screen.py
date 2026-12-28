@@ -201,16 +201,20 @@ class TheDeadlineExists(unittest.TestCase):
 class NoSecondLoadingStateInTheRoster(unittest.TestCase):
     """Pre-roster, the launch screen is the only thing that says "not yet"."""
 
-    def test_the_phone_list_has_no_loading_row_or_block(self) -> None:
+    def test_the_phone_list_has_a_truthful_connecting_state_not_a_blank_body(self) -> None:
+        # Build 849 follow-up S01: with no cached roster the shell lifts immediately and must say
+        # it is connecting, rather than drawing an empty black body under the banner.
         source = read(MOBILE_LIST)
-        for gone in ('Text("Loading bots', 'Text("Looking for bots', "loadingRow", "loadingBlock",
-                     "SpinningRing(color: Tokens.textMuted"):
-            self.assertNotIn(gone, source, f"{gone} is a placeholder under a placeholder")
+        self.assertIn('Text("Connecting to \\(app.hostLabel)…")', source)
+        self.assertIn('accessibilityIdentifier("roster.loading")', source)
+        self.assertIn('accessibilityIdentifier("roster.offlineEmpty")', source)
+        self.assertNotIn('Text("Loading bots', source)
+        self.assertNotIn('Text("Looking for bots', source)
 
-    def test_the_phone_list_still_renders_nothing_while_the_roster_is_out(self) -> None:
+    def test_the_phone_list_keeps_search_findings_when_the_roster_is_out(self) -> None:
         source = read(MOBILE_LIST)
         self.assertIn("if model.bots.isEmpty && model.botsLoading {", source)
-        self.assertIn("EmptyView()", source)
+        self.assertIn("loadingRosterState", source)
         # The empty state must still not swallow a query's message findings.
         self.assertIn("} else if filtered.isEmpty && trimmedQuery.isEmpty", source)
 

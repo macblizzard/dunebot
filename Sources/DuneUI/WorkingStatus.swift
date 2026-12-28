@@ -158,7 +158,10 @@ public struct WorkingStatus: View {
             }
         }
         .padding(.vertical, 2)
-        .accessibilityLabel("Dunebot is working")
+        // The row's own words are its accessible name: a terminal state announces its real word
+        // ("Waiting", "Blocked", "Done") and a live call announces the call, never a stale
+        // "Dunebot is working" while the shimmer has stopped.
+        .accessibilityLabel(WorkingStatus.line(for: activity, step: reel.shown))
         // A live call is held on the line until the next one can replace it; between calls the
         // last call stays visible instead of falling back to the state word. Ending the turn
         // clears the hold so the next turn starts crisp.
@@ -174,7 +177,13 @@ public struct WorkingStatus: View {
     /// newer call supersede a pending swap; the old phrase stays until the dwell has passed.
     @MainActor
     private func holdStep(_ step: String?) async {
-        guard let next = WorkingStatus.trimmedStep(step) else { return }
+        guard let next = WorkingStatus.trimmedStep(step) else {
+            // No call is running this instant: immediately drop the present-tense phrase and go
+            // back to the real phase word. The dwell may only coalesce two *running* call swaps;
+            // it must never keep a completed/aborted tool on the line.
+            reel.clear()
+            return
+        }
         let wait = reel.offer(next, at: Date())
         guard wait > 0 else { return }
         try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
@@ -249,7 +258,11 @@ public struct WorkingStepReel: Equatable, Sendable {
     /// `nil` (no tool running this moment) keeps the held call on the line.
     @discardableResult
     public mutating func offer(_ candidate: String?, at now: Date) -> TimeInterval {
-        guard let candidate, !candidate.isEmpty else { return 0 }
+        guard let candidate, !candidate.isEmpty else {
+            // Nil means nothing is running now, so the held call is no longer true.
+            clear()
+            return 0
+        }
         if candidate == shown { return 0 }
         if shown != nil, let shownAt {
             let elapsed = max(0, now.timeIntervalSince(shownAt))

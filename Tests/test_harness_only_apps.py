@@ -166,7 +166,9 @@ class TheConversationIsTheStoredOne(unittest.TestCase):
         self.assertIn("let restored = (transcriptOwner == botID && !transcript.isEmpty)", endless)
         self.assertIn("|| restoreConversation(for: botID)", endless)
         self.assertLess(endless.index("restoreConversation(for: botID)"), endless.index("await loadModelLabel()"))
-        self.assertIn("return await openHarnessConversation(botID)", endless)
+        self.assertIn("let opened = await openHarnessConversation(botID)", endless)
+        self.assertIn("if opened == nil, transcriptOwner == botID, !transcript.isEmpty", endless,
+                      "a cached offline conversation stays open when the host read fails")
         self.assertNotIn("resumeSession", endless, "there is no engine session to resume")
         self.assertNotIn("canonicalChatIdentity", endless)
 

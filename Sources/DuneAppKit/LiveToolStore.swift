@@ -40,10 +40,11 @@ public final class LiveToolStore: ObservableObject {
     func start(callID: String, name: String, input: String) {
         if let index = tools.firstIndex(where: { $0.id == callID }) {
             var next = tools[index]
-            // An older ACP host may omit the name on a follow-up event.
-            if !name.isEmpty { next.name = name }
-            next.input = input
-            next.isRunning = true
+            // Idempotence: a replayed/late start must never resurrect a call that already
+            // completed, nor overwrite its recorded output or original arguments.
+            guard next.isRunning else { return }
+            if !name.isEmpty, next.name.isEmpty || next.name == "unknown tool" { next.name = name }
+            if next.input.isEmpty, !input.isEmpty { next.input = input }
             replace(at: index, with: next)
         } else {
             append(LiveTool(id: callID, name: name.isEmpty ? "unknown tool" : name, input: input))
@@ -52,6 +53,7 @@ public final class LiveToolStore: ObservableObject {
 
     func progress(callID: String, text: String) {
         guard let index = tools.firstIndex(where: { $0.id == callID }),
+              tools[index].isRunning,
               tools[index].output != text else { return }
         var next = tools[index]
         next.output = text
@@ -60,11 +62,13 @@ public final class LiveToolStore: ObservableObject {
 
     func complete(callID: String, name: String?, output: String?, durationMS: Int?) {
         if let index = tools.firstIndex(where: { $0.id == callID }) {
+            // Duplicate terminal events are ignored: never regress/overwrite a settled call.
+            guard tools[index].isRunning else { return }
             var next = tools[index]
             if let name, !name.isEmpty { next.name = name }
-            next.output = output
+            next.output = output ?? next.output
             next.isRunning = false
-            next.durationMS = durationMS
+            next.durationMS = durationMS ?? next.durationMS
             replace(at: index, with: next)
         } else {
             // A resumed event stream may only deliver the completion.

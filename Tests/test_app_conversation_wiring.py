@@ -241,7 +241,7 @@ class ResetShowsTheEmptyConversationWithoutARefresh(unittest.TestCase):
 
     def test_the_phone_reset_calls_the_model_instead_of_clearing_its_own_state(self) -> None:
         phone = body(PHONE_CHAT.read_text(encoding="utf-8"),
-                     "private func resetConversation() async {", "\n    }")
+                     "private func resetConversation(presenting presented: RouteIdentity? = nil) async {", "\n    }")
         self.assertIn("case .host = model.path(for: .sessionCreate, bot: bot.id)", phone)
         self.assertIn("await model.resetConversation()", phone)
         # The pane follows the id the host landed on rather than minting a local one.

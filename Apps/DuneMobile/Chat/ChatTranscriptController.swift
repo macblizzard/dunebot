@@ -40,6 +40,13 @@ final class ChatTranscriptController {
                               memberCenterFromTop: memberCenterFromTop)
     }
 
+    /// The height of the row containing `anchor` once the table has committed the last applied
+    /// batch, or nil while a batch is pending/deferred. Find uses it to wait for a real layout
+    /// commit instead of guessing that one `Task.yield()` was enough.
+    func committedHeight(containing anchor: String) -> CGFloat? {
+        coordinator?.committedHeight(containing: anchor)
+    }
+
     func noteUserBeganDragging() {
         coordinator?.noteUserBeganDragging()
     }
@@ -344,13 +351,20 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         }
         applyInsetsIfNeeded()
         attachWindowGestureIfNeeded()
-        updateHeightCache(newRows)
         let old = rows
         let new = newRows
         if old.isEmpty && new.isEmpty {
             rows = new
+            updateHeightCache(newRows)
             return
         }
+        let wasAtBottom = isAtBottomNow
+        let following = parent.followsStream || wasAtBottom
+        // Capture the OLD committed geometry and viewport BEFORE mutating the height table or the
+        // row list. Restoring afterwards uses the NEW committed heights; mixing them was what
+        // made a collapsing tall tool run jump to much older rows.
+        let priorAnchor = following ? nil : captureAnchor()
+        updateHeightCache(newRows)
         let oldContentHeight = old.reduce(0) { $0 + $1.height }
         let newContentHeight = new.reduce(0) { $0 + $1.height }
 
@@ -367,8 +381,6 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
 
         let oldIDs = old.map(\.id)
         let newIDs = new.map(\.id)
-        let wasAtBottom = isAtBottomNow
-        let following = parent.followsStream || wasAtBottom
         let growth = newContentHeight - oldContentHeight
 
         if oldIDs == newIDs {
@@ -381,7 +393,7 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
             }
             rows = new
             guard !changed.isEmpty else { return }
-            let anchor = following ? nil : captureAnchor()
+            let anchor = following ? nil : priorAnchor
             isApplying = true
             UIView.performWithoutAnimation {
                 table.reloadRows(at: changed, with: .none)
@@ -397,7 +409,7 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
             return
         }
 
-        let anchor = following ? nil : captureAnchor()
+        let anchor = following ? nil : priorAnchor
         let oldSet = Set(oldIDs)
         let newSet = Set(newIDs)
         let oldCommon = oldIDs.filter { newSet.contains($0) }
@@ -468,6 +480,14 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
                 self.finishApply()
             })
         }
+    }
+
+    /// The committed height of the row containing `anchor`, or nil while a batch is deferred.
+    func committedHeight(containing anchor: String) -> CGFloat? {
+        guard pendingRows == nil, !isApplying,
+              let table = tableView, !table.isTracking, !table.isDragging, !table.isDecelerating,
+              let index = rowIndex(containing: anchor) else { return nil }
+        return heightTable[rows[index].id] ?? rows[index].height
     }
 
     private func finishApply() {

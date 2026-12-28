@@ -189,7 +189,12 @@ struct TranscriptScroll: View {
         }
         // ⌘F and the magnifier land in the same place; a second press re-focuses a field that is
         // already open instead of doing nothing.
-        .onChange(of: findToggleRequest) { _, _ in toggleSearch() }
+        // Every door posts this alongside bumping `findToggleRequest`: a notification still
+        // reaches the pane when its enclosing geometry group keeps the changed counter from
+        // crossing into the transcript subtree (the bot-panel door).
+        .onReceive(NotificationCenter.default.publisher(for: .duneFindInConversation)) { _ in
+            toggleSearch()
+        }
         .onChange(of: findRequest) { _, _ in openSearch() }
         // A seeded request that arrived while this pane was being built — the counter changed
         // before the transcript existed, so the change above never fired. One shot, for this
@@ -940,3 +945,9 @@ private struct StreamingBubblePreview: View {
     StreamingBubblePreview()
 }
 #endif
+
+
+extension Notification.Name {
+    /// Asked for by every find-in-conversation door; the transcript toggles its bar.
+    static let duneFindInConversation = Notification.Name("dunebot.conversation.find")
+}

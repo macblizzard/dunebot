@@ -37,17 +37,76 @@ extension View {
     func mobileConnectionBanner(connection: AppModel.Connection,
                                 turnRunning: Bool,
                                 host: String,
+                                cachedSince: Date? = nil,
+                                nextRetryAt: Date? = nil,
                                 retry: @escaping () -> Void) -> some View {
         safeAreaInset(edge: .top, spacing: 0) {
-            if let kind = ConnectionBanner.kind(for: connection.transportState) {
+            MobileConnectionBannerHost(connection: connection,
+                                       turnRunning: turnRunning,
+                                       host: host,
+                                       cachedSince: cachedSince,
+                                       nextRetryAt: nextRetryAt,
+                                       onRetry: retry)
+        }
+    }
+}
+
+/// Debounces the transient full-width strip: a fast in-flight connect should not flicker a warning,
+/// while a connection still trying after ~0.8 s (or a known offline/failed state) is shown at once
+/// with Retry now. Reduce Motion gets the same direct insertion without the slide.
+private struct MobileConnectionBannerHost: View {
+    let connection: AppModel.Connection
+    let turnRunning: Bool
+    let host: String
+    let cachedSince: Date?
+    let nextRetryAt: Date?
+    let onRetry: () -> Void
+
+    @State private var visible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let appearDelay = Duration.milliseconds(800)
+
+    var body: some View {
+        Group {
+            if visible, let kind = ConnectionBanner.kind(for: connection.transportState) {
                 ConnectionBanner(kind,
                                  host: host,
                                  turnRunning: turnRunning,
-                                 onRetry: retry)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                                 cachedSince: cachedSince,
+                                 nextRetryAt: nextRetryAt,
+                                 onRetry: onRetry)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                    .accessibilityIdentifier("connectionBanner")
             }
         }
+        .animation(Motion.press, value: visible)
         .animation(Motion.press, value: connection.transportState)
+        .task(id: bannerKey) { await updateVisibility() }
+    }
+
+    private var bannerKey: String {
+        "\(String(describing: connection.transportState))|\(cachedSince?.timeIntervalSince1970 ?? 0)"
+    }
+
+    private var isTransientAttempt: Bool {
+        switch connection.transportState {
+        case .connecting, .reconnecting: return true
+        case .open, .idle, .closed, .failed: return false
+        }
+    }
+
+    private func updateVisibility() async {
+        guard ConnectionBanner.kind(for: connection.transportState) != nil else {
+            visible = false
+            return
+        }
+        if isTransientAttempt {
+            visible = false
+            do { try await Task.sleep(for: Self.appearDelay) } catch { return }
+            guard !Task.isCancelled else { return }
+        }
+        visible = true
     }
 }
 

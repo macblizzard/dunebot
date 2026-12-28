@@ -132,7 +132,9 @@ class TheThreeDoorsOpenTheSameBar(unittest.TestCase):
         # The bar's open state lives in the pane, so the store can only answer "somebody asked" —
         # and a counter is what lets the *second* press mean something a Bool could not.
         self.assertIn("@Published private(set) var findToggleRequest = 0", STORE)
-        self.assertIn("func openFindInChat() { findToggleRequest += 1 }", STORE)
+        self.assertIn("func openFindInChat() {", STORE)
+        self.assertIn("findToggleRequest += 1", STORE)
+        self.assertIn("NotificationCenter.default.post(name: .duneFindInConversation, object: nil)", STORE)
         # One owner of ⌘F: the menu item, not a hidden button in the transcript.
         self.assertNotIn(".keyboardShortcut(\"f\", modifiers: .command)", SCROLL)
 
@@ -152,7 +154,8 @@ class FindToggles(unittest.TestCase):
 
     def test_the_pane_toggles_on_the_request(self) -> None:
         self.assertIn("var findToggleRequest: Int = 0", SCROLL)
-        self.assertIn(".onChange(of: findToggleRequest) { _, _ in toggleSearch() }", SCROLL)
+        self.assertIn(".onReceive(NotificationCenter.default.publisher(for: .duneFindInConversation)) { _ in", SCROLL)
+        self.assertIn("toggleSearch()", SCROLL)
         # The toggle is a real branch on the bar's own state, not a second open.
         toggle = SCROLL.split("private func toggleSearch()", 1)[1].split("\n    }", 1)[0]
         self.assertIn("if search.isOpen {", toggle)

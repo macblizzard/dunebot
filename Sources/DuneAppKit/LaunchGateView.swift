@@ -145,7 +145,7 @@ public extension AppModel {
                                 connectionFailed: connection.isFailed,
                                 rosterAnswered: rosterAnswered,
                                 sessionsAnswered: sessionsAnswered,
-                                hasLocalShell: isPaired)
+                                hasLocalShell: localRosterLoaded)
     }
 }
 #endif

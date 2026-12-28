@@ -68,6 +68,15 @@ public enum ToolPhrase {
     private static let pathTools: Set<String> = ["read_file", "write_file", "patch"]
     private static let urlTools: Set<String> = ["browser_navigate", "web_extract"]
 
+    /// Fold a provider/tool name onto the same canonical spelling the phrase table uses, so the
+    /// activity word and the status phrase classify "Read", "functions.Read", "bash" and the rest
+    /// identically instead of maintaining two unrelated lists.
+    public static func canonicalName(_ name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let unwrapped = trimmed.hasPrefix("functions.") ? String(trimmed.dropFirst("functions.".count)) : trimmed
+        return aliases[unwrapped] ?? aliases[unwrapped.lowercased()] ?? unwrapped
+    }
+
     /// "running npm test", "reading package.json", "searching the web for swift actors" (no capital,
     /// no ellipsis). `input` is the tool call's arguments as JSON text (may be cut short or empty).
     public static func phrase(name: String, input: String = "") -> String {

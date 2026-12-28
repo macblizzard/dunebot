@@ -1227,7 +1227,10 @@ final class WorkspaceStore: ObservableObject {
     /// Ask the transcript for its search field. The same door ⌘F opens, reachable with the mouse
     /// from the header's magnifier — which used to raise the palette instead.
     /// ⌘F, the menu item, the palette verb and the panel row all come through here.
-    func openFindInChat() { findToggleRequest += 1 }
+    func openFindInChat() {
+        findToggleRequest += 1
+        NotificationCenter.default.post(name: .duneFindInConversation, object: nil)
+    }
 
     /// Open a finding from the bot panel's search: that bot's conversation, then the phrase in it.
     ///

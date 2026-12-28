@@ -42,6 +42,24 @@ final class LiveToolStoreTests: XCTestCase {
         XCTAssertEqual(rootChanges, 0)
     }
 
+    func testLateStartAndProgressCannotResurrectACompletedCall() async {
+        let model = AppModel(client: ScriptedHost(session: "s1"), hostName: "tool-idem-\(UUID().uuidString)")
+        let store = model.liveToolStore
+        store.start(callID: "call-1", name: "Read", input: #"{"path":"a.swift"}"#)
+        store.complete(callID: "call-1", name: "Read", output: "done", durationMS: 8)
+        XCTAssertFalse(store.tools[0].isRunning)
+        // Duplicate/late terminal and start events are ignored; a replay cannot regress the card.
+        store.progress(callID: "call-1", text: "late progress")
+        store.complete(callID: "call-1", name: "Read", output: "different", durationMS: 99)
+        store.start(callID: "call-1", name: "Read", input: "new input")
+        XCTAssertEqual(store.tools.count, 1)
+        XCTAssertEqual(store.tools[0].output, "done")
+        XCTAssertEqual(store.tools[0].durationMS, 8)
+        XCTAssertFalse(store.tools[0].isRunning)
+        XCTAssertEqual(store.tools[0].input, #"{"path":"a.swift"}"#)
+        XCTAssertTrue(model.runningLiveToolIDs.isEmpty)
+    }
+
     func testBoardPublishesOnlyWhenProjectionChanges() async {
         let model = AppModel(client: ScriptedHost(session: "s1"), hostName: "board-test-\(UUID().uuidString)")
         let store = model.liveToolStore

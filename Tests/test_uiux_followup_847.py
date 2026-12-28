@@ -126,9 +126,9 @@ class F04ReadingSurfaceAndFind(unittest.TestCase):
         body = between(PHONE_CONVERSATION, "private func scrollToSearchResult()", "private var transcriptScroll")
         self.assertIn("if case .toolRun(let run) = row", body)
         self.assertIn("chatExpansions.expandedToolRuns.insert(run.id)", body)
-        self.assertIn("await Task.yield()", body)
+        self.assertIn("committedHeight(containing: targetRunID)", body)
         self.assertIn("memberCenterFromTop: memberCenter", body)
-        self.assertIn("ChatRowModelBuilder.memberCenterOffset", body)
+        self.assertIn("ToolCardLayout.memberCenterOffset", body)
 
     def test_both_search_implementations_share_one_matcher(self) -> None:
         self.assertIn("ConversationSearch.ids(matching: searchText", PHONE_CONVERSATION)

@@ -54,6 +54,9 @@ struct ConversationScreen: View {
     /// The composer-docked request bar collapses to one line; arriving requests reopen it.
     @State private var promptDockMinimized = false
     @State private var showResetConfirm = false
+    /// The host/bot/session the reset confirmation was opened for. Captured at presentation,
+    /// not execution, so a switch while the dialog is open cannot retarget the destructive call.
+    @State private var resetIdentity: RouteIdentity?
     @State private var renameDraft = ""
     @State private var renameOriginal = ""
     @State private var showComputer = false
@@ -147,6 +150,9 @@ struct ConversationScreen: View {
     @State private var isSearching = false
     @State private var searchText = ""
     @State private var searchIndex = 0
+    /// Bumped by every Find navigation; an async scroll from an older query/index/match is
+    /// discarded before it can move the viewport.
+    @State private var searchScrollToken = 0
     @FocusState private var searchFocused: Bool
     /// The composer's caret, owned here rather than inside `Composer` so the screen can hand it back
     /// after a resume: a tap during a cold start used to land on a disabled field and vanish.
@@ -280,7 +286,7 @@ struct ConversationScreen: View {
                                     // History is not replayed: mark what exists now.
                                     if enabled { lastSpokenEntryID = lastAssistantReply?.id }
                                 },
-                                onReset: { closeDrawer(); showResetConfirm = true },
+                                onReset: { closeDrawer(); resetIdentity = currentIdentity; showResetConfirm = true },
                                 // Memberwise order: these sit between `onReset`/`canReset` and `onClose`.
                                 canReset: model.isAvailable(.sessionCreate),
                                 conversationTitle: model.hostConversationTitle,
@@ -360,6 +366,8 @@ struct ConversationScreen: View {
         .mobileConnectionBanner(connection: app.visibleConnection,
                                 turnRunning: model.isStreaming,
                                 host: app.hostLabel,
+                                cachedSince: model.cachedTranscriptSavedAt ?? model.cachedRosterSavedAt,
+                                nextRetryAt: model.nextReconnectAt,
                                 retry: { Task { await app.reconnect() } })
         // A card in this conversation: the phone already holds the pairing, so the resolver is one
         // call, and a card's button comes back as a notification.
@@ -662,10 +670,12 @@ struct ConversationScreen: View {
                             isPresented: $showResetConfirm,
                             titleVisibility: .visible) {
             Button("Reset conversation", role: .destructive) {
-                Task { await resetConversation() }
+                let target = resetIdentity
+                resetIdentity = nil
+                Task { await resetConversation(presenting: target) }
             }
             .duneFocusQuiet()
-            Button("Keep it", role: .cancel) {}
+            Button("Keep it", role: .cancel) { resetIdentity = nil }
             .duneFocusQuiet()
         } message: {
             Text("This starts a new thread on the next message; the old conversation stays on the host.")
@@ -1113,43 +1123,65 @@ struct ConversationScreen: View {
     }
 
     private func scrollToSearchResult() {
+        searchScrollToken &+= 1
+        let token = searchScrollToken
+        let query = searchText
+        let index = searchIndex
         guard let id = selectedSearchID else { return }
-        // A match inside a folded tool run has no row of its own until the run is opened. Expand
-        // that run, then scroll to the inner row on the next runloop so the match is actually
-        // readable rather than merely anchoring the collapsed summary.
+        // A match inside a folded tool run has no row of its own until the run (and, for a match
+        // in a tool body, the member) is opened. Both share `ToolCardLayout` with the row model,
+        // so the target rect and the expected committed height are exact.
         let grouped = rowCache.rows(model.visibleTranscript,
                                     generation: model.transcriptGeneration,
                                     appending: model.visibleLiveTurnEntries,
                                     running: runningToolIDs)
         var memberCenter: CGFloat?
-        var expandedRun = false
-        var alreadyExpanded = false
+        var targetRunID: String?
+        var expectedRunHeight: CGFloat = 0
         for row in grouped {
             if case .toolRun(let run) = row, run.entries.contains(where: { $0.id == id }) {
-                alreadyExpanded = chatExpansions.expandedToolRuns.contains(run.id)
-                if chatExpansions.expandedToolRuns.insert(run.id).inserted {
-                    expandedRun = true
-                }
+                chatExpansions.expandedToolRuns.insert(run.id)
                 // A match inside a tool's collapsed body must reveal that body as well as the run.
                 chatExpansions.expandedTools.insert(id)
-                memberCenter = ChatRowModelBuilder.memberCenterOffset(run: run, entryID: id,
-                                                                      width: transcriptWidth)
+                targetRunID = run.id
+                expectedRunHeight = ToolCardLayout.runHeight(run: run,
+                                                             expanded: true,
+                                                             expandedTools: chatExpansions.expandedTools,
+                                                             rowWidth: transcriptWidth)
+                memberCenter = ToolCardLayout.memberCenterOffset(run: run, entryID: id,
+                                                                  expandedTools: chatExpansions.expandedTools,
+                                                                  rowWidth: transcriptWidth)
                 break
             }
         }
-        guard memberCenter != nil else {
+        guard let memberCenter, let targetRunID else {
             scrollController.scrollTo(id: id, anchor: .center, animated: true)
             return
         }
-        // Expanding changes the run's measured height; yield one main-actor turn so the table has
-        // the committed height before the member-focused scroll lands. No fixed sleep.
-        if expandedRun && !alreadyExpanded {
-            Task { @MainActor in
-                await Task.yield()
-                scrollController.scrollTo(id: id, anchor: .center, animated: true,
-                                          memberCenterFromTop: memberCenter)
+        // Already committed (the run and body were open): navigate now.
+        if let height = scrollController.committedHeight(containing: targetRunID),
+           abs(height - expectedRunHeight) <= 0.5 {
+            scrollController.scrollTo(id: id, anchor: .center, animated: true,
+                                      memberCenterFromTop: memberCenter)
+            return
+        }
+        // Wait for the table to commit the expanded row's real height; re-check the query, match
+        // and visit token before scrolling so a clear/new query or next/previous never leaves a
+        // stale scroll in flight.
+        Task { @MainActor in
+            for _ in 0..<80 {
+                guard !Task.isCancelled, token == searchScrollToken,
+                      isSearching, searchText == query, searchIndex == index,
+                      selectedSearchID == id else { return }
+                if let height = scrollController.committedHeight(containing: targetRunID),
+                   abs(height - expectedRunHeight) <= 0.5 { break }
+                try? await Task.sleep(for: .milliseconds(8))
             }
-        } else {
+            guard !Task.isCancelled, token == searchScrollToken,
+                  isSearching, searchText == query, searchIndex == index,
+                  selectedSearchID == id,
+                  let height = scrollController.committedHeight(containing: targetRunID),
+                  abs(height - expectedRunHeight) <= 0.5 else { return }
             scrollController.scrollTo(id: id, anchor: .center, animated: true,
                                       memberCenterFromTop: memberCenter)
         }
@@ -1160,8 +1192,13 @@ struct ConversationScreen: View {
     private var transcriptScroll: some View {
         Group {
             if isBlank, !isOpening {
-                blankState
-                    .padding(.horizontal, Geometry.chatGutter)
+                if model.isOffline || model.connection.isFailed {
+                    offlineUnavailableState
+                        .padding(.horizontal, Geometry.chatGutter)
+                } else {
+                    blankState
+                        .padding(.horizontal, Geometry.chatGutter)
+                }
             } else {
                 ChatTranscriptHost(rows: chatTableRows,
                                    controller: scrollController,
@@ -1392,6 +1429,46 @@ struct ConversationScreen: View {
     /// screenful of nothing beneath it, which read as a screen that had failed to load rather than
     /// as an invitation (reported 2026-11-14 with a screenshot). It fills the viewport now and sits
     /// in the middle of it, clear of the floating composer.
+    /// Offline and this conversation was never cached: say exactly that, with Retry now and a back
+    /// path — never a login screen for a network failure, and never an empty first-turn page that
+    /// invites a message which cannot be sent.
+    private var offlineUnavailableState: some View {
+        VStack(spacing: 12) {
+            Spacer(minLength: 0)
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 28, weight: .regular))
+                .foregroundStyle(Tokens.textTertiary)
+            Text("This conversation isn't available offline")
+                .font(TypeScale.font(TypeScale.xl, weight: .semibold))
+                .foregroundStyle(Tokens.textPrimary)
+                .multilineTextAlignment(.center)
+            Text("It wasn't cached on this device. Reconnect to load it from \(app.hostLabel).")
+                .font(TypeScale.font(TypeScale.lg))
+                .foregroundStyle(Tokens.textMuted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            DuneButton("Retry now",
+                       systemImage: "arrow.clockwise",
+                       kind: .primary,
+                       corners: .capsule) {
+                Task { await app.reconnect() }
+            }
+            .padding(.top, 2)
+            .accessibilityIdentifier("conversation.retryNow")
+            DuneButton("Back to bots",
+                       systemImage: "chevron.left",
+                       kind: .secondary,
+                       corners: .capsule) {
+                dismiss()
+            }
+            .accessibilityIdentifier("conversation.backToBots")
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 32)
+        .accessibilityIdentifier("conversation.offlineUnavailable")
+    }
+
     private var blankState: some View {
         VStack(spacing: 14) {
             Spacer(minLength: 0)
@@ -2018,23 +2095,30 @@ struct ConversationScreen: View {
 
     /// Forget this bot's stored session and open a fresh one. The old session is left on
     /// the host — resetting is a phone-side decision about what to continue from.
-    private func resetConversation() async {
+    private func resetConversation(presenting presented: RouteIdentity? = nil) async {
         Haptics.impact()
-        let target = currentIdentity
+        // Ownership is the canonical origin + bot (+ the session the dialog was opened on). A
+        // host success may legitimately change the session id, so that transition is allowed
+        // only within the same owner; a host/bot switch before or after dispatch cancels.
+        let target = presented ?? currentIdentity
+        let owner = currentIdentity
+        guard target.origin == owner.origin, owner.origin == app.hostOrigin,
+              target.botID == bot.id, owner.botID == bot.id, model.selectedBotID == bot.id else { return }
         // A bot the host serves resets *on the host* (`POST /v1/bots/{bot}/conversation/reset`):
         // the model makes the call, re-reads the conversation and refreshes the roster, so this
         // screen only follows the id it lands on. No local bookkeeping — the host's transcript
         // route is what says the pane is empty, and it is the same read a turn ending uses.
         if case .host = model.path(for: .sessionCreate, bot: bot.id) {
-            guard target == currentIdentity else { return }
             await model.resetConversation()
-            guard target == currentIdentity else { return }
+            let now = currentIdentity
+            guard now.origin == target.origin, now.botID == bot.id,
+                  model.selectedBotID == bot.id else { return }
             sessionID = model.selectedSessionID
             lastSeenRequestCount = model.pendingRequests.count
             isOpening = false
             return
         }
-        guard target == currentIdentity, target.botID == bot.id else { return }
+        guard target.sessionID == owner.sessionID, target.botID == bot.id else { return }
         // Clears this bot's stored id and the thread on screen; the next open creates and
         // stores a new session, so the composer is disabled until that lands.
         model.resetEndlessSession(for: bot.id)

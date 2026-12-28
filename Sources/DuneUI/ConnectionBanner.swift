@@ -19,6 +19,10 @@ public struct ConnectionBanner: View {
     private let host: String
     private let turnRunning: Bool
     private let onRetry: (() -> Void)?
+    /// When the content on screen was last synced from the host, for the offline cached-data line.
+    private let cachedSince: Date?
+    /// When the bounded reconnect coordinator will next probe; shows that retry is automatic.
+    private let nextRetryAt: Date?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulse = false
@@ -26,10 +30,14 @@ public struct ConnectionBanner: View {
     public init(_ kind: Kind,
                 host: String = "dunebot",
                 turnRunning: Bool = false,
+                cachedSince: Date? = nil,
+                nextRetryAt: Date? = nil,
                 onRetry: (() -> Void)? = nil) {
         self.kind = kind
         self.host = host
         self.turnRunning = turnRunning
+        self.cachedSince = cachedSince
+        self.nextRetryAt = nextRetryAt
         self.onRetry = onRetry
     }
 
@@ -58,7 +66,7 @@ public struct ConnectionBanner: View {
             Spacer(minLength: 8)
 
             if let onRetry {
-                TextButton("Retry", tone: Tokens.accentText, action: onRetry)
+                TextButton("Retry now", tone: Tokens.accentText, action: onRetry)
             }
         }
         .padding(.horizontal, 12)
@@ -91,13 +99,28 @@ public struct ConnectionBanner: View {
                 : "Reconnecting to \(host)…"
 
         case .offline:
-            return turnRunning
-                ? "Offline — the turn is still running on \(host). Check the connection before sending."
-                : "Offline — check that \(host) is reachable on this network or the tailnet."
+            if turnRunning {
+                return "Offline — the turn is still running on \(host). Check the connection before sending."
+            }
+            if let since = cachedSince {
+                let waiting = nextRetryAt == nil ? "" : " Retrying automatically."
+                return "Offline — showing cached data, \(Self.syncedPhrase(since)).\(waiting) Retry now, or check \(host) on this network."
+            }
+            let waiting = nextRetryAt == nil ? "" : " Retrying automatically."
+            return "Offline — check that \(host) is reachable on this network or the tailnet.\(waiting)"
 
         case .protocolMismatch(let server, let client):
             return "Update the app — \(host) speaks protocol \(server), this build expects \(client)."
         }
+    }
+
+    /// Plain wording for how old the cached copy is; never invents a timestamp.
+    private static func syncedPhrase(_ date: Date) -> String {
+        let seconds = max(0, Date().timeIntervalSince(date))
+        if seconds < 60 { return "synced just now" }
+        if seconds < 3600 { return "synced \(Int(seconds / 60))m ago" }
+        if seconds < 86_400 { return "synced \(Int(seconds / 3600))h ago" }
+        return "synced \(Int(seconds / 86_400))d ago"
     }
 
     private var isReconnecting: Bool {

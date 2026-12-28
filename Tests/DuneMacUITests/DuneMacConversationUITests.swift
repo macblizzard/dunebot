@@ -234,7 +234,9 @@ final class DuneMacConversationUITests: XCTestCase {
         XCTAssertTrue(reply.waitForExistence(timeout: 20), "the last reply is not on screen")
         XCTAssertTrue(reply.exists, "the last reply is not reachable without scrolling")
 
-        reply.rightClick()
+        // The markdown text block is an accessibility element but not hit-testable itself; the
+        // row's NSMenu monitor takes a real right-click at its centre.
+        reply.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
 
         // The app's own menu reads "Copy Message" and a `ShareLink` ("Share" / "Share…").
         let copy = app.menuItems["Copy Message"]
@@ -542,7 +544,9 @@ final class DuneMacConversationUITests: XCTestCase {
 
     /// The sidebar's bot rows: the app labels each one "<name>, bot[, pinned][, unread]".
     private func botRows() -> XCUIElementQuery {
-        window.buttons.matching(NSPredicate(format: "label CONTAINS[c] ', bot'"))
+        // The conversation header's "Assistant, bot actions" pill also contains ", bot"; it is not
+        // a sidebar row. Exclude it so the pin/unread assertions read the roster itself.
+        window.buttons.matching(NSPredicate(format: "label CONTAINS[c] ', bot' AND NOT label CONTAINS[c] 'bot actions'"))
     }
 
     @discardableResult

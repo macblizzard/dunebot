@@ -51,6 +51,11 @@ on:
         options:
           - Release
           - Debug
+      ios_only:
+        description: "Skip the macOS app build and macOS UI tests; build only the iOS app"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   # The event name is part of the group on purpose. Sharing one group with a push meant that pushing any
@@ -65,6 +70,7 @@ env:
   APP_VERSION: ${{ inputs.version || format('0.1.{0}', github.run_number) }}
   APP_BUILD: ${{ inputs.build || github.run_number }}
   IOS_CONFIGURATION: ${{ inputs.ios_configuration || 'Release' }}
+  IOS_ONLY: ${{ inputs.ios_only || false }}
 
 jobs:
   osv:
@@ -242,6 +248,7 @@ jobs:
           if-no-files-found: error
           retention-days: 2
       - name: Build macOS app
+        if: env.IOS_ONLY != 'true'
         run: |
           set -o pipefail
           xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMac -configuration Release \
@@ -250,6 +257,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" build
       - name: Refuse a thin macOS binary
+        if: env.IOS_ONLY != 'true'
         run: |
           # 0.1.575 shipped arm64-only because nothing pinned the architecture; an Intel Mac cannot
           # run that. Fail the job instead of publishing a half artifact.
@@ -262,6 +270,7 @@ jobs:
             *) echo "::error::$BUILT.app is $ARCHS, expected arm64 and x86_64"; exit 1 ;;
           esac
       - name: Package the macOS app as a disk image
+        if: env.IOS_ONLY != 'true'
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -305,7 +314,7 @@ jobs:
         # otherwise hand a maintainer an artifact shaped by the PR's own project.yml. A dispatch
         # counts too: it runs the same committed tree, and without this a re-run for a starved
         # macOS pool built the app and then threw it away.
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        if: env.IOS_ONLY != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         with:
           name: Dunebot-macOS-unsigned
           path: dist/Dunebot-macOS-unsigned.dmg
@@ -316,6 +325,7 @@ jobs:
       # Keep the existing deterministic macOS fixture screenshots as reviewable evidence.
       # This exercises transcript rendering and the in-chat search bar without network access.
       - name: Test macOS transcript and search UI
+        if: env.IOS_ONLY != 'true'
         run: |
           set -o pipefail
           # macOS 26 Intel runners crash-loop iconservicesagent on a Metal assertion; any AppKit
@@ -343,7 +353,7 @@ jobs:
             -only-testing:DuneMacUITests/DuneMacConversationUITests/testFixtureWindowGuardDistinguishesPermissionDialogFromNotificationBanner \
             MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" test
       - name: Export XCTest screenshot attachments
-        if: always()
+        if: always() && env.IOS_ONLY != 'true'
         run: |
           if [ -d build/DuneMac-UI.xcresult ]; then
             mkdir -p build/DuneMacScreenshots
@@ -354,7 +364,7 @@ jobs:
             echo "No xcresult bundle was produced."
           fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && env.IOS_ONLY != 'true'
         with:
           name: DuneMac-visual-evidence
           path: |

@@ -188,13 +188,14 @@ struct BotListScreen: View {
                 Text(failure).font(.caption).foregroundStyle(Tokens.danger)
             }
             if model.bots.isEmpty && model.botsLoading {
-                // Nothing of the list's own while the roster is still being asked for. The launch
-                // screen is what the person is looking at during that window (see `BootScreen` and
-                // `LaunchGateView`), and a second "Loading bots…" under it is a placeholder for a
-                // placeholder. A host that never answers leaves through
-                // `LaunchReadiness.Failure.deadline`, which uncovers the connection banner's own
-                // words and its retry — not an empty list pretending to load.
-                EmptyView()
+                // No cache on this device, so the shell is honest while the first roster is read:
+                // a visible connecting state instead of a black body under the banner.
+                Section {
+                    loadingRosterState
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets())
+                }
             } else if filtered.isEmpty && trimmedQuery.isEmpty && !(showHidden && !hiddenBots.isEmpty) {
                 // Only a genuinely empty list is an empty state. A query that matches no bot NAME
                 // must still show its message findings — hiding them here is what made search look
@@ -364,6 +365,8 @@ struct BotListScreen: View {
         .mobileConnectionBanner(connection: app.visibleConnection,
                                 turnRunning: model.isStreaming,
                                 host: app.hostLabel,
+                                cachedSince: model.cachedRosterSavedAt,
+                                nextRetryAt: model.nextReconnectAt,
                                 retry: { Task { await app.reconnect() } })
     }
 
@@ -1166,11 +1169,13 @@ struct BotListScreen: View {
                 } else if !app.isPaired {
                     unpairedState
                 } else if model.botsError == nil && !model.rosterAnswered {
-                    // The deadline's path, not a loading state: the gateway has not listed its bots
-                    // and never did. The banner over this list is what says so, with its own retry;
-                    // the list will not answer for a host it has not heard from — "No bots found on
-                    // this host" is a claim about a reply that never arrived.
-                    EmptyView()
+                    // No cached roster and no host answer yet: honest loading while connecting, or
+                    // a truthful offline empty state once the connection has actually failed.
+                    if model.isOffline || model.connection.isFailed {
+                        offlineRosterState
+                    } else {
+                        loadingRosterState
+                    }
                 } else if let error = model.botsError {
                     errorState(error)
                 } else {
@@ -1206,6 +1211,58 @@ struct BotListScreen: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 28)
         .padding(.top, 56)
+    }
+
+    /// The first launch with no cached roster: show a truthful, bounded connecting state rather
+    /// than an empty black list. Once the connection fails this is replaced by `offlineRosterState`.
+    private var loadingRosterState: some View {
+        VStack(spacing: 12) {
+            SpinningRing(color: Tokens.textMuted, size: 14, lineWidth: 1.5)
+            Text("Connecting to \(app.hostLabel)…")
+                .font(TypeScale.font(TypeScale.lg))
+                .foregroundStyle(Tokens.textMuted)
+            if model.bots.isEmpty && model.localRosterLoaded {
+                Text("No bots are cached on this device yet. The list will appear as soon as the host answers.")
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textTertiary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 32)
+        .padding(.top, 56)
+        .accessibilityIdentifier("roster.loading")
+    }
+
+    /// Offline with no locally cached roster: say what is missing and offer Retry now.
+    private var offlineRosterState: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 24, weight: .regular))
+                .foregroundStyle(Tokens.textTertiary)
+            Text("Offline — no cached bots yet")
+                .font(TypeScale.font(TypeScale.xl, weight: .semibold))
+                .foregroundStyle(Tokens.textPrimary)
+                .multilineTextAlignment(.center)
+            Text("This device hasn't cached \(app.hostLabel)'s bot list yet. Reconnect once to load it; after that the list stays readable offline.")
+                .font(TypeScale.font(TypeScale.lg))
+                .foregroundStyle(Tokens.textMuted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            DuneButton("Retry now",
+                       systemImage: "arrow.clockwise",
+                       kind: .secondary,
+                       corners: .capsule) {
+                Task { await app.reconnect() }
+            }
+            .padding(.top, 2)
+            .accessibilityIdentifier("roster.retryNow")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 32)
+        .padding(.top, 56)
+        .accessibilityIdentifier("roster.offlineEmpty")
     }
 
     private func errorState(_ error: String) -> some View {
