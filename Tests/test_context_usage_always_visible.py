@@ -114,7 +114,7 @@ class TheNumberIsKeptPerBot(unittest.TestCase):
         save = member(MODEL, "private func saveContextUsage() {")
         self.assertIn("Self.defaults.data(forKey: contextUsageKey)", load)
         self.assertIn("Self.defaults.set(data, forKey: contextUsageKey)", save)
-        self.assertIn('private var contextUsageKey: String { "dunebot.contextUsage.\\(hostName)" }', MODEL,
+        self.assertIn('private var contextUsageKey: String { "dunebot.contextUsage.\\(storageScope)" }', MODEL,
                       "two paired hosts must not share one bot's numbers")
         self.assertIn("loadContextUsage()", member(MODEL, "public init(client: HostClientProtocol,"),
                       "a record nobody reads on launch is a file, not a feature")

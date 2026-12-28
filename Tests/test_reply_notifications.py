@@ -142,7 +142,7 @@ class ThePhoneDelivers(unittest.TestCase):
         # Replacing the map with the feed's meant one dropped request emptied every badge on the
         # list. `nil` has to mean "could not ask" and leave the last answer standing.
         self.assertIn("var feed: BotPreviewFeed?", MODEL)
-        self.assertIn("bots.previews failed:", MODEL)
+        self.assertIn('noteRefreshFailure("bots.previews", error: error, category: "sessions")', MODEL)
         self.assertNotIn("?? BotPreviewFeed()", MODEL)
 
     def test_the_badge_never_waits_for_a_sweep_after_the_banner(self) -> None:

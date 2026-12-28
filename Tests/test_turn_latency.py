@@ -140,8 +140,8 @@ class TheIdleStreamSaysItIsAlive(unittest.TestCase):
         self.assertIn("public static let heartbeatTimeout: TimeInterval = 30", CLIENT)
         stale = block(CLIENT, "private func streamIsStale(bot: String, generation gen: Int) -> Bool {",
                       "\n    }\n")
-        self.assertIn("Date().timeIntervalSince(lastByteAt)", stale)
-        self.assertIn("silent >= Self.heartbeatTimeout", stale)
+        self.assertIn("lastByteInstant.duration(to: .now)", stale, "monotonic heartbeat clock")
+        self.assertIn("silent >= .seconds(Int(Self.heartbeatTimeout))", stale)
         # A line of any kind resets the clock, including a comment.
         self.assertIn("lastByteAt = Date()", block(
             CLIENT, "for try await byte in bytes {", "if let id = parser.lastEventID { resumeID = id }"))
@@ -292,7 +292,7 @@ class TheAppSubscribesBeforeItSends(unittest.TestCase):
         # client re-dials only on a dead stream (no heartbeat), never on quiet frames.
         silence = block(MODEL, "func noteWireSilence() async {", "\n    }\n")
         self.assertNotIn("redial", silence)
-        self.assertIn("the turn is still working", silence)
+        self.assertIn("quiet-stream notice only", silence)
         self.assertIn("public static let quietStreamThreshold: TimeInterval = 20", CLIENT)
         watchdog = block(CLIENT, "let watchdog = Task { [weak self] in", "\n        }\n")
         self.assertIn("await self?.noteQuietStream(bot: bot, generation: gen)", watchdog)
@@ -307,7 +307,7 @@ class TheAppSubscribesBeforeItSends(unittest.TestCase):
         stale = block(CLIENT, "private func streamIsStale(bot: String, generation gen: Int) -> Bool {",
                       "\n    }\n")
         self.assertIn("guard gen == generation, subscribed == bot, streamOpen", stale)
-        self.assertIn("guard silent >= Self.heartbeatTimeout", stale,
+        self.assertIn("guard silent >= .seconds(Int(Self.heartbeatTimeout))", stale,
                       "the 20-second quiet note is not a re-dial trigger")
 
 

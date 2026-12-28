@@ -219,8 +219,9 @@ class EventsStreamConsumedIncrementally(unittest.TestCase):
         self.assertIn("public static let quietStreamThreshold: TimeInterval = 20", CLIENT)
         quiet = block(CLIENT, "private func noteQuietStream(bot: String, generation gen: Int) {", "/// One frame, into the model")
         self.assertIn("guard gen == generation, subscribed == bot, streamOpen, streamFrames == 0", quiet)
-        self.assertIn("GET /v1/bots/\\(bot)/events has carried nothing for", quiet)
-        self.assertIn("the turn is still working", quiet)
+        self.assertIn("GET /v1/bots/\\(bot)/events has carried no complete event frame for", quiet)
+        self.assertIn("quiet-stream notice only", quiet)
+        self.assertIn("GET /v1/bots/\\(bot)/turn is the turn-state check", quiet)
         self.assertIn("no socket fallback", quiet)
         # And the model's own stall handler measures the events route itself — the line "no socket
         # event for 52s" over an HTTP stream was the false report. It does **not** re-dial from that
@@ -229,11 +230,12 @@ class EventsStreamConsumedIncrementally(unittest.TestCase):
         silence = block(MODEL, "func noteWireSilence() async {", "// MARK: Sessions")
         self.assertIn("guard let bot = selectedBotID else { return }", silence)
         self.assertIn("GET /v1/bots/\\(bot)/events", silence)
-        self.assertIn("the turn is still working", silence)
+        self.assertIn("quiet-stream notice only", silence)
+        self.assertIn("GET /v1/bots/\\(bot)/turn", silence)
         self.assertNotIn("await events.redial()", silence,
                          "quiet is not dead: only a missing heartbeat re-dials the stream")
         self.assertLess(silence.index("if !silenceReported {"),
-                        silence.index("the turn is still working;"),
+                        silence.index("quiet-stream notice only;"),
                         "the note is one per stall, and it names the route")
 
     def test_a_refused_stream_is_named_once(self):

@@ -226,3 +226,91 @@ class I06StatusTokenAndReconnect(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class I04DurableOfflineReading(unittest.TestCase):
+    MODEL = read("Sources", "DuneAppKit", "AppModel.swift")
+    ENV_CLIENT = read("Sources", "DuneKit", "BotEventsClient.swift")
+
+    def test_cached_age_and_approvals_are_not_treated_as_live(self) -> None:
+        reset = between(self.MODEL, "private func resetForBotSwitch() {", "/// The host's own timestamp for the newest message")
+        self.assertIn("cachedTranscriptSavedAt = nil", reset)
+        self.assertIn("turnSerial &+= 1", reset)
+        restore = between(self.MODEL, "public func restoreConversation(for botID: String) -> Bool {", "/// Put the pill's memory of this bot")
+        self.assertIn("pendingRequests = []", restore)
+        self.assertNotIn("pendingRequests = snapshot.openRequests", restore)
+        paint = between(self.MODEL, "private func paintDiskCopy(for botID: String) async -> Bool {", "/// Put the last cached copy")
+        self.assertIn("let preferences = await diskCache.preferences()", paint)
+        self.assertIn("guard preferences.messagesEnabled else {", paint)
+        self.assertIn("disk transcript cache disabled", paint)
+        self.assertIn("disk transcript miss for", paint)
+        self.assertIn("not cached, evicted or corrupt", paint)
+
+    def test_cache_writes_are_store_scoped_and_bounded(self) -> None:
+        cache = between(self.MODEL, "private func cacheTranscriptSoon(_ id: SessionID?) {", "/// Paint the on-disk copy")
+        self.assertIn("let cache = diskCache", cache)
+        self.assertIn("CacheWriteKey(store: ObjectIdentifier(cache), session: id)", cache)
+        self.assertIn("cacheWrites.enqueue", cache)
+
+
+class I06TransportAndTerminalFence(unittest.TestCase):
+    CLIENT = read("Sources", "DuneKit", "BotEventsClient.swift")
+    MODEL = read("Sources", "DuneAppKit", "AppModel.swift")
+
+    def test_heartbeat_is_monotonic_and_bytes_are_distinct_from_frames(self) -> None:
+        self.assertIn("private var lastByteInstant = ContinuousClock.now", self.CLIENT)
+        self.assertIn("private static let maxStreamLineBytes = 4 * 1024 * 1024", self.CLIENT)
+        self.assertIn("lastByteInstant = ContinuousClock.now", self.CLIENT)
+        stale = between(self.CLIENT, "private func streamIsStale(bot: String, generation gen: Int) -> Bool {",
+                        "/// The 20-second line")
+        self.assertIn("lastByteInstant.duration(to: .now)", stale)
+        self.assertIn("guard silent >= .seconds(Int(Self.heartbeatTimeout))", stale)
+        parser = between(self.CLIENT, "for try await byte in bytes {", "if gen == generation, let id = parser.lastEventID { resumeID = id }")
+        self.assertIn("lastByteInstant = ContinuousClock.now", parser)
+        self.assertIn("guard line.count < Self.maxStreamLineBytes else {", parser)
+        self.assertIn("throw BotEventsError.malformedResponse", parser)
+        quiet = between(self.CLIENT, "private func noteQuietStream(bot: String, generation gen: Int) {", "/// One frame, into the model")
+        self.assertIn("has carried no complete event frame for", quiet)
+        self.assertIn("quiet-stream notice only", quiet)
+        self.assertNotIn("the turn is still working", quiet)
+
+    def test_late_turn_snapshot_cannot_overwrite_a_newer_turn(self) -> None:
+        refresh = between(self.MODEL, "private func refreshHarnessTurnState(_ bot: BotID, evenWhileSending: Bool = false) async {",
+                          "/// Retry a dropped connection")
+        self.assertIn("let serial = turnSerial", refresh)
+        self.assertGreater(refresh.index("let serial = turnSerial"),
+                           refresh.index("guard evenWhileSending || !sending else { return }"))
+        guard = refresh.split("guard let status = try? await events.turnStatus(bot: bot) else { return }", 1)[1]
+        self.assertIn("serial == turnSerial", guard)
+        self.assertIn("discarded a stale turn snapshot", guard)
+        begin = between(self.MODEL, "private func beginLiveTurn() {", "/// Where this turn's rows begin")
+        self.assertIn("turnSerial &+= 1", begin)
+
+
+class I09ResidualScopeAndCancellation(unittest.TestCase):
+    MODEL = read("Sources", "DuneAppKit", "AppModel.swift")
+    ENV = read("Apps", "DuneMobile", "App/AppEnvironment.swift")
+
+    def test_context_usage_and_faces_are_account_scoped(self) -> None:
+        self.assertIn('private var contextUsageKey: String { "dunebot.contextUsage.\\(storageScope)" }', self.MODEL)
+        self.assertIn("botFaceCacheKey(host.cacheScope)", self.ENV)
+        self.assertNotIn("botFaceCacheKey(host.host)", self.ENV)
+
+    def test_cache_preference_awaits_are_fenced_to_the_originating_store(self) -> None:
+        for fn in ("public func setCacheSection(_ section: CacheSection, enabled: Bool) async {",
+                   "public func setCacheChatLimit(_ chats: Int) async {"):
+            block = between(self.MODEL, fn, "    /// Delete everything this device cached" if "Section" in fn else "    /// Delete everything this device cached")
+            self.assertIn("let cache = diskCache", block, fn)
+            self.assertIn("let generation = cacheGeneration", block, fn)
+            self.assertIn("guard diskCache === cache, cacheGeneration == generation else { return }", block, fn)
+
+    def test_cancelled_refreshes_are_not_logged_as_failures(self) -> None:
+        helper = between(self.MODEL, "private func noteRefreshFailure(_ what: String, error: Error, category: String) {",
+                         "/// Whether a remote mutation may be sent")
+        self.assertIn("if error is CancellationError {", helper)
+        self.assertIn("cancelled", helper)
+        self.assertIn("hostAuthorization = .authRequired", helper)
+        self.assertIn("failed:", helper)
+        for call in ('noteRefreshFailure("GET /v1/bots"', 'noteRefreshFailure("bots.previews"',
+                     'noteRefreshFailure("categories read"'):
+            self.assertIn(call, self.MODEL)

@@ -297,7 +297,7 @@ final class AppEnvironment: ObservableObject {
 
     private static func cachedBotFaces(host: PairedHost?) -> [String: BotFaceChoice] {
         guard let host else { return [:] }
-        guard let data = UserDefaults.standard.data(forKey: botFaceCacheKey(host.host)) else { return [:] }
+        guard let data = UserDefaults.standard.data(forKey: botFaceCacheKey(host.cacheScope)) else { return [:] }
         guard let raw = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
         var faces: [String: BotFaceChoice] = [:]
         for (botID, encoded) in raw {
@@ -314,7 +314,7 @@ final class AppEnvironment: ObservableObject {
     private func persistBotFaces(_ faces: [String: BotFaceChoice], host: PairedHost) {
         let raw = faces.mapValues(\.raw)
         guard let data = try? JSONEncoder().encode(raw) else { return }
-        UserDefaults.standard.set(data, forKey: Self.botFaceCacheKey(host.host))
+        UserDefaults.standard.set(data, forKey: Self.botFaceCacheKey(host.cacheScope))
     }
 
     func loadBotFaces() async {

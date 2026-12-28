@@ -506,6 +506,11 @@ public actor BotEventsClient {
     /// heartbeat is what makes this a liveness clock rather than a guess: an idle stream still
     /// writes a comment every ten seconds, so silence here means a dead connection.
     private var lastByteAt = Date()
+    /// Monotonic companion for the heartbeat watchdog: wall-clock changes must not make a live
+    /// stream look dead or keep a dead one alive.
+    private var lastByteInstant = ContinuousClock.now
+    /// A single SSE line is bounded so a broken/proxy stream cannot grow an unbounded buffer.
+    private static let maxStreamLineBytes = 4 * 1024 * 1024
     /// Whether the current dial's stream has answered 200. `ensureStream` waits on this.
     private var streamOpen = false
     /// Callers of `ensureStream` waiting for the dial to finish — resumed when it opens, or with the
@@ -861,6 +866,7 @@ public actor BotEventsClient {
         // it) is released. `stream_open_ms` is measured from the dial, not from the request line —
         // the credential's token mint is part of what the person waits for.
         lastByteAt = Date()
+        lastByteInstant = ContinuousClock.now
         streamOpen = true
         streamOpenMs = Self.milliseconds(since: dialStartedAt, to: Date())
         // Tell the app a dial came up. The spinner is the app's, and the harness authority on "is a
@@ -905,10 +911,13 @@ public actor BotEventsClient {
         var line = Data()
         for try await byte in bytes {
             if Task.isCancelled || gen != generation { return }
+            // Every received byte — including a fragmented line or a heartbeat comment — is
+            // liveness for the dead-stream watchdog.
+            lastByteAt = Date()
+            lastByteInstant = ContinuousClock.now
             if byte == 0x0A {
-                // A line of any kind is liveness: a frame, or the heartbeat comment an idle stream
-                // carries. That is what makes silence mean "the connection died".
-                lastByteAt = Date()
+                // A complete line of any kind is liveness: a frame, or the heartbeat comment an
+                // idle stream carries. That is what makes silence mean "the connection died".
                 if let frame = parser.consume(line: String(decoding: line, as: UTF8.self)) {
                     if let hint = parser.retryMilliseconds {
                         retryHint = Double(hint) / 1000
@@ -918,6 +927,11 @@ public actor BotEventsClient {
                 }
                 line.removeAll(keepingCapacity: true)
             } else {
+                guard line.count < Self.maxStreamLineBytes else {
+                    ClientLog.note("GET /v1/bots/\(bot)/events sent an oversized SSE line (> \(Self.maxStreamLineBytes) bytes); re-dialling",
+                                   level: .warning, category: "session")
+                    throw BotEventsError.malformedResponse
+                }
                 line.append(byte)
             }
         }
@@ -946,9 +960,10 @@ public actor BotEventsClient {
     /// already been replaced.
     private func streamIsStale(bot: String, generation gen: Int) -> Bool {
         guard gen == generation, subscribed == bot, streamOpen else { return false }
-        let silent = Date().timeIntervalSince(lastByteAt)
-        guard silent >= Self.heartbeatTimeout else { return false }
-        ClientLog.note("GET /v1/bots/\(bot)/events has carried no bytes for \(Int(silent))s — no heartbeat "
+        let silent = lastByteInstant.duration(to: .now)
+        guard silent >= .seconds(Int(Self.heartbeatTimeout)) else { return false }
+        let seconds = Int(silent.components.seconds)
+        ClientLog.note("GET /v1/bots/\(bot)/events has carried no bytes for \(seconds)s — no heartbeat "
                        + "either, so this stream is dead; re-dialling it with its Last-Event-ID",
                        level: .warning, category: "session")
         return true
@@ -958,9 +973,10 @@ public actor BotEventsClient {
     /// nothing at all.
     private func noteQuietStream(bot: String, generation gen: Int) {
         guard gen == generation, subscribed == bot, streamOpen, streamFrames == 0 else { return }
-        ClientLog.note("GET /v1/bots/\(bot)/events has carried nothing for "
-                       + "\(Int(Self.quietStreamThreshold))s — the turn is still working; reading the same "
-                       + "events route (no socket fallback)",
+        ClientLog.note("GET /v1/bots/\(bot)/events has carried no complete event frame for "
+                       + "\(Int(Self.quietStreamThreshold))s — quiet-stream notice only; heartbeat lines "
+                       + "still count as bytes, and GET /v1/bots/\(bot)/turn is the turn-state check "
+                       + "(no socket fallback)",
                        level: .info, category: "session")
     }
 

@@ -251,6 +251,9 @@ public final class AppModel: ObservableObject {
     /// re-sent seal does not become a second bubble.
     private var sealedInterimKeys = Set<String>()
     @Published public private(set) var isStreaming = false
+    /// Bumped on every new live turn/fresh visit; a late `/turn` snapshot from an older serial
+    /// must not clear or overwrite the newer turn's streaming state.
+    private var turnSerial = 0
 
     /// The newest turn the host reported as finished, and the reply it produced.
     ///
@@ -1219,7 +1222,8 @@ public final class AppModel: ObservableObject {
         hostAuthorization = .unknown
         queueActionFailure = nil
         queueOperationInFlight = nil
-        lastQueueRetry = nil
+        lastQueueTarget = nil
+        lastQueueKind = nil
         queuedEditedText = nil
         harnessBoardLoadingGeneration = nil
         harnessBoardLoading = false
@@ -1276,8 +1280,15 @@ public final class AppModel: ObservableObject {
     /// Turn one section of the cache on or off. Turning it off deletes what it kept, in the store,
     /// before this returns — and never touches anything on the host.
     public func setCacheSection(_ section: CacheSection, enabled: Bool) async {
-        cachePreferences = await diskCache.setSection(section, enabled: enabled)
-        cacheUsage = await diskCache.usage()
+        let cache = diskCache
+        let generation = cacheGeneration
+        let preferences = await cache.setSection(section, enabled: enabled)
+        let usage = await cache.usage()
+        // A host/account switch while the store answered owns the new scope; the late old result
+        // must not overwrite its preferences or usage summary.
+        guard diskCache === cache, cacheGeneration == generation else { return }
+        cachePreferences = preferences
+        cacheUsage = usage
         cacheUsageMeasured = true
         lastCacheMeasure = Date()
     }
@@ -1288,8 +1299,13 @@ public final class AppModel: ObservableObject {
     /// Lowering it evicts immediately (chat list and transcripts both), so the Usage numbers move
     /// with the choice instead of at the next open.
     public func setCacheChatLimit(_ chats: Int) async {
-        cachePreferences = await diskCache.setChatLimit(chats)
-        cacheUsage = await diskCache.usage()
+        let cache = diskCache
+        let generation = cacheGeneration
+        let preferences = await cache.setChatLimit(chats)
+        let usage = await cache.usage()
+        guard diskCache === cache, cacheGeneration == generation else { return }
+        cachePreferences = preferences
+        cacheUsage = usage
         cacheUsageMeasured = true
         lastCacheMeasure = Date()
     }
@@ -2019,9 +2035,10 @@ public final class AppModel: ObservableObject {
         guard let bot = selectedBotID else { return }
         if !silenceReported {
             silenceReported = true
-            ClientLog.note("no frame on GET /v1/bots/\(bot)/events for \(Int(quiet))s while a turn runs "
-                           + "— the turn is still working; the stream stays open (its heartbeat is the "
-                           + "liveness check, not this clock)", level: .info, category: "session")
+            ClientLog.note("no frame on GET /v1/bots/\(bot)/events for \(Int(quiet))s while this app has a turn "
+                           + "marked running — quiet-stream notice only; the turn-state check is "
+                           + "GET /v1/bots/\(bot)/turn, and the stream's heartbeat is the liveness check, "
+                           + "not this clock", level: .info, category: "session")
         }
     }
 
@@ -2044,6 +2061,18 @@ public final class AppModel: ObservableObject {
         default:
             return nil
         }
+    }
+
+    /// A cancelled/superseded refresh is expected navigation, not a failure; auth refusals are
+    /// recorded once for the readiness gate; anything else is a real refresh failure.
+    private func noteRefreshFailure(_ what: String, error: Error, category: String) {
+        if error is CancellationError {
+            ClientLog.note("\(what) cancelled", level: .info, category: category)
+            return
+        }
+        if Self.isAuthenticationRefusal(error) { hostAuthorization = .authRequired }
+        ClientLog.note("\(what) failed: \(error.localizedDescription)",
+                       level: .warning, category: category)
     }
 
     /// Whether a remote mutation may be sent at all: a live host connection AND an authenticated
@@ -2226,8 +2255,7 @@ public final class AppModel: ObservableObject {
         } catch {
             rosterReadFailed = true
             if Self.isAuthenticationRefusal(error) { hostAuthorization = .authRequired }
-            ClientLog.note("GET /v1/bots failed: \(error.localizedDescription)",
-                           level: .warning, category: "bots")
+            noteRefreshFailure("GET /v1/bots", error: error, category: "bots")
             return []
         }
     }
@@ -2414,8 +2442,7 @@ public final class AppModel: ObservableObject {
         do {
             feed = try await client.previews(since: marks)
         } catch {
-            ClientLog.note("bots.previews failed: \(error.localizedDescription)",
-                           level: .warning, category: "sessions")
+            noteRefreshFailure("bots.previews", error: error, category: "sessions")
         }
 
         // Older than an answer this list already has: it was computed before that one and knows
@@ -2580,8 +2607,12 @@ public final class AppModel: ObservableObject {
         // spinner that belongs to the message being posted. The after-send call passes
         // `evenWhileSending` because by then the POST has answered (a claim, or a refusal).
         guard evenWhileSending || !sending else { return }
+        let serial = turnSerial
         guard let status = try? await events.turnStatus(bot: bot) else { return }
-        guard navigationIsCurrent(epoch, bot: bot) else { return }
+        guard navigationIsCurrent(epoch, bot: bot), serial == turnSerial else {
+            ClientLog.note("discarded a stale turn snapshot for \(bot) (serial changed)", level: .info, category: "session")
+            return
+        }
 
         // A turn *is* running. This pane may have been showing another bot while it streamed, and
         // the daemon's event ring holds 256 frames — a chatty turn rolls them over in seconds — so
@@ -3150,7 +3181,9 @@ public final class AppModel: ObservableObject {
         transcriptOwner = botID
         earlierCursor = snapshot.earlierCursor
         historyTotal = snapshot.historyTotal
-        pendingRequests = snapshot.openRequests
+        // Cached requests are historical: an approval from a previous process is never presented
+        // as live or still answerable. Only a fresh host frame/read may raise a request card.
+        pendingRequests = []
         if let used = snapshot.contextUsed {
             contextUsed = used
             contextMax = snapshot.contextMax
@@ -3180,6 +3213,8 @@ public final class AppModel: ObservableObject {
         backfillBotID = nil
         decorationGeneration &+= 1
         selectedSessionID = nil
+        cachedTranscriptSavedAt = nil
+        turnSerial &+= 1
         // The id-to-durable map belongs to the launch, not to the bot: draining it here would make
         // a return to a conversation this process already resolved ask again for nothing. It is
         // cleared only by the model's own lifetime.
@@ -3427,7 +3462,18 @@ public final class AppModel: ObservableObject {
         let hint: String = (remembered?.isEmpty == false ? remembered : nil)
             ?? BotEventsClient.transcriptSession(for: botID)
         guard !hint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        return await paintCachedConversation(hint, botID: botID)
+        let preferences = await diskCache.preferences()
+        guard preferences.messagesEnabled else {
+            ClientLog.note("disk transcript cache disabled for \(botID); no offline copy will be painted",
+                           level: .info, category: "cache")
+            return false
+        }
+        let painted = await paintCachedConversation(hint, botID: botID)
+        if !painted, selectedBotID == botID, transcript.isEmpty {
+            ClientLog.note("disk transcript miss for \(botID) (\(hint)): not cached, evicted or corrupt",
+                           level: .info, category: "cache")
+        }
+        return painted
     }
 
     /// Put the last cached copy of a chat on screen before the host answers.
@@ -4927,7 +4973,7 @@ public final class AppModel: ObservableObject {
     /// per-bot facts this app already stores there (`botActivity`, the unread stamps, the endless
     /// session id). Synchronous on purpose — the open path reads it before its first `await`, which
     /// an actor (the disk cache) cannot answer.
-    private var contextUsageKey: String { "dunebot.contextUsage.\(hostName)" }
+    private var contextUsageKey: String { "dunebot.contextUsage.\(storageScope)" }
 
     private func loadContextUsage() {
         guard let data = Self.defaults.data(forKey: contextUsageKey),
@@ -5465,8 +5511,7 @@ public final class AppModel: ObservableObject {
             guard token == categoryToken else { return }
             applyBotCategories(state)
         } catch {
-            ClientLog.note("categories read failed: \(error.localizedDescription)",
-                           level: .warning, category: "bots")
+            noteRefreshFailure("categories read", error: error, category: "bots")
         }
     }
 
@@ -8249,6 +8294,7 @@ public final class AppModel: ObservableObject {
 
     private func beginLiveTurn() {
         guard !isStreaming else { return }
+        turnSerial &+= 1
         flushLiveTools()
         turnRowStart = transcript.count
         // A new turn gets a new commentary row: the previous one belongs to a turn that is over.
