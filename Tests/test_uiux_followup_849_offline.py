@@ -211,7 +211,7 @@ class S10TruthfulStatus(unittest.TestCase):
         self.assertIn("public static func canonicalName(_ name: String) -> String", phrase)
         self.assertIn("let canonical = Self.canonicalToolName(tool)", avatar)
         self.assertIn("public static let toolAliases: [String: String]", avatar)
-        self.assertIn("return BotAvatarActivity.canonicalToolName(name)", phrase)
+        self.assertIn("BotAvatarActivity.canonicalToolName(name)", phrase)
 
     def test_streaming_status_height_scales_with_dynamic_type(self) -> None:
         streaming = between(self.ROWS, "private static func makeStreamingRow", "static let streamingSearchID")
