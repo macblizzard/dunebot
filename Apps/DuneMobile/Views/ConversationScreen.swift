@@ -437,7 +437,12 @@ struct ConversationScreen: View {
         // swept here: `AppModel` runs one clock for those (`unreadSweepInterval`) and a second
         // loop in this view meant every open chat polled the host twice as often as the model
         // asked for — which is how an innocent-looking `.task` becomes battery.
-        .task {
+        .task(id: model.queuedEditedText) {
+            // A successful queued-message Edit is delivered through the model, never by writing
+            // the composer before the host acknowledged the removal.
+            if let text = model.consumeQueuedEditedText(), !text.isEmpty {
+                adoptQueuedText(text)
+            }
             while !Task.isCancelled {
                 await model.refreshRooms()
                 try? await Task.sleep(nanoseconds: 25_000_000_000)
@@ -445,12 +450,6 @@ struct ConversationScreen: View {
         }
         .onChange(of: app.hostOrigin) { _, _ in
             model.clearQueueActionFailure()
-        }
-        .onChange(of: model.queuedEditedText) { _, text in
-            guard let text = model.consumeQueuedEditedText(), !text.isEmpty else { return }
-            adoptQueuedText(text)
-        }
-        .onChange(of: app.hostOrigin) { _, _ in
             // A re-pair or host switch changes the endpoint the controller may talk to — and must
             // not leave a conversation making requests to the host that just went away. Keyed by
             // the origin, not the display name: a host rename does not restart voice.

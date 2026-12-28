@@ -43,7 +43,7 @@ class I01QueueIntegrity(unittest.TestCase):
         screen = between(self.SCREEN, "if !model.queuedEntries.isEmpty {", "// Waiting approvals")
         self.assertIn("onEdit: { entry in Task { await model.editQueuedMessage(entry) } }", screen)
         self.assertNotIn("model.draft = entry.text", screen)
-        self.assertIn(".onChange(of: model.queuedEditedText)", self.SCREEN)
+        self.assertIn(".task(id: model.queuedEditedText)", self.SCREEN)
         adopt = between(self.SCREEN, "private func adoptQueuedText(_ text: String) {", "/// Queue operations have their own")
         self.assertIn("existing.isEmpty || model.draft == text", adopt)
         self.assertIn("showReplaceDraftConfirm = true", adopt)
