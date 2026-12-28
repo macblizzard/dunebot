@@ -187,29 +187,35 @@ class NotificationsReadTheModelsOwnUnread(unittest.TestCase):
         self.assertIn("color: bot.face", row)
 
     def test_the_empty_state_says_the_house_words(self) -> None:
-        self.assertIn('Text("Nothing waiting.")', SHARED)
+        self.assertIn('Text(hostUpdate != nil ? "No unread replies." : "Nothing waiting.")', SHARED)
 
 
-class ThePhoneBellSitsLeftOfSettings(unittest.TestCase):
+class ThePhoneBellIsTheRightmostBottomPill(unittest.TestCase):
     def setUp(self) -> None:
         self.group = block(IOS_LIST, "ToolbarItemGroup(placement: .topBarTrailing)", "// A plus, because")
+        self.pill = block(IOS_LIST, "private var bottomPill: some View {", "    private func pillButton")
+        self.bell = block(IOS_LIST, "private var notificationsPillButton: some View {", "    // MARK: Toolbar")
 
-    def test_the_top_bar_keeps_only_bell_and_add(self) -> None:
-        self.assertIn('Image(systemName: "bell")', self.group)
-        self.assertNotIn('Image(systemName: "gauge.with.dots.needle.50percent")', self.group)
-        self.assertNotIn('Image(systemName: "gearshape")', self.group)
-        self.assertNotIn('Image(systemName: "square.grid.2x2")', self.group)
-        pill = block(IOS_LIST, "private var bottomPill: some View {", "    private func pillButton")
+    def test_the_top_bar_keeps_only_add_and_the_pill_has_four_in_order(self) -> None:
+        self.assertNotIn('Image(systemName: "bell")', self.group)
+        self.assertNotIn('accessibilityIdentifier("botList.notifications")', self.group)
         for symbol in ("gauge.with.dots.needle.50percent", "gearshape", "square.grid.2x2"):
-            self.assertIn(f'pillButton("{symbol}"', pill)
-        self.assertIn(".duneGlass(Capsule(), interactive: true)", pill)
-        self.assertIn('identifier: "botList.usage"', pill)
-        self.assertIn('identifier: "botList.settings"', pill)
-        self.assertIn('identifier: "botList.more"', pill)
+            self.assertIn(f'pillButton("{symbol}"', self.pill)
+        self.assertIn("notificationsPillButton", self.pill)
+        order = [self.pill.index("botList.usage"), self.pill.index("botList.more"),
+                 self.pill.index("botList.settings"), self.pill.index("notificationsPillButton")]
+        self.assertEqual(order, sorted(order), "order is Usage, More, Settings, Notifications")
+        self.assertIn(".duneGlass(Capsule(), interactive: true)", self.pill)
+        self.assertIn('identifier: "botList.usage"', self.pill)
+        self.assertIn('identifier: "botList.settings"', self.pill)
+        self.assertIn('identifier: "botList.more"', self.pill)
+        self.assertNotIn("93", self.pill)
 
     def test_the_bell_wears_a_dot_only_when_something_waits(self) -> None:
-        self.assertIn(".waitingDot(!waitingBots.isEmpty", self.group)
-        self.assertIn('accessibilityIdentifier("botList.notifications")', self.group)
+        self.assertIn(".waitingDot(!waitingBots.isEmpty, size: 6)", self.bell)
+        self.assertIn('accessibilityIdentifier("botList.notifications")', self.bell)
+        self.assertIn("route = .waiting", self.bell)
+        self.assertIn("Notifications", IOS_LIST)
 
     def test_the_sheet_is_a_house_sheet(self) -> None:
         sheet = block(IOS_LIST, ".sheet(item: $route, onDismiss: routeDismissed)", ".fullScreenCover(item: $openRoom)")

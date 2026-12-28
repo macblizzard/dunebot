@@ -66,7 +66,8 @@ class TheConnectionIsTheHostNotTheSocket(unittest.TestCase):
         start = block(MODEL, "private func performStart() async {",
                       "/// `GET /v1/health` through the HTTP client's own endpoint.")
         self.assertIn("hostReachable = await probeHost()", start)
-        self.assertIn("if hostReachable {\n            connection = .connected", start)
+        self.assertNotIn("if hostReachable {\n            connection = .connected", start,
+                         "health is reachability only; connected waits for authenticated authorization")
         self.assertLess(start.index("hostReachable = await probeHost()"),
                         start.index("await loadBots()"),
                         "the host is asked what it is before any list is read")
@@ -75,16 +76,18 @@ class TheConnectionIsTheHostNotTheSocket(unittest.TestCase):
         # And a launch that reached nothing still fails, after the roster read, with the reason.
         self.assertIn("if !hostReachable {", start)
         self.assertNotIn("client.connect()", start, "there is no relay socket to dial any more")
+        self.assertIn("connection = .connected", start)
+        self.assertLess(start.index("await loadBots()"), start.index("connection = .connected"),
+                        "authenticated readiness publishes connected only after the roster read")
 
     def test_only_a_missing_health_answer_paints_a_dead_host(self):
         start = block(MODEL, "private func performStart() async {",
                       "/// `GET /v1/health` through the HTTP client's own endpoint.")
         failed = block(start, "if !hostReachable {", "scheduleLaunchRecovery()")
         self.assertIn("connection = .failed(", failed,
-                      "the host not answering is the one failure the connection reports")
-        self.assertLess(start.index("connection = .connected"),
-                        start.index("connection = .failed("),
-                        "connected is written before the failure branch, never inside it")
+                      "the host not answering is one failure the connection reports")
+        self.assertNotIn("if hostReachable {\n            connection = .connected", start,
+                         "a public health 200 must not publish connected before auth")
 
 
 class TheBotListIsTheRosters(unittest.TestCase):
@@ -128,11 +131,14 @@ class TheBotListIsTheRosters(unittest.TestCase):
                       "/// Read the host's roster again")
         self.assertIn("botPreviews[row.id] = line", apply)
         self.assertIn("botPreviewTimes[row.id] = at", apply)
-        self.assertIn("unreadCounts[row.id] = row.unread", apply)
+        self.assertIn("isCoveredByReadFrontier(row.id, at: row.lastAt)", apply)
+        self.assertIn("unreadCounts[row.id] = count", apply)
         self.assertIn("harnessUnread = roster.reduce", apply)
-        # The bridge feed is one source; the roster's numbers go back on top of it.
+        # N02: harness counts layer only on a fresh current-frontier response, never a stale answer.
         previews = block(MODEL, "private func readPreviews(force: Bool) async {", "// Write-through after the host answered")
-        self.assertIn("unreadCounts[bot] = bot == visibleBotID ? 0 : count", previews)
+        self.assertIn("changedMarks", previews)
+        self.assertIn("if freshUnreadApplied {", previews)
+        self.assertIn("for (bot, count) in harnessUnread", previews)
 
 
 class TheHeaderNeverInventsABot(unittest.TestCase):

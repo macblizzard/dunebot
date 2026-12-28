@@ -46,7 +46,7 @@ class S01CacheFirstStartup(unittest.TestCase):
                        "/// The host's own roster, and the route each of its bots uses.")
         failure = between(load, "} else if botEvents == nil {", "if !rosterReadFailed { applyHarnessRoster(roster) }")
         self.assertNotIn("bots = []", failure)
-        self.assertIn("if bots.isEmpty, let cached = await diskCache.chatList()", failure)
+        self.assertIn("if bots.isEmpty, let cached = await cache.chatList(), !cached.bots.isEmpty", failure)
         self.assertIn("rosterReadFailed = true", self.MODEL)
 
     def test_no_cache_shell_is_truthful_not_blank(self) -> None:

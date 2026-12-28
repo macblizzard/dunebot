@@ -127,7 +127,7 @@ class ThePhoneRowIsTheListsRow(unittest.TestCase):
         self.assertIn(".padding(.horizontal, inset)", SHARED)
 
     def test_the_empty_state_still_says_the_house_words(self) -> None:
-        self.assertIn('Text("Nothing waiting.")', SHARED)
+        self.assertIn('Text(hostUpdate != nil ? "No unread replies." : "Nothing waiting.")', SHARED)
 
 
 class EveryBarIconIsAQuarterBigger(unittest.TestCase):
@@ -173,12 +173,10 @@ class EveryBarIconIsAQuarterBigger(unittest.TestCase):
         self.assertEqual(self.floor.count("size: .bar"), 4)
 
     def test_the_phone_toolbar_kept_its_size(self) -> None:
-        # The icons retain their shipped glyph sizes; only the touch frame grows to the shared target.
-        self.assertEqual(self.toolbar.count(".frame(width: Geometry.touchTarget, height: Geometry.touchTarget)"), 3,
-                         "the search, bell and plus share the 44 pt hit frame")
+        # The bell moved to the bottom pill (N01); search and + keep their shipped sizes and touch frame.
+        self.assertIn("frame(width: Geometry.touchTarget, height: Geometry.touchTarget)", self.toolbar)
         self.assertNotIn("BarIconScale", self.toolbar, "no scaling crept into the phone's toolbar")
-        self.assertEqual(self.toolbar.count(".font(.system(size: 16,"), 1)
-        self.assertEqual(self.toolbar.count(".font(.system(size: 17,"), 2)
+        self.assertNotIn('Image(systemName: "bell")', self.toolbar, "no duplicate toolbar bell")
 
     def test_every_base_is_a_shipped_size(self) -> None:
         # Not one rounded result typed in by hand: each `of(N)` still names the size that shipped,

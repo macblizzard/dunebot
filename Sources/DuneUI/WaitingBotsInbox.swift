@@ -388,7 +388,7 @@ public struct WaitingBotsInbox: View {
     }
 
     private var emptyState: some View {
-        Text("Nothing waiting.")
+        Text(hostUpdate != nil ? "No unread replies." : "Nothing waiting.")
             .font(TypeScale.font(Tokens.textSM))
             .foregroundStyle(Tokens.textMuted)
             .frame(maxWidth: .infinity, alignment: .leading)

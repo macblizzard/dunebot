@@ -43,8 +43,10 @@ class MarkAllRead(unittest.TestCase):
 
     def test_the_item_knows_when_it_would_do_nothing(self) -> None:
         self.assertIn("public var hasAnyUnread: Bool", MODEL)
-        self.assertIn("!unreadCounts.isEmpty || !roomUnreadCounts.isEmpty",
-                      MODEL.split("public var hasAnyUnread", 1)[1].split("\n", 1)[0])
+        body = MODEL.split("public var hasAnyUnread", 1)[1].split("// MARK:", 1)[0]
+        self.assertIn("unreadCounts.values.contains(where: { $0 > 0 })", body)
+        self.assertIn("roomUnreadCounts.values.contains(where: { $0 > 0 })", body)
+        self.assertNotIn("unreadCounts.isEmpty", body, "zero-valued entries must not enable Mark all")
 
     def test_the_verb_is_in_the_menus_and_phone_notifications_drawer(self) -> None:
         # Not the phone's chat page: it was a row there and it is gone, because the unread sweep

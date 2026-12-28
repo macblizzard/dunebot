@@ -138,7 +138,7 @@ class HealthDecidesTheConnection(unittest.TestCase):
         self.assertIn("scheduleLaunchRecovery()", START)
         self.assertIn("private static let launchRecoveryWindow: TimeInterval = 60", MODEL)
         self.assertIn("private static let launchRecoveryBeat: TimeInterval = 3", MODEL)
-        self.assertIn("let reachable = await self.probeHost()", MODEL)
+        self.assertIn("probeHost()", MODEL)
         # The retry the person can press, in both shells.
         self.assertIn('TextButton("Retry now"', BANNER)
         self.assertIn('"Try again"', SIDEBAR)

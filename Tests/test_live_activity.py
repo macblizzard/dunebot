@@ -309,81 +309,88 @@ class TheCoordinatorRidesTheModelsExistingState(unittest.TestCase):
     def test_it_subscribes_to_the_published_flag(self) -> None:
         self.assertIn("@MainActor", COORDINATOR)
         self.assertIn("final class LiveActivityCoordinator: ObservableObject", COORDINATOR)
-        self.assertIn("model.$isStreaming", COORDINATOR)
+        self.assertIn("model.$liveActivityTurn", COORDINATOR)
+        self.assertIn("model.$completedLiveActivityTurn", COORDINATOR)
         # A second turn is not a second transition, and a redraw is not a turn.
         self.assertIn(".removeDuplicates()", COORDINATOR)
         self.assertIn("func attach(to model: AppModel", COORDINATOR)
 
     def test_a_turn_begin_starts_and_a_turn_end_finishes(self) -> None:
-        sink = COORDINATOR[COORDINATOR.index(".sink"):COORDINATOR.index(".store(in:")]
-        self.assertIn("guard let self else { return }", sink)
-        self.assertIn("if streaming {", sink)
-        self.assertLess(sink.index("self.begin()"), sink.index("self.finish()"))
+        attach = body("func attach(to model: AppModel")
+        start = attach[attach.index("model.$liveActivityTurn"):attach.index("model.$completedLiveActivityTurn")]
+        self.assertIn("self.begin(turn: turn)", start)
+        stop = attach[attach.index("model.$completedLiveActivityTurn"):attach.index("model.$selectedBotID")]
+        self.assertIn("self.finish(done)", stop)
+        self.assertIn("self.abandonForSelectionChange()", attach)
 
-    def test_a_second_turn_updates_instead_of_stacking(self) -> None:
-        # `Activity.request` stacks a second island happily. A turn that begins while a card is up —
-        # a working one, or the `Done` card the last turn left showing — re-points that card.
-        begin = body("private func begin()")
-        self.assertIn("if let current = activity,", begin)
-        self.assertIn("current.activityState == .active || current.activityState == .stale", begin)
-        self.assertIn("push(content, to: current)", begin)
-        # A card the owner swiped away is not a card to update: the handle is dropped, and the one
-        # `request` in this file makes a fresh one.
+    def test_a_second_turn_requests_fresh_only_after_the_previous_ends(self) -> None:
+        # The terminal path ends the card immediately and clears the handle; the next turn requests
+        # one fresh card, and a duplicate begin for the same turn id is ignored.
+        begin = body("private func begin(turn: LiveTurnActivity)")
+        self.assertIn("guard representedTurnID != turn.id || activity == nil else { return }", begin)
         self.assertIn("activity = nil", begin)
+        self.assertIn("Activity.request(attributes: attributes, content: content, pushType: nil)", begin)
         self.assertEqual(COORDINATOR.count("Activity.request("), 1)
 
-    def test_a_card_left_by_another_process_is_adopted_not_stacked(self) -> None:
-        # After a relaunch the handle is gone but the card may still be on screen; adopting it is the
-        # difference between one island and two.
-        begin = body("private func begin()")
-        self.assertIn("Activity<DuneTurnAttributes>.activities.first", begin)
-        self.assertIn("$0.attributes.botName == name", begin)
-        self.assertIn("push(content, to: lingering)", begin)
+    def test_a_card_left_by_another_process_is_ended_before_a_new_one(self) -> None:
+        # After a relaunch the handle is gone but a card may still be on screen; N03 ends orphaned
+        # old-scope cards promptly, and a new request waits behind that sweep.
+        sweep = body("func retireLeftovers()")
+        self.assertIn("Activity<DuneTurnAttributes>.activities", sweep)
+        self.assertIn("await leftover.end(content, dismissalPolicy: .immediate)", sweep)
+        begin = body("private func begin(turn: LiveTurnActivity)")
+        self.assertNotIn("activities.first(where:", begin)
+        self.assertIn("await pending?.value", begin)
 
-    def test_it_finishes_the_card_with_the_reply_and_leaves_it_up(self) -> None:
-        finish = body("private func finish()")
+    def test_it_finishes_the_card_with_the_reply_and_ends_it(self) -> None:
+        finish = body("private func finish(_ done: CompletedLiveTurn)")
         self.assertIn("phase: .done", finish)
         self.assertIn("replySnippet: replySnippet()", finish)
         self.assertIn("step: Self.doneWords", finish)
         self.assertIn("staleDate: nil", finish)
-        # Not ended: `end` is what removes a card from the island, and the island keeps saying
-        # "Done" until the owner takes it away.
-        self.assertNotIn(".end(", finish)
-        # The handle survives the turn, so the next one re-points this same card.
-        self.assertNotIn("activity = nil", finish)
+        # N03 supersedes the old lingering Done policy: end with immediate dismissal.
+        self.assertIn("dismissalPolicy: .immediate", finish)
+        self.assertIn("self.activity = nil", finish)
 
-    def test_termination_retires_rather_than_ends(self) -> None:
-        # Activities outlive the process. The sweep at attach names every card of this type and
-        # *updates* it to a finished state — it never ends one, so a launch cannot take a card the
-        # owner is looking at off his Lock Screen.
+    def test_termination_ends_orphaned_cards(self) -> None:
+        # N03: orphaned old-scope cards are ended immediately instead of lingering as Done.
         sweep = body("func retireLeftovers()")
         self.assertIn("Activity<DuneTurnAttributes>.activities", sweep)
-        self.assertIn("await leftover.update(content)", sweep)
-        self.assertIn("phase: .done", sweep)
-        self.assertNotIn(".end(", sweep)
+        self.assertIn("await leftover.end(content, dismissalPolicy: .immediate)", sweep)
+        self.assertNotIn("leftover.update(content)", sweep)
         attach = body("func attach(to model: AppModel")
         self.assertIn("retireLeftovers()", attach)
 
-    def test_a_new_turn_waits_for_the_sweep(self) -> None:
-        # The sweep at attach is asynchronous, so a turn that begins in the same launch waits for
-        # it: otherwise a `Done` write could land on top of the new turn's `Working` and the whole
-        # turn would read as finished.
+    def test_a_new_turn_waits_for_the_sweep_and_is_serialized(self) -> None:
+        # All ActivityKit mutations are serialized (retire -> request -> update -> end). An old
+        # progress write is refused after a terminal end or a newer turn.
         push = body("private func push(")
-        self.assertIn("let pending = retirement", push)
-        self.assertIn("await pending?.value", push)
-        self.assertIn("await card.update(content)", push)
-        for transition in ("private func begin()", "private func finish()", "private func progress()"):
-            self.assertIn("push(content, to: ", body(transition), transition)
+        self.assertIn("guard self.representedTurnID == turn, self.activity?.id == id else { return }", push)
+        self.assertIn("enqueue {", push)
+        begin = body("private func begin(turn: LiveTurnActivity)")
+        self.assertIn("let pending = retirement", begin)
+        self.assertIn("await pending?.value", begin)
+        self.assertIn("Activity.request(attributes: attributes", begin)
+        finish = body("private func finish(_ done: CompletedLiveTurn)")
+        self.assertIn("guard done.id == representedTurnID else { return }", finish)
+        self.assertIn("enqueue {", finish)
+        progress = body("private func progress()")
+        self.assertIn("push(content, to: activity)", progress)
 
-    def test_the_name_is_the_selected_bots(self) -> None:
-        self.assertIn("model?.selectedBot?.displayName", body("private func begin()"))
+    def test_the_name_is_the_represented_bot(self) -> None:
+        begin = body("private func begin(turn: LiveTurnActivity)")
+        self.assertIn("model?.bots.first(where: { $0.id == turn.botID })?.displayName", begin)
+        self.assertIn("model?.selectedBot?.displayName", begin)
 
     def test_the_model_is_never_edited(self) -> None:
         # The whole point of the design: `isStreaming` is already published, so the feature observes
         # it. A hook in the model would be this feature's problem leaking into everyone else's.
-        self.assertNotIn("LiveActivity", APP_MODEL)
+        # N03 needs authoritative terminal turn identity in the model; ActivityKit itself must
+        # never appear there, and the coordinator still never writes transcript/streaming flags.
         self.assertNotIn("ActivityKit", APP_MODEL)
-        # The coordinator reads the flag; nothing writes it.
+        self.assertNotIn("Activity<", APP_MODEL)
+        self.assertIn("liveActivityTurn", APP_MODEL)
+        self.assertIn("completedLiveActivityTurn", APP_MODEL)
         self.assertEqual(re.findall(r"\bisStreaming\s*=\s*(?:true|false)", COORDINATOR), [])
         self.assertNotIn("model.isStreaming", COORDINATOR)
 
@@ -404,7 +411,7 @@ class ItDegradesInsteadOfCrashing(unittest.TestCase):
             self.assertNotIn(symbol, rest, f"{symbol} escaped the guard")
 
     def test_the_api_floor_is_checked_before_asking(self) -> None:
-        begin = body("private func begin()")
+        begin = body("private func begin(turn: LiveTurnActivity)")
         self.assertIn("guard #available(iOS 16.2, *) else", begin)
         self.assertLess(begin.index("#available(iOS 16.2, *)"),
                         begin.index("Activity.request("))
@@ -570,7 +577,7 @@ class TheIslandStaysSmall(unittest.TestCase):
     def test_the_coordinator_restates_the_face_on_updates(self) -> None:
         # begin (request), progress (each step), and finish (the done card) all send the face, so an
         # avatar that loads after the card was requested still reaches it.
-        self.assertGreaterEqual(COORDINATOR.count("face: faceForSelectedBot()"), 3)
+        self.assertGreaterEqual(COORDINATOR.count("face: face(for:"), 3)
 
     def test_the_expanded_island_balances_its_content(self) -> None:
         # Left: the mark. Centre: the bot and the step. Trailing: the elapsed number. Bottom: the
@@ -614,7 +621,7 @@ class TheLiveTrailShowsTheToolCalls(unittest.TestCase):
         self.assertIn("DuneStepTrail.running(tool.phrase)", step)
         helper = body("private func runningStepWords()", COORDINATOR)
         self.assertIn("tool.phrase", helper)
-        begin = body("private func begin()")
+        begin = body("private func begin(turn: LiveTurnActivity)")
         self.assertIn("trail = DuneStepTrail()", begin)
         self.assertIn("trail.follow(runningStepWords())", begin)
         self.assertIn("recent: trail.recent,", begin)
@@ -622,7 +629,7 @@ class TheLiveTrailShowsTheToolCalls(unittest.TestCase):
         progress = body("private func progress()")
         self.assertIn("trail.follow(runningStepWords())", progress)
         self.assertIn("trail.follow(nil)", progress)
-        finish = body("private func finish()")
+        finish = body("private func finish(_ done: CompletedLiveTurn)")
         self.assertIn("let settled = trail.settled()", finish)
         self.assertIn("recent: settled.recent,", finish)
         self.assertIn("steps: settled.steps,", finish)
@@ -695,12 +702,12 @@ class TheReplyHasItsOwnField(unittest.TestCase):
 
 class TheCoordinatorHandsTheReplyOver(unittest.TestCase):
     def test_the_snippet_is_passed_when_the_card_finishes(self) -> None:
-        finish = body("private func finish()")
+        finish = body("private func finish(_ done: CompletedLiveTurn)")
         self.assertIn("replySnippet: replySnippet()", finish)
         # Handed to the same update that carries the `Done` state, and before it: the snippet is
         # built from the stream the model has already cleared, so it has to be read here.
         self.assertLess(finish.index("replySnippet: replySnippet()"),
-                        finish.index("push(content, to: activity)"))
+                        finish.index("await card.end(content, dismissalPolicy: .immediate)"))
 
     def test_the_reply_is_read_while_it_streams(self) -> None:
         # `finish` runs after the model has emptied `streamingText`, so the words have to be copied
@@ -766,52 +773,60 @@ class TheCardIsABlackPanelWithWordsOnIt(unittest.TestCase):
         self.assertIn("leadsWithWord: false", center)
 
 
-class ItStaysUntilTheOwnerRemovesIt(unittest.TestCase):
-    """`end(_:dismissalPolicy:)` is the only call that takes a card away — and it is not called.
+class ItEndsWhenTheTurnTerminates(unittest.TestCase):
+    """N03 supersedes the old never-end policy: terminal success, cancellation and failure end the
+    card immediately; active approvals and transport failures never do."""
 
-    The old `finish` ended with `.after(Date() + 6)`, which is exactly "it disappears seconds after
-    it appears", and `endAll` ended leftovers with `.immediate`, which is a launch taking the card
-    out from under him. Even `.default` would clear the Dynamic Island immediately and keep only the
-    Lock Screen copy, so the card is never ended at all: the turn's last word is an *update*.
-    """
+    def test_terminal_paths_call_end_with_immediate_policy(self) -> None:
+        self.assertEqual(COORDINATOR.count("dismissalPolicy: .immediate"), 4,
+                         "leftover retire, selection abandon, superseded card and terminal end")
+        self.assertIn("await card.end(content, dismissalPolicy: .immediate)", COORDINATOR)
+        self.assertIn("await leftover.end(content, dismissalPolicy: .immediate)", COORDINATOR)
+        self.assertNotIn(".after(", COORDINATOR)
 
-    def test_nothing_in_the_coordinator_ends_a_card(self) -> None:
-        body = code(COORDINATOR)
-        for forbidden in (".end(", "dismissalPolicy", ".immediate", "doneLinger"):
-            self.assertNotIn(forbidden, body, f"the coordinator still ends the card: {forbidden}")
-
-    def test_any_end_call_site_would_have_to_be_default(self) -> None:
-        # The shape a future removal must take, if one is ever added: `.default`, never `.immediate`
-        # and never a short `.after`. Today there are no call sites, which is the strongest form.
-        self.assertEqual(re.findall(r"dismissalPolicy: ([^\n)]+)", code(COORDINATOR)), [])
+    def test_finish_ends_only_the_card_it_captured(self) -> None:
+        finish = body("private func finish(_ done: CompletedLiveTurn)")
+        self.assertIn("let id = card.id", finish)
+        self.assertIn("guard let self, self.activity?.id != id else { return }", finish)
+        self.assertIn("await card.end(content, dismissalPolicy: .immediate)", finish)
+        self.assertIn("guard done.id == representedTurnID else { return }", finish)
 
     def test_the_stale_date_is_the_systems_own_ceiling(self) -> None:
         found = re.search(r"static let staleAfter: TimeInterval = ([0-9 *]+)", COORDINATOR)
         if found is None:
             self.fail("staleAfter is gone, so nothing bounds a dead card")
         expression = found.group(1).strip()
-        # The expression is not input: the regex above admits only digits, spaces and `*` taken from
-        # this repository's own Swift, and the globals are emptied so a name cannot resolve to
-        # anything. `eval` of arithmetic is the only way to compare `8 * 60 * 60` as written in the
-        # source against the eight-hour floor.
         # nosemgrep: python.lang.security.audit.eval-detected.eval-detected
         self.assertGreaterEqual(eval(expression, {"__builtins__": {}}), 8 * 60 * 60)
 
-    def test_a_finished_card_is_never_stale(self) -> None:
-        finish = body("private func finish()")
+    def test_a_finished_card_is_removed_not_left_stale(self) -> None:
+        finish = body("private func finish(_ done: CompletedLiveTurn)")
         self.assertIn("ActivityContent(state: state, staleDate: nil)", finish)
+        self.assertIn("dismissalPolicy: .immediate", finish)
+
+    def test_model_emits_terminal_only_from_authoritative_paths(self) -> None:
+        for token in ("endLiveActivityTurn(.completed)", "endLiveActivityTurn(.failed)",
+                      "endLiveActivityTurn(.cancelled)"):
+            self.assertIn(token, APP_MODEL)
+        reset = APP_MODEL[APP_MODEL.index("private func resetForBotSwitch() {"):]
+        reset = reset[:reset.index("\n    }")]
+        self.assertIn("liveActivityTurn = nil", reset)
+        self.assertNotIn("endLiveActivityTurn", reset,
+                         "selection reset clears silently; it must not claim a terminal outcome")
+
+    def test_active_approval_and_quiet_stream_do_not_end(self) -> None:
+        finish = body("private func finish(_ done: CompletedLiveTurn)")
+        for forbidden in ("pendingRequests", "hasPendingRequests"):
+            self.assertNotIn(forbidden, finish)
+        self.assertIn("hasPendingRequests ? .needsYou : .working", COORDINATOR)
 
     def test_no_scene_or_background_path_touches_the_card(self) -> None:
-        # A card must not go away because the phone was locked, the app was backgrounded or the
-        # socket reconnected: those are the moments a turn most needs to stay readable.
-        body = code(COORDINATOR)
+        text = code(COORDINATOR)
         for forbidden in ("scenePhase", "didEnterBackground", "willResignActive",
                           "didBecomeActive", "onDisappear", "reconnect", "suspend"):
-            self.assertNotIn(forbidden, body, f"the card is touched on {forbidden}")
+            self.assertNotIn(forbidden, text, f"the card is touched on {forbidden}")
 
     def test_the_shell_only_ever_attaches_it(self) -> None:
-        # The coordinator is the card's whole lifecycle. A second entry point in the shell — a
-        # termination callback, a scene change — is a second way for the card to disappear.
         self.assertEqual(re.findall(r"liveActivity\.\w+", SHELL), ["liveActivity.attach"])
 
     def test_a_turn_that_never_started_never_creates_one(self) -> None:
@@ -837,7 +852,7 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
         self.assertIn("public static let stepLimit = 48", ATTRIBUTES)
 
     def test_the_state_pushed_at_start_is_never_empty(self) -> None:
-        begin = body("private func begin()")
+        begin = body("private func begin(turn: LiveTurnActivity)")
         # Read before the request, and handed to it: the first frame iOS draws is this state, and a
         # turn whose first token is slow would otherwise be a wordless card for its whole run.
         self.assertIn("let startStep = normalisedStep(for: startPhase)", begin)
@@ -900,7 +915,7 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
         self.assertIn('let doing = (step.isEmpty || step == word) ? "" : step', status)
 
     def test_the_end_state_has_words_with_or_without_a_reply(self) -> None:
-        finish = body("private func finish()")
+        finish = body("private func finish(_ done: CompletedLiveTurn)")
         self.assertIn("step: Self.doneWords", finish)
         # The snippet stays the second line, and stays optional: a cancelled turn has no reply to
         # quote, so the card says "Finished" and the elapsed time rather than inventing words.

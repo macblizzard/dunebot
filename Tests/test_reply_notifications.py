@@ -154,7 +154,8 @@ class ThePhoneDelivers(unittest.TestCase):
 
     def test_one_sweep_at_a_time(self) -> None:
         self.assertIn("if previewsInFlight && !force { return }", MODEL)
-        self.assertIn("defer { previewsInFlight = false }", MODEL)
+        self.assertIn("if previewsInFlightToken == flightToken {", MODEL)
+        self.assertIn("previewsInFlightToken = flightToken", MODEL)
 
     def test_a_mark_is_written_from_the_hosts_clock(self) -> None:
         # Every comparison is against host timestamps, so a mark written from a phone whose clock

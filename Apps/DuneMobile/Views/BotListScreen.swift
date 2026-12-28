@@ -1343,23 +1343,62 @@ struct BotListScreen: View {
 
     // MARK: Floating bottom pill
 
-    /// Usage, More and Settings: the three utility buttons that moved out of the top bar, floating
-    /// near the thumb in the same liquid-glass capsule language as the chat's composer. Settings is
-    /// the rightmost control, matching the owner's requested layout. Home list only; the Mac keeps
-    /// its sidebar floor.
+    /// Provider usage, More, Settings and Notifications: four utility controls in the floating
+    /// liquid-glass capsule. Notifications is the owner-requested rightmost control; + stays in the
+    /// top trailing toolbar and search in the leading corner.
     private var bottomPill: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             pillButton("gauge.with.dots.needle.50percent", label: "Provider usage",
                        identifier: "botList.usage", size: 17) { route = .usage }
             pillButton("square.grid.2x2", label: "More",
                        identifier: "botList.more", size: 16) { route = .moreHub }
             pillButton("gearshape", label: "Settings",
                        identifier: "botList.settings", size: 17) { route = .appSettings }
+            notificationsPillButton
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
         .padding(.vertical, 5)
         .duneGlass(Capsule(), interactive: true)
         .accessibilityIdentifier("botList.bottomPill")
+        .accessibilityElement(children: .contain)
+        .duneFocusQuiet()
+    }
+
+    private var updateNeedsAttention: Bool { model.hostUpdate?.wantsAttention == true }
+
+    private var notificationsAccessibilityLabel: String {
+        if !waitingBots.isEmpty {
+            let replies = "\(waitingBots.count) unread \(waitingBots.count == 1 ? "reply" : "replies")"
+            return updateNeedsAttention
+                ? "Notifications, \(replies), host update available"
+                : "Notifications, \(replies)"
+        }
+        return updateNeedsAttention ? "Notifications, host update available" : "Notifications, nothing waiting"
+    }
+
+    /// Bell with the same reply dot as before; an update-only state gets a distinct amber arrow badge
+    /// instead of reusing the unread dot, so an update never looks like an unread reply.
+    private var notificationsPillButton: some View {
+        Button { route = .waiting } label: {
+            Image(systemName: "bell")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Tokens.textPrimary)
+                .waitingDot(!waitingBots.isEmpty, size: 6)
+                .overlay(alignment: .topTrailing) {
+                    if waitingBots.isEmpty && updateNeedsAttention {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Tokens.warning)
+                            .offset(x: 4, y: -3)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: 46, height: Geometry.touchTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(notificationsAccessibilityLabel)
+        .accessibilityIdentifier("botList.notifications")
         .duneFocusQuiet()
     }
 
@@ -1405,29 +1444,9 @@ struct BotListScreen: View {
                 .accessibilityLabel(searchOpen ? "Close search" : "Search bots")
                 .duneFocusQuiet()
             }
-            // One group: the bell and the create menu. Usage, Settings and More moved to the
-            // floating bottom pill (see `bottomPill`), which is where the thumb already rests.
+            // The create menu stays in the top trailing corner; the bell now lives rightmost in the
+            // floating bottom pill (see `notificationsPillButton`).
             ToolbarItemGroup(placement: .topBarTrailing) {
-                // Everything waiting, immediately left of Settings: the owner's one mobile change,
-                // and the same behaviour as the Mac's bell — the same rows, the same tap, the same
-                // `markBotRead`. A dot, not a count: the sheet says how many.
-                Button {
-                    route = .waiting
-                } label: {
-                    Image(systemName: "bell")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(Tokens.textPrimary)
-                        .waitingDot(!waitingBots.isEmpty || model.hostUpdate?.wantsAttention == true, size: 6)
-                        .frame(width: Geometry.touchTarget, height: Geometry.touchTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(waitingBots.isEmpty
-                                    ? "Nothing waiting"
-                                    : "Waiting: \(waitingBots.count) \(waitingBots.count == 1 ? "bot" : "bots")")
-                .accessibilityIdentifier("botList.notifications")
-                .duneFocusQuiet()
-
                 // A plus, because that is what the menu is for: everything in it creates or
                 // maintains something. It wore ⋯ while it also carried navigation (Settings,
                 // Hidden bots), and a glyph that means "more options" beside a gear that means

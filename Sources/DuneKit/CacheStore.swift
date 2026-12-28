@@ -167,6 +167,8 @@ public actor DuneCacheStore {
     @discardableResult
     public func storeCategories(_ categories: BotCategoryState) -> Bool {
         prepare()
+        let preferences = storedPreferences()
+        guard preferences.chatListEnabled else { return false }
         let existing = loadChatList()
         guard existing?.categories != categories else { return false }
         var document = existing ?? CachedChatList()

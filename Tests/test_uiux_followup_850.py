@@ -218,7 +218,11 @@ class I06StatusTokenAndReconnect(unittest.TestCase):
     def test_reconnect_deadline_is_monotonic_and_stops_on_auth_or_tls(self) -> None:
         recovery = between(self.MODEL, "private func scheduleLaunchRecovery() {", "/// The one place a socket transition may touch the connection.")
         self.assertIn("let burstDeadline = ContinuousClock.now.advanced(by: .seconds(Self.launchRecoveryWindow))", recovery)
-        self.assertIn("if ContinuousClock.now >= burstDeadline { break }", recovery)
+        self.assertIn("guard ContinuousClock.now < burstDeadline else { break }", recovery)
+        self.assertIn("let beforeSleep = Self.secondsRemaining(until: burstDeadline)", recovery)
+        self.assertIn("min(Double(delay), beforeSleep)", recovery)
+        self.assertIn("Self.bounded(seconds: probeBudget", recovery)
+        self.assertIn("Self.bounded(seconds: startBudget", recovery)
         self.assertIn("if !reachable, self.probeWasPermanentFailure {", recovery)
         self.assertIn("case .serverCertificateUntrusted, .serverCertificateHasBadDate,", self.MODEL)
         self.assertIn(".secureConnectionFailed, .cancelled:", self.MODEL)

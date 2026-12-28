@@ -110,9 +110,14 @@ final class LiveActivityCoordinator: ObservableObject {
     /// Reasons already written to the log, so a per-turn path cannot flood a 400-line ring.
     private var logged: Set<String> = []
 
-    /// The card this process is driving. Kept across a finished turn on purpose: the `Done` card is
-    /// still on screen and updatable, and the next turn re-points it instead of stacking a second.
+    /// The card this process is driving. Cleared as soon as its turn ends; the next turn requests a
+    /// fresh card rather than re-pointing a lingering Done card.
     private var activity: Activity<DuneTurnAttributes>?
+    /// Immutable identity of the turn this card represents; late updates from an older turn are refused.
+    private var representedTurnID: UUID?
+    private var representedBotID: BotID?
+    /// Serialises start/update/end/retire so an old progress write cannot overwrite a terminal end.
+    private var mutationChain: Task<Void, Never>?
 
     /// Where a bot's stored faces come from, handed over by the shell at `attach`.
     ///
@@ -151,14 +156,31 @@ final class LiveActivityCoordinator: ObservableObject {
         // a stale card.
         retireLeftovers()
 
-        model.$isStreaming
+        model.$liveActivityTurn
             .removeDuplicates()
-            .sink { [weak self] streaming in
+            .sink { [weak self] turn in
+                guard let self, let turn else { return }
+                self.begin(turn: turn)
+            }
+            .store(in: &cancellables)
+
+        model.$completedLiveActivityTurn
+            .compactMap { $0 }
+            .sink { [weak self] done in
                 guard let self else { return }
-                if streaming {
-                    self.begin()
-                } else {
-                    self.finish()
+                self.finish(done)
+            }
+            .store(in: &cancellables)
+
+        // One-card policy: a card represents the turn of the bot it was started for. Switching the
+        // selected bot ends that card honestly (removed, not marked Done) — no stale card for A can
+        // be kept alive or updated while B is on screen.
+        model.$selectedBotID
+            .removeDuplicates()
+            .sink { [weak self] selected in
+                guard let self else { return }
+                if let represented = self.representedBotID, selected != represented {
+                    self.abandonForSelectionChange()
                 }
             }
             .store(in: &cancellables)
@@ -258,6 +280,9 @@ final class LiveActivityCoordinator: ObservableObject {
         lastRecent = []
         lastSteps = 0
         activity = nil
+        representedTurnID = nil
+        representedBotID = nil
+        isShowing = false
         let leftovers = Activity<DuneTurnAttributes>.activities
         let now = Date()
         let state = DuneTurnAttributes.ContentState(phase: .done,
@@ -268,17 +293,54 @@ final class LiveActivityCoordinator: ObservableObject {
         let content = ActivityContent(state: state, staleDate: nil)
         guard !leftovers.isEmpty else {
             retirement = nil
+            return
+        }
+        // Orphaned cards from a previous process/account cannot be followed; end them immediately.
+        retirement = Task {
+            for leftover in leftovers {
+                await leftover.end(content, dismissalPolicy: .immediate)
+            }
+        }
+    }
+
+    /// End the represented card because the owner moved to another bot. This is a removal, not a
+    /// claimed completion: final content stays in the working vocabulary and dismissal is immediate.
+    private func abandonForSelectionChange() {
+        guard let card = activity else {
+            representedTurnID = nil
+            representedBotID = nil
             isShowing = false
             return
         }
-        // Held so a turn that begins in the same launch can wait for this write. Without it the
-        // sweep could land *after* `begin`'s update and leave the new turn reading `Done`.
-        retirement = Task {
-            for leftover in leftovers {
-                await leftover.update(content)
-            }
+        let started = startedAt ?? Date()
+        let state = DuneTurnAttributes.ContentState(phase: .working,
+                                                      startedAt: started,
+                                                      step: "No longer tracking this turn",
+                                                      botState: BotAvatarActivity.idle.rawValue)
+        let content = ActivityContent(state: state, staleDate: nil)
+        activity = nil
+        representedTurnID = nil
+        representedBotID = nil
+        startedAt = nil
+        replyTail = ""
+        lastStep = ""
+        lastRequest = ""
+        lastTaskStep = nil
+        lastTaskTotal = nil
+        trail = DuneStepTrail()
+        lastRecent = []
+        lastSteps = 0
+        isShowing = false
+        enqueue { await card.end(content, dismissalPolicy: .immediate) }
+    }
+
+    /// Serialise every ActivityKit mutation (retire, update, end) on one chain.
+    private func enqueue(_ operation: @escaping @MainActor () async -> Void) {
+        let previous = mutationChain
+        mutationChain = Task { @MainActor in
+            await previous?.value
+            await operation()
         }
-        isShowing = true
     }
 
     /// Hand a state to a card, once any sweep from this launch has landed.
@@ -288,9 +350,13 @@ final class LiveActivityCoordinator: ObservableObject {
     /// the wrong phase.
     private func push(_ content: ActivityContent<DuneTurnAttributes.ContentState>,
                       to card: Activity<DuneTurnAttributes>) {
-        let pending = retirement
-        Task {
-            await pending?.value
+        guard let turn = representedTurnID else { return }
+        let id = card.id
+        enqueue { [weak self] in
+            guard let self else { return }
+            // A newer turn or a terminal end owns the card now; a stale progress write is dropped.
+            guard self.representedTurnID == turn, self.activity?.id == id else { return }
+            guard card.activityState == .active || card.activityState == .stale else { return }
             await card.update(content)
         }
     }
@@ -303,12 +369,23 @@ final class LiveActivityCoordinator: ObservableObject {
     /// than at the moment the owner actually sent the message: `AppModel` publishes that a turn is
     /// running, not when it started, and a card counting from a second ago is better than a card
     /// counting from zero.
-    private func begin() {
-        let now = Date()
-        let name = model?.selectedBot?.displayName ?? DuneTurnAttributes.fallbackName
-        // Read once, before the request: the card is on screen from the moment `request` returns,
-        // and the first frame iOS draws is this state. A start with no step is a card with no words
-        // until the next publish, which for a slow first token is the whole turn.
+    private func begin(turn: LiveTurnActivity) {
+        // Idempotent for duplicate attach/start notifications of the same turn.
+        guard representedTurnID != turn.id || activity == nil else { return }
+        if let old = activity, representedTurnID != turn.id {
+            let now = Date()
+            let oldState = DuneTurnAttributes.ContentState(phase: .done, startedAt: now,
+                                                           finishedAt: now, step: Self.doneWords,
+                                                           botState: BotAvatarActivity.done.rawValue)
+            let oldContent = ActivityContent(state: oldState, staleDate: nil)
+            activity = nil
+            enqueue { await old.end(oldContent, dismissalPolicy: .immediate) }
+        }
+        representedTurnID = turn.id
+        representedBotID = turn.botID
+        let now = turn.startedAt
+        let name = model?.bots.first(where: { $0.id == turn.botID })?.displayName
+            ?? model?.selectedBot?.displayName ?? DuneTurnAttributes.fallbackName
         let startPhase = currentPhase()
         trail = DuneStepTrail()
         if startPhase == .working { trail.follow(runningStepWords()) }
@@ -316,11 +393,6 @@ final class LiveActivityCoordinator: ObservableObject {
         let request = requestPreview()
         let progress = taskProgress()
 
-        // 16.2 rather than 16.1 on purpose: this coordinator uses the content-carrying
-        // `request`/`update`, which arrived in 16.2 and is the form 16.1's API was deprecated in
-        // favour of. The app's own floor is iOS 17, so on any device that can install Dunebot this
-        // is already true; the guard exists so the source is explicit about the API it needs and so
-        // a build that ever lowers the floor degrades instead of crashing.
         guard #available(iOS 16.2, *) else {
             note("no card: Live Activities need iOS 16.2 or later")
             return
@@ -338,10 +410,10 @@ final class LiveActivityCoordinator: ObservableObject {
                                                       step: startStep,
                                                       recent: trail.recent,
                                                       steps: trail.steps,
-                                                      botState: botStateLine(),
-                                                      face: faceForSelectedBot())
+                                                      botState: botStateLine(for: turn.botID),
+                                                      face: face(for: turn.botID))
         let content = ActivityContent(state: state,
-                                      staleDate: now.addingTimeInterval(Self.staleAfter))
+                                      staleDate: Date().addingTimeInterval(Self.staleAfter))
 
         startedAt = now
         replyTail = ""
@@ -354,39 +426,24 @@ final class LiveActivityCoordinator: ObservableObject {
         lastRecent = trail.recent
         lastSteps = trail.steps
 
-        if let current = activity,
-           current.activityState == .active || current.activityState == .stale {
-            // Same card, new turn: re-point the state rather than requesting a second activity.
-            // `startedAt` resets so the elapsed timer counts this message, not the last one, and
-            // the previous turn's reply is dropped rather than shown against this one.
-            push(content, to: current)
-            isShowing = true
-            return
-        }
-        // A card the owner swiped away is not a card to update: its handle is dropped and the
-        // request below starts a fresh one.
+        // A card the owner swiped away is not a card to update; request a fresh card for this turn.
+        // The request itself waits behind any retire sweep so an old card cannot land after it.
         activity = nil
-
-        // A card this process does not hold but the system still has on screen — the `Done` card of
-        // the last turn, or one left by a launch that died. Updating it is the difference between
-        // one island and two. The bot's name lives in the *attributes*, which an update cannot
-        // change, so only a card that already belongs to this bot is adopted.
-        if let lingering = Activity<DuneTurnAttributes>.activities.first(where: { $0.attributes.botName == name }) {
-            activity = lingering
-            isShowing = true
-            push(content, to: lingering)
-            return
-        }
-
-        do {
-            let attributes = DuneTurnAttributes(botName: name, face: faceForSelectedBot())
-            activity = try Activity.request(attributes: attributes, content: content, pushType: nil)
-            isShowing = true
-        } catch {
-            // The usual causes are a per-app limit on simultaneous activities and an app that was
-            // launched into the background; neither is worth a crash or a banner. The transcript
-            // still has the turn.
-            note("no card: the system refused the request (\(error.localizedDescription))")
+        let pending = retirement
+        let attributes = DuneTurnAttributes(botName: name, face: face(for: turn.botID))
+        enqueue { [weak self] in
+            await pending?.value
+            guard let self, self.representedTurnID == turn.id, self.activity == nil else { return }
+            do {
+                let requested = try Activity.request(attributes: attributes, content: content, pushType: nil)
+                self.activity = requested
+                self.isShowing = true
+            } catch {
+                self.note("no card: the system refused the request (\(error.localizedDescription))")
+                self.representedTurnID = nil
+                self.representedBotID = nil
+                self.isShowing = false
+            }
         }
     }
 
@@ -399,19 +456,21 @@ final class LiveActivityCoordinator: ObservableObject {
     /// **It is updated, not ended.** See the type's doc: `end` is what removes a card from the
     /// island, and the owner wants the island to keep saying `Done` until he takes it away. The
     /// handle is kept so the *next* turn re-points this same card back to `.working`.
-    private func finish() {
-        // `startedAt` is the "a turn was actually observed" flag: a second `false` from
-        // `isStreaming`, or the first value at attach on a phone where nothing is running, must not
-        // rewrite a finished card with a fresh zero elapsed.
-        guard let activity, let startedAt else { return }
-
+    private func finish(_ done: CompletedLiveTurn) {
+        guard done.id == representedTurnID else { return }
+        guard let activity, let startedAt else {
+            representedTurnID = nil
+            representedBotID = nil
+            isShowing = false
+            return
+        }
         let progress = taskProgress()
         trail.follow(nil)
         let settled = trail.settled()
         let state = DuneTurnAttributes.ContentState(
             phase: .done,
             startedAt: startedAt,
-            finishedAt: Date(),
+            finishedAt: done.endedAt,
             replySnippet: replySnippet(),
             requestSnippet: lastRequest,
             taskStep: progress?.step,
@@ -420,8 +479,14 @@ final class LiveActivityCoordinator: ObservableObject {
             recent: settled.recent,
             steps: settled.steps,
             botState: BotAvatarActivity.done.rawValue,
-            face: faceForSelectedBot()
+            face: face(for: done.botID)
         )
+        let content = ActivityContent(state: state, staleDate: nil)
+        let card = activity
+        let id = card.id
+        self.activity = nil
+        representedTurnID = nil
+        representedBotID = nil
         self.startedAt = nil
         replyTail = ""
         lastStep = ""
@@ -432,10 +497,12 @@ final class LiveActivityCoordinator: ObservableObject {
         lastRecent = []
         lastSteps = 0
         lastState = state.botState
-        // `staleDate: nil` — a finished card is not going to produce anything else, so there is
-        // nothing for the system to grey out.
-        let content = ActivityContent(state: state, staleDate: nil)
-        push(content, to: activity)
+        isShowing = false
+        enqueue { [weak self] in
+            // Never end a newer card: only the activity id captured for this terminal turn.
+            guard let self, self.activity?.id != id else { return }
+            await card.end(content, dismissalPolicy: .immediate)
+        }
     }
 
     /// The word a finished turn ends on. One word, because the reply's first line is the sentence
@@ -536,8 +603,8 @@ final class LiveActivityCoordinator: ObservableObject {
     ///
     /// Empty when there is no selected bot, which `ContentState` normalises to the phase's own state
     /// — there is no path where the face is left with nothing to wear.
-    private func botStateLine() -> String {
-        guard let model, let id = model.selectedBotID else { return "" }
+    private func botStateLine(for botID: String? = nil) -> String {
+        guard let model, let id = botID ?? model.selectedBotID else { return "" }
         return model.activity(forBot: id).rawValue
     }
 
@@ -550,8 +617,8 @@ final class LiveActivityCoordinator: ObservableObject {
     /// face travels resolved (colour and body index) for the bots that wear one — the host's
     /// `bot_icons` document may hold no drawn avatars at all. Nil — neither family, or no selected
     /// bot — is a bot that keeps the phase's symbol.
-    private func faceForSelectedBot() -> DuneTurnAttributes.Face? {
-        guard let id = model?.selectedBotID else { return nil }
+    private func face(for botID: String? = nil) -> DuneTurnAttributes.Face? {
+        guard let id = botID ?? model?.selectedBotID else { return nil }
         let stored = faces(id)
         // The classic face's identity hash is the app's: resolving it here means the card draws the
         // same body and colour this bot wears in the roster, and the extension never runs a second
@@ -575,7 +642,10 @@ final class LiveActivityCoordinator: ObservableObject {
     /// when the line is unchanged is what keeps a streaming reply from costing one activity write
     /// per token: `streamingText` publishes about every 40 ms and the step changes twice.
     private func progress() {
-        guard let activity, let startedAt else { return }
+        guard let activity, let startedAt,
+              let turn = representedTurnID,
+              model?.liveActivityTurn?.id == turn,
+              model?.selectedBotID == representedBotID else { return }
         let phase = currentPhase()
         if phase == .working {
             trail.follow(runningStepWords())
@@ -583,7 +653,7 @@ final class LiveActivityCoordinator: ObservableObject {
             trail.follow(nil)
         }
         let step = normalisedStep(for: phase)
-        let state = botStateLine()
+        let state = botStateLine(for: representedBotID)
         let request = requestPreview()
         let progress = taskProgress()
         guard step != lastStep || phase != lastPhase || state != lastState
@@ -610,7 +680,7 @@ final class LiveActivityCoordinator: ObservableObject {
                                                                               recent: trail.recent,
                                                                               steps: trail.steps,
                                                                               botState: state,
-                                                                              face: faceForSelectedBot()),
+                                                                              face: face(for: representedBotID)),
                                       staleDate: now.addingTimeInterval(Self.staleAfter))
         push(content, to: activity)
     }

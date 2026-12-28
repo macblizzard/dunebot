@@ -182,7 +182,7 @@ class TheFaceIsResolvedNotSnapshotted(unittest.TestCase):
         self.assertIn("public var face: Face?", ATTRIBUTES)
         self.assertIn("public var definition: String?", ATTRIBUTES)
         # Static, not per update: a turn belongs to one bot, so the face is written at `request`.
-        self.assertIn("let attributes = DuneTurnAttributes(botName: name, face: faceForSelectedBot())",
+        self.assertIn("let attributes = DuneTurnAttributes(botName: name, face: face(for: turn.botID))",
                       COORDINATOR)
         self.assertIn("stored.avatar?.definitionJSON()", COORDINATOR)
         self.assertIn("stored.avatar?.material.rawValue", COORDINATOR)
@@ -252,10 +252,10 @@ class TheCardWearsTheBotsState(unittest.TestCase):
         self.assertIn("- path: Sources/DuneKit/BotStateWord.swift", PROJECT)
 
     def test_the_coordinator_sends_the_state_the_tracker_reports(self) -> None:
-        helper = piece(COORDINATOR, "private func botStateLine()")
+        helper = piece(COORDINATOR, "private func botStateLine(for")
         self.assertIn("model.activity(forBot: id).rawValue", helper)
         # Every state the card is handed carries it — the start, the progress, and both endings.
-        for marker in ("botState: botStateLine(),", "botState: state,",
+        for marker in ("botState: botStateLine(for: turn.botID),", "botState: state,",
                         "botState: BotAvatarActivity.done.rawValue,"):
             self.assertIn(marker, COORDINATOR, marker)
 
@@ -263,7 +263,7 @@ class TheCardWearsTheBotsState(unittest.TestCase):
         # "Running read_file" is the same sentence whether the bot is thinking or working, but the
         # pose differs — so the state is part of what decides a push.
         progress = piece(COORDINATOR, "private func progress()")
-        self.assertIn("let state = botStateLine()", progress)
+        self.assertIn("let state = botStateLine(for: representedBotID)", progress)
         self.assertIn("state != lastState", progress)
 
     def test_an_old_card_still_draws_its_face(self) -> None:
@@ -302,9 +302,10 @@ class TheCardsContentAndTheActivitySurvive(unittest.TestCase):
         self.assertNotIn("DuneTurnAvatar", trailing, "the trailing slot is the word and nothing else")
         self.assertNotIn("DuneTurnMark(phase: context.state.phase, size: 15)", WIDGET)
 
-    def test_the_animation_still_cannot_be_ended_by_the_app(self) -> None:
-        # The card lives until the owner removes it; a view that animates is not a view that ends.
-        self.assertNotIn(".end(", code(COORDINATOR))
+    def test_the_animation_still_respects_reduce_motion_while_n03_ends_terminally(self) -> None:
+        # N03 ends the card on a confirmed terminal turn with immediate dismissal; the widget's
+        # animation still pauses to a still frame under Reduce Motion.
+        self.assertIn("dismissalPolicy: .immediate", code(COORDINATOR))
         self.assertIn("paused: still", FACE)
         # …and the paused branch is a *still frame of the same pose*, not a different drawing.
         pose = piece(FACE, "private func pose(at date: Date)")
@@ -332,7 +333,7 @@ class TheClassicFaceTravels(unittest.TestCase):
                       ATTRIBUTES)
 
     def test_the_app_resolves_the_identity_not_the_extension(self) -> None:
-        helper = piece(COORDINATOR, "private func faceForSelectedBot()")
+        helper = COORDINATOR[COORDINATOR.index("private func face(for"):][:1800]
         self.assertIn("BotAvatarIdentity.resolve(identity: id, explicitColor: $0.raw)", helper)
         self.assertIn("classicColor: classicColor", helper)
         self.assertIn("classicShape: classicShape", helper)
