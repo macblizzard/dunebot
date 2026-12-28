@@ -1019,6 +1019,12 @@ fn trim_url_end(text: &str, start: usize, mut end: usize) -> usize {
             Some(ch) => ch,
             None => return end,
         };
+        if (last == '»' && text[..start].ends_with('«'))
+            || (last == '«' && text[..start].ends_with('»'))
+        {
+            end -= last.len_utf8();
+            continue;
+        }
         if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '\u{2019}' | '\u{2026}') {
             end -= last.len_utf8();
             continue;
@@ -1162,6 +1168,12 @@ mod tests {
         let quoted = html_of("Open ‘https://example.com/docs’.");
         assert!(quoted.contains("href=\"https://example.com/docs\""), "{quoted}");
         assert!(quoted.contains("</a>’."), "{quoted}");
+        for (open, close) in [('«', '»'), ('»', '«')] {
+            let quoted = html_of(&format!("Open {open}https://example.com/docs{close}."));
+            assert!(quoted.contains("href=\"https://example.com/docs\""), "{quoted}");
+        }
+        let path = html_of("https://example.com/a»b");
+        assert!(path.contains("href=\"https://example.com/a»b\""), "{path}");
         let code = html_of("`https://example.com`");
         assert!(!code.contains("<a "), "a URL in a code span is text about a URL: {code}");
     }
