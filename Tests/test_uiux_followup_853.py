@@ -83,7 +83,7 @@ class N02PendingClearAndRevisions(unittest.TestCase):
         self.assertIn("savePendingClears()", all_read)
         self.assertNotIn("hostActivityStamp(id) ?? date", all_read)
         self.assertNotIn("markRead(id, at: date)", all_read)
-        self.assertIn("markRoomRead(room.id, seq: room.latestSeq ?? 0)", all_read)
+        self.assertIn("markRoomRead(room.id, seq: covered)", all_read)
 
     def test_stale_mark_read_cannot_erase_a_new_unread(self) -> None:
         mark = between(MODEL, "public func markRead(_ botID: String, at date: Date = Date()) {", "private var lastReadKey")
@@ -114,17 +114,18 @@ class N02PendingClearAndRevisions(unittest.TestCase):
 
 class R04UnstructuredBudget(unittest.TestCase):
     def test_no_task_group_wait_and_attempt_fence(self) -> None:
-        self.assertNotIn("withTaskGroup", between(MODEL, "private func runWithBudget(seconds: Double,", "private final class TimerBox"))
-        helper = between(MODEL, "private func runWithBudget(seconds: Double,", "private final class TimerBox")
+        self.assertNotIn("withTaskGroup", between(MODEL, "private func runWithBudget(seconds: Double,", "private func scheduleLaunchRecovery()"))
+        helper = between(MODEL, "private func runWithBudget(seconds: Double,", "private func scheduleLaunchRecovery()")
+        controller = between(MODEL, "private final class BudgetController", "private func runWithBudget(seconds: Double,")
         self.assertIn("withCheckedContinuation", helper)
-        self.assertIn("work.cancel()", helper)
-        self.assertIn("BudgetOnce", helper)
-        self.assertIn("TimerBox", helper)
+        self.assertIn("workToCancel?.cancel()", controller)
+        self.assertIn("BudgetOnce", controller)
+        self.assertIn("withTaskCancellationHandler", helper)
         recovery = between(MODEL, "private func scheduleLaunchRecovery() {", "/// The one place a socket transition")
         self.assertIn("self.runWithBudget(seconds: probeBudget,", recovery)
         self.assertIn("self.runWithBudget(seconds: startBudget,", recovery)
         self.assertIn("self.connectionAttemptID &+= 1", recovery)
-        self.assertIn("self.startTask?.cancel()", recovery)
+        self.assertIn("pass.cancel()", recovery)
         self.assertIn("@TaskLocal private static var startAttemptID: Int?", MODEL)
         start = between(MODEL, "public func start() async {", "private func performStart() async {")
         self.assertIn("await AppModel.$startAttemptID.withValue(attemptID)", start)

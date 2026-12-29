@@ -36,7 +36,7 @@ ROUTE_FUNCTIONS = {
     "list_rooms": "list",
     "create_room": "create",
     "room_log": "log",
-    "send_room": "send",
+    "send_room": "send_message",
     "rename_room": "rename",
     "disband_room": "disband",
 }

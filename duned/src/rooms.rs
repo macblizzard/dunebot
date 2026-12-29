@@ -50,6 +50,12 @@ pub struct SendBody {
     pub text: String,
     #[serde(default)]
     pub event_id: Option<String>,
+    /// Staged room attachment ids claimed atomically with this send.
+    #[serde(default)]
+    pub attachment_ids: Vec<String>,
+    /// Modern clients ask for an immediate acceptance receipt and poll the send status route.
+    #[serde(rename = "async", default)]
+    pub async_send: bool,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +145,16 @@ pub(crate) async fn send_value(
         .map(|Json(value)| value)
 }
 
+/// `GET /v1/rooms/{room_id}/sends/{event_id}` — exact idempotent send lookup.
+pub async fn room_send_status(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((room_id, event_id)): Path<(String, String)>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    crate::rooms_host::send_status(&st, &room_id, &event_id).await
+}
+
 /// `POST /v1/rooms/{room_id}/rename`.
 pub(crate) async fn rename_value(st: &Arc<AppState>, room_id: &str, name: &str) -> Result<Value, Fail> {
     crate::rooms_host::rename(st, room_id, name)
@@ -193,10 +209,14 @@ pub async fn send_room(
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
     let text = body.text.trim().to_string();
-    if text.is_empty() {
-        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "text is required"));
+    if text.is_empty() && body.attachment_ids.is_empty() {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
+            "detail": "a group message needs text or at least one attachment",
+            "code": "empty_message"
+        }))));
     }
-    crate::rooms_host::send(&st, &room_id, &text, body.event_id).await
+    crate::rooms_host::send_message(&st, &room_id, &text, body.event_id,
+                                    &body.attachment_ids, body.async_send).await
 }
 
 pub async fn rename_room(

@@ -58,7 +58,7 @@ class N02UnreadConsistency(unittest.TestCase):
         self.assertIn("harnessUnread[id] = nil", all_read)
         self.assertIn("pendingClearBots.insert(id)", all_read)
         self.assertIn("ids.formUnion(harnessUnread.keys)", all_read)
-        self.assertIn("markRoomRead(room.id, seq: room.latestSeq ?? 0)", all_read)
+        self.assertIn("markRoomRead(room.id, seq: covered)", all_read)
 
     def test_stale_preview_answers_are_fenced_by_marks_and_generation(self) -> None:
         previews = between(MODEL, "private func readPreviews(force: Bool) async {", "/// Re-read the open conversation shortly")
@@ -193,13 +193,14 @@ class R04ReconnectDeadline(unittest.TestCase):
                       "guard ContinuousClock.now < burstDeadline else { break }",
                       "let probeBudget = Self.secondsRemaining(until: burstDeadline)",
                       "self.runWithBudget(seconds: probeBudget,", "self.runWithBudget(seconds: startBudget,",
-                      "guard case .completed = startOutcome", "if self.startTask != nil { continue }"):
+                      "switch startOutcome", "if self.startTask != nil { continue }"):
             self.assertIn(token, recovery)
         self.assertNotIn("Self.bounded", recovery)
-        helper = between(MODEL, "private func runWithBudget(seconds: Double,", "private final class TimerBox")
+        helper = between(MODEL, "private func runWithBudget(seconds: Double,", "private func scheduleLaunchRecovery()")
+        controller = between(MODEL, "private final class BudgetController", "private func runWithBudget(seconds: Double,")
         self.assertIn("withCheckedContinuation", helper)
-        self.assertIn("work.cancel()", helper)
-        self.assertIn("TimerBox", MODEL)
+        self.assertIn("workToCancel?.cancel()", controller)
+        self.assertIn("withTaskCancellationHandler", helper)
 
 
 if __name__ == "__main__":

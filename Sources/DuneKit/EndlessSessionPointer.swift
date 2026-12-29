@@ -1902,6 +1902,26 @@ enum Failure: Error, Equatable, LocalizedError {
         return data
     }
 
+    /// Raw authenticated upload with caller headers (room attachments: filename/upload id).
+    func bridgeSendWithHeaders(_ path: String, method: String, body: Data, contentType: String,
+                               headers: [String: String], timeout: TimeInterval = 60) async throws -> Data {
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.bridgeURL(endpoint.baseURL, path))
+        request.httpMethod = method
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
+        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+        request.httpBody = body
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Self.refusal(status: http.statusCode, data: data)
+        }
+        return data
+    }
+
     func bridgePOST(_ path: String, body: [String: Any], timeout: TimeInterval = 60) async throws -> Data {
         let endpoint = try await endpoint()
         var request = URLRequest(url: Self.bridgeURL(endpoint.baseURL, path))

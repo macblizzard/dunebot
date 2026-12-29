@@ -609,6 +609,20 @@ struct WorkspaceShell: View {
                                      sendIdentified: { roomID, text, eventID in
                                          try await model.sendRoomMessage(roomID, text: text, eventID: eventID)
                                      },
+                                     uploadAttachment: { roomID, uploadID, name, mediaType, data in
+                                         try await model.uploadRoomAttachment(roomID, uploadID: uploadID,
+                                                                              name: name, mediaType: mediaType, data: data)
+                                     },
+                                     sendWithAttachmentIDs: { roomID, text, eventID, ids in
+                                         try await model.sendRoomMessage(roomID, text: text, eventID: eventID,
+                                                                         attachmentIDs: ids)
+                                     },
+                                     statusLookup: { roomID, eventID in
+                                         try await model.roomSendStatus(roomID, eventID: eventID)
+                                     },
+                                     downloadAttachment: { roomID, attachmentID in
+                                         try await model.downloadRoomAttachment(roomID, attachmentID: attachmentID)
+                                     },
                                      storageScope: model.cacheScopeKey,
                                      onActivity: { Task { await model.refreshRooms() } },
                                      onLatestSeq: { model.markRoomRead(room.id, seq: $0) },

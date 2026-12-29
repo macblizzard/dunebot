@@ -28,7 +28,8 @@ class MarkAllRead(unittest.TestCase):
         self.assertIn("unreadBots.remove(id)", self.body)
         self.assertIn("unreadCounts[id] = nil", self.body)
         self.assertIn("harnessUnread[id] = nil", self.body)
-        self.assertIn("roomUnreadCounts.removeAll()", self.body)
+        self.assertIn("let coveredRooms = roomCountedSeq", self.body)
+        self.assertIn("roomCountedSeq = roomCountedSeq.filter", self.body)
 
     def test_the_mark_is_written_so_the_dot_cannot_come_back(self) -> None:
         # The mark is the host's newest message for that bot when the sweep knows one: every
@@ -42,7 +43,7 @@ class MarkAllRead(unittest.TestCase):
         self.assertIn("savePendingClears()", self.body)
 
     def test_rooms_are_marked_to_their_own_latest_seq(self) -> None:
-        self.assertIn("markRoomRead(room.id, seq: room.latestSeq ?? 0)", self.body)
+        self.assertIn("markRoomRead(room.id, seq: covered)", self.body)
         self.assertNotIn("Int.max", self.body,
                          "a mark past the host's counter would hide the room's next message for good")
 

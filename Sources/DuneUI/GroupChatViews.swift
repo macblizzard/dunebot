@@ -323,6 +323,11 @@ public struct RoomChatView: View {
     private let storeCached: ((String, RoomPage) async -> Void)?
     private let send: (String, String, [RoomAttachment]) async throws -> Void
     private let sendIdentified: ((String, String, String) async throws -> Void)?
+    private let uploadAttachment: ((String, String, String, String, Data) async throws -> RoomUploadReceipt)?
+    private let sendWithAttachmentIDs: ((String, String, String, [String]) async throws -> Void)?
+    private let statusLookup: ((String, String) async throws -> RoomSendStatus)?
+    private let downloadAttachment: ((String, String) async throws -> Data)?
+    private let draftFilesRoot: URL?
     private let storageScope: String
     /// Called after the newest message arrives, so the list row behind this window keeps up.
     private let onActivity: (() -> Void)?
@@ -371,8 +376,6 @@ public struct RoomChatView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var findOpen = false
-    /// Files picked but not yet sent: the same bargain a bot's composer makes.
-    @State private var pendingFiles: [RoomAttachment] = []
     @State private var showingImporter = false
     @State private var editingName = false
     @State private var nameDraft = ""
@@ -401,6 +404,11 @@ public struct RoomChatView: View {
                 storeCached: ((String, RoomPage) async -> Void)? = nil,
                 send: @escaping (String, String, [RoomAttachment]) async throws -> Void,
                 sendIdentified: ((String, String, String) async throws -> Void)? = nil,
+                uploadAttachment: ((String, String, String, String, Data) async throws -> RoomUploadReceipt)? = nil,
+                sendWithAttachmentIDs: ((String, String, String, [String]) async throws -> Void)? = nil,
+                statusLookup: ((String, String) async throws -> RoomSendStatus)? = nil,
+                downloadAttachment: ((String, String) async throws -> Data)? = nil,
+                draftFilesRoot: URL? = nil,
                 storageScope: String = "default",
                 onActivity: (() -> Void)? = nil,
                 onLatestSeq: ((Int) -> Void)? = nil,
@@ -422,6 +430,11 @@ public struct RoomChatView: View {
         self.storeCached = storeCached
         self.send = send
         self.sendIdentified = sendIdentified
+        self.uploadAttachment = uploadAttachment
+        self.sendWithAttachmentIDs = sendWithAttachmentIDs
+        self.statusLookup = statusLookup
+        self.downloadAttachment = downloadAttachment
+        self.draftFilesRoot = draftFilesRoot
         self.storageScope = storageScope
         let roomID = room.id
         let scope = storageScope
@@ -446,6 +459,11 @@ public struct RoomChatView: View {
                 if let idSend { try await idSend(id, text, eventID) }
                 else { try await oldSend(id, text, []) }
             },
+            uploadAttachment: uploadAttachment,
+            sendWithAttachmentIDs: sendWithAttachmentIDs,
+            statusLookup: statusLookup,
+            downloadAttachment: downloadAttachment,
+            draftFilesRoot: draftFilesRoot,
             onLatestSeq: onLatestSeq,
             onActivity: onActivity))
         self.onActivity = onActivity
@@ -524,7 +542,7 @@ public struct RoomChatView: View {
                         } label: {
                             Label("Search", systemImage: "magnifyingglass")
                         }
-                        Button { Task { await session.sync(reset: true) } } label: {
+                        Button { Task { await session.refresh() } } label: {
                             Label("Refresh", systemImage: "arrow.clockwise")
                         }
                         if let onDelete {
@@ -596,7 +614,7 @@ public struct RoomChatView: View {
             }
 
             Menu {
-                Button("Refresh") { Task { await session.sync(reset: true) } }
+                Button("Refresh") { Task { await session.refresh() } }
                 if let onDelete {
                     Divider()
                     Button("Delete group chat…", role: .destructive) { onDelete() }
@@ -751,11 +769,11 @@ public struct RoomChatView: View {
             Task {
                 do {
                     if let data = try await item.loadTransferable(type: Data.self) {
-                        guard data.count <= Self.maxAttachmentBytes else {
+                        guard data.count <= 8 * 1024 * 1024 else {
                             failure = "That file is larger than the 8 MB group attachment limit."
                             return
                         }
-                        pendingFiles.append(RoomAttachment(name: "photo-\(Int(Date().timeIntervalSince1970)).jpg",
+                        session.addPendingFile(RoomAttachment(name: "photo-\(Int(Date().timeIntervalSince1970)).jpg",
                                                            data: data, isImage: true))
                     } else {
                         failure = "The picked photo could not be read."
@@ -782,14 +800,15 @@ public struct RoomChatView: View {
         }
         .task { await session.run() }
         .task(id: refreshSignal) {
-            if refreshSignal > 0 { await session.sync(reset: true) }
+            if refreshSignal > 0 { await session.refresh() }
         }
         .onChange(of: scenePhase) { _, phase in
             session.setActive(phase == .active)
         }
     }
 
-    private static let maxAttachmentBytes = 8 * 1024 * 1024
+    private static let maxAttachmentBytes = 24 * 1024 * 1024
+    private static let maxAttachmentFiles = 4
 
     /// Who is in the room, always visible: a group chat's whole point is that several bots answer.
     private var roster: some View {
@@ -838,7 +857,7 @@ public struct RoomChatView: View {
                                 Image(systemName: "wifi.slash")
                                 Text("Showing saved messages from \(RelativeTime.stamp(cachedAt))")
                                 Spacer(minLength: 4)
-                                Button("Retry now") { Task { await session.sync(reset: true) } }
+                                Button("Retry now") { Task { await session.refresh() } }
                                     .foregroundStyle(Tokens.accentText)
                                     .duneFocusQuiet()
                             }
@@ -860,7 +879,7 @@ public struct RoomChatView: View {
                                         .font(TypeScale.font(TypeScale.caption))
                                         .foregroundStyle(Tokens.textMuted)
                                         .multilineTextAlignment(.center)
-                                    Button("Retry now") { Task { await session.sync(reset: true) } }
+                                    Button("Retry now") { Task { await session.refresh() } }
                                         .font(TypeScale.font(TypeScale.caption, weight: .semibold))
                                         .duneFocusQuiet()
                                 }
@@ -885,7 +904,7 @@ public struct RoomChatView: View {
                                 Text(gap)
                                     .font(TypeScale.font(TypeScale.caption))
                                 Spacer(minLength: 4)
-                                Button("Retry now") { Task { await session.sync(reset: true) } }
+                                Button("Retry now") { Task { await session.refresh() } }
                                     .font(TypeScale.font(TypeScale.caption, weight: .semibold))
                                     .duneFocusQuiet()
                             }
@@ -1025,6 +1044,9 @@ public struct RoomChatView: View {
                         )
                     }
                 }
+                if !message.attachments.isEmpty {
+                    attachmentStrip(message.attachments)
+                }
                 .contextMenu {
                     MessageMenuRow.action("Copy Message", symbol: "doc.on.doc") {
                         copy(message.text)
@@ -1095,6 +1117,73 @@ public struct RoomChatView: View {
 
     /// A host notice (a member failed, a turn timed out): neutral, not a bot, never @mentioned or
     /// counted as a reply.
+    /// A manifest chip per attachment; bytes are fetched lazily through the session's loader
+    /// (never synchronously in body), with image previews and share when available.
+    private func attachmentStrip(_ attachments: [RoomAttachmentDescriptor]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(attachments) { attachment in
+                attachmentChip(attachment)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func attachmentChip(_ attachment: RoomAttachmentDescriptor) -> some View {
+        let data = session.attachmentData[attachment.id]
+        VStack(alignment: .leading, spacing: 4) {
+            if let data, attachment.kind == "image", let image = Self.previewImage(data) {
+                image
+                    .resizable()
+                    .scaledToFit()
+                    .frame(maxWidth: 220, maxHeight: 220)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+            }
+            HStack(spacing: 6) {
+                Image(systemName: attachment.kind == "image" ? "photo" : "doc")
+                    .font(.system(size: 11))
+                Text(attachment.name)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .lineLimit(1)
+                Text(Self.byteLabel(attachment.byteCount))
+                    .font(TypeScale.font(TypeScale.micro))
+                    .foregroundStyle(Tokens.textTertiary)
+                Spacer(minLength: 4)
+                if data == nil {
+                    Button("Load") { Task { await session.loadAttachment(attachment.id) } }
+                        .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                        .duneFocusQuiet()
+                } else {
+                    ShareLink(item: data ?? Data(), preview: SharePreview(attachment.name)) {
+                        Text("Share").font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                    }
+                    .duneFocusQuiet()
+                }
+            }
+            .foregroundStyle(Tokens.textSecondary)
+        }
+        .padding(6)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Tokens.surface))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Tokens.border, lineWidth: 1))
+    }
+
+    #if os(iOS)
+    private static func previewImage(_ data: Data) -> Image? {
+        guard let ui = UIImage(data: data) else { return nil }
+        return Image(uiImage: ui)
+    }
+    #else
+    private static func previewImage(_ data: Data) -> Image? {
+        guard let ns = NSImage(data: data) else { return nil }
+        return Image(nsImage: ns)
+    }
+    #endif
+
+    private static func byteLabel(_ bytes: Int) -> String {
+        if bytes < 1024 { return "\(bytes) B" }
+        if bytes < 1024 * 1024 { return String(format: "%.1f KB", Double(bytes) / 1024) }
+        return String(format: "%.1f MB", Double(bytes) / (1024 * 1024))
+    }
+
     private func systemBubble(_ message: RoomMessage) -> some View {
         VStack(spacing: 2) {
             Text("System")
@@ -1324,6 +1413,8 @@ public struct RoomChatView: View {
     /// line and nothing in the placeholder that teaches: a room used to carry a keyboard reference —
     /// send, shift-return for a new line, @ to pick a bot — under the field, removed at the owner's
     /// request (2026-11-25) as a line a person reads once and pays for forever.
+    private var pendingFiles: [RoomAttachment] { session.pendingFiles }
+
     private var composer: some View {
         VStack(spacing: 0) {
             if !pendingFiles.isEmpty { pendingBar }
@@ -1332,6 +1423,13 @@ public struct RoomChatView: View {
                 Hairline(color: Tokens.border)
             }
             if !session.outbox.isEmpty { outboxSection }
+            if let note = session.uploadingNote {
+                Text(note)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .padding(.horizontal, Geometry.chatGutter)
+                    .padding(.top, 4)
+            }
             if !room.supportsAttachments && !session.readOnly {
                 Text("Files aren't supported in group chats on this host yet.")
                     .font(TypeScale.font(TypeScale.caption))
@@ -1353,7 +1451,7 @@ public struct RoomChatView: View {
                     Button("Retry now") {
                         failure = nil
                         session.clearFailure()
-                        Task { await session.sync(reset: true) }
+                        Task { await session.refresh() }
                     }
                     .font(TypeScale.font(TypeScale.caption, weight: .semibold))
                     .buttonStyle(.plain)
@@ -1399,11 +1497,15 @@ public struct RoomChatView: View {
                          }
                          let remaining = incoming.reduce(0) { $0 + $1.data.count }
                          let existing = pendingFiles.reduce(0) { $0 + $1.data.count }
-                         guard existing + remaining <= Self.maxAttachmentBytes else {
-                             failure = "Group attachments are capped at 8 MB total."
+                         guard pendingFiles.count + incoming.count <= Self.maxAttachmentFiles else {
+                             failure = "At most 4 files can go in one group message."
                              return
                          }
-                         pendingFiles.append(contentsOf: incoming)
+                         guard existing + remaining <= Self.maxAttachmentBytes else {
+                             failure = "Group attachments are capped at 24 MB total across up to 4 files."
+                             return
+                         }
+                         for file in incoming { session.addPendingFile(file) }
                      })
                 .onChange(of: session.draft) { _, text in mentionQuery = Self.trailingMention(text) }
                 .padding(.horizontal, Geometry.chatGutter)
@@ -1441,7 +1543,7 @@ public struct RoomChatView: View {
                             .foregroundStyle(Tokens.textSecondary)
                         Spacer(minLength: 4)
                     }
-                    Text(item.text)
+                    Text(item.text.isEmpty ? item.attachmentNames.joined(separator: ", ") : item.text)
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textMuted)
                         .lineLimit(2)
@@ -1465,10 +1567,10 @@ public struct RoomChatView: View {
                             Button("Recover draft") { session.recoverDraft(item.id) }
                                 .font(TypeScale.font(TypeScale.caption))
                                 .duneFocusQuiet()
+                            Button("Delete", role: .destructive) { session.deleteOutbox(item.id) }
+                                .font(TypeScale.font(TypeScale.caption))
+                                .duneFocusQuiet()
                         }
-                        Button("Delete", role: .destructive) { session.deleteOutbox(item.id) }
-                            .font(TypeScale.font(TypeScale.caption))
-                            .duneFocusQuiet()
                         Spacer(minLength: 0)
                     }
                     .buttonStyle(.plain)
@@ -1490,13 +1592,19 @@ public struct RoomChatView: View {
             return
         }
         guard !session.sending else { return }
-        if !pendingFiles.isEmpty {
-            if room.supportsAttachments {
-                failure = "File attachments aren't wired into this room's send path yet; remove them to send text."
-            } else {
-                failure = RoomFailure.unsupportedAttachments.localizedDescription
-            }
+        if pendingFiles.count > Self.maxAttachmentFiles {
+            failure = "At most 4 files can go in one group message."
             return
+        }
+        if !pendingFiles.isEmpty {
+            guard room.supportsAttachments else {
+                failure = RoomFailure.unsupportedAttachments.localizedDescription
+                return
+            }
+            guard pendingFiles.count <= 4 else {
+                failure = "At most 4 files can go in one group message."
+                return
+            }
         }
         await session.post()
     }
@@ -1513,7 +1621,7 @@ public struct RoomChatView: View {
                             .font(TypeScale.font(TypeScale.caption))
                             .lineLimit(1)
                         Button {
-                            pendingFiles.remove(at: index)
+                            session.removePendingFile(at: index)
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 8, weight: .bold))
@@ -1541,11 +1649,15 @@ public struct RoomChatView: View {
             do {
                 let attachment = try await Self.readAttachment(url)
                 let existing = pendingFiles.reduce(0) { $0 + $1.data.count }
-                guard existing + attachment.data.count <= Self.maxAttachmentBytes else {
-                    failure = "\(url.lastPathComponent) would push the group attachment past 8 MB."
+                guard pendingFiles.count < Self.maxAttachmentFiles else {
+                    failure = "At most 4 files can go in one group message."
                     continue
                 }
-                pendingFiles.append(attachment)
+                guard existing + attachment.data.count <= Self.maxAttachmentBytes else {
+                    failure = "\(url.lastPathComponent) would push the group attachments past 24 MB."
+                    continue
+                }
+                session.addPendingFile(attachment)
             } catch {
                 failure = "\(url.lastPathComponent): \(error.localizedDescription)"
             }
@@ -1560,11 +1672,11 @@ public struct RoomChatView: View {
             if let isRegular = values.isRegularFile, !isRegular {
                 throw RoomAttachmentError.notAFile
             }
-            if let size = values.fileSize, size > maxAttachmentBytes {
+            if let size = values.fileSize, size > 8 * 1024 * 1024 {
                 throw RoomAttachmentError.tooLarge
             }
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            guard data.count <= maxAttachmentBytes else { throw RoomAttachmentError.tooLarge }
+            guard data.count <= 8 * 1024 * 1024 else { throw RoomAttachmentError.tooLarge }
             let type = UTType(filenameExtension: url.pathExtension)
             return RoomAttachment(name: url.lastPathComponent, data: data,
                                   isImage: type?.conforms(to: .image) ?? false)

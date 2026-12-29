@@ -83,12 +83,31 @@ fn room_row(st: &AppState, room: &crate::store::Room) -> Value {
         "updated_at": room.updated_at,
         "latest_seq": room.latest_seq,
         "disbanded_at": room.disbanded_at,
+        "capabilities": {
+            "room_attachments_v1": true,
+            "room_send_status_v1": true,
+            "max_attachment_bytes": crate::room_attachments::MAX_FILE_BYTES,
+            "max_attachments_per_message": crate::room_attachments::MAX_FILES_PER_MESSAGE,
+            "max_message_attachment_bytes": crate::room_attachments::MAX_MESSAGE_BYTES,
+        },
     });
     if let Some(event) = st.store.room_last_event(&room.room_id) {
         let owner = event.kind == "message.user";
         row["last_speaker"] = if owner { Value::Null } else { json!(event.label) };
         row["last_from_owner"] = json!(owner);
-        row["last_text"] = json!(event.text);
+        let attachments = st.store.room_attachments_for_event(&room.room_id, &event.event_id);
+        let preview = if !event.text.trim().is_empty() {
+            event.text.clone()
+        } else if attachments.len() == 1 && attachments[0].kind == "image" {
+            "Photo".to_string()
+        } else if attachments.len() == 1 {
+            attachments[0].name.clone()
+        } else if !attachments.is_empty() {
+            format!("{} attachments", attachments.len())
+        } else {
+            event.text.clone()
+        };
+        row["last_text"] = json!(preview);
         row["last_at"] = json!(event.at);
     }
     row
@@ -96,7 +115,7 @@ fn room_row(st: &AppState, room: &crate::store::Room) -> Value {
 
 /// One transcript line as a chat window draws it. `kind` is the wire vocabulary the apps already
 /// decode (`message.user`, `message.member`), kept so they do not have to learn a second one.
-fn event_row(event: &crate::store::RoomEvent) -> Value {
+fn event_row(event: &crate::store::RoomEvent, attachments: &[crate::store::RoomAttachmentRow]) -> Value {
     let (actor_kind, profile) = match event.kind.as_str() {
         "message.user" => ("user", Value::Null),
         "message.member" => ("bot", json!(event.speaker)),
@@ -115,7 +134,17 @@ fn event_row(event: &crate::store::RoomEvent) -> Value {
         "text": event.text,
         "in_reply_to": event.in_reply_to,
         "at": event.at,
+        "attachments": crate::room_attachments::descriptors_value(attachments),
     })
+}
+
+fn event_rows(st: &AppState, room_id: &str, events: &[crate::store::RoomEvent]) -> Vec<Value> {
+    let ids: Vec<String> = events.iter().map(|e| e.event_id.clone()).collect();
+    let mut map = st.store.room_attachments_map(room_id, &ids);
+    events.iter().map(|event| {
+        let attachments = map.remove(&event.event_id).unwrap_or_default();
+        event_row(event, &attachments)
+    }).collect()
 }
 
 fn slug(name: &str) -> String {
@@ -268,12 +297,8 @@ pub async fn log(
     if st.store.room_get(room_id).is_none() {
         return Err(bad(StatusCode::NOT_FOUND, "no such room"));
     }
-    let events: Vec<Value> = st
-        .store
-        .room_events(room_id, since_seq, before, limit.unwrap_or(200))
-        .iter()
-        .map(event_row)
-        .collect();
+    let rows = st.store.room_events(room_id, since_seq, before, limit.unwrap_or(200));
+    let events = event_rows(st, room_id, &rows);
     Ok(Json(json!({
         "events": events,
         "latest_seq": st.store.room_latest_seq(room_id),
@@ -291,6 +316,150 @@ pub async fn send(
     text: &str,
     event_id: Option<String>,
 ) -> Result<Json<Value>, Fail> {
+    send_message(st, room_id, text, event_id, &[], false).await
+}
+
+/// Stable payload fingerprint for a modern send: normalized text + ordered attachment hashes.
+fn send_fingerprint(st: &AppState, room_id: &str, text: &str, attachment_ids: &[String]) -> String {
+    let mut material = text.trim().to_string();
+    for id in attachment_ids {
+        material.push('\0');
+        if let Some(row) = st.store.room_attachment_get(room_id, id) {
+            material.push_str(&row.sha256);
+            material.push(':');
+            material.push_str(&row.byte_count.to_string());
+        } else {
+            material.push_str("missing");
+        }
+    }
+    crate::auth::sha256_hex(material.as_bytes())
+}
+
+fn member_outcome_append(
+    st: &AppState, room_id: &str, bot: &str, event_id: &str, outcome: Result<String, String>,
+    any_failed: &mut bool,
+) {
+    match outcome {
+        Ok(answer) if !answer.trim().is_empty() => {
+            st.store.room_append(room_id, &format!("evt-{}", random_token(8)), "message.member",
+                Some(bot), bot, answer.trim(), crate::pairing::now(), Some(event_id));
+            st.store.room_send_member_update(room_id, event_id, bot, "done", None, crate::pairing::now());
+        }
+        Ok(_) => {
+            *any_failed = true;
+            append_system(st, room_id, &format!("{bot} answered with nothing, so its turn was not added"));
+            st.store.room_send_member_update(room_id, event_id, bot, "failed", Some("empty answer"), crate::pairing::now());
+        }
+        Err(reason) => {
+            *any_failed = true;
+            append_system(st, room_id, &format!("{bot} could not answer: {}", sanitise(&reason)));
+            st.store.room_send_member_update(room_id, event_id, bot, "failed", Some(&sanitise(&reason)), crate::pairing::now());
+        }
+    }
+}
+
+fn materialize_for_member(
+    st: &AppState, room_id: &str, event_id: &str, bot: &str,
+) -> Result<Vec<String>, String> {
+    let rows = st.store.room_attachments_for_event(room_id, event_id);
+    let mut refs = Vec::new();
+    for row in &rows {
+        let bytes = std::fs::read(crate::room_attachments::storage_path(st, room_id, &row.storage_name))
+            .map_err(|e| format!("cannot read attachment for {bot}: {e}"))?;
+        let image = crate::harness::images::image_mime(&row.name).is_some();
+        let folder = if image { "images" } else { "attachments" };
+        let safe: String = row.name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
+        let stored = format!("room_{}_{}", random_token(10), safe.trim_matches('-'));
+        let dir = st.data_home.join("profiles").join(bot).join(folder);
+        std::fs::create_dir_all(&dir).map_err(|e| format!("cannot prepare {bot}'s room files: {e}"))?;
+        std::fs::write(dir.join(&stored), &bytes)
+            .map_err(|e| format!("cannot materialize attachment for {bot}: {e}"))?;
+        let marker = if image { "@image:" } else { "@file:" };
+        refs.push(format!("{marker}profiles/{bot}/{folder}/{stored}"));
+    }
+    Ok(refs)
+}
+
+async fn run_fan_out<F, Fut>(
+    st: &Arc<AppState>, room: &crate::store::Room, event_id: &str, _owner_seq: i64,
+    turn: F, slice_ceiling: Duration, budget: Duration,
+) -> bool
+where
+    F: Fn(String, String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    st.store.room_send_update(&room.room_id, event_id, "responding", crate::pairing::now());
+    let deadline = tokio::time::Instant::now() + budget;
+    let mut any_failed = false;
+    for bot in member_profiles(room) {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let slice = remaining.min(slice_ceiling);
+        if slice.is_zero() {
+            any_failed = true;
+            append_system(st, &room.room_id,
+                &format!("{bot} did not answer: the room's {budget_s}s ran out", budget_s = budget.as_secs()));
+            st.store.room_send_member_update(&room.room_id, event_id, &bot, "timeout", Some("room budget ran out"), crate::pairing::now());
+            continue;
+        }
+        let refs = match materialize_for_member(st, &room.room_id, event_id, &bot) {
+            Ok(refs) => refs,
+            Err(reason) => {
+                any_failed = true;
+                append_system(st, &room.room_id, &format!("{bot} could not receive the room files: {reason}"));
+                st.store.room_send_member_update(&room.room_id, event_id, &bot, "failed", Some(&reason), crate::pairing::now());
+                continue;
+            }
+        };
+        let prompt = turn_prompt_with(st, room, &refs);
+        let outcome = match tokio::time::timeout(slice, turn(bot.clone(), prompt)).await {
+            Ok(result) => result,
+            Err(_) => {
+                any_failed = true;
+                append_system(st, &room.room_id,
+                    &format!("{bot} did not answer within {}s, so the room carried on", slice.as_secs().max(1)));
+                st.store.room_send_member_update(&room.room_id, event_id, &bot, "timeout", Some("member turn timed out"), crate::pairing::now());
+                continue;
+            }
+        };
+        member_outcome_append(st, &room.room_id, &bot, event_id, outcome, &mut any_failed);
+    }
+    let status = if any_failed { "partial" } else { "completed" };
+    st.store.room_send_update(&room.room_id, event_id, status, crate::pairing::now());
+    !any_failed
+}
+
+fn send_status_value(st: &AppState, room_id: &str, send: &crate::store::RoomSendRow,
+                     attachments: &[crate::store::RoomAttachmentRow],
+                     members: &[crate::store::RoomSendMemberRow], duplicate: bool) -> Value {
+    let owner_seq = send.owner_seq.unwrap_or(0);
+    let events = if owner_seq > 0 {
+        event_rows(st, room_id, &st.store.room_events(room_id, Some(owner_seq - 1), None, 200))
+    } else { Vec::new() };
+    let event = if owner_seq > 0 {
+        st.store.room_events(room_id, Some(owner_seq - 1), None, 1).first()
+            .map(|e| event_row(e, attachments)).unwrap_or(Value::Null)
+    } else { Value::Null };
+    json!({
+        "accepted": true,
+        "duplicate": duplicate,
+        "event_id": send.event_id,
+        "seq": owner_seq,
+        "status": send.status,
+        "event": event,
+        "events": events,
+        "attachments": crate::room_attachments::descriptors_value(attachments),
+        "members": members.iter().map(|m| json!({
+            "bot": m.bot, "status": m.status, "detail": m.detail, "updated_at": m.updated_at,
+        })).collect::<Vec<_>>(),
+        "latest_seq": st.store.room_latest_seq(room_id),
+    })
+}
+
+/// Modern room send: atomic ledger claim + optional staged attachments + sync or async fan-out.
+pub async fn send_message(
+    st: &Arc<AppState>, room_id: &str, text: &str, client_event_id: Option<String>,
+    attachment_ids: &[String], async_send: bool,
+) -> Result<Json<Value>, Fail> {
     let room = match st.store.room_get(room_id) {
         Some(room) => room,
         None => return Err(bad(StatusCode::NOT_FOUND, "no such room")),
@@ -298,14 +467,87 @@ pub async fn send(
     if room.disbanded_at.is_some() {
         return Err(bad(StatusCode::CONFLICT, "this room was disbanded"));
     }
-    send_with(
-        st,
-        &room,
-        text,
-        event_id,
-        |bot, prompt| ask_member(Arc::clone(st), room_id, bot, prompt),
-    )
-    .await
+    let now = crate::pairing::now();
+    let generated = client_event_id.as_deref().map(str::trim).map(str::is_empty).unwrap_or(true);
+    let event_id = client_event_id
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| format!("evt-{}", random_token(8)));
+    if text.trim().is_empty() && attachment_ids.is_empty() {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
+            "detail": "a group message needs text or at least one attachment",
+            "code": "empty_message"
+        }))));
+    }
+    if attachment_ids.len() > crate::room_attachments::MAX_FILES_PER_MESSAGE {
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
+            "detail": "at most 4 attachments may be sent in one group message",
+            "code": "too_many_attachments"
+        }))));
+    }
+    let fingerprint = send_fingerprint(st, room_id, text, attachment_ids);
+    let members = member_profiles(&room);
+    let claim = st.store.room_send_claim(room_id, &event_id, &fingerprint, text, attachment_ids, &members, now);
+    match claim {
+        crate::store::RoomSendClaim::Conflict => Err((StatusCode::CONFLICT, Json(json!({
+            "detail": "that event id was already used for different content",
+            "code": "event_id_conflict"
+        })))),
+        crate::store::RoomSendClaim::Rejected(reason) => Err((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
+            "detail": reason, "code": "invalid_send"
+        })))),
+        crate::store::RoomSendClaim::Existing { send, attachments, members } => {
+            let mut value = send_status_value(st, room_id, &send, &attachments, &members, true);
+            value["at"] = json!(now);
+            Ok(Json(value))
+        }
+        crate::store::RoomSendClaim::Created { owner_seq, send, attachments, .. } => {
+            if async_send && !generated {
+                let st2 = Arc::clone(st);
+                let room2 = room.clone();
+                let rid = room_id.to_string();
+                let eid = event_id.clone();
+                tokio::spawn(async move {
+                    let rid2 = rid.clone();
+                    run_fan_out(&st2, &room2, &eid, owner_seq,
+                        |bot, prompt| {
+                            let st3 = Arc::clone(&st2);
+                            let rid3 = rid2.clone();
+                            async move { ask_member(st3, &rid3, bot, prompt).await }
+                        },
+                        ROOM_TURN_SLICE, ROOM_SEND_BUDGET).await;
+                });
+                let mut value = send_status_value(st, room_id, &send, &attachments, &[], false);
+                value["at"] = json!(now);
+                value["accepted"] = json!(true);
+                return Ok(Json(value));
+            }
+            let run_st = Arc::clone(st);
+            run_fan_out(&run_st, &room, &event_id, owner_seq,
+                |bot, prompt| ask_member(Arc::clone(st), room_id, bot, prompt),
+                ROOM_TURN_SLICE, ROOM_SEND_BUDGET).await;
+            let send_now = st.store.room_send_get(room_id, &event_id).unwrap_or(send);
+            let attached = st.store.room_attachments_for_event(room_id, &event_id);
+            let member_rows = st.store.room_send_members(room_id, &event_id);
+            let mut value = send_status_value(st, room_id, &send_now, &attached, &member_rows, false);
+            value["at"] = json!(now);
+            Ok(Json(value))
+        }
+    }
+}
+
+/// `GET /v1/rooms/{room_id}/sends/{event_id}` — exact idempotent send status lookup.
+pub async fn send_status(st: &Arc<AppState>, room_id: &str, event_id: &str) -> Result<Json<Value>, Fail> {
+    let Some(send) = st.store.room_send_get(room_id, event_id) else {
+        if st.store.room_get(room_id).is_none() {
+            return Err(bad(StatusCode::NOT_FOUND, "no such room"));
+        }
+        return Err((StatusCode::NOT_FOUND, Json(json!({
+            "detail": "no send with that event id", "code": "send_not_found"
+        }))));
+    };
+    let attachments = st.store.room_attachments_for_event(room_id, event_id);
+    let members = st.store.room_send_members(room_id, event_id);
+    Ok(Json(send_status_value(st, room_id, &send, &attachments, &members, false)))
 }
 
 /// The fan-out, with the bot turn as a parameter so tests can answer without a harness.
@@ -347,82 +589,30 @@ where
     let event_id = client_event_id
         .filter(|id| !id.trim().is_empty())
         .unwrap_or_else(|| format!("evt-{}", random_token(8)));
-    let Some(owner_seq) = st.store.room_append(
-        &room.room_id,
-        &event_id,
-        "message.user",
-        None,
-        "you",
-        text,
-        now,
-        None,
-    ) else {
-        return Err(bad(StatusCode::NOT_FOUND, "no such room"));
-    };
-
-    let deadline = tokio::time::Instant::now() + budget;
-    for bot in member_profiles(room) {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let slice = remaining.min(slice_ceiling);
-        if slice.is_zero() {
-            append_system(
-                st,
-                &room.room_id,
-                &format!("{bot} did not answer: the room's {budget_s}s ran out", budget_s = budget.as_secs()),
-            );
-            continue;
+    let fingerprint = send_fingerprint(st, &room.room_id, text, &[]);
+    let members = member_profiles(room);
+    match st.store.room_send_claim(&room.room_id, &event_id, &fingerprint, text, &[], &members, now) {
+        crate::store::RoomSendClaim::Conflict => Err((StatusCode::CONFLICT, Json(json!({
+            "detail": "that event id was already used for different content", "code": "event_id_conflict"
+        })))),
+        crate::store::RoomSendClaim::Rejected(reason) => Err((StatusCode::UNPROCESSABLE_ENTITY, Json(json!({
+            "detail": reason, "code": "invalid_send"
+        })))),
+        crate::store::RoomSendClaim::Existing { send, attachments, members } => {
+            let mut value = send_status_value(st, &room.room_id, &send, &attachments, &members, true);
+            value["at"] = json!(now);
+            Ok(Json(value))
         }
-        let prompt = turn_prompt(st, room);
-        match tokio::time::timeout(slice, turn(bot.clone(), prompt)).await {
-            Ok(Ok(answer)) if !answer.trim().is_empty() => {
-                st.store.room_append(
-                    &room.room_id,
-                    &format!("evt-{}", random_token(8)),
-                    "message.member",
-                    Some(&bot),
-                    &bot,
-                    answer.trim(),
-                    crate::pairing::now(),
-                    None,
-                );
-            }
-            Ok(Ok(_)) => append_system(
-                st,
-                &room.room_id,
-                &format!("{bot} answered with nothing, so its turn was not added"),
-            ),
-            Ok(Err(reason)) => append_system(
-                st,
-                &room.room_id,
-                &format!("{bot} could not answer: {}", sanitise(&reason)),
-            ),
-            Err(_) => append_system(
-                st,
-                &room.room_id,
-                &format!(
-                    "{bot} did not answer within {}s, so the room carried on",
-                    slice.as_secs().max(1)
-                ),
-            ),
+        crate::store::RoomSendClaim::Created { owner_seq, send, .. } => {
+            run_fan_out(st, room, &event_id, owner_seq, turn, slice_ceiling, budget).await;
+            let send_now = st.store.room_send_get(&room.room_id, &event_id).unwrap_or(send);
+            let attached = st.store.room_attachments_for_event(&room.room_id, &event_id);
+            let member_rows = st.store.room_send_members(&room.room_id, &event_id);
+            let mut value = send_status_value(st, &room.room_id, &send_now, &attached, &member_rows, false);
+            value["at"] = json!(now);
+            Ok(Json(value))
         }
     }
-
-    let events: Vec<Value> = st
-        .store
-        .room_events(&room.room_id, Some(owner_seq - 1), None, 200)
-        .iter()
-        .map(event_row)
-        .collect();
-    Ok(Json(json!({
-        "event": st.store.room_events(&room.room_id, None, Some(owner_seq + 1), 1)
-            .first()
-            .map(event_row)
-            .unwrap_or(Value::Null),
-        "event_id": event_id,
-        "at": now,
-        "events": events,
-        "latest_seq": st.store.room_latest_seq(&room.room_id),
-    })))
 }
 
 /// What one member is sent: who it is, who else is in the room, and the room so far.
@@ -431,7 +621,7 @@ where
 /// what the bots before it already said, otherwise the "room" is N monologues. It is the room's
 /// own log, not the bot's private transcript: the two are different conversations and mixing them
 /// would leak a private chat into a group.
-fn turn_prompt(st: &AppState, room: &crate::store::Room) -> String {
+fn turn_prompt_with(st: &AppState, room: &crate::store::Room, refs: &[String]) -> String {
     let profiles = member_profiles(room);
     let others: Vec<String> = profiles
         .iter()
@@ -460,6 +650,14 @@ fn turn_prompt(st: &AppState, room: &crate::store::Room) -> String {
             }
             budget -= text.len() + speaker.len() + 4;
             prompt.push_str(&format!("{speaker}: {text}\n"));
+        }
+        prompt.push('\n');
+    }
+    if !refs.is_empty() {
+        prompt.push_str("Files attached by the owner for this message (read their actual content):\n");
+        for reference in refs {
+            prompt.push_str(reference);
+            prompt.push('\n');
         }
         prompt.push('\n');
     }
@@ -840,4 +1038,93 @@ mod tests {
         assert_eq!(page[0].content, "hello zoned");
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[tokio::test]
+    async fn room_attachment_is_claimed_once_and_a_member_receives_its_actual_bytes() {
+        let (st, dir) = host("rooms-attach", &["aria", "cody"]);
+        let room = make_room(&st, "Files", &["aria", "cody"]).await;
+        let body = b"the unique secret 8f3c";
+        let digest = crate::auth::sha256_hex(body);
+        let dir_att = crate::room_attachments::directory(&st, &room.room_id);
+        std::fs::create_dir_all(&dir_att).unwrap();
+        std::fs::write(dir_att.join("obj-test"), body).unwrap();
+        let now = crate::pairing::now();
+        let att = crate::store::RoomAttachmentRow {
+            attachment_id: "att-test".into(), room_id: room.room_id.clone(),
+            upload_id: "ios-up-1".into(), name: "notes.txt".into(),
+            media_type: "text/plain".into(), byte_count: body.len() as i64,
+            sha256: digest.clone(), kind: "file".into(), storage_name: "obj-test".into(),
+            status: "staged".into(), created_at: now, expires_at: now + 60.0,
+            event_id: None, position: 0,
+        };
+        assert!(st.store.room_attachment_insert(&att));
+        assert!(st.store.room_attachment_insert(&att) == false, "same upload row never inserts twice");
+        let members = member_profiles(&room);
+        let fp = send_fingerprint(&st, &room.room_id, "", &["att-test".to_string()]);
+        let claimed = st.store.room_send_claim(&room.room_id, "ios-send-1", &fp, "", &["att-test".to_string()], &members, now);
+        let crate::store::RoomSendClaim::Created { owner_seq, .. } = claimed else {
+            panic!("expected a fresh claim: {claimed:?}");
+        };
+        assert_eq!(owner_seq, 1);
+        let duplicate = st.store.room_send_claim(&room.room_id, "ios-send-1", &fp, "", &["att-test".to_string()], &members, now + 1.0);
+        assert!(matches!(duplicate, crate::store::RoomSendClaim::Existing { .. }), "same id + fingerprint is idempotent");
+        assert_eq!(st.store.room_latest_seq(&room.room_id), 1, "replay inserted no second owner event");
+        let conflict = st.store.room_send_claim(&room.room_id, "ios-send-1", &send_fingerprint(&st, &room.room_id, "different", &[]),
+                                                "different", &[], &members, now + 2.0);
+        assert!(matches!(conflict, crate::store::RoomSendClaim::Conflict), "same id + different payload conflicts");
+
+        // Event log exposes the manifest while the owner row itself is the empty-text attachment row.
+        let rows = st.store.room_events(&room.room_id, Some(0), None, 200);
+        let values = event_rows(&st, &room.room_id, &rows);
+        assert_eq!(values[0]["text"], "");
+        assert_eq!(values[0]["attachments"][0]["id"], "att-test");
+        assert_eq!(values[0]["attachments"][0]["name"], "notes.txt");
+
+        // A real member turn receives a scoped readable copy of the bytes, not just a filename.
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let seen_turn = std::sync::Arc::clone(&seen);
+        let data_home = st.data_home.clone();
+        let ok = run_fan_out(&st, &room, "ios-send-1", owner_seq,
+            move |bot, prompt| {
+                let seen_turn = std::sync::Arc::clone(&seen_turn);
+                let data_home = data_home.clone();
+                async move {
+                    let marker = format!("@file:profiles/{bot}/attachments/");
+                    let line = prompt.lines().find(|l| l.starts_with(&marker))
+                        .ok_or_else(|| "no attachment reference in prompt".to_string())?;
+                    let rel = line.strip_prefix("@file:").unwrap().to_string();
+                    let path = data_home.join(&rel);
+                    let bytes = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+                    seen_turn.lock().unwrap().push((bot.clone(), bytes));
+                    Ok::<String, String>(format!("{bot} read it"))
+                }
+            },
+            Duration::from_secs(5), Duration::from_secs(10)).await;
+        assert!(ok, "both members completed");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        for (_, content) in seen.iter() {
+            assert_eq!(content, "the unique secret 8f3c");
+        }
+        let send = st.store.room_send_get(&room.room_id, "ios-send-1").unwrap();
+        assert_eq!(send.status, "completed");
+        let member_rows = st.store.room_send_members(&room.room_id, "ios-send-1");
+        assert!(member_rows.iter().all(|m| m.status == "done"));
+        let events = st.store.room_events(&room.room_id, Some(0), None, 200);
+        let replies: Vec<_> = events.iter().filter(|e| e.kind == "message.member").collect();
+        assert_eq!(replies.len(), 2);
+        assert!(replies.iter().all(|e| e.in_reply_to.as_deref() == Some("ios-send-1")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn attachment_filename_and_media_type_are_sanitised() {
+        assert_eq!(crate::room_attachments::safe_filename_for_tests("../../etc/passwd"), "passwd");
+        assert_eq!(crate::room_attachments::safe_filename_for_tests("my report (final).pdf"), "my-report-_final_.pdf");
+        assert_eq!(crate::room_attachments::media_type_for_tests("photo.PNG", None), "image/png");
+        assert_eq!(crate::room_attachments::media_type_for_tests("notes.txt", None), "text/plain");
+        assert_eq!(crate::room_attachments::media_type_for_tests("x.bin", Some("text/html")),
+                   "application/octet-stream", "untrusted active types fall back to opaque bytes");
+    }
+
 }

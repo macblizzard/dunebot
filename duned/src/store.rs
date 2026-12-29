@@ -204,7 +204,7 @@ const CARD_SNAPSHOT_RETENTION_SECONDS: f64 = 180.0 * 86_400.0;
 /// 8 — the bot-message kind on `harness_messages`: `kind`, the two participants, the direction and
 ///     the reply. One bot speaking to another is a row in *both* transcripts (`bot_message.rs`), and
 ///     five nullable columns are the whole shape; the labelled sentence stays in `content`.
-pub(crate) const SCHEMA_VERSION: i32 = 8;
+pub(crate) const SCHEMA_VERSION: i32 = 9;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -237,6 +237,9 @@ impl Store {
         }
         if from < 8 {
             conn.execute_batch(SCHEMA_V8)?;
+        }
+        if from < 9 {
+            conn.execute_batch(SCHEMA_V9)?;
         }
         if from < SCHEMA_VERSION {
             // A const integer formatted into a pragma: there is no bound-parameter form for this one.
@@ -555,6 +558,48 @@ const SCHEMA_V8: &str = "
     ALTER TABLE harness_messages ADD COLUMN bot_text TEXT;
     ALTER TABLE harness_messages ADD COLUMN bot_reply TEXT;
     CREATE INDEX IF NOT EXISTS idx_harness_messages_kind ON harness_messages(bot, kind);
+";
+
+/// Schema 9 — room attachments and idempotent send ledger.
+const SCHEMA_V9: &str = "
+    CREATE TABLE IF NOT EXISTS room_attachments (
+        attachment_id TEXT PRIMARY KEY,
+        room_id       TEXT NOT NULL,
+        upload_id     TEXT NOT NULL,
+        name          TEXT NOT NULL,
+        media_type    TEXT NOT NULL,
+        byte_count    INTEGER NOT NULL,
+        sha256        TEXT NOT NULL,
+        kind          TEXT NOT NULL,
+        storage_name  TEXT NOT NULL,
+        status        TEXT NOT NULL,
+        created_at    REAL NOT NULL,
+        expires_at    REAL NOT NULL,
+        event_id      TEXT,
+        position      INTEGER NOT NULL DEFAULT 0,
+        UNIQUE(room_id, upload_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_room_attachments_event
+        ON room_attachments(room_id, event_id, position);
+    CREATE TABLE IF NOT EXISTS room_sends (
+        room_id     TEXT NOT NULL,
+        event_id    TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        status      TEXT NOT NULL,
+        owner_seq   INTEGER,
+        created_at  REAL NOT NULL,
+        updated_at  REAL NOT NULL,
+        PRIMARY KEY (room_id, event_id)
+    );
+    CREATE TABLE IF NOT EXISTS room_send_members (
+        room_id    TEXT NOT NULL,
+        event_id   TEXT NOT NULL,
+        bot        TEXT NOT NULL,
+        status     TEXT NOT NULL,
+        detail     TEXT,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (room_id, event_id, bot)
+    );
 ";
 
 /// The `kind` on every transcript row a person or the agent wrote: the column's default, so a row
@@ -2503,6 +2548,64 @@ impl Store {
     }
 }
 
+/// One staged or claimed room file. Bytes live outside the database under an opaque
+/// server-generated storage name; the display name never becomes a path.
+#[derive(Clone, Debug)]
+pub struct RoomAttachmentRow {
+    pub attachment_id: String,
+    pub room_id: String,
+    pub upload_id: String,
+    pub name: String,
+    pub media_type: String,
+    pub byte_count: i64,
+    pub sha256: String,
+    pub kind: String,
+    pub storage_name: String,
+    pub status: String,
+    pub created_at: f64,
+    pub expires_at: f64,
+    pub event_id: Option<String>,
+    pub position: i64,
+}
+
+/// One row of the idempotency ledger for an owner send.
+#[derive(Clone, Debug)]
+pub struct RoomSendRow {
+    pub room_id: String,
+    pub event_id: String,
+    pub fingerprint: String,
+    pub status: String,
+    pub owner_seq: Option<i64>,
+    pub created_at: f64,
+    pub updated_at: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct RoomSendMemberRow {
+    pub bot: String,
+    pub status: String,
+    pub detail: Option<String>,
+    pub updated_at: f64,
+}
+
+/// Outcome of atomically claiming one owner send.
+#[derive(Debug)]
+pub enum RoomSendClaim {
+    Created {
+        owner_seq: i64,
+        send: RoomSendRow,
+        attachments: Vec<RoomAttachmentRow>,
+        members: Vec<String>,
+    },
+    Existing {
+        send: RoomSendRow,
+        attachments: Vec<RoomAttachmentRow>,
+        members: Vec<RoomSendMemberRow>,
+    },
+    Conflict,
+    Rejected(String),
+}
+
 /// One row of `rooms` — a group chat this host owns.
 #[derive(Clone, Debug)]
 pub struct Room {
@@ -2761,6 +2864,278 @@ impl Store {
         .optional()
         .ok()
         .flatten()
+    }
+
+    // MARK: Room attachments and send ledger (schema 9)
+
+    fn attachment_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RoomAttachmentRow> {
+        Ok(RoomAttachmentRow {
+            attachment_id: r.get(0)?, room_id: r.get(1)?, upload_id: r.get(2)?,
+            name: r.get(3)?, media_type: r.get(4)?, byte_count: r.get(5)?,
+            sha256: r.get(6)?, kind: r.get(7)?, storage_name: r.get(8)?,
+            status: r.get(9)?, created_at: r.get(10)?, expires_at: r.get(11)?,
+            event_id: r.get(12)?, position: r.get(13)?,
+        })
+    }
+
+    const ATTACHMENT_SELECT: &'static str = "SELECT attachment_id, room_id, upload_id, name, media_type, byte_count, sha256, kind, storage_name, status, created_at, expires_at, event_id, position FROM room_attachments";
+
+    pub fn room_attachment_get(&self, room_id: &str, attachment_id: &str) -> Option<RoomAttachmentRow> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!("{} WHERE room_id = ?1 AND attachment_id = ?2", Self::ATTACHMENT_SELECT),
+            params![room_id, attachment_id], Self::attachment_row,
+        ).optional().ok().flatten()
+    }
+
+    pub fn room_attachment_by_upload(&self, room_id: &str, upload_id: &str) -> Option<RoomAttachmentRow> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!("{} WHERE room_id = ?1 AND upload_id = ?2", Self::ATTACHMENT_SELECT),
+            params![room_id, upload_id], Self::attachment_row,
+        ).optional().ok().flatten()
+    }
+
+    pub fn room_attachments_staged(&self, room_id: &str, now: f64) -> Vec<RoomAttachmentRow> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut stmt) = conn.prepare(&format!(
+            "{} WHERE room_id = ?1 AND status = 'staged' AND expires_at > ?2 ORDER BY position, created_at",
+            Self::ATTACHMENT_SELECT
+        )) else { return Vec::new() };
+        stmt.query_map(params![room_id, now], Self::attachment_row)
+            .map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
+    }
+
+    pub fn room_attachment_insert(&self, row: &RoomAttachmentRow) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO room_attachments
+                (attachment_id, room_id, upload_id, name, media_type, byte_count, sha256, kind,
+                 storage_name, status, created_at, expires_at, event_id, position)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            params![row.attachment_id, row.room_id, row.upload_id, row.name, row.media_type,
+                    row.byte_count, row.sha256, row.kind, row.storage_name, row.status,
+                    row.created_at, row.expires_at, row.event_id, row.position],
+        ).map(|n| n > 0).unwrap_or(false)
+    }
+
+    /// Remove an uncommitted staged upload. Returns its storage name when removed.
+    pub fn room_attachment_delete_staged(&self, room_id: &str, attachment_id: &str) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        let row = conn.query_row(
+            &format!("{} WHERE room_id = ?1 AND attachment_id = ?2 AND status = 'staged'", Self::ATTACHMENT_SELECT),
+            params![room_id, attachment_id], Self::attachment_row,
+        ).optional().ok().flatten()?;
+        let changed = conn.execute(
+            "DELETE FROM room_attachments WHERE room_id = ?1 AND attachment_id = ?2 AND status = 'staged'",
+            params![room_id, attachment_id],
+        ).unwrap_or(0);
+        if changed > 0 { Some(row.storage_name) } else { None }
+    }
+
+    /// Remove expired staged rows and return their storage names for file cleanup.
+    pub fn room_attachments_expire(&self, room_id: &str, now: f64) -> Vec<String> {
+        let conn = self.conn.lock().unwrap();
+        let rows: Vec<RoomAttachmentRow> = conn.prepare(&format!(
+            "{} WHERE room_id = ?1 AND status = 'staged' AND expires_at <= ?2", Self::ATTACHMENT_SELECT
+        )).and_then(|mut stmt| stmt.query_map(params![room_id, now], Self::attachment_row)
+            .map(|it| it.filter_map(|r| r.ok()).collect())).unwrap_or_default();
+        let _ = conn.execute(
+            "DELETE FROM room_attachments WHERE room_id = ?1 AND status = 'staged' AND expires_at <= ?2",
+            params![room_id, now],
+        );
+        rows.into_iter().map(|r| r.storage_name).collect()
+    }
+
+    pub fn room_attachments_for_event(&self, room_id: &str, event_id: &str) -> Vec<RoomAttachmentRow> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut stmt) = conn.prepare(&format!(
+            "{} WHERE room_id = ?1 AND event_id = ?2 AND status = 'claimed' ORDER BY position",
+            Self::ATTACHMENT_SELECT
+        )) else { return Vec::new() };
+        stmt.query_map(params![room_id, event_id], Self::attachment_row)
+            .map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
+    }
+
+    /// All claimed attachments for a room grouped by event id, for one log page.
+    pub fn room_attachments_map(&self, room_id: &str, event_ids: &[String]) -> std::collections::HashMap<String, Vec<RoomAttachmentRow>> {
+        let mut out: std::collections::HashMap<String, Vec<RoomAttachmentRow>> = std::collections::HashMap::new();
+        if event_ids.is_empty() { return out; }
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut stmt) = conn.prepare(&format!(
+            "{} WHERE room_id = ?1 AND status = 'claimed' ORDER BY position", Self::ATTACHMENT_SELECT
+        )) else { return out };
+        let wanted: std::collections::HashSet<&str> = event_ids.iter().map(String::as_str).collect();
+        if let Ok(rows) = stmt.query_map(params![room_id], Self::attachment_row) {
+            for row in rows.filter_map(|r| r.ok()) {
+                if let Some(event_id) = row.event_id.as_deref() {
+                    if wanted.contains(event_id) {
+                        out.entry(event_id.to_string()).or_default().push(row);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    pub fn room_send_get(&self, room_id: &str, event_id: &str) -> Option<RoomSendRow> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT room_id, event_id, fingerprint, status, owner_seq, created_at, updated_at
+             FROM room_sends WHERE room_id = ?1 AND event_id = ?2",
+            params![room_id, event_id],
+            |r| Ok(RoomSendRow { room_id: r.get(0)?, event_id: r.get(1)?, fingerprint: r.get(2)?,
+                status: r.get(3)?, owner_seq: r.get(4)?, created_at: r.get(5)?, updated_at: r.get(6)? }),
+        ).optional().ok().flatten()
+    }
+
+    pub fn room_send_members(&self, room_id: &str, event_id: &str) -> Vec<RoomSendMemberRow> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT bot, status, detail, updated_at FROM room_send_members
+             WHERE room_id = ?1 AND event_id = ?2 ORDER BY rowid"
+        ) else { return Vec::new() };
+        stmt.query_map(params![room_id, event_id], |r| Ok(RoomSendMemberRow {
+            bot: r.get(0)?, status: r.get(1)?, detail: r.get(2)?, updated_at: r.get(3)?,
+        })).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
+    }
+
+    /// Atomically claim a send: idempotent by (room_id,event_id) with a payload fingerprint,
+    /// claim staged attachments, append the owner event, and write member work intents.
+    pub fn room_send_claim(
+        &self,
+        room_id: &str,
+        event_id: &str,
+        fingerprint: &str,
+        text: &str,
+        attachment_ids: &[String],
+        members: &[String],
+        at: f64,
+    ) -> RoomSendClaim {
+        let mut conn = self.conn.lock().unwrap();
+        let Ok(tx) = conn.transaction() else { return RoomSendClaim::Rejected("database busy".into()) };
+        if let Some(existing) = tx.query_row(
+            "SELECT room_id, event_id, fingerprint, status, owner_seq, created_at, updated_at
+             FROM room_sends WHERE room_id = ?1 AND event_id = ?2",
+            params![room_id, event_id],
+            |r| Ok(RoomSendRow { room_id: r.get(0)?, event_id: r.get(1)?, fingerprint: r.get(2)?,
+                status: r.get(3)?, owner_seq: r.get(4)?, created_at: r.get(5)?, updated_at: r.get(6)? }),
+        ).optional().ok().flatten() {
+            if existing.fingerprint != fingerprint {
+                return RoomSendClaim::Conflict;
+            }
+            let attachments: Vec<RoomAttachmentRow> = tx.prepare(&format!(
+                "{} WHERE room_id = ?1 AND event_id = ?2 AND status = 'claimed' ORDER BY position",
+                Self::ATTACHMENT_SELECT
+            )).and_then(|mut stmt| stmt.query_map(params![room_id, event_id], Self::attachment_row)
+                .map(|it| it.filter_map(|r| r.ok()).collect())).unwrap_or_default();
+            let member_rows: Vec<RoomSendMemberRow> = tx.prepare(
+                "SELECT bot, status, detail, updated_at FROM room_send_members
+                 WHERE room_id = ?1 AND event_id = ?2 ORDER BY rowid"
+            ).and_then(|mut stmt| stmt.query_map(params![room_id, event_id], |r| Ok(RoomSendMemberRow {
+                bot: r.get(0)?, status: r.get(1)?, detail: r.get(2)?, updated_at: r.get(3)?,
+            })).map(|it| it.filter_map(|r| r.ok()).collect())).unwrap_or_default();
+            let _ = tx.commit();
+            return RoomSendClaim::Existing { send: existing, attachments, members: member_rows };
+        }
+        if attachment_ids.len() > 4 {
+            return RoomSendClaim::Rejected("at most 4 attachments may be sent in one group message".into());
+        }
+        let mut seen = std::collections::HashSet::new();
+        for id in attachment_ids {
+            if !seen.insert(id.as_str()) {
+                return RoomSendClaim::Rejected("an attachment id appears twice".into());
+            }
+        }
+        let mut claimed: Vec<RoomAttachmentRow> = Vec::new();
+        let mut total_bytes: i64 = 0;
+        for (position, id) in attachment_ids.iter().enumerate() {
+            let row = tx.query_row(
+                &format!("{} WHERE room_id = ?1 AND attachment_id = ?2", Self::ATTACHMENT_SELECT),
+                params![room_id, id], Self::attachment_row,
+            ).optional().ok().flatten();
+            let Some(row) = row else { return RoomSendClaim::Rejected(format!("attachment `{id}` is not in this room")) };
+            if row.status != "staged" || row.expires_at <= at {
+                return RoomSendClaim::Rejected(format!("attachment `{id}` is not ready or has expired"));
+            }
+            total_bytes += row.byte_count;
+            if total_bytes > 24 * 1024 * 1024 {
+                return RoomSendClaim::Rejected("attachments exceed the 24 MB message limit".into());
+            }
+            let mut row = row;
+            row.position = position as i64;
+            claimed.push(row);
+        }
+        let seq: i64 = tx.query_row(
+            "SELECT COALESCE(MAX(seq), 0) + 1 FROM room_events WHERE room_id = ?1",
+            params![room_id], |r| r.get(0),
+        ).unwrap_or(1);
+        if tx.execute(
+            "INSERT INTO room_events (room_id, seq, event_id, kind, speaker, label, text, at, in_reply_to)
+             VALUES (?1, ?2, ?3, 'message.user', NULL, 'you', ?4, ?5, NULL)",
+            params![room_id, seq, event_id, text, at],
+        ).is_err() {
+            return RoomSendClaim::Rejected("the owner message could not be stored".into());
+        }
+        if tx.execute(
+            "UPDATE rooms SET latest_seq = ?2, updated_at = ?3 WHERE room_id = ?1",
+            params![room_id, seq, at],
+        ).is_err() {
+            return RoomSendClaim::Rejected("the room could not be updated".into());
+        }
+        if tx.execute(
+            "INSERT INTO room_sends (room_id, event_id, fingerprint, status, owner_seq, created_at, updated_at)
+             VALUES (?1, ?2, ?3, 'accepted', ?4, ?5, ?5)",
+            params![room_id, event_id, fingerprint, seq, at],
+        ).is_err() {
+            return RoomSendClaim::Rejected("this send identity is already in use".into());
+        }
+        for bot in members {
+            let _ = tx.execute(
+                "INSERT OR IGNORE INTO room_send_members (room_id, event_id, bot, status, updated_at)
+                 VALUES (?1, ?2, ?3, 'pending', ?4)",
+                params![room_id, event_id, bot, at],
+            );
+        }
+        for row in &claimed {
+            if tx.execute(
+                "UPDATE room_attachments SET status = 'claimed', event_id = ?3, position = ?4
+                 WHERE room_id = ?1 AND attachment_id = ?2 AND status = 'staged'",
+                params![room_id, row.attachment_id, event_id, row.position],
+            ).map(|n| n == 0).unwrap_or(false) {
+                return RoomSendClaim::Rejected("an attachment was claimed by another send".into());
+            }
+        }
+        if tx.commit().is_err() {
+            return RoomSendClaim::Rejected("the send could not be committed".into());
+        }
+        RoomSendClaim::Created {
+            owner_seq: seq,
+            send: RoomSendRow { room_id: room_id.to_string(), event_id: event_id.to_string(),
+                fingerprint: fingerprint.to_string(), status: "accepted".into(), owner_seq: Some(seq),
+                created_at: at, updated_at: at },
+            attachments: claimed,
+            members: members.to_vec(),
+        }
+    }
+
+    pub fn room_send_update(&self, room_id: &str, event_id: &str, status: &str, at: f64) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE room_sends SET status = ?3, updated_at = ?4 WHERE room_id = ?1 AND event_id = ?2",
+            params![room_id, event_id, status, at],
+        );
+    }
+
+    pub fn room_send_member_update(&self, room_id: &str, event_id: &str, bot: &str, status: &str, detail: Option<&str>, at: f64) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "INSERT INTO room_send_members (room_id, event_id, bot, status, detail, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(room_id, event_id, bot) DO UPDATE SET status = excluded.status,
+                detail = excluded.detail, updated_at = excluded.updated_at",
+            params![room_id, event_id, bot, status, detail, at],
+        );
     }
 }
 

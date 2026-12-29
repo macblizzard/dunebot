@@ -78,6 +78,7 @@ public struct RoomMessage: Identifiable, Hashable, Codable, Sendable {
     public let text: String
     public let at: Date?
     public let inReplyTo: String?
+    public let attachments: [RoomAttachmentDescriptor]
 
     public var isOwner: Bool { actorKind == .owner }
     public var isSystem: Bool { actorKind == .system }
@@ -85,7 +86,8 @@ public struct RoomMessage: Identifiable, Hashable, Codable, Sendable {
 
     public init(seq: Int, eventID: String, speaker: String, isOwner: Bool,
                 actorKind: RoomActorKind? = nil,
-                text: String, at: Date? = nil, inReplyTo: String? = nil) {
+                text: String, at: Date? = nil, inReplyTo: String? = nil,
+                attachments: [RoomAttachmentDescriptor] = []) {
         self.seq = seq
         self.eventID = eventID
         self.speaker = speaker
@@ -93,6 +95,7 @@ public struct RoomMessage: Identifiable, Hashable, Codable, Sendable {
         self.text = text
         self.at = at
         self.inReplyTo = inReplyTo
+        self.attachments = attachments
     }
 
     public var id: String { eventID.isEmpty ? "seq-\(seq)" : eventID }
@@ -116,6 +119,70 @@ public struct RoomAttachment: Hashable, Sendable {
 }
 
 /// A page of a room's log, plus the high-water mark to ask from next time.
+/// What the host returns for one completed stage upload.
+public struct RoomAttachmentDescriptor: Identifiable, Hashable, Codable, Sendable {
+    public let id: String
+    public let name: String
+    public let mediaType: String
+    public let byteCount: Int
+    public let sha256: String
+    public let kind: String
+
+    public init(id: String, name: String, mediaType: String, byteCount: Int,
+                sha256: String, kind: String) {
+        self.id = id; self.name = name; self.mediaType = mediaType
+        self.byteCount = byteCount; self.sha256 = sha256; self.kind = kind
+    }
+}
+
+public struct RoomUploadReceipt: Hashable, Codable, Sendable {
+    public let id: String
+    public let uploadID: String
+    public let name: String
+    public let mediaType: String
+    public let byteCount: Int
+    public let sha256: String
+    public let kind: String
+    public let status: String
+    public let expiresAt: Date?
+
+    public init(id: String, uploadID: String, name: String, mediaType: String,
+                byteCount: Int, sha256: String, kind: String, status: String,
+                expiresAt: Date?) {
+        self.id = id; self.uploadID = uploadID; self.name = name; self.mediaType = mediaType
+        self.byteCount = byteCount; self.sha256 = sha256; self.kind = kind
+        self.status = status; self.expiresAt = expiresAt
+    }
+}
+
+public struct RoomSendMemberStatus: Hashable, Codable, Sendable {
+    public let bot: String
+    public let status: String
+    public let detail: String?
+
+    public init(bot: String, status: String, detail: String? = nil) {
+        self.bot = bot; self.status = status; self.detail = detail
+    }
+}
+
+public struct RoomSendStatus: Hashable, Sendable {
+    public let eventID: String
+    public let seq: Int
+    public let status: String
+    public let accepted: Bool
+    public let duplicate: Bool
+    public let members: [RoomSendMemberStatus]
+    public let attachments: [RoomAttachmentDescriptor]
+    public var isTerminal: Bool { status == "completed" || status == "partial" || status == "rejected" }
+
+    public init(eventID: String, seq: Int, status: String, accepted: Bool,
+                duplicate: Bool, members: [RoomSendMemberStatus],
+                attachments: [RoomAttachmentDescriptor]) {
+        self.eventID = eventID; self.seq = seq; self.status = status; self.accepted = accepted
+        self.duplicate = duplicate; self.members = members; self.attachments = attachments
+    }
+}
+
 public struct CachedRoomTranscript: Codable, Sendable {
     public static let currentSchema = 1
     public var schema: Int
@@ -161,14 +228,38 @@ public struct RoomOutboxItem: Identifiable, Codable, Equatable, Sendable {
     public var createdAt: Date
     public var status: RoomDeliveryStatus
     public var detail: String?
+    public var attachmentNames: [String]
+    public var attachmentIDs: [String]
+    public var draftRevision: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, text, createdAt, status, detail, attachmentNames, attachmentIDs, draftRevision
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        text = try c.decode(String.self, forKey: .text)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        status = try c.decode(RoomDeliveryStatus.self, forKey: .status)
+        detail = try c.decodeIfPresent(String.self, forKey: .detail)
+        attachmentNames = try c.decodeIfPresent([String].self, forKey: .attachmentNames) ?? []
+        attachmentIDs = try c.decodeIfPresent([String].self, forKey: .attachmentIDs) ?? []
+        draftRevision = try c.decodeIfPresent(Int.self, forKey: .draftRevision)
+    }
 
     public init(id: String, text: String, createdAt: Date = Date(),
-                status: RoomDeliveryStatus = .sending, detail: String? = nil) {
+                status: RoomDeliveryStatus = .sending, detail: String? = nil,
+                attachmentNames: [String] = [], attachmentIDs: [String] = [],
+                draftRevision: Int? = nil) {
         self.id = id
         self.text = text
         self.createdAt = createdAt
         self.status = status
         self.detail = detail
+        self.attachmentNames = attachmentNames
+        self.attachmentIDs = attachmentIDs
+        self.draftRevision = draftRevision
     }
 }
 
@@ -199,6 +290,24 @@ public extension HostClientProtocol {
     }
     func sendRoomMessage(_ roomID: String, text: String, attachments: [RoomAttachment]) async throws {
         try await sendRoomMessage(roomID, text: text)
+    }
+    /// Staged room attachment upload. Default refuses explicitly when the host/client lacks support.
+    func uploadRoomAttachment(_ roomID: String, uploadID: String, name: String,
+                              mediaType: String, data: Data) async throws -> RoomUploadReceipt {
+        throw RoomFailure.unsupportedAttachments
+    }
+    func deleteRoomAttachment(_ roomID: String, attachmentID: String) async throws {
+        throw BotAdminUnavailable()
+    }
+    func sendRoomMessage(_ roomID: String, text: String, eventID: String,
+                         attachmentIDs: [String], asynchronous: Bool) async throws {
+        try await sendRoomMessage(roomID, text: text, eventID: eventID)
+    }
+    func roomSendStatus(_ roomID: String, eventID: String) async throws -> RoomSendStatus {
+        throw BotAdminUnavailable()
+    }
+    func downloadRoomAttachment(_ roomID: String, attachmentID: String) async throws -> Data {
+        throw BotAdminUnavailable()
     }
     func disbandRoom(_ roomID: String) async throws {}
     func renameRoom(_ roomID: String, name: String) async throws {}
@@ -264,20 +373,95 @@ extension HostHTTPClient {
     }
 
     public func sendRoomMessage(_ roomID: String, text: String, eventID: String) async throws {
+        try await sendRoomMessage(roomID, text: text, eventID: eventID,
+                                  attachmentIDs: [], asynchronous: true)
+    }
+
+    public func sendRoomMessage(_ roomID: String, text: String, eventID: String,
+                                attachmentIDs: [String], asynchronous: Bool) async throws {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw RoomFailure.emptyText }
+        guard !trimmed.isEmpty || !attachmentIDs.isEmpty else { throw RoomFailure.emptyText }
         var body: [String: Any] = ["text": trimmed]
-        if !eventID.isEmpty { body["event_id"] = eventID }
-        _ = try await bridgePOST("v1/rooms/\(roomID)/send", body: body)
+        if !eventID.isEmpty {
+            body["event_id"] = eventID
+            body["async"] = asynchronous
+        }
+        if !attachmentIDs.isEmpty { body["attachment_ids"] = attachmentIDs }
+        _ = try await bridgePOST("v1/rooms/\(roomID)/send", body: body, timeout: 120)
     }
 
     public func sendRoomMessage(_ roomID: String, text: String,
                                 attachments: [RoomAttachment]) async throws {
-        // The direct host's send route accepts `text` and `event_id` only. Sending attachment
-        // fields it ignores (or an empty text it rejects) would claim a file was delivered when
-        // it never left the device. Gate explicitly until a host capability/route exists.
-        guard attachments.isEmpty else { throw RoomFailure.unsupportedAttachments }
-        try await sendRoomMessage(roomID, text: text, eventID: "")
+        guard attachments.isEmpty else {
+            // Actual upload first, then text+attachment_ids. Kept as a synchronous convenience for
+            // legacy callers that hand bytes directly.
+            if let legacy = attachments.first, attachments.count == 1 {
+                let eventID = "ios-\(UUID().uuidString.lowercased())"
+                let receipt = try await uploadRoomAttachment(roomID, uploadID: "\(eventID)-0",
+                                                             name: legacy.name,
+                                                             mediaType: legacy.isImage ? "image/jpeg" : "application/octet-stream",
+                                                             data: legacy.data)
+                try await sendRoomMessage(roomID, text: text, eventID: eventID,
+                                          attachmentIDs: [receipt.id], asynchronous: true)
+                return
+            }
+            throw RoomFailure.unsupportedAttachments
+        }
+        try await sendRoomMessage(roomID, text: text, eventID: "", attachmentIDs: [], asynchronous: true)
+    }
+
+    public func uploadRoomAttachment(_ roomID: String, uploadID: String, name: String,
+                                     mediaType: String, data: Data) async throws -> RoomUploadReceipt {
+        guard data.count <= 8 * 1024 * 1024 else {
+            throw RoomFailure.uploadTooLarge
+        }
+        guard let encName = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let encID = uploadID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+            throw RoomFailure.unreadable
+        }
+        let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? encName
+        let dataOut = try await bridgeSendWithHeaders(
+            "v1/rooms/\(roomID)/attachments", method: "POST", body: data,
+            contentType: mediaType,
+            headers: ["x-dune-filename": encodedName, "x-dune-upload-id": encID,
+                      "x-dune-media-type": mediaType],
+            timeout: 120)
+        guard let object = try? JSONSerialization.jsonObject(with: dataOut) as? [String: Any],
+              let receipt = object["attachment"] as? [String: Any],
+              let id = receipt["id"] as? String, let nameOut = receipt["name"] as? String,
+              let media = receipt["media_type"] as? String,
+              let size = receipt["byte_count"] as? Int,
+              let sha = receipt["sha256"] as? String,
+              let kind = receipt["kind"] as? String,
+              let status = receipt["status"] as? String else { throw RoomFailure.unreadable }
+        return RoomUploadReceipt(id: id, uploadID: uploadID, name: nameOut, mediaType: media,
+                                 byteCount: size, sha256: sha, kind: kind, status: status,
+                                 expiresAt: (receipt["expires_at"] as? Double).map { Date(timeIntervalSince1970: $0) })
+    }
+
+    public func deleteRoomAttachment(_ roomID: String, attachmentID: String) async throws {
+        _ = try await bridgeDELETE("v1/rooms/\(roomID)/attachments/\(attachmentID)")
+    }
+
+    public func roomSendStatus(_ roomID: String, eventID: String) async throws -> RoomSendStatus {
+        let data = try await bridgeGET("v1/rooms/\(roomID)/sends/\(eventID)")
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let eid = object["event_id"] as? String,
+              let seq = object["seq"] as? Int,
+              let status = object["status"] as? String else { throw RoomFailure.unreadable }
+        let members: [RoomSendMemberStatus] = (object["members"] as? [[String: Any]] ?? []).compactMap { row in
+            guard let bot = row["bot"] as? String, let state = row["status"] as? String else { return nil }
+            return RoomSendMemberStatus(bot: bot, status: state, detail: row["detail"] as? String)
+        }
+        let attachments = (object["attachments"] as? [[String: Any]] ?? []).compactMap(Self.attachmentDescriptor)
+        return RoomSendStatus(eventID: eid, seq: seq, status: status,
+                              accepted: object["accepted"] as? Bool ?? true,
+                              duplicate: object["duplicate"] as? Bool ?? false,
+                              members: members, attachments: attachments)
+    }
+
+    public func downloadRoomAttachment(_ roomID: String, attachmentID: String) async throws -> Data {
+        try await bridgeGET("v1/rooms/\(roomID)/attachments/\(attachmentID)", timeout: 120)
     }
 
     /// `POST /v1/rooms/{id}/rename` — the host's own verb (`groups.rename`), so the name lives
@@ -314,7 +498,8 @@ extension HostHTTPClient {
         let updated = (row["updated_at"] as? Double).map { Date(timeIntervalSince1970: $0) }
         let lastAt = (row["last_at"] as? Double).map { Date(timeIntervalSince1970: $0) }
         let capabilities = row["capabilities"] as? [String: Any]
-        let supportsAttachments = (row["supports_attachments"] as? Bool)
+        let supportsAttachments = (capabilities?["room_attachments_v1"] as? Bool)
+            ?? (row["supports_attachments"] as? Bool)
             ?? (capabilities?["attachments"] as? Bool)
             ?? false
         let disbanded = (row["disbanded_at"] != nil) && !(row["disbanded_at"] is NSNull)
@@ -346,6 +531,7 @@ extension HostHTTPClient {
         default: actorKind = .bot
         }
         let at = (row["at"] as? Double).map { Date(timeIntervalSince1970: $0) }
+        let attachments = (row["attachments"] as? [[String: Any]] ?? []).compactMap(attachmentDescriptor)
         return RoomMessage(seq: seq,
                            eventID: eventID,
                            speaker: label,
@@ -353,7 +539,18 @@ extension HostHTTPClient {
                            actorKind: actorKind,
                            text: text,
                            at: at,
-                           inReplyTo: row["in_reply_to"] as? String)
+                           inReplyTo: row["in_reply_to"] as? String,
+                           attachments: attachments)
+    }
+
+    static func attachmentDescriptor(_ row: [String: Any]) -> RoomAttachmentDescriptor? {
+        guard let id = row["id"] as? String, let name = row["name"] as? String,
+              let media = row["media_type"] as? String,
+              let size = row["byte_count"] as? Int,
+              let sha = row["sha256"] as? String,
+              let kind = row["kind"] as? String else { return nil }
+        return RoomAttachmentDescriptor(id: id, name: name, mediaType: media,
+                                        byteCount: size, sha256: sha, kind: kind)
     }
 }
 
@@ -361,6 +558,8 @@ public enum RoomFailure: LocalizedError {
     case unreadable
     case emptyText
     case unsupportedAttachments
+    case uploadTooLarge
+    case scopeChanged
 
     public var errorDescription: String? {
         switch self {
@@ -368,6 +567,10 @@ public enum RoomFailure: LocalizedError {
         case .emptyText: return "This host needs text in a group message."
         case .unsupportedAttachments:
             return "This host's group chats accept text only right now; files were not sent."
+        case .uploadTooLarge:
+            return "That file is larger than the 8 MB group attachment limit."
+        case .scopeChanged:
+            return "The host changed before this action finished; try again."
         }
     }
 }
@@ -380,7 +583,13 @@ public enum RoomDeliveryClass: Equatable, Sendable {
 
     public static func classify(_ error: Error) -> RoomDeliveryClass {
         if let failure = error as? RoomFailure {
-            return failure == .unsupportedAttachments || failure == .emptyText ? .rejected : .ambiguous
+            switch failure {
+            case .unsupportedAttachments, .emptyText, .uploadTooLarge: return .rejected
+            default: return .ambiguous
+            }
+        }
+        if let failure = error as? Failure, case let .rejected(status, _) = failure {
+            return (400..<500).contains(status) ? .rejected : .ambiguous
         }
         if let url = error as? URLError {
             switch url.code {

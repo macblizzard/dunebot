@@ -2198,12 +2198,15 @@ fn one_line_reason(
     let last = fit_chars(last_seen.trim(), 48);
     let head = match exit {
         BadExit::Stall => format!("⚠ Stopped after {elapsed}: "),
-        BadExit::Cancel => format!("⚠ Cancelled after {elapsed}. "),
+        BadExit::Cancel => format!("⚠ Cancelled after {elapsed}."),
         BadExit::Timeout => format!("⚠ Timed out after {elapsed}: "),
         BadExit::Error => format!("⚠ Failed after {elapsed}: "),
     };
+    // A cancellation is an authoritative terminal outcome chosen by the owner. Appending a
+    // "Last seen: turn_done" suffix to it made the row read as both cancelled and completed;
+    // other endings keep the diagnostic suffix.
     let tail = if exit == BadExit::Cancel {
-        format!("Last seen: {last}.")
+        String::new()
     } else {
         format!(". Last seen: {last}.")
     };
@@ -5315,10 +5318,17 @@ mod tests {
                 content.contains("3m12s"),
                 "{code}: elapsed time missing: {content}"
             );
-            assert!(
-                content.contains("tool.update (diag_build)"),
-                "{code}: what was last seen missing: {content}"
-            );
+            if exit == BadExit::Cancel {
+                assert!(
+                    !content.contains("Last seen:"),
+                    "{code}: a cancellation is terminal on its own, not paired with a last-seen suffix: {content}"
+                );
+            } else {
+                assert!(
+                    content.contains("tool.update (diag_build)"),
+                    "{code}: what was last seen missing: {content}"
+                );
+            }
             let reason = content.lines().last().unwrap_or_default();
             assert!(
                 reason.contains(word),

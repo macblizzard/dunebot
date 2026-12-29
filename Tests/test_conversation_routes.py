@@ -169,7 +169,7 @@ class TheStoreCarriesTheConversation(unittest.TestCase):
         # store (`host_files`); 6 a room's turn getting a conversation of its own; 5 this host's
         # own rooms; v4 `turn_usage`; v3 the conversations tables this guards. The tables below are
         # still v3's, and they must still be there under whichever version is current.
-        self.assertIn("pub(crate) const SCHEMA_VERSION: i32 = 8", STORE)
+        self.assertIn("pub(crate) const SCHEMA_VERSION: i32 = 9", STORE)
         self.assertIn("const SCHEMA_V3", STORE)
         schema = block(STORE, "const SCHEMA_V3", '";')
         for token in (

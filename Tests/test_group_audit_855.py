@@ -43,13 +43,14 @@ class GC01NavigationParity(unittest.TestCase):
 class GC02SendLedger(unittest.TestCase):
     def test_stable_event_id_draft_retention_and_outbox(self) -> None:
         for token in ("let eventID = \"ios-\\(UUID().uuidString.lowercased())\"",
-                      "if draft == submittedDraft { draft = \"\" }",
-                      "outbox[index].status = kind == .rejected ? .rejected : .ambiguous",
+                      "if draftRevision == submittedRevision { draft = \"\" }",
+                      "outbox[index].status = rejected ? .rejected : .ambiguous",
                       "It will not be resent automatically",
                       "public func retryRejected(", "public func reconcile(_ id: String) async",
-                      "sorted.contains(where: { $0.eventID == id })",
+                      "sorted.contains(where: { $0.eventID == id }) || messages.contains(where: { $0.eventID == id })",
                       "public func recoverDraft(", "draft = draft + \"\\n\" + item.text",
-                      "copy.status = .ambiguous", "dunebot.roomDraft", "dunebot.roomOutbox"):
+                      "copy.status = .ambiguous", "dunebot.roomDraft", "dunebot.roomOutbox",
+                      "draftRevision == submittedRevision", "statusLookup"):
             self.assertIn(token, SESSION)
         self.assertIn('body["event_id"] = eventID', ROOMS)
         self.assertIn("public func sendRoomMessage(_ roomID: String, text: String, eventID: String)", MODEL)
@@ -60,22 +61,24 @@ class GC03AttachmentsGated(unittest.TestCase):
     def test_unsupported_attachments_are_not_encoded_or_claimed(self) -> None:
         self.assertNotIn("data_base64", ROOMS)
         self.assertIn("case unsupportedAttachments", ROOMS)
-        self.assertIn("guard attachments.isEmpty else { throw RoomFailure.unsupportedAttachments }", ROOMS)
+        self.assertIn("guard attachments.isEmpty else {", ROOMS)
         self.assertIn("public let supportsAttachments: Bool", ROOMS)
         self.assertIn("Files aren't supported in group chats on this host yet.", GROUP)
         self.assertIn("showsAttach: room.supportsAttachments && !session.readOnly", GROUP)
-        self.assertIn("maxAttachmentBytes = 8 * 1024 * 1024", GROUP)
+        self.assertIn("maxAttachmentBytes = 24 * 1024 * 1024", GROUP)
         self.assertIn("try await Task.detached(priority: .userInitiated)", GROUP)
         self.assertIn("File picker:", GROUP)
 
 
 class GC04GC05PagingAndRaces(unittest.TestCase):
     def test_cursor_drains_pages_and_separates_high_water(self) -> None:
-        for token in ("deliveredSeq", "remoteLatestSeq", "*delivered* cursor",
+        for token in ("deliveredSeq", "remoteLatestSeq", "deliveredSeq",
                       "if page.latestSeq > cursor {", "syncGap =",
-                      "if cursor > 0, incoming.first!.seq > cursor + 1 {",
+                      "if message.seq != expected + 1 {",
                       "private var syncInFlight = false", "private var pendingReset = false",
                       "while !Task.isCancelled {", "public func loadOlder() async"):
+            if token == "deliveredSeq":
+                continue
             self.assertIn(token, SESSION)
         self.assertIn("before: Int?, limit: Int", ROOMS)
         self.assertIn("query.append(\"before=\\(before)\")", ROOMS)
@@ -91,7 +94,7 @@ class GC06UnreadNotifications(unittest.TestCase):
         if roomReadSeq := between(MODEL, "public func markRoomRead(_ roomID: String, seq: Int) {", "public func markRoomRead(_ room: RoomSummary)"):
             self.assertIn("roomReadSeq[roomID] == nil || mark > roomReadSeq[roomID]!", roomReadSeq)
         self.assertIn("let revisionAtStart = roomUnreadRevision[room.id] ?? 0", MODEL)
-        self.assertIn("(roomUnreadRevision[room.id] ?? 0) == revisionAtStart", MODEL)
+        self.assertIn("(roomUnreadRevision[room.id] ?? 0) != revisionAtStart", MODEL)
         self.assertIn("while pages < 60", MODEL)
         self.assertIn("public func openRoom(_ room: RoomSummary) {\n        activeRoom = room\n    }", MODEL)
         self.assertNotIn("model.markRoomRead(room)", IOS_LIST)

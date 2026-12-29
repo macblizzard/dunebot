@@ -81,6 +81,7 @@ mod routines_host;
 mod routines_schedule;
 mod reactions;
 mod rooms;
+mod room_attachments;
 mod rooms_host;
 mod routes;
 mod setup;
@@ -998,6 +999,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/v1/rooms", get(rooms::list_rooms).post(rooms::create_room))
         .route("/v1/rooms/{room_id}/log", get(rooms::room_log))
+        .route(
+            "/v1/rooms/{room_id}/attachments",
+            post(room_attachments::upload)
+                .layer(axum::extract::DefaultBodyLimit::max(room_attachments::MAX_FILE_BYTES + 1024)),
+        )
+        .route(
+            "/v1/rooms/{room_id}/attachments/{attachment_id}",
+            get(room_attachments::download).delete(room_attachments::delete),
+        )
+        .route("/v1/rooms/{room_id}/sends/{event_id}", get(rooms::room_send_status))
         .route("/v1/rooms/{room_id}/send", post(rooms::send_room))
         .route("/v1/rooms/{room_id}/rename", post(rooms::rename_room))
         .route("/v1/rooms/{room_id}/disband", post(rooms::disband_room))

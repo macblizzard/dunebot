@@ -1930,9 +1930,10 @@ public final class AppModel: ObservableObject {
     private enum BudgetOutcome: Sendable {
         case completed(Bool)
         case expired
+        case cancelled
     }
 
-    /// One-shot continuation gate: whichever of work/timeout arrives first resumes once.
+    /// One-shot continuation gate: whichever of work/timeout/cancel arrives first resumes once.
     private final class BudgetOnce: @unchecked Sendable {
         private let lock = NSLock()
         private var finished = false
@@ -1945,47 +1946,98 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    /// Run a network operation under a hard budget without a task group. Exiting a task group
-    /// waits for every child, so a non-cooperative operation could outlive the deadline; here the
-    /// timeout cancels the attempt and resumes immediately, and the attempt is fenced separately
-    /// by its attempt id. The work Task is unstructured and never retained in a list.
-    private func runWithBudget(seconds: Double,
-                               operation: @escaping @Sendable () async -> Bool) async -> BudgetOutcome {
-        guard seconds > 0 else { return .expired }
-        let gate = BudgetOnce()
-        return await withCheckedContinuation { (continuation: CheckedContinuation<BudgetOutcome, Never>) in
-            let timerBox = TimerBox()
+    /// Owns one attempt's work/timer/continuation lease. Parent cancellation cancels both tasks
+    /// and resumes with `.cancelled`; only this lease may time out or retire its own work.
+    private final class BudgetController: @unchecked Sendable {
+        private let gate = BudgetOnce()
+        private let lock = NSLock()
+        private var work: Task<Void, Never>?
+        private var timer: Task<Void, Never>?
+        private var resume: ((BudgetOutcome) -> Void)?
+        private var cancelled = false
+
+        func start(seconds: Double,
+                   operation: @escaping @Sendable () async -> Bool,
+                   continuation: CheckedContinuation<BudgetOutcome, Never>) {
+            lock.lock()
+            if cancelled {
+                lock.unlock()
+                gate.run { continuation.resume(returning: .cancelled) }
+                return
+            }
+            resume = { outcome in continuation.resume(returning: outcome) }
+            lock.unlock()
+
             let work = Task {
                 let result = await operation()
-                gate.run {
-                    timerBox.cancel()
-                    continuation.resume(returning: .completed(result))
-                }
+                self.finish(.completed(result), cancelWork: false)
             }
             let timer = Task {
                 try? await Task.sleep(for: .seconds(seconds))
                 if Task.isCancelled { return }
-                gate.run {
-                    work.cancel()
-                    continuation.resume(returning: .expired)
-                }
+                self.finish(.expired, cancelWork: true)
             }
-            timerBox.set(timer)
+            lock.lock()
+            self.work = work
+            self.timer = timer
+            let alreadyCancelled = cancelled
+            lock.unlock()
+            if alreadyCancelled {
+                work.cancel()
+                timer.cancel()
+            }
+        }
+
+        private func finish(_ outcome: BudgetOutcome, cancelWork: Bool) {
+            gate.run {
+                var reply: ((BudgetOutcome) -> Void)?
+                var workToCancel: Task<Void, Never>?
+                var timerToCancel: Task<Void, Never>?
+                lock.lock()
+                reply = resume
+                resume = nil
+                if cancelWork { workToCancel = work; timerToCancel = timer }
+                else { timerToCancel = timer }
+                lock.unlock()
+                if let workToCancel { workToCancel.cancel() }
+                if let timerToCancel { timerToCancel.cancel() }
+                reply?(outcome)
+            }
+        }
+
+        func cancel() {
+            gate.run {
+                var reply: ((BudgetOutcome) -> Void)?
+                var workToCancel: Task<Void, Never>?
+                var timerToCancel: Task<Void, Never>?
+                lock.lock()
+                cancelled = true
+                reply = resume
+                resume = nil
+                workToCancel = work
+                timerToCancel = timer
+                lock.unlock()
+                workToCancel?.cancel()
+                timerToCancel?.cancel()
+                reply?(.cancelled)
+            }
         }
     }
 
-    private final class TimerBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var timer: Task<Void, Never>?
-        func set(_ task: Task<Void, Never>) {
-            lock.lock(); defer { lock.unlock() }
-            if cancelled { task.cancel() } else { timer = task }
-        }
-        private var cancelled = false
-        func cancel() {
-            lock.lock(); defer { lock.unlock() }
-            cancelled = true
-            timer?.cancel()
+    /// Run a network operation under a hard budget without a task group. Exiting a task group
+    /// waits for every child, so a non-cooperative operation could outlive the deadline; here the
+    /// timeout/cancellation cancels the attempt and resumes immediately. The scheduler fences late
+    /// mutations with its coordinator generation and attempt id.
+    private func runWithBudget(seconds: Double,
+                               operation: @escaping @Sendable () async -> Bool) async -> BudgetOutcome {
+        guard seconds > 0 else { return .expired }
+        let controller = BudgetController()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<BudgetOutcome, Never>) in
+                controller.start(seconds: seconds, operation: operation, continuation: continuation)
+            }
+        } onCancel: {
+            controller.cancel()
         }
     }
 
@@ -2009,7 +2061,7 @@ public final class AppModel: ObservableObject {
                 // coordinator was scheduled; this 60 s window bounds every recovery sleep, probe
                 // and start() await that follows. No network await may outlive the deadline.
                 let burstDeadline = ContinuousClock.now.advanced(by: .seconds(Self.launchRecoveryWindow))
-                for delay in Self.reconnectBackoff {
+                burst: for delay in Self.reconnectBackoff {
                     if Task.isCancelled { return }
                     if self.connection.isLive { return }
                     // Monotonic absolute burst deadline: slow probes count against the same 60 s
@@ -2029,15 +2081,25 @@ public final class AppModel: ObservableObject {
                     self.nextReconnectAt = nil
                     let probeBudget = Self.secondsRemaining(until: burstDeadline)
                     guard probeBudget > 0.05 else { break }
+                    let probeAttempt = self.connectionAttemptID
                     let probeOutcome = await self.runWithBudget(seconds: probeBudget,
                                                                 operation: { await self.probeHost() })
-                    guard case let .completed(reachable) = probeOutcome else {
-                        // Retire this attempt without awaiting the stalled operation; its late
-                        // mutations are fenced by the bumped attempt id.
-                        self.connectionAttemptID &+= 1
+                    // A retired coordinator must never touch a newer attempt or the shared pass.
+                    guard self.launchRecoveryGeneration == generation, !Task.isCancelled else { return }
+                    let reachable: Bool
+                    switch probeOutcome {
+                    case .completed(let value):
+                        reachable = value
+                    case .cancelled:
+                        return
+                    case .expired:
+                        if self.connectionAttemptID == probeAttempt {
+                            // This lease still owns the probe attempt: retire only it.
+                            self.connectionAttemptID &+= 1
+                        }
                         ClientLog.note("reconnect probe exceeded the burst deadline; retired attempt and ending this burst",
                                        level: .info, category: "connection")
-                        break
+                        break burst
                     }
                     guard !Task.isCancelled else { return }
                     guard !Task.isCancelled else { return }
@@ -2053,19 +2115,28 @@ public final class AppModel: ObservableObject {
                     guard startBudget > 0.05 else { break }
                     // start() itself can wait on several authenticated reads; run it inside the
                     // same deadline so a hung request cannot extend the burst indefinitely.
+                    let startBaseline = self.connectionAttemptID
                     let startOutcome = await self.runWithBudget(seconds: startBudget, operation: {
                         await self.start()
                         return true
                     })
-                    guard case .completed = startOutcome else {
-                        // Cancel the shared pass and fence its task-local attempt id so nothing it
-                        // writes later can publish connected/authorized for this generation.
-                        self.connectionAttemptID &+= 1
-                        self.startTask?.cancel()
-                        self.startTask = nil
+                    guard self.launchRecoveryGeneration == generation, !Task.isCancelled else { return }
+                    switch startOutcome {
+                    case .completed:
+                        break
+                    case .cancelled:
+                        return
+                    case .expired:
+                        // Only retire the pass this lease started. A manual Retry/host switch bumps
+                        // connectionAttemptID beyond baseline+1 and owns its own shared pass.
+                        if self.connectionAttemptID == startBaseline + 1, let pass = self.startTask {
+                            self.connectionAttemptID &+= 1
+                            pass.cancel()
+                            self.startTask = nil
+                        }
                         ClientLog.note("start pass exceeded the burst deadline; retired attempt and ending this burst",
                                        level: .info, category: "connection")
-                        break
+                        break burst
                     }
                     if self.hostAuthorization == .authRequired { return }
                     if self.connection.isLive { return }
@@ -5694,14 +5765,17 @@ public final class AppModel: ObservableObject {
             }
         }
 
-        // A room is read up to its own latest seq, not to a number this side invents: a mark past
-        // the host's counter would hide the room's next message for good.
+        // Mark-all captures the authoritative covered watermark per room (the delivered cursor the
+        // count was computed over), never a possibly newer summary latest_seq that could hide a
+        // reply that arrived after the count. Only badges covered by that watermark are cleared.
+        let coveredRooms = roomCountedSeq
         for room in rooms where roomUnreadCounts[room.id] != nil {
+            let covered = coveredRooms[room.id] ?? room.latestSeq ?? 0
             roomUnreadRevision[room.id, default: 0] &+= 1
-            markRoomRead(room.id, seq: room.latestSeq ?? 0)
+            markRoomRead(room.id, seq: covered)
         }
-        roomUnreadCounts.removeAll()
-        roomCountedSeq.removeAll()
+        // Counts for rooms with no covered watermark stay; markRoomRead cleared the covered ones.
+        roomCountedSeq = roomCountedSeq.filter { roomUnreadCounts[$0.key] != nil }
     }
 
     /// Marks one bot unread by hand — the dot is a reminder, not a measurement.
@@ -8175,7 +8249,7 @@ public final class AppModel: ObservableObject {
         roomUnreadCounts = roomUnreadCounts.filter { known.contains($0.key) }
         roomCountedSeq = roomCountedSeq.filter { known.contains($0.key) }
 
-        for room in list {
+        roomsLoop: for room in list {
             if Task.isCancelled { return }
             let latest = room.latestSeq ?? 0
             guard let mark = roomReadSeq[room.id] else {
@@ -8201,8 +8275,8 @@ public final class AppModel: ObservableObject {
                 var pages = 0
                 while pages < 60, !Task.isCancelled {
                     let page = try await client.roomPage(room.id, since: cursor, before: nil, limit: 200)
-                    guard scope == storageScope, cacheGenerationAtStart == cacheGeneration,
-                          (roomUnreadRevision[room.id] ?? 0) == revisionAtStart else { return }
+                    guard scope == storageScope, cacheGenerationAtStart == cacheGeneration else { return }
+                    if (roomUnreadRevision[room.id] ?? 0) != revisionAtStart { continue roomsLoop }
                     let sorted = page.messages.filter { $0.seq > cursor }.sorted { $0.seq < $1.seq }
                     if sorted.isEmpty {
                         if page.latestSeq > cursor {
@@ -8221,8 +8295,8 @@ public final class AppModel: ObservableObject {
                     pages += 1
                     if page.latestSeq <= delivered { break }
                 }
-                guard scope == storageScope, cacheGenerationAtStart == cacheGeneration,
-                      (roomUnreadRevision[room.id] ?? 0) == revisionAtStart else { return }
+                guard scope == storageScope, cacheGenerationAtStart == cacheGeneration else { return }
+                if (roomUnreadRevision[room.id] ?? 0) != revisionAtStart { continue roomsLoop }
                 if fresh > 0 {
                     roomUnreadCounts[room.id] = fresh
                     roomCountedSeq[room.id] = delivered
@@ -8259,6 +8333,7 @@ public final class AppModel: ObservableObject {
         let scope = storageScope
         let generation = cacheGeneration
         let cache = diskCache
+        roomListGeneration &+= 1
         let listGeneration = roomListGeneration
         do {
             let list = try await client.rooms()
@@ -8266,9 +8341,12 @@ public final class AppModel: ObservableObject {
                   listGeneration == roomListGeneration else { return }
             rooms = list
             await cache.storeRooms(list)
+            guard scope == storageScope, generation == cacheGeneration,
+                  listGeneration == roomListGeneration, cache === diskCache else { return }
             await refreshRoomUnread(in: list)
         } catch {
-            if scope == storageScope, generation == cacheGeneration {
+            if scope == storageScope, generation == cacheGeneration,
+               listGeneration == roomListGeneration {
                 ClientLog.note("rooms.list failed: \(error.localizedDescription)",
                                level: .warning, category: "rooms")
             }
@@ -8282,6 +8360,7 @@ public final class AppModel: ObservableObject {
         let generation = cacheGeneration
         let room = try await client.createRoom(name: name, members: members)
         guard scope == storageScope, generation == cacheGeneration else { return room }
+        roomListGeneration &+= 1
         rooms.removeAll { $0.id == room.id }
         rooms.insert(room, at: 0)
         await refreshRooms()
@@ -8300,6 +8379,7 @@ public final class AppModel: ObservableObject {
         guard !trimmed.isEmpty else { return }
         try await client.renameRoom(roomID, name: trimmed)
         guard scope == storageScope, generation == cacheGeneration else { return }
+        roomListGeneration &+= 1
         if let index = rooms.firstIndex(where: { $0.id == roomID }) {
             let old = rooms[index]
             rooms[index] = RoomSummary(id: old.id, name: trimmed, members: old.members,
@@ -8319,6 +8399,7 @@ public final class AppModel: ObservableObject {
         let generation = cacheGeneration
         try await client.disbandRoom(roomID)
         guard scope == storageScope, generation == cacheGeneration else { return }
+        roomListGeneration &+= 1
         rooms.removeAll { $0.id == roomID }
         if activeRoom?.id == roomID { activeRoom = nil }
         roomUnreadCounts[roomID] = nil
@@ -8331,11 +8412,21 @@ public final class AppModel: ObservableObject {
     public func groupChats() async throws -> [RoomSummary] {
         let scope = storageScope
         let generation = cacheGeneration
+        let cache = diskCache
+        roomListGeneration &+= 1
+        let listGeneration = roomListGeneration
         do {
             let list = try await client.rooms()
-            guard scope == storageScope, generation == cacheGeneration else { return list }
+            guard scope == storageScope, generation == cacheGeneration,
+                  listGeneration == roomListGeneration else {
+                throw RoomFailure.scopeChanged
+            }
             rooms = list
-            await diskCache.storeRooms(list)
+            await cache.storeRooms(list)
+            guard scope == storageScope, generation == cacheGeneration,
+                  listGeneration == roomListGeneration, cache === diskCache else {
+                throw RoomFailure.scopeChanged
+            }
             return list
         } catch {
             if scope == storageScope, generation == cacheGeneration, !rooms.isEmpty {
@@ -8394,15 +8485,84 @@ public final class AppModel: ObservableObject {
         try await client.sendRoomMessage(roomID, text: text, eventID: eventID)
     }
 
-    /// The same, with files. Attachments are gated by host capability; direct host rejects them.
+    /// Modern send with staged attachment ids and immediate acceptance receipt.
+    public func sendRoomMessage(_ roomID: String, text: String, eventID: String,
+                                attachmentIDs: [String]) async throws {
+        try requireRemoteAction()
+        try await client.sendRoomMessage(roomID, text: text, eventID: eventID,
+                                         attachmentIDs: attachmentIDs, asynchronous: true)
+    }
+
+    /// The same, with files. Uploads each file under a stable per-message upload id and claims
+    /// them atomically with text; files are never base64-packed into the send body.
     public func sendRoomMessage(_ roomID: String, text: String,
                                 attachments: [RoomAttachment]) async throws {
         try requireRemoteAction()
         guard !attachments.isEmpty else {
-            try await client.sendRoomMessage(roomID, text: text, eventID: "")
+            try await client.sendRoomMessage(roomID, text: text, eventID: "",
+                                             attachmentIDs: [], asynchronous: true)
             return
         }
-        throw RoomFailure.unsupportedAttachments
+        let eventID = "ios-\(UUID().uuidString.lowercased())"
+        var ids: [String] = []
+        for (index, file) in attachments.enumerated() {
+            guard file.data.count <= 8 * 1024 * 1024 else { throw RoomFailure.uploadTooLarge }
+            let mime = file.isImage ? Self.mimeType(for: file.name) : "application/octet-stream"
+            let receipt = try await client.uploadRoomAttachment(
+                roomID, uploadID: "\(eventID)-\(index)", name: file.name,
+                mediaType: mime, data: file.data)
+            ids.append(receipt.id)
+        }
+        try await client.sendRoomMessage(roomID, text: text, eventID: eventID,
+                                         attachmentIDs: ids, asynchronous: true)
+    }
+
+    public func uploadRoomAttachment(_ roomID: String, uploadID: String, name: String,
+                                     mediaType: String, data: Data) async throws -> RoomUploadReceipt {
+        try requireRemoteAction()
+        let scope = storageScope
+        let generation = cacheGeneration
+        let receipt = try await client.uploadRoomAttachment(roomID, uploadID: uploadID,
+                                                            name: name, mediaType: mediaType, data: data)
+        guard scope == storageScope, generation == cacheGeneration else {
+            throw RoomFailure.scopeChanged
+        }
+        return receipt
+    }
+
+    public func deleteRoomAttachment(_ roomID: String, attachmentID: String) async throws {
+        try requireRemoteAction()
+        let scope = storageScope
+        let generation = cacheGeneration
+        try await client.deleteRoomAttachment(roomID, attachmentID: attachmentID)
+        guard scope == storageScope, generation == cacheGeneration else {
+            throw RoomFailure.scopeChanged
+        }
+    }
+
+    public func roomSendStatus(_ roomID: String, eventID: String) async throws -> RoomSendStatus {
+        let scope = storageScope
+        let generation = cacheGeneration
+        let status = try await client.roomSendStatus(roomID, eventID: eventID)
+        guard scope == storageScope, generation == cacheGeneration else {
+            throw RoomFailure.scopeChanged
+        }
+        return status
+    }
+
+    public func downloadRoomAttachment(_ roomID: String, attachmentID: String) async throws -> Data {
+        try await client.downloadRoomAttachment(roomID, attachmentID: attachmentID)
+    }
+
+    private static func mimeType(for name: String) -> String {
+        let ext = (name as NSString).pathExtension.lowercased()
+        switch ext {
+        case "png": return "image/png"
+        case "gif": return "image/gif"
+        case "heic", "heif": return "image/heic"
+        case "webp": return "image/webp"
+        default: return "image/jpeg"
+        }
     }
 
     // MARK: Latency

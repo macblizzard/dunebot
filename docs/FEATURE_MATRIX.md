@@ -262,6 +262,8 @@ what it says when it has nobody: [`APPS.md`](APPS.md#the-bots-computer-on-a-dune
 | Start a room with 2–6 bots | `Sources/DuneUI/GroupChatViews.swift` (`StartGroupChatSheet`) | bridge HTTP | `POST /v1/rooms` | host — stored in `bridge.db` |
 | Say something in a room | `Sources/DuneUI/GroupChatViews.swift` (`RoomChatView`) — Send | bridge HTTP | `POST /v1/rooms/{room_id}/send` | host — each member answers through its own harness turn, in roster order, bounded at 90 s |
 | A room's log, paging back | same view — the log | bridge HTTP | `GET /v1/rooms/{room_id}/log` | host — `since_seq`, `before` and `limit` from `room_events` |
+| Share files in a room (upload, download, cancel staging) | `Sources/DuneUI/GroupChatViews.swift` (`RoomChatView`) — attachment strip, `Sources/DuneKit/Rooms.swift` | bridge HTTP | `POST /v1/rooms/{room_id}/attachments`, `GET /v1/rooms/{room_id}/attachments/{attachment_id}`, `DELETE /v1/rooms/{room_id}/attachments/{attachment_id}` | host — room-scoped staged uploads (8 MB each, 4 per message, 24 MB per message), authorized download; staged files expire after 24 h and claimed files stay with the room history |
+| Check a room send's idempotent status | `Sources/DuneUI/RoomChatSession.swift` — Check status | bridge HTTP | `GET /v1/rooms/{room_id}/sends/{event_id}` | host — exact event-id ledger status with per-member outcomes; retries never create a second owner event |
 | Rename a room | `Apps/DuneMac/Workspace/WorkspaceRoot.swift`, `Apps/DuneMobile/Views/BotListScreen.swift` — Rename | bridge HTTP | `POST /v1/rooms/{room_id}/rename` | host — the name lives beside the room |
 | Disband a room | same menus — Disband | bridge HTTP | `POST /v1/rooms/{room_id}/disband` | host — the room leaves the list and its log is kept |
 
