@@ -4012,10 +4012,17 @@ public final class AppModel: ObservableObject {
         // made a mid-turn message on dsh and opencode look like a refusal. A host too old to queue
         // still answers `501`, and that falls through to the same cancel-and-send offer as before.
         if isStreaming, !text.isEmpty, pendingAttachments.isEmpty,
-           let bot = selectedBotID, let turn = await liveHostTurn(for: bot) {
-            draft = ""
-            await steer(text, turnID: turn)
-            return
+           let bot = selectedBotID {
+            let epoch = navigationEpoch
+            let turn = await liveHostTurn(for: bot)
+            // Navigation can replace the composer while the actor lookup is suspended.
+            // A missing turn would also consume the new draft via the ordinary send path.
+            guard navigationOwns(epoch, bot: bot) else { return }
+            if let turn {
+                draft = ""
+                await steer(text, turnID: turn)
+                return
+            }
         }
         let attachedNames = pendingAttachments.map(\.name)
         // The bubble draws what was sent: the host's transcript carries no attachment metadata, so
