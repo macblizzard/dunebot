@@ -9,8 +9,16 @@ import DuneRender
 /// search text and notification body.
 public enum PreviewMarkdownRenderer {
     public static func attributed(from raw: String, limit: Int = 120) -> AttributedString? {
-        guard limit > 0, let line = MarkdownPreview.rawLine(raw, limit: max(limit * 2, 160)) else {
+        guard limit > 0, let parsed = MarkdownPreview.rawPreviewLine(raw, limit: max(limit * 2, 160)) else {
             return nil
+        }
+        let line = parsed.text
+        if parsed.fenced {
+            // Code fence content is literal: no emphasis/link parsing. Styled as inline code so it
+            // reads as code in the single-line row preview.
+            var piece = AttributedString(String(line.prefix(limit)))
+            if !piece.characters.isEmpty { piece.inlinePresentationIntent = [.code] }
+            return piece.characters.isEmpty ? nil : piece
         }
         var result = AttributedString()
         var used = 0

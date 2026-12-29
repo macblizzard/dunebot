@@ -31,6 +31,12 @@ public enum MarkdownPreview {
     /// The first meaningful line with block structure removed but inline Markdown markers kept,
     /// for the attributed iOS preview. Bounded before any inline parsing; code fences stay literal.
     public static func rawLine(_ text: String, limit: Int = 240) -> String? {
+        rawPreviewLine(text, limit: limit)?.text
+    }
+
+    /// Same bounded projection as `rawLine`, plus whether the line came from a fenced code block
+    /// (so the attributed preview renders it literally with code styling instead of inline parsing).
+    public static func rawPreviewLine(_ text: String, limit: Int = 240) -> (text: String, fenced: Bool)? {
         let source = text.replacingOccurrences(of: "\r\n", with: "\n")
         var inFence = false
         for raw in source.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -40,11 +46,11 @@ public enum MarkdownPreview {
                 continue
             }
             if inFence {
-                if !trimmed.isEmpty { return clip(trimmed, limit: limit) }
+                if !trimmed.isEmpty { return (clip(trimmed, limit: limit), true) }
                 continue
             }
             guard let candidate = rawContentLine(trimmed), !candidate.isEmpty else { continue }
-            return clip(candidate, limit: limit)
+            return (clip(candidate, limit: limit), false)
         }
         return nil
     }
