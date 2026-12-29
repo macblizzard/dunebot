@@ -21,3 +21,11 @@
 | GC15 | **Not run on device** | Added deterministic Swift fixtures for paging, outbox, cache and unread races plus Python guards. CI compile/tests expected via iOS-only workflow. | Physical group matrix, 450+ events, multi-device sync, offline cold launch, selection/video and CPU/RSS NOT RUN. |
 
 **Known limits carried forward:** host attachment support, true host @-mention routing, group-only push notifications, and true caret-aware mention insertion need separate contracts/changes. No host, main branch, release or deployment was changed by this batch.
+
+## Build 855 artifact (CI verified)
+
+- Workflow run `52488357530` on head `9cc8f9f41c1c59f042b835b3b1641914c00a0b0b`: **all jobs passed** — Python guards, Rust `duned`, hygiene, dependency scan, published pages, Swift packages (build + tests including the new room session/cache/unread fixtures), and Apps iOS simulator build + archive + packaged IPA validation. macOS steps skipped by `ios_only=true`.
+- Artifact `Dunebot-debug-ipa` id `18133385770`; IPA `Dunebot-debug-9cc8f9f.ipa`, 20,108,492 bytes.
+- Packaged plist verification: parent `dev.dunebot.app.mobile` **0.1.855 (855)** min iOS 17.0; `Dunebot.appex` **0.1.855 (855)**; `DunebotShare.appex` **0.1.855 (855)**.
+- SHA-256 `5b1585a30832457b2facf9a6ded5e926b5e16d2ef18e13d1a8f5b76cc6e90bca`; unsigned Debug (re-sign before installing).
+- Device matrix remains NOT RUN: no physical iPhone testing, 450+ event UI run, network request counting or CPU/RSS measurements were possible here.
