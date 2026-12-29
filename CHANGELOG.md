@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.856
+
+- **Scroll responsiveness fix** — the full-screen swipe recognizer no longer makes the transcript scroll pan wait for it (`require(toFail:)` removed), so scrolling starts on the first pixel of a drag instead of after a ~14 pt delay. The old 4 Hz hierarchy walk that re-claimed every scroll pan is gone; the lightweight delegate re-arm now runs once a second, and only the edge recogniser does a per-touch protected check.
+- **Lighter message previews** — plain previews bypass AttributedString construction entirely, and styled previews are computed once into view state (updating only when the raw preview changes) instead of looking up/building the attributed value on every row body evaluation. Composer protection and the styled Markdown previews are unchanged.
+
 ## 0.1.855
 
 - **Group chat send safety** — group messages now get a stable client event id; failed/ambiguous sends keep the draft and a scoped recoverable outbox instead of silently clearing text. Rejected sends can be retried with the same identity; timeouts are reconciled by exact event id and never auto-resent; reopening converts an in-flight send to unconfirmed.

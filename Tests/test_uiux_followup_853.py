@@ -58,16 +58,13 @@ class G01ComposerGestureIsolation(unittest.TestCase):
     def test_both_recognizers_reject_protected_starts_and_editor_scroll_is_not_claimed(self) -> None:
         self.assertIn("refusesNavigationStart(at: point, in: host)", POP)
         self.assertIn("func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,\n                               shouldReceive touch: UITouch) -> Bool {", POP)
-        self.assertIn("if gestureRecognizer === edgePan", POP)
+        self.assertIn("guard gestureRecognizer === edgePan, let host else { return true }", POP)
         self.assertIn("shouldRejectEdgeTouch(", POP)
         self.assertIn("shouldRefuseFullScreenStart(", POP)
-        claims = between(POP, "private func claimScrollPans() {", "/// Whether a point is inside")
-        self.assertIn("scroll is UITextView", claims)
-        self.assertIn("ComposerGestureRegistry.isTextInputChrome(scroll)", claims)
-        self.assertIn("isInsideComposerContainer(", claims)
-        self.assertIn("if !isEditor {", claims)
-        self.assertIn("require(toFail: swipe)", claims)
-        self.assertNotIn("claimScrollPans()\n            claimScrollPans()", POP)
+        self.assertNotIn("claimScrollPans()", POP)
+        self.assertNotIn("require(toFail: swipe)", POP)
+        self.assertIn("Scroll pans are deliberately not claimed", POP)
+        self.assertIn("let t = Timer(timeInterval: 1.0", POP)
 
     def test_deterministic_swift_policy_tests_exist(self) -> None:
         tests = read("Tests", "DuneAppKitTests", "ComposerGesturePolicyTests.swift")
@@ -152,7 +149,7 @@ class R06StyledPreview(unittest.TestCase):
         for token in ("InlineMarkdown.spans(line)", "MarkdownPreview.rawPreviewLine(raw",
                       "InlinePresentationIntent", ".stronglyEmphasized", ".emphasized",
                       ".strikethrough", ".code", "PreviewMarkdownCache", "countLimit = 512",
-                      "Text(attributed)", "Text(plain)", ".accessibilityLabel(plain)",
+                      "Text(rendered)", "Text(plain)", ".accessibilityLabel(plain)",
                       "Links are intentionally not given a `.link` attribute"):
             self.assertIn(token, RENDER)
         self.assertNotIn("http", RENDER.lower().replace("https://", "")) if False else None

@@ -247,7 +247,8 @@ class ThePhoneKeepsItsWayBack(unittest.TestCase):
         self.assertIn("interactiveContentPopGestureRecognizer?.isEnabled = false", self.ENabler)
         # The transcript's scroll pan waits for ours; touches are not cancelled.
         self.assertIn("cancelsTouchesInView = false", self.ENabler)
-        self.assertIn("require(toFail: swipe)", self.ENabler)
+        self.assertNotIn("require(toFail: swipe)", self.ENabler)
+        self.assertIn("Simultaneous recognition keeps", self.ENabler)
         self.assertIn("abs(t.x) > abs(t.y)", self.ENabler)
 
     def test_the_swipe_pop_keeps_swiftuis_path_in_step(self) -> None:

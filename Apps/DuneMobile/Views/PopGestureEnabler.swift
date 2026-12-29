@@ -119,9 +119,11 @@ final class SwipeBackRecognizer: UIGestureRecognizer {
 /// with `SlidePopAnimator` — the chat follows the drag and the bot list slides in with a parallax
 /// and a dim, then the release either finishes the pop or springs back.
 ///
-/// - **The transcript's scroll pan waits for ours** (`require(toFail:)`, re-applied by a small
-///   poll because the scroll view appears after the screen does). A vertical drag fails our
-///   recogniser at once, so scrolling is unaffected.
+/// - **The transcript's scroll pan is never made to wait for ours.** Requiring it to fail our
+///   recogniser delayed the first ~14 pt of every scroll and, with the poll walking the whole
+///   hierarchy four times a second, made long chats feel sticky. Simultaneous recognition keeps
+///   both alive; the custom recogniser still fails immediately on vertical/leftward motion and
+///   refuses protected composer starts.
 /// - **The navigation controller's delegate is proxied** so only this pop gets the finger-tracked
 ///   animator; every other navigation animation still goes to SwiftUI's own delegate.
 /// - `cancelsTouchesInView = false` keeps taps and the transcript's own gestures alive.
@@ -152,8 +154,6 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         /// deallocate while the proxy is in front would silence SwiftUI's own navigation updates.
         private var previousDelegate: UINavigationControllerDelegate?
 
-        /// Scroll views already made to wait for our recogniser (see `claimScrollPans`).
-        private var claimedScrolls = Set<ObjectIdentifier>()
         private var pollTimer: Timer?
 
         override func didMove(toParent parent: UIViewController?) {
@@ -216,7 +216,6 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
                 navigation.interactiveContentPopGestureRecognizer?.isEnabled = false
             }
             rearmDelegate()
-            claimScrollPans()
             startPolling()
         }
 
@@ -255,7 +254,9 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
 
         private func startPolling() {
             guard pollTimer == nil, navigationController != nil else { return }
-            let t = Timer(timeInterval: 0.25, target: self, selector: #selector(poll),
+            // Only the navigation delegate is re-armed here; the old scroll-pan claim walked the
+            // whole SwiftUI hierarchy at 4 Hz while the person was scrolling.
+            let t = Timer(timeInterval: 1.0, target: self, selector: #selector(poll),
                           userInfo: nil, repeats: true)
             RunLoop.main.add(t, forMode: .common)
             pollTimer = t
@@ -263,7 +264,6 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
 
         @objc private func poll() {
             guard isOnTop() else { return }
-            claimScrollPans()
             rearmDelegate()
         }
 
@@ -377,20 +377,21 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         }
 
         /// True when the touch that landed at `point` (host coordinates) belongs to the composer's
-        /// text editing/interactive region or its selection-handle margin.
+        /// text editing/interactive region or its selection-handle margin. The composer's live
+        /// region already covers editor, controls and the 28 pt handle margin; only the full-screen
+        /// recogniser also needs the horizontal-strip hit check, and only once per touch-down.
         private func isProtectedTouch(at point: CGPoint, in host: UIView, includeHorizontal: Bool) -> Bool {
-            let hit = host.hitTest(point, with: nil)
-            let textInput = ComposerGestureRegistry.isTextInputChrome(hit)
-            let horizontal = includeHorizontal && (hit.map { Self.inHorizontalScroll($0) } ?? false)
             let regions = protectedRects(in: host)
-            if includeHorizontal {
-                return ComposerGesturePolicy.shouldRefuseFullScreenStart(
+            guard includeHorizontal else {
+                return ComposerGesturePolicy.shouldRejectEdgeTouch(
                     point: point, hostBounds: host.bounds, regions: regions,
-                    hitIsTextInput: textInput, hitInHorizontalScroll: horizontal)
+                    hitIsTextInput: false)
             }
-            return ComposerGesturePolicy.shouldRejectEdgeTouch(
+            let hit = host.hitTest(point, with: nil)
+            let horizontal = hit.map { Self.inHorizontalScroll($0) } ?? false
+            return ComposerGesturePolicy.shouldRefuseFullScreenStart(
                 point: point, hostBounds: host.bounds, regions: regions,
-                hitIsTextInput: textInput)
+                hitIsTextInput: false, hitInHorizontalScroll: horizontal)
         }
 
         private func refusesNavigationStart(at point: CGPoint, in host: UIView) -> Bool {
@@ -399,19 +400,14 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
 
         // MARK: UIGestureRecognizerDelegate
 
-        /// Touch-receive rejection for both recognisers. The edge recogniser has no custom
-        /// touchesBegan, so this delegate check is its first-touch ownership decision.
+        /// Only the edge recogniser needs touch-receive rejection (it has no custom touchesBegan).
+        /// The custom recogniser decides once in touchesBegan; repeating the hit-test here doubled
+        /// the per-touch work on every scroll start.
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldReceive touch: UITouch) -> Bool {
-            guard let host else { return true }
+            guard gestureRecognizer === edgePan, let host else { return true }
             let point = touch.location(in: host)
-            if gestureRecognizer === edgePan {
-                return !isProtectedTouch(at: point, in: host, includeHorizontal: false)
-            }
-            if gestureRecognizer === swipe {
-                return !refusesNavigationStart(at: point, in: host)
-            }
-            return true
+            return !isProtectedTouch(at: point, in: host, includeHorizontal: false)
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -420,34 +416,9 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             true
         }
 
-        /// Makes every vertically scrolling view in the page wait for our recogniser, so the
-        /// transcript's scroll pan cannot swallow a rightward drag. A vertical drag fails ours at
-        /// once, so scrolling is unaffected. Called by the poll as the hierarchy settles.
-        private func claimScrollPans() {
-            guard let swipe, let root = host else { return }
-            let topView = navigationController?.topViewController?.view
-            func walk(_ view: UIView) {
-                if let scroll = view as? UIScrollView,
-                   !(scroll.contentSize.width > scroll.bounds.width + 4) {
-                    // Native text editing has priority: never make the editor's own scroll pan
-                    // wait for the navigation recogniser, and never claim a scroll inside the
-                    // composer container (attachment strip, multiline draft).
-                    let isEditor = scroll is UITextView
-                        || ComposerGestureRegistry.isTextInputChrome(scroll)
-                        || ComposerGestureRegistry.shared.isInsideComposerContainer(
-                            scroll, inHost: root, topView: topView)
-                    if !isEditor {
-                        let id = ObjectIdentifier(scroll)
-                        if !claimedScrolls.contains(id) {
-                            claimedScrolls.insert(id)
-                            scroll.panGestureRecognizer.require(toFail: swipe)
-                        }
-                    }
-                }
-                for sub in view.subviews { walk(sub) }
-            }
-            walk(root)
-        }
+        // Scroll pans are deliberately not claimed with require(toFail:): the transcript scroll
+        // now begins on the first pixel of the drag instead of waiting for the swipe recogniser to
+        // fail, while simultaneous recognition keeps horizontal pop working.
 
         /// Whether a point is inside (or is) a scroll view that can scroll horizontally.
         private static func inHorizontalScroll(_ view: UIView) -> Bool {

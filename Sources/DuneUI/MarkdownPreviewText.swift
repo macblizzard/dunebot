@@ -9,7 +9,13 @@ import DuneRender
 /// search text and notification body.
 public enum PreviewMarkdownRenderer {
     public static func attributed(from raw: String, limit: Int = 120) -> AttributedString? {
-        guard limit > 0, let parsed = MarkdownPreview.rawPreviewLine(raw, limit: max(limit * 2, 160)) else {
+        guard limit > 0 else { return nil }
+        // Plain previews (the common case) need no AttributedString at all: the caller's plain
+        // projection is already the accessible text, and Text(String) is cheaper while scrolling.
+        guard raw.rangeOfCharacter(from: CharacterSet(charactersIn: "*_`~[<\\")) != nil else {
+            return nil
+        }
+        guard let parsed = MarkdownPreview.rawPreviewLine(raw, limit: max(limit * 2, 160)) else {
             return nil
         }
         let line = parsed.text
@@ -68,21 +74,29 @@ public struct MarkdownPreviewText: View {
     public var raw: String?
     public var plain: String
     public var limit: Int
+    @State private var rendered: AttributedString?
 
+    @MainActor
     public init(raw: String?, plain: String, limit: Int = 120) {
         self.raw = raw
         self.plain = plain
         self.limit = limit
+        _rendered = State(initialValue: raw.flatMap {
+            PreviewMarkdownCache.shared.attributed(for: $0, limit: limit)
+        })
     }
 
     public var body: some View {
         Group {
-            if let raw, let attributed = PreviewMarkdownCache.shared.attributed(for: raw, limit: limit) {
-                Text(attributed)
+            if let rendered {
+                Text(rendered)
             } else {
                 Text(plain)
             }
         }
         .accessibilityLabel(plain)
+        .onChange(of: raw) { _, new in
+            rendered = new.flatMap { PreviewMarkdownCache.shared.attributed(for: $0, limit: limit) }
+        }
     }
 }
