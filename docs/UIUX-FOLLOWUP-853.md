@@ -3,7 +3,7 @@
 **Date:** 29 December 2026  
 **Scope:** iOS only (macOS/browser deferred by owner).  
 **Baseline:** `1d4c0af6df80b5d990565b381c96f077d67ec40b` (0.1.853 / build 853) on `uiux/completion-849`.  
-**Candidate:** recorded in the build report below. Local verification: Python guards **5,200+ passed, 10 skipped**; Swift parse gate `SWIFT_PARSE_OK`. Swift package tests (including new gesture-policy, Live Activity ledger and attributed-preview tests) run in the authorized iOS-only CI. **No physical iPhone tests or performance samples were run — every device row below is NOT RUN.**
+**Built SHA:** `778471fda7022bfae62924b07f4fa8d9450e80fe`; branch head `6567524d` (test-only assertion fix after that run). Local verification: Python guards **5,212 passed, 10 skipped, 2,151 subtests**; Swift parse gate `SWIFT_PARSE_OK`. Swift package tests (including new gesture-policy, Live Activity ledger and attributed-preview tests) run in the authorized iOS-only CI. **No physical iPhone tests or performance samples were run — every device row below is NOT RUN.**
 
 | ID | Status | Implementation / evidence |
 |---|---|---|
@@ -18,3 +18,13 @@
 | R05 terminal preview host defect | **DEFERRED (host-only, not deployed)** | Documented in the previous report: cancel formatting in `duned/src/harness_turn.rs` can append `Last seen: turn_done`. No host code or blanket iOS text replacement; client terminal fencing/quiet-stream/tool aggregation preserved. |
 | N03 Live Activity | **MAINTAINED (prior ledger/coordinator tests); DEVICE LIMITATION STANDS** | Terminal-only end with immediate dismissal, duplicate idempotence, stale-id rejection, serialized request/update/end, selection abandonment, orphan retire. Background/suspended completion still requires server-driven ActivityKit push-end (separate design); on resume authoritative status ends the card. Real-device lock-screen/Dynamic-Island matrix NOT RUN. |
 | R07 validation/perf | **NOT RUN** | No physical G01 selection matrix, notification matrix, Live Activity recordings, tool expansion/scroll/Find, VoiceOver/Reduce Motion/Dynamic Type/rotation, or 853-vs-candidate launch/scroll/CPU/RSS samples possible from this Linux host. |
+
+
+## Build 854 artifact (CI build + packaged plist verification)
+
+- Workflow run `52460540867` (iOS-only Debug, version 0.1.854 / build 854) on built SHA `778471fda7022bfae62924b07f4fa8d9450e80fe`: Python guards, Rust, hygiene, dependency scan, pages, and **Apps (iOS simulator build, archive, archive version-alignment validation, IPA packaging) passed**. macOS steps skipped.
+- Swift packages job failed only on the new `MarkdownPreviewTextTests` assertion that forbade the escaped literal `*` the same test expects; corrected in branch head `6567524d` (test-only change), not yet rerun by CI. All other Swift tests in that job had passed.
+- Artifact `Dunebot-debug-ipa` id `18121541345`, 19,576,986 bytes.
+- IPA `Dunebot-debug-778471f.ipa`, 19,786,758 bytes; SHA-256 `5e2a37f2b78bebdef365666585a8192e92c8b8163a0db46cffd50ab9aa1a2551`.
+- Packaged plist verification: parent `dev.dunebot.app.mobile` **0.1.854 (854)** min iOS 17.0; `Dunebot.appex` **0.1.854 (854)**; `DunebotShare.appex` **0.1.854 (854)**. Unsigned Debug; re-sign for physical sideloading.
+- No physical-device validation was possible; all G01/N02/N03/R07 device checks remain NOT RUN.
