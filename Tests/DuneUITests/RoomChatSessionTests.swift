@@ -107,7 +107,7 @@ final class RoomChatSessionTests: XCTestCase {
     func test_load_older_prepends_history_without_moving_forward_cursor() async {
         let (defaults, name) = suite(); defer { defaults.removePersistentDomain(forName: name) }
         let log = FakeRoomLog()
-        log.events = (251 ... 450).map { bot($0, "line \($0)") }
+        log.events = (1 ... 450).map { bot($0, "line \($0)") }
         let session = makeSession(log, scope: "s", room: "r", defaults: defaults)
         await session.sync(reset: true)
         XCTAssertTrue(session.hasOlder)

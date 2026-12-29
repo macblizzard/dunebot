@@ -378,13 +378,17 @@ public actor DuneCacheStore {
 
         var messageBytes = 0, messageCount = 0
         for url in files(in: sectionDirectory(.messages)) {
-            if let roomDocument: CachedRoomTranscript = decode(at: url) {
-                guard roomDocument.schema == CachedRoomTranscript.currentSchema else {
-                    try? fileManager.removeItem(at: url)
-                    continue
+            // Probing must not use `decode`: it deletes a file that fails the wrong model's
+            // decode, which would wipe every bot transcript while measuring usage.
+            if url.lastPathComponent.hasPrefix("room-") {
+                if let roomDocument: CachedRoomTranscript = decode(at: url) {
+                    guard roomDocument.schema == CachedRoomTranscript.currentSchema else {
+                        try? fileManager.removeItem(at: url)
+                        continue
+                    }
+                    messageBytes += fileSize(url)
+                    messageCount += roomDocument.messages.count
                 }
-                messageBytes += fileSize(url)
-                messageCount += roomDocument.messages.count
                 continue
             }
             guard let document: CachedTranscript = decode(at: url) else { continue }
