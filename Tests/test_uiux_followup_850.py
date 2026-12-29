@@ -39,6 +39,15 @@ class I01QueueIntegrity(unittest.TestCase):
         self.assertIn("queuedEditedText = target.text", edit)
         self.assertNotIn("lastSendError", edit, "a queue failure never occupies the generic send slot")
 
+    def test_edit_and_retry_protect_a_different_draft_before_removal(self) -> None:
+        begin = between(self.MODEL, "private func beginQueueOperation(", "private func endQueueOperation(")
+        before_claim = begin.split("let token = UUID()")[0]
+        self.assertIn("if kind == .edit, !draft.isEmpty, draft != target.text {", before_claim)
+        self.assertIn("return nil", before_claim.split("publishQueueFailure(")[1])
+        for method in ("editQueuedMessage", "retryQueueAction"):
+            before_delete = between(self.MODEL, "public func " + method + "(", "try await client.deleteQueuedMessage")
+            self.assertIn("guard beginQueueOperation(", before_delete)
+
     def test_edit_never_touches_the_draft_before_confirmed_removal(self) -> None:
         screen = between(self.SCREEN, "if !model.queuedEntries.isEmpty {", "// Waiting approvals")
         self.assertIn("onEdit: { entry in Task { await model.editQueuedMessage(entry) } }", screen)
