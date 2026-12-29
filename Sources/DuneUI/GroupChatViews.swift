@@ -524,7 +524,7 @@ public struct RoomChatView: View {
                         } label: {
                             Label("Search", systemImage: "magnifyingglass")
                         }
-                        Button { Task { await refresh(reset: true) } } label: {
+                        Button { Task { await session.sync(reset: true) } } label: {
                             Label("Refresh", systemImage: "arrow.clockwise")
                         }
                         if let onDelete {
@@ -596,7 +596,7 @@ public struct RoomChatView: View {
             }
 
             Menu {
-                Button("Refresh") { Task { await refresh(reset: true) } }
+                Button("Refresh") { Task { await session.sync(reset: true) } }
                 if let onDelete {
                     Divider()
                     Button("Delete group chat…", role: .destructive) { onDelete() }
