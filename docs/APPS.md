@@ -6,10 +6,10 @@ a client that talks only to your own machine.
 
 ## Current published versions
 
-As of 16 Dec 2026, the latest published host and web release is **duned 0.11.48**. There is no
-separate web-app version. The current published macOS and iOS app is **0.1.784 (build 784)**; the
-next build, **0.1.785 (build 785)**, is prepared for the release that removes the chat header fade
-entirely so transcript rows scroll under the floating controls at full strength, and is not published yet. [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.48) ·
+As of 28 Dec 2026, the latest published host and web release is **duned 0.11.70**. There is no
+separate web-app version. The current published macOS and iOS app is **0.1.848 (build 848)**.
+[Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.70) ·
+[Apple app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.848) ·
 [All releases](https://github.com/macblizzard/dunebot-releases/releases).
 
 ## iOS
@@ -473,6 +473,9 @@ file and renamed into place, so a crash mid-write cannot leave half a list).
 - **The ＋** is on both sheets — the phone's Routines sheet and the Mac's Routines panel — and opens
   **New Routine**: a name (optional; the schedule stands in for it when it is blank), the prompt, the
   schedule, and the timezone. It is drawn wherever the host can create one, which is every host.
+- **The Jobs hub** gathers every bot's routines on both platforms (More → Jobs, and Settings →
+  Scheduled jobs on the phone): Needs attention, Scheduled, Paused and Completed groups, each job's
+  last 20 runs and last error, with Run now, Pause/Resume and Delete.
 - **Run now** is a row action (long-press on the phone, right-click on the Mac). It fires one turn at
   the bot immediately, on the same path the scheduler uses, and the outcome lands back in the row:
   `POST /v1/routines/<id>/run` answers `202` and the result appears in `last_result`. One run at a
@@ -488,6 +491,9 @@ file and renamed into place, so a crash mid-write cannot leave half a list).
   `last_run_at` / `last_status` / `last_error` phrased as "Ran 3h ago" or "Failed — …". A paused row
   says *Paused*; a one-shot that has run says *Finished*. The prompt never rides the wire: it is the
   bot's own instruction, and no list row carries it.
+- **Routine prompts stay off the transcript.** A fired routine's prompt is stored with the hidden
+  `routine` row kind and left out of transcript pages, previews and search, while context injection
+  and compaction still read it. Rows stored as chat before this change still show until they age out.
 
 **The schedules a host reads** (`duned/src/routines_schedule.rs`). Four forms, and every one the New
 Routine form can build is one of them:
@@ -612,9 +618,9 @@ is a host route, which is every bot this host serves.
 
 ## The bell, and what is waiting
 
-The top row of the bot list holds the bell, the usage gauge and the ＋. The bell wears a dot, not a
-number, when any bot has replies this device has not read: *something is waiting* is what the dot
-says, and the list behind it is where the names and counts live.
+The top row of the bot list holds the bell and the ＋; the Mac also has the provider-usage gauge
+between them. The bell wears a dot, not a number, when any bot has replies this device has not read:
+*something is waiting* is what the dot says, and the list behind it is where the names and counts live.
 
 - **One row per bot that spoke**, most waiting first, each with the bot's picture, its name, how many
   replies are waiting, and the first line of its newest message. A bot with nothing waiting is not a
@@ -622,10 +628,12 @@ says, and the list behind it is where the names and counts live.
 - **Opening a row is reading it.** Picking a bot from the list opens that conversation and clears its
   badge through the same call the bot's own dot uses, so the count, the dot and the list cannot
   disagree.
-- **The phone has the same bell**, beside Settings, in a sheet sized to the rows it holds; the Mac draws
-  it in a popover, from the bell or from ⇧⌘N.
-- **The bars sit at the edges.** Settings is bottom left, search and the sidebar toggle bottom right,
-  and the list fades into both ends over the same 26 points so no edge cuts a row.
+- **The phone has the same bell**, in the top bar beside the ＋, in a sheet sized to the rows it holds;
+  the Mac draws it in a popover, from the bell or from ⇧⌘N.
+- **The bars sit at the edges.** On the Mac, Settings and the More hub sit bottom left, a waiting
+  update, search and the sidebar toggle bottom right, and the list fades into both ends over the
+  same 26 points so no edge cuts a row. On the phone, search, the bell and the ＋ stay in the top
+  bar while a floating bottom pill holds **Usage**, **Settings** and **More** within thumb reach.
 
 ## The usage pane
 
@@ -644,9 +652,28 @@ host from the providers themselves (`GET /v1/providers/usage`, `duned/src/provid
 - **Nothing is asked until the pane opens**, and the small refresh button asks again. There is no
   timer: the numbers are a report, not a gauge to watch.
 
-**The phone does not draw this pane yet.** The numbers are a host route, so porting it is a client
-screen and nothing else; until then the phone's Agent runtimes screen says which runtimes are
-signed in, but does not show provider usage.
+Both apps draw this pane: the Mac from its sidebar gauge, the phone from the **Usage** button in its
+floating bottom pill. Separate from provider budgets, the **More hub's Usage page** reports the host's
+own `turn_usage` totals — 7, 30 or 90 days of tokens, cost and turns, a daily bar chart, and
+per-model and per-bot totals (`GET /v1/usage`).
+
+## The More hub
+
+**More** is a searchable tile grid that is the front door to the host's own pages, on both platforms
+(phone: the floating bottom pill; Mac: the sidebar's bottom bar):
+
+- **Jobs** — every bot's routines in one hub, grouped Needs attention, Scheduled, Paused and
+  Completed, each with its last 20 runs, last error, and Run now / Pause / Resume / Delete.
+- **Usage** — 7/30/90-day tokens, cost and turns with a daily bar chart plus per-model and per-bot
+  totals from `turn_usage`.
+- **Status** — host health, version, bot/routine/open-task counts and the newest audit records.
+- **Tasks** — a host-synced to-do list: add, tick and delete from either device.
+- **Artifacts** — a gallery of files from every bot's workspace (up to 150, newest first) with
+  per-device pins.
+- **Settings** — the app's own settings, one press away.
+
+Artifacts you pin appear as a shelf of live tiles at the top of the hub; with nothing pinned, the
+four newest artifacts show instead. Pins are stored per device.
 
 ## Updating from the app
 
@@ -667,8 +694,8 @@ while the app is open**.
   asset on `dunebot-releases`; the appcast is signed when the release is published. Sparkle handles
   in-place updates, while the app's own checker reports available builds and opens the published
   download URL.
-- **A check that fails still says why.** Settings → About prints the outcome — *Up to date · build 779*,
-  *Could not check · build 779*, or that a newer build cannot be installed here — and every attempt
+- **A check that fails still says why.** Settings → About prints the outcome — *Up to date · build 848*,
+  *Could not check · build 848*, or that a newer build cannot be installed here — and every attempt
   writes one line to the `update` log naming the URL, the transport state and the offer.
 
 ## Search
@@ -680,6 +707,44 @@ display name, id and the last message drawn on its row; a **group chat** by name
 its last line; a **conversation** in the picker by title and preview. A phrase that matches nothing
 says `Nothing matches “…”` — and stays quiet while the host's transcript search is still answering,
 so a slow answer is never reported as an empty one.
+
+## Find in a conversation
+
+**Find** searches the open conversation with one shared matcher, `ConversationSearch` in
+`Sources/DuneKit`: case-, diacritic- and width-insensitive substring matching over the rendered row
+text, including the live streaming turn, returning rows in transcript order. It opens from ⌘F (or
+the Conversation menu and ⌘K palette) on the Mac and from the magnifier in the phone's chat header.
+The match count is announced as `1 of N` or `No matches`, Enter or the chevrons step through matches,
+and every matching row carries a faint highlight, not only the selected one.
+
+- **Scope is the loaded history.** When the host holds older messages, **Search earlier** (Mac) or
+  **Search earlier messages** (phone) loads the next older page and keeps the query running.
+- **A match inside a folded tool run opens it.** The phone expands the run and scrolls to the actual
+  inner row, instead of landing on nothing.
+- **Quote a message.** The Mac's message menu has **Quote**, which puts the message in the composer;
+  on the phone, selecting part of a reply offers **Quote** for just the selected words.
+
+## Messages waiting behind a turn
+
+When a message is sent while a turn is running and the driver answers that it queued it, the host
+holds the message and the phone shows the waiting rows above the composer as a **Queued** strip,
+numbered in order (`#1`, `#2`, …):
+
+- **Edit** puts the words back in the draft and removes the queued copy.
+- **Send now** promotes the message and stops the current turn
+  (`POST /v1/bots/{bot}/queue/{row}/send-now`) so it fires next.
+- **Delete** cancels it before the model sees it (`DELETE /v1/bots/{bot}/queue/{row}`).
+
+Stored transcripts carry each queued row's position (`queued`), so the order survives a reload.
+
+## Share chat and Share to Dunebot
+
+- **Share chat** — the phone's chat drawer has a Share chat row that opens an export sheet for
+  **Markdown**, **HTML** or **JSON**, with a preview and the system share sheet. The export is
+  generated from the loaded transcript into a temporary file on the device.
+- **Share to Dunebot** — the iOS Share extension accepts text or a link from another app and opens
+  Dunebot with it staged in the composer of the last-open chat (no App Group or credentials in the
+  extension).
 
 ## Shortcuts and Siri
 
@@ -827,9 +892,12 @@ something else — and the old three words (Working, Needs you, Finished) are go
 
 ## The bot list's row menu
 
-A row's **⋯** menu appears on hover, on selection and from the keyboard, and reserves no space when it
-is hidden — a long bot name gets the width instead. Hovering a row also wakes its avatar for a small
-hop, so a list of bots reads as alive before you open any of them.
+On the Mac, a row's **⋯** menu appears on hover, on selection and from the keyboard, and reserves no
+space when it is hidden — a long bot name gets the width instead. Hovering a row also wakes its
+avatar for a small hop, so a list of bots reads as alive before you open any of them. On the phone
+the row has no ⋯ button: long-press (or a swipe) opens the same menu — Bot Settings, sessions,
+category, previous conversations, pin and hide — and category headings use a long-press Move Up /
+Move Down instead of a menu.
 
 ## Settings: a sidebar, not a tab strip
 
@@ -838,13 +906,17 @@ key form and its `auth.json`; `omp` gets its agent directory, the `models.yml` a
 *whether they exist*, the provider variables with *whether they are set*, and the login command to run —
 no form, because the daemon does not write that store.
 
-Settings, opened with ⌘, is a vertical sidebar of sections with icons, in four groups — **Conversations**
-(Chat, Bots, Approvals), **Host** (Agent runtimes, Integrations, Computer, Connection), **Account** (Vault,
-Appearance, Notifications, Caching) and **This Mac** (Shortcuts, About). The selected row carries the
-brand accent; the sidebar scrolls and the window resizes, so no pane is ever pushed behind an overflow
-chevron the way the old thirteen-tab bar did. The phone's Settings screen is the same four groups as
-headings over the same sections, in the same order — a list to scroll, not a shelf of unrelated rows.
-Nothing moved out of Settings: every pane that existed before is one click away in its group.
+Settings, opened with ⌘, is a vertical sidebar of sections with icons, in four groups — **Host**
+(Connection, Agent runtimes, Integrations, Computer, Desktop), **Conversations** (Chat, Bots,
+Approvals), **Account** (Vault, Appearance, Notifications, Caching, Jobs) and **This Mac**
+(Shortcuts, About). The selected row carries the brand accent; the sidebar scrolls and the window
+resizes, so no pane is ever pushed behind an overflow chevron the way the old thirteen-tab bar did.
+The phone's Settings is a grouped task index headed by the current host and its connection pill:
+**Host** (Connection & saved hosts, Agent runtime sign-ins, Integrations, Secrets vault, Paired
+devices), **Conversations** (Chat, Voice, Bots & backup, Approvals, Scheduled jobs), **Account**
+(Appearance, Notifications, Storage & cache) and **This phone** (Diagnostics, Updates, About). Each
+destination loads its data when opened rather than on the root, and the same destinations stay one
+press away. Nothing moved out of Settings.
 
 ## Settings: agent runtime sign-ins
 
@@ -981,6 +1053,11 @@ fetches the document it names from the host and draws it under the text.
 
 - **A card** is a question or a receipt — an approval, a task with its status, a draft email you edit
   and send, an infographic of a place or a product (`Sources/DuneCards/CardView.swift`).
+- **A card choice is silent.** Answering an approval card sends its action text as a hidden prompt:
+  the bot acts on it, the card shows its resolved tick, and no device draws an `APPROVE c-…` bubble —
+  not immediately, not after a reload, and not on another device. The host stores that row with a
+  hidden `card` kind that shown-transcript readers leave out. The tick and lock are remembered by
+  session and card id, so an answered card stays answered across reloads and re-keyed rows.
 - **A block list** (`kind="blocks"`) is a whole answer drawn: charts, a table, KPIs, a heatmap, a
   timeline, a flow, tick lists, a form, a calculator, a simulator and the small atoms around them.
   Every block type draws on both the Mac and the iPhone, from one renderer —
@@ -990,6 +1067,21 @@ fetches the document it names from the host and draws it under the text.
 - **The interactive blocks** (actions, tiles, a form, a tick list) post your tap as the next message,
   through the same path a card's button uses. Where a surface cannot send — a quoted message, a
   preview — they draw as the questions and answers instead of as dead controls.
+
+## Markdown in replies
+
+Replies render as Markdown natively on the Mac and phone and in the browser at `/app`, and the edge
+cases stay consistent across all three:
+
+- **GitHub-style alerts** — `> [!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]`
+  render as tinted callout cards with a symbol, title and body, on both app renderers and the browser.
+- **Native renderers** recognise headings with up to three leading spaces and optional closing
+  hashes, indented bullets, numbered steps and blockquotes, tab-separated markers, indented and
+  tilde-fenced code blocks (including a fence containing backticks), escaped or unmatched backticks
+  around table cells, and issue references such as `#123` as literal text.
+- **The browser's host-side Markdown** (`duned/src/web/markdown.rs`) keeps long numeric identifiers
+  literal in lists and tables, matches the same fence, list, divider and table boundary rules, and
+  keeps closing smart quotes out of link destinations.
 
 ## Excel, Word and PDF files
 
@@ -1189,9 +1281,12 @@ A bot's reply earns a notification when **that bot is not the one on screen** �
 reading has already told you. Both apps put the total waiting (bots and rooms together) on the
 Dock tile or the app icon; zero clears it.
 
-- Settings → **Notifications** (macOS) or **Settings → Replies** (iOS) has one switch and a
-  per-bot **quiet** list. A quieted bot still counts on its row and in the badge; it just never
-  buzzes. The switch is shared by the two apps, the system permission is not.
+- Settings → **Notifications** (both apps; the iOS screen heads its section **Replies**) has one
+  switch and a per-bot **quiet** list. A quieted bot still counts on its row and in the badge; it
+  just never buzzes. The switch is shared by the two apps, the system permission is not.
+- **Approval notifications can be answered from the banner.** An approval arriving while the app is
+  not active carries **Approve Once** and **Deny** actions (also on Apple Watch); answering removes
+  the notice and sends the decision.
 - **The banner wears the face you chose.** A notification's icon is the bot's own avatar rather than
   the old shape picture, drawn at whatever size the system asks for.
 - **macOS** delivers a banner as soon as the host reports the reply, even while the app is in the
@@ -1202,8 +1297,8 @@ Dock tile or the app icon; zero clears it.
 - **A relay closes that gap, and it is the only way a sideloaded build can.** Push to an app needs a
   credential for the team that signed it, and a personal or AltStore install has none. So the host
   posts the banner to an app that already holds one: install **Bark** (free, App Store), copy the
-  address it shows, and paste it into Settings → **Replies** (iOS) or Settings → **Notifications**
-  (macOS). **Send a test** proves it. From then on the host checks every bot's conversation on a
+  address it shows, and paste it into Settings → **Notifications** (both apps). **Send a test**
+  proves it. From then on the host checks every bot's conversation on a
   ~10-second timer and pushes what is new, so a locked phone gets the banner promptly instead of
   whenever iOS decides to wake the app. Nothing is sent until an address is registered; the address
   is kept per device, and the same two rules still hold — a bot is never pushed about the chat on
@@ -1218,8 +1313,11 @@ the unread counts themselves come from the host, so they survive a reinstall.
 
 While a bot is working, an iPhone shows the turn on the lock screen and in the Dynamic Island: one
 card naming the bot, what it is doing (thinking, the tool it is running, streaming the reply) and how
-long it has been running. When the turn ends the card stays and says "Done" with the first ~120
-characters of the reply.
+long it has been running. The running card ticks with the turn's own clock, names the running tool
+call in the same words as the in-chat status line, lists up to two calls behind it with a step count,
+and ending text says how long it took ("45 s", "2 min"). When the turn ends the card stays and says
+"Done · N steps" with the first ~120 characters of the reply. A pending approval switches the card to
+"Waiting for you" as soon as the request is stored; the compact island pill stays the status word only.
 
 - **It stays until you remove it.** The card is never dismissed by the app: it keeps its place in the
   Dynamic Island and on the lock screen until it is swiped away (or the system's own eight-hour limit is

@@ -425,7 +425,7 @@
         .catch(function () { /* the fallback sentence is the failure state */ });
     })();
     </script>
-        <p class="build">Web app and host: <a href="https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.39"><strong>duned 0.11.39</strong></a></p>
+        <p class="build">Web app and host: <a href="https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.70"><strong>duned 0.11.70</strong></a></p>
         <p class="fineprint">MIT licensed. The host is one container; the apps are the only thing you install on your devices.</p>
       </div>
 
@@ -467,8 +467,9 @@
       <div class="feature-list">
         <article class="feature"><span class="n">01</span><div><h3>A harness per bot</h3><p>OpenCode, Oh My Pi, OpenAI Codex or the DeepSeek harness, chosen per bot. Configure the provider and model on the host; the apps only talk to the bot.</p></div></article>
         <article class="feature"><span class="n">02</span><div><h3>Its own workspace</h3><p>Files, notes, soul and memory belong to the bot. Send a bot to another host and take all of it with you.</p></div></article>
-        <article class="feature"><span class="n">03</span><div><h3>Routines that keep going</h3><p>Schedule the recurring work, then read what it did later. Approvals and owner questions still arrive as cards while a turn runs.</p></div></article>
+        <article class="feature"><span class="n">03</span><div><h3>Routines that keep going</h3><p>Schedule the recurring work, then read what it did later. The Jobs hub gathers every bot's schedules, run history and errors in one place.</p></div></article>
         <article class="feature"><span class="n">04</span><div><h3>One conversation per bot</h3><p>No session list to tidy. Open a bot and you are exactly where you left off, on whichever device you picked up.</p></div></article>
+        <article class="feature"><span class="n">05</span><div><h3>The host in one place</h3><p>The More hub puts Jobs, token usage and cost, host status, shared tasks, workspace artifacts and settings in one searchable grid — with pins for the artifacts you keep coming back to.</p></div></article>
       </div>
 
       <p class="signin-more"><a href="docs/apps.html">How the apps connect →</a></p>
@@ -483,7 +484,7 @@
           <p class="eyebrow">The conversation</p>
           <h2>Reads like a document. Works like a console.</h2>
         </div>
-        <p>Streaming answers, markdown tables, folded tool runs and reasoning you can open. Every state word carries the turn's own timer, from the first step to the finished answer.</p>
+        <p>Streaming answers, markdown tables, folded tool runs and reasoning you can open. Find across the loaded conversation, queue messages behind a running turn on the phone, and export a chat when you need it.</p>
       </div>
 
       <div class="gallery">
@@ -515,6 +516,13 @@
           </div>
           <figcaption><b>Light when you want it</b>Eight palettes, from Midnight to Parchment.</figcaption>
         </figure>
+      </div>
+
+      <div class="feature-list">
+        <article class="feature"><span class="n">01</span><div><h3>Find in the conversation</h3><p>Case- and accent-insensitive search across the loaded chat; Search earlier pulls the next older page, and a match inside a folded tool run opens it. Quote any message or selected words.</p></div></article>
+        <article class="feature"><span class="n">02</span><div><h3>A queue behind the turn</h3><p>On the phone, messages waiting behind a running turn sit above the composer, numbered in order, with Edit, Send now and Delete.</p></div></article>
+        <article class="feature"><span class="n">03</span><div><h3>Share chat</h3><p>Export the conversation as Markdown, HTML or JSON from the phone, or share text and links into Dunebot from another app.</p></div></article>
+        <article class="feature"><span class="n">04</span><div><h3>Markdown that holds up</h3><p>Tables, nested fences, GitHub-style alerts and long numeric identifiers render correctly on the Mac, the phone and the browser.</p></div></article>
       </div>
     </div>
   </section>
@@ -551,7 +559,7 @@
       </div>
 
       <div class="feature-list">
-        <article class="feature"><span class="n">01</span><div><h3>Cards, not prose</h3><p>Approvals, task progress and email drafts are rendered as controls, with the bot's own words around them.</p></div></article>
+        <article class="feature"><span class="n">01</span><div><h3>Cards, not prose</h3><p>Approvals, task progress and email drafts are rendered as controls, with the bot's own words around them. A card choice acts silently as the bot's next instruction — never as a fake message you typed.</p></div></article>
         <article class="feature"><span class="n">02</span><div><h3>Passwords stay yours</h3><p>A credential card is filled on your device. The bot is told whether it worked — never what you typed. In the bot's own browser, the sign-in extension types it into the page for you.</p></div></article>
         <article class="feature"><span class="n">03</span><div><h3>Ask, then continue</h3><p>Answer a question mid-turn and the bot picks up where it stopped, on every device watching that bot.</p></div></article>
         <article class="feature"><span class="n">04</span><div><h3>Nothing silent</h3><p>Blocked is a state you can see in the list, on the lock screen and in the chat. A bot that needs you does not look busy.</p></div></article>
@@ -707,7 +715,8 @@
           <ul>
             <li>Add the source once, install and update from it</li>
             <li>Re-signs with your own certificate</li>
-            <li>Pair with the host's address and token</li>
+            <li>Floating bottom pill for usage, settings and the More hub</li>
+            <li>Share text and links to Dunebot from any app</li>
           </ul>
           <div class="links">
             <a href="altstore.json">AltStore source</a>
@@ -721,7 +730,7 @@
           <ul>
             <li>Drag Dunebot onto Applications</li>
             <li>Sidebar, chat and the bot's computer in one window</li>
-            <li>⌘K for the palette, / for commands, ⌘↩ to send</li>
+            <li>⌘F to find in the conversation, ⌘K for the palette, ⌘↩ to send</li>
           </ul>
           <aside class="install-warning" role="note">
             <strong>Unsigned app: read before opening</strong>
