@@ -212,6 +212,57 @@ public actor DuneCacheStore {
         return limitedChatList()
     }
 
+    // MARK: Rooms (group chats)
+
+    private var roomsURL: URL {
+        chatListURL.deletingLastPathComponent().appendingPathComponent("rooms.json")
+    }
+
+    private func roomTranscriptURL(_ roomID: String) -> URL {
+        sectionDirectory(.messages).appendingPathComponent("room-\(CacheKey.fileName(for: roomID)).json")
+    }
+
+    /// Cache the host's room roster with the same chat-list policy as bots. Reset/disable deletes it.
+    @discardableResult
+    public func storeRooms(_ rooms: [RoomSummary]) -> Bool {
+        prepare()
+        guard storedPreferences().chatListEnabled else { return false }
+        let existing: [RoomSummary]? = decode(at: roomsURL)
+        guard existing != rooms else { return false }
+        return write(rooms, to: roomsURL)
+    }
+
+    public func rooms() -> [RoomSummary]? {
+        prepare()
+        guard storedPreferences().chatListEnabled else { return nil }
+        return decode(at: roomsURL)
+    }
+
+    /// Bounded recent transcript per room under the Messages section policy.
+    @discardableResult
+    public func storeRoomMessages(_ roomID: String, messages: [RoomMessage],
+                                  latestSeq: Int) -> Bool {
+        prepare()
+        guard !roomID.isEmpty else { return false }
+        let preferences = storedPreferences()
+        guard preferences.messagesEnabled else { return false }
+        let kept = Array(messages.sorted { $0.seq < $1.seq }.suffix(200))
+        let document = CachedRoomTranscript(roomID: roomID,
+                                            savedAt: clock().timeIntervalSince1970,
+                                            latestSeq: latestSeq,
+                                            messages: kept)
+        return write(document, to: roomTranscriptURL(roomID))
+    }
+
+    public func roomMessages(_ roomID: String) -> CachedRoomTranscript? {
+        prepare()
+        guard !roomID.isEmpty, storedPreferences().messagesEnabled else { return nil }
+        guard let document: CachedRoomTranscript = decode(at: roomTranscriptURL(roomID)),
+              document.schema == CachedRoomTranscript.currentSchema,
+              document.roomID == roomID else { return nil }
+        return document
+    }
+
     // MARK: - Transcripts
 
     /// Store a chat's rows and rebuild its files/links index from them.
@@ -319,12 +370,23 @@ public actor DuneCacheStore {
             Dictionary(uniqueKeysWithValues: CacheSection.allCases.map { ($0, .zero) })
 
         if let list = chatList() {
-            sections[.chatList] = CacheUsage.SectionUse(bytes: fileSize(chatListURL),
-                                                        count: list.bots.count)
+            sections[.chatList] = CacheUsage.SectionUse(
+                bytes: fileSize(chatListURL) + (fileManager.fileExists(atPath: roomsURL.path)
+                                                ? fileSize(roomsURL) : 0),
+                count: list.bots.count)
         }
 
         var messageBytes = 0, messageCount = 0
         for url in files(in: sectionDirectory(.messages)) {
+            if let roomDocument: CachedRoomTranscript = decode(at: url) {
+                guard roomDocument.schema == CachedRoomTranscript.currentSchema else {
+                    try? fileManager.removeItem(at: url)
+                    continue
+                }
+                messageBytes += fileSize(url)
+                messageCount += roomDocument.messages.count
+                continue
+            }
             guard let document: CachedTranscript = decode(at: url) else { continue }
             guard document.schema == CachedTranscript.currentSchema else {
                 try? fileManager.removeItem(at: url)

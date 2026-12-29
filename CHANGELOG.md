@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.855
+
+- **Group chat send safety** — group messages now get a stable client event id; failed/ambiguous sends keep the draft and a scoped recoverable outbox instead of silently clearing text. Rejected sends can be retried with the same identity; timeouts are reconciled by exact event id and never auto-resent; reopening converts an in-flight send to unconfirmed.
+- **Group attachment gate** — the direct host accepts text + event_id only, so the app stops sending attachment fields it ignored or claiming uploads. The paperclip is hidden with an explanation, file-only/text+file sends are blocked without losing input, picked files are bounded and read asynchronously with visible errors.
+- **Room paging and sync** — forward paging drains with the delivered cursor instead of jumping to `latest_seq`, detects missing ranges instead of skipping them, supports backward history with anchor preservation, coalesces resets with in-flight polls, and backs off while off screen.
+- **Room navigation parity** — pushed group chats use the full-width swipe back with composer/search/rename fields protected by the G01 region, keeping the native header and single path reconciliation.
+- **Room unread and notifications** — the bell/drawer now include group rows (faces, count, preview, timestamp, direct open), empty rooms store a zero baseline, opening does not stamp unread history before load, counts drain all pages, and delayed answers cannot overwrite a cleared or newer state.
+- **Room offline cache and scope** — room roster, bounded recent transcript, drafts and outbox are cached per host/account scope; offline rooms restore with Retry now; host switches clear room state and late responses are fenced.
+- **Room lifecycle and UX** — list errors show Retry instead of “No group chats yet”; delete/create failures are surfaced and cancellable; malformed payloads fail explicitly; disbanded rooms are read-only; owner/system previews, system rows, near-bottom scroll following, New messages jump, search scope, scoped cached reactions, read-aloud stop state and 44 pt actions are in this cut.
+
 ## 0.1.854
 
 **iOS-only release.** macOS remains at 0.1.848; no Mac build is part of this cut.

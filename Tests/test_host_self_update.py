@@ -301,8 +301,8 @@ class TheAppsDrawItOnlyWhenTheHostSaysSo(unittest.TestCase):
         self.assertIn("waitingDot(!waitingBots.isEmpty || store.model.hostUpdate?.wantsAttention == true",
                       MAC_SIDEBAR)
         # Phone N02: the reply dot is unread-only; an update-only state uses a distinct amber arrow.
-        self.assertIn("waitingDot(!waitingBots.isEmpty, size: 6)", IOS_LIST)
-        self.assertIn("if waitingBots.isEmpty && updateNeedsAttention", IOS_LIST)
+        self.assertIn("waitingDot(waitingChatCount > 0, size: 6)", IOS_LIST)
+        self.assertIn("if waitingChatCount == 0 && updateNeedsAttention", IOS_LIST)
         self.assertIn("Notifications, host update available", IOS_LIST)
         self.assertIn("public var wantsAttention: Bool { phase == .available }", ROW_TYPE)
 

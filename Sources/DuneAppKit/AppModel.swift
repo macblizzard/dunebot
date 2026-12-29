@@ -1299,6 +1299,17 @@ public final class AppModel: ObservableObject {
         liveTurnLedger = LiveTurnLedger()
         liveActivityTurn = nil
         completedLiveActivityTurn = nil
+        // Group chats belong to this host/account too: forget active room, roster, badges, drafts
+        // and rename signals before any stale async answer can land.
+        roomListGeneration &+= 1
+        roomUnreadRevision.removeAll()
+        roomCountedSeq.removeAll()
+        rooms = []
+        roomUnreadCounts = [:]
+        roomReadSeq = [:]
+        activeRoom = nil
+        renameRequest = nil
+        loadRoomReadSeq()
         bots = []
         botsError = nil
         botPreviews = [:]
@@ -1386,6 +1397,12 @@ public final class AppModel: ObservableObject {
             cacheUsage = await cache.usage()
             cacheUsageMeasured = true
             lastCacheMeasure = Date()
+            let scope = storageScope
+            for key in Self.defaults.dictionaryRepresentation().keys
+            where key.hasPrefix("dunebot.roomDraft.\(scope).")
+                || key.hasPrefix("dunebot.roomOutbox.\(scope).") {
+                Self.defaults.removeObject(forKey: key)
+            }
         }
         ClientLog.note("cache reset on \(name)", level: .info, category: "cache")
     }
@@ -1799,6 +1816,7 @@ public final class AppModel: ObservableObject {
         // paints the last known bots (and the launch gate can lift) without waiting for any network
         // round trip. A failure/timeout later never clears these rows.
         await hydrateLocalRoster()
+        await hydrateCachedRooms()
         guard startAttemptIsCurrent else { return }
         // **The host, over HTTP.** `GET /v1/health` is what "connected" means: the daemon answered.
         let started = Date()
@@ -5679,9 +5697,11 @@ public final class AppModel: ObservableObject {
         // A room is read up to its own latest seq, not to a number this side invents: a mark past
         // the host's counter would hide the room's next message for good.
         for room in rooms where roomUnreadCounts[room.id] != nil {
+            roomUnreadRevision[room.id, default: 0] &+= 1
             markRoomRead(room.id, seq: room.latestSeq ?? 0)
         }
         roomUnreadCounts.removeAll()
+        roomCountedSeq.removeAll()
     }
 
     /// Marks one bot unread by hand — the dot is a reminder, not a measurement.
@@ -8065,6 +8085,8 @@ public final class AppModel: ObservableObject {
     /// Group chats, kept here rather than in a sheet's `@State`: a room is host state that outlives
     /// any window, so the list survives a closed sheet, a relaunch and the other device.
     @Published public private(set) var rooms: [RoomSummary] = []
+    /// Canonical scope string (origin+account, or hostName in tests) for per-scope local room state.
+    public var cacheScopeKey: String { storageScope }
 
     /// How many bot messages each room has that this device has not read yet.
     ///
@@ -8072,14 +8094,20 @@ public final class AppModel: ObservableObject {
     /// host's own log rather than from a socket the app is not holding.
     @Published public private(set) var roomUnreadCounts: [String: Int] = [:]
 
-    /// The high-water `seq` each room was read to, by this device, persisted per host.
+    /// The high-water `seq` each room was read to, by this device, persisted per scope.
     private var roomReadSeq: [String: Int] = [:]
+    /// Per-room revision bumped whenever read state changes locally; an in-flight unread query
+    /// with an older revision is discarded instead of overwriting a cleared/newer state.
+    private var roomUnreadRevision: [String: Int] = [:]
+    /// The delivered seq the current unread count covers; a stale/lower read mark cannot clear it.
+    private var roomCountedSeq: [String: Int] = [:]
+    /// Coalesces room list refreshes and fences late responses after a host-scope switch.
+    private var roomListGeneration = 0
 
-    private var roomReadKey: String { "dunebot.roomRead.\(hostName)" }
+    private var roomReadKey: String { "dunebot.roomRead.\(storageScope)" }
 
     private func loadRoomReadSeq() {
-        guard let raw = Self.defaults.dictionary(forKey: roomReadKey) as? [String: Int] else { return }
-        roomReadSeq = raw
+        roomReadSeq = (Self.defaults.dictionary(forKey: roomReadKey) as? [String: Int]) ?? [:]
     }
 
     private func saveRoomReadSeq() {
@@ -8103,50 +8131,104 @@ public final class AppModel: ObservableObject {
         return total
     }
 
-    /// Mark a room read up to `seq`. Called when it opens and by its own view as new lines arrive,
-    /// so reading a room can never leave a badge behind on the list.
+    /// Mark a room read up to `seq`. Opening/loading calls this with the *delivered* seq only,
+    /// never a global high-water mark that may be ahead of what this device actually loaded.
     public func markRoomRead(_ roomID: String, seq: Int) {
         guard !roomID.isEmpty else { return }
         let mark = max(seq, 0)
-        if mark > (roomReadSeq[roomID] ?? 0) {
+        // Zero is a real baseline: storing it lets the first reply after an empty room badge.
+        if roomReadSeq[roomID] == nil || mark > roomReadSeq[roomID]! {
             roomReadSeq[roomID] = mark
             saveRoomReadSeq()
         }
-        if roomUnreadCounts[roomID] != nil { roomUnreadCounts[roomID] = nil }
+        let covered = roomCountedSeq[roomID] ?? 0
+        if roomUnreadCounts[roomID] != nil, mark >= covered {
+            roomUnreadCounts[roomID] = nil
+            roomCountedSeq[roomID] = nil
+        }
+        roomUnreadRevision[roomID, default: 0] &+= 1
     }
 
     public func markRoomRead(_ room: RoomSummary) {
+        // Summary-only read is used by explicit mark-all, not by opening a room before load.
         markRoomRead(room.id, seq: room.latestSeq ?? 0)
+    }
+
+    /// Hydrate the cached group roster for this scope before/while the network answers.
+    public func hydrateCachedRooms() async {
+        let cache = diskCache
+        let generation = cacheGeneration
+        guard let cached = await cache.rooms() else { return }
+        guard cache === diskCache, generation == cacheGeneration, rooms.isEmpty else { return }
+        rooms = cached
     }
 
     /// Count what the bots said in each room after this device's mark.
     ///
-    /// `groups.list` reports each room's `latest_seq` but not how much of it is news, so the count
-    /// comes from the room's own log — and only for rooms that moved since the mark, which makes an
-    /// idle list cost zero extra requests. A room this device has never opened is seeded rather
-    /// than badged, exactly like a bot on first launch: its history is not unread.
+    /// Drains pages with the *delivered* cursor, associates counts with the revision and scope that
+    /// produced them, and never lets a delayed answer overwrite a room that was read or changed in
+    /// the meantime. System notices are not replies and are not counted.
     public func refreshRoomUnread(in list: [RoomSummary]) async {
+        let scope = storageScope
+        let cacheGenerationAtStart = cacheGeneration
         let known = Set(list.map(\.id))
         roomUnreadCounts = roomUnreadCounts.filter { known.contains($0.key) }
+        roomCountedSeq = roomCountedSeq.filter { known.contains($0.key) }
 
         for room in list {
+            if Task.isCancelled { return }
             let latest = room.latestSeq ?? 0
             guard let mark = roomReadSeq[room.id] else {
                 markRoomRead(room.id, seq: latest)
                 continue
             }
             guard latest > mark else {
-                if roomUnreadCounts[room.id] != nil { roomUnreadCounts[room.id] = nil }
+                if let counted = roomCountedSeq[room.id], counted > mark {
+                    // A newer count covers events past this stale summary; keep it until read.
+                    continue
+                }
+                if roomUnreadCounts[room.id] != nil {
+                    roomUnreadCounts[room.id] = nil
+                    roomCountedSeq[room.id] = nil
+                }
                 continue
             }
+            let revisionAtStart = roomUnreadRevision[room.id] ?? 0
             do {
-                let page = try await client.roomPage(room.id, since: mark)
-                let fresh = page.messages.filter { !$0.isOwner && $0.seq > mark }
-                if fresh.isEmpty {
-                    // Only the owner spoke (or only bookkeeping moved the seq): nothing to badge.
-                    markRoomRead(room.id, seq: max(latest, page.latestSeq))
-                } else {
-                    roomUnreadCounts[room.id] = fresh.count
+                var cursor = mark
+                var fresh = 0
+                var delivered = mark
+                var pages = 0
+                while pages < 60, !Task.isCancelled {
+                    let page = try await client.roomPage(room.id, since: cursor, before: nil, limit: 200)
+                    guard scope == storageScope, cacheGenerationAtStart == cacheGeneration,
+                          (roomUnreadRevision[room.id] ?? 0) == revisionAtStart else { return }
+                    let sorted = page.messages.filter { $0.seq > cursor }.sorted { $0.seq < $1.seq }
+                    if sorted.isEmpty {
+                        if page.latestSeq > cursor {
+                            // Do not skip an unseen range; keep the last valid state.
+                            return
+                        }
+                        break
+                    }
+                    if cursor > 0, sorted.first!.seq > cursor + 1 {
+                        // A gap before this page is not ours to skip.
+                        return
+                    }
+                    fresh += sorted.filter { $0.isBot }.count
+                    delivered = sorted.last!.seq
+                    cursor = delivered
+                    pages += 1
+                    if page.latestSeq <= delivered { break }
+                }
+                guard scope == storageScope, cacheGenerationAtStart == cacheGeneration,
+                      (roomUnreadRevision[room.id] ?? 0) == revisionAtStart else { return }
+                if fresh > 0 {
+                    roomUnreadCounts[room.id] = fresh
+                    roomCountedSeq[room.id] = delivered
+                } else if delivered > (roomReadSeq[room.id] ?? mark) {
+                    // Only the owner spoke / system notices: advance covered cursor without badge.
+                    markRoomRead(room.id, seq: delivered)
                 }
             } catch {
                 ClientLog.note("room \(room.id): unread read failed: \(error.localizedDescription)",
@@ -8155,117 +8237,172 @@ public final class AppModel: ObservableObject {
         }
     }
 
-    /// The room on screen, if any. A room and a bot share the one conversation pane — opening a
-    /// room is not a window, it is the same place a bot's chat appears, so Escape/back and the pane
-    /// behave identically for both.
     @Published public var activeRoom: RoomSummary?
 
-    /// Bumped by ⌘R. The pane that is on screen watches this instead of owning a timer.
     @Published public private(set) var refreshTick = 0
 
-    /// Ask whatever chat is on screen to re-read itself from the host.
     public func requestRefresh() { refreshTick += 1 }
 
-    /// Show a room in the conversation pane, and remember it so the pane can be re-created.
-    ///
-    /// Opening is reading: the room's mark moves to its newest line the moment it is on screen, so
-    /// the list cannot keep badging a chat the user is looking at.
+    /// Show a room in the conversation pane. Opening itself does NOT mark the summary's latest seq
+    /// read: only delivered rows confirmed by the room view advance the frontier.
     public func openRoom(_ room: RoomSummary) {
         activeRoom = room
-        markRoomRead(room)
     }
 
-    /// Leave the room; the pane falls back to the selected bot.
     public func closeRoom() {
         activeRoom = nil
     }
 
-    /// Re-read the host's room list. Cheap (one call, a handful of rooms) and safe to spam.
-    ///
-    /// The unread sweep rides along: a room list is only worth showing if it says what is waiting
-    /// in each room, and both halves come from the same host read.
+    /// Re-read the host's room list, cache it, and refresh unread counts. Late answers from an old
+    /// scope/generation are dropped.
     public func refreshRooms() async {
+        let scope = storageScope
+        let generation = cacheGeneration
+        let cache = diskCache
+        let listGeneration = roomListGeneration
         do {
             let list = try await client.rooms()
+            guard scope == storageScope, generation == cacheGeneration,
+                  listGeneration == roomListGeneration else { return }
             rooms = list
+            await cache.storeRooms(list)
             await refreshRoomUnread(in: list)
         } catch {
-            // A stale list beats an empty one — but the log remembers why it is stale.
-            ClientLog.note("rooms.list failed: \(error.localizedDescription)",
-                           level: .warning, category: "rooms")
+            if scope == storageScope, generation == cacheGeneration {
+                ClientLog.note("rooms.list failed: \(error.localizedDescription)",
+                               level: .warning, category: "rooms")
+            }
         }
     }
 
-    /// Open a room and put it at the top of the list immediately, without waiting for a re-read.
     @discardableResult
     public func createRoom(name: String, members: [String]) async throws -> RoomSummary {
         try requireRemoteAction()
+        let scope = storageScope
+        let generation = cacheGeneration
         let room = try await client.createRoom(name: name, members: members)
+        guard scope == storageScope, generation == cacheGeneration else { return room }
         rooms.removeAll { $0.id == room.id }
         rooms.insert(room, at: 0)
         await refreshRooms()
         return room
     }
 
-    /// The room a list's long-press menu asked to rename, by id.
-    ///
-    /// Rename has exactly one entry point — the row's context menu on both platforms — so neither
-    /// the room's toolbar nor its header carries a Rename button. The list names a room here and
-    /// opens it; the room's own view opens its field and clears this value.
     @Published public var renameRequest: String?
 
-    /// Ask a room to show its rename field (the row's context menu, not a button in the room).
     public func requestRename(_ roomID: String) { renameRequest = roomID }
 
-    /// Rename a room on the host, then here.
     public func renameRoom(_ roomID: String, to name: String) async throws {
         try requireRemoteAction()
+        let scope = storageScope
+        let generation = cacheGeneration
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         try await client.renameRoom(roomID, name: trimmed)
+        guard scope == storageScope, generation == cacheGeneration else { return }
         if let index = rooms.firstIndex(where: { $0.id == roomID }) {
             let old = rooms[index]
             rooms[index] = RoomSummary(id: old.id, name: trimmed, members: old.members,
                                        updatedAt: old.updatedAt, latestSeq: old.latestSeq,
                                        lastSpeaker: old.lastSpeaker, lastFromOwner: old.lastFromOwner,
-                                       lastText: old.lastText, lastAt: old.lastAt)
+                                       lastText: old.lastText, lastAt: old.lastAt,
+                                       supportsAttachments: old.supportsAttachments,
+                                       disbanded: old.disbanded)
         }
         if activeRoom?.id == roomID { activeRoom = rooms.first { $0.id == roomID } }
         await refreshRooms()
     }
 
-    /// Remove a room from the host, then from the list.
     public func disbandRoom(_ roomID: String) async throws {
         try requireRemoteAction()
+        let scope = storageScope
+        let generation = cacheGeneration
         try await client.disbandRoom(roomID)
+        guard scope == storageScope, generation == cacheGeneration else { return }
         rooms.removeAll { $0.id == roomID }
+        if activeRoom?.id == roomID { activeRoom = nil }
+        roomUnreadCounts[roomID] = nil
+        roomCountedSeq[roomID] = nil
+        roomUnreadRevision[roomID, default: 0] &+= 1
+        await diskCache.storeRooms(rooms)
     }
 
-    /// Rooms this host hosts, newest first.
-    public func groupChats() async throws -> [RoomSummary] { try await client.rooms() }
+    /// Rooms this host hosts, newest first. Falls back to the cached roster when offline.
+    public func groupChats() async throws -> [RoomSummary] {
+        let scope = storageScope
+        let generation = cacheGeneration
+        do {
+            let list = try await client.rooms()
+            guard scope == storageScope, generation == cacheGeneration else { return list }
+            rooms = list
+            await diskCache.storeRooms(list)
+            return list
+        } catch {
+            if scope == storageScope, generation == cacheGeneration, !rooms.isEmpty {
+                return rooms
+            }
+            throw error
+        }
+    }
 
-    /// Open a room with the bots the owner picked.
     @discardableResult
     public func startGroupChat(name: String, members: [String]) async throws -> RoomSummary {
         try await createRoom(name: name, members: members)
     }
 
-    /// One page of a room's conversation.
-    public func roomPage(_ roomID: String, since: Int?) async throws -> RoomPage {
-        try await client.roomPage(roomID, since: since)
+    /// One page of a room's conversation (forward delta, backward history, or newest tail).
+    public func roomPage(_ roomID: String, since: Int?, before: Int? = nil,
+                         limit: Int = 200) async throws -> RoomPage {
+        let scope = storageScope
+        let generation = cacheGeneration
+        let page = try await client.roomPage(roomID, since: since, before: before, limit: limit)
+        guard scope == storageScope, generation == cacheGeneration else {
+            throw RoomFailure.unreadable
+        }
+        return page
     }
 
-    /// Say something in a room; `@bot` names who should answer.
+    public func roomPage(_ roomID: String, since: Int?) async throws -> RoomPage {
+        try await roomPage(roomID, since: since, before: nil, limit: 200)
+    }
+
+    /// Cached recent room transcript for offline/read-only restore; respects cache policy.
+    public func cachedRoomPage(_ roomID: String) async -> (page: RoomPage, savedAt: Date)? {
+        let cache = diskCache
+        let generation = cacheGeneration
+        guard let doc = await cache.roomMessages(roomID),
+              cache === diskCache, generation == cacheGeneration else { return nil }
+        return (RoomPage(messages: doc.messages, latestSeq: doc.latestSeq),
+                Date(timeIntervalSince1970: doc.savedAt))
+    }
+
+    public func cacheRoomPage(_ roomID: String, page: RoomPage) async {
+        let cache = diskCache
+        let generation = cacheGeneration
+        guard cache === diskCache, generation == cacheGeneration else { return }
+        await cache.storeRoomMessages(roomID, messages: page.messages,
+                                      latestSeq: page.latestSeq)
+    }
+
     public func sendRoomMessage(_ roomID: String, text: String) async throws {
         try requireRemoteAction()
-        try await client.sendRoomMessage(roomID, text: text)
+        try await client.sendRoomMessage(roomID, text: text, eventID: "")
     }
 
-    /// The same, with files: the host stores them and the message carries their paths.
+    public func sendRoomMessage(_ roomID: String, text: String, eventID: String) async throws {
+        try requireRemoteAction()
+        try await client.sendRoomMessage(roomID, text: text, eventID: eventID)
+    }
+
+    /// The same, with files. Attachments are gated by host capability; direct host rejects them.
     public func sendRoomMessage(_ roomID: String, text: String,
                                 attachments: [RoomAttachment]) async throws {
         try requireRemoteAction()
-        try await client.sendRoomMessage(roomID, text: text, attachments: attachments)
+        guard !attachments.isEmpty else {
+            try await client.sendRoomMessage(roomID, text: text, eventID: "")
+            return
+        }
+        throw RoomFailure.unsupportedAttachments
     }
 
     // MARK: Latency

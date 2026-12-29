@@ -160,6 +160,12 @@ struct BotListScreen: View {
     /// The bell's list: the model's own unread state, the roster's names, the preview cache's lines
     /// and the face store's avatars — the same four inputs the Mac's popover reads, in the same
     /// order. No second counter: a row here and a badge on the list can never disagree.
+    private var waitingRooms: [WaitingRoom] {
+        WaitingBots.roomRows(rooms: model.rooms,
+                             counts: model.roomUnreadCounts,
+                             faces: app.botFaces.mapValues { $0.raw })
+    }
+
     private var waitingBots: [WaitingBot] {
         WaitingBots.rows(unread: model.unreadBots,
                          counts: model.unreadCounts,
@@ -290,8 +296,13 @@ struct BotListScreen: View {
                 guard let room = pendingRoomDelete else { return }
                 pendingRoomDelete = nil
                 Task {
-                    try? await model.disbandRoom(room.id)
-                    await model.refreshRooms()
+                    do {
+                        try await model.disbandRoom(room.id)
+                        categoryError = nil
+                        await model.refreshRooms()
+                    } catch {
+                        categoryError = "Could not delete \(room.name): \(error.localizedDescription)"
+                    }
                 }
             }
             .duneFocusQuiet()
@@ -340,9 +351,18 @@ struct BotListScreen: View {
                 room: room,
                 icons: app.botFaces,
                 load: { roomID, since in try await model.roomPage(roomID, since: since) },
+                loadOlder: { roomID, before in
+                    try await model.roomPage(roomID, since: nil, before: before, limit: 200)
+                },
+                loadCached: { roomID in await model.cachedRoomPage(roomID) },
+                storeCached: { roomID, page in await model.cacheRoomPage(roomID, page: page) },
                 send: { roomID, text, files in
                     try await model.sendRoomMessage(roomID, text: text, attachments: files)
                 },
+                sendIdentified: { roomID, text, eventID in
+                    try await model.sendRoomMessage(roomID, text: text, eventID: eventID)
+                },
+                storageScope: model.cacheScopeKey,
                 onActivity: { Task { await model.refreshRooms() } },
                 onLatestSeq: { model.markRoomRead(room.id, seq: $0) },
                 onRename: { name in try await model.renameRoom(room.id, to: name) },
@@ -422,12 +442,19 @@ struct BotListScreen: View {
                 .presentationDetents([.medium, .large])
         case .waiting:
             WaitingBotsInbox(bots: waitingBots,
+                             rooms: waitingRooms,
                              hostUpdate: model.hostUpdate,
                              onOpen: { botID in
                                  route = nil
                                  model.markBotRead(botID)
                                  if let bot = model.bots.first(where: { $0.id == botID }) {
                                      openBot(bot)
+                                 }
+                             },
+                             onOpenRoom: { roomID in
+                                 route = nil
+                                 if let room = model.rooms.first(where: { $0.id == roomID }) {
+                                     open(room)
                                  }
                              },
                              onUpdateHost: {
@@ -445,7 +472,8 @@ struct BotListScreen: View {
             // measurement.
             .presentationDetents([.height(WaitingBotsInbox.sheetHeight(for: waitingBots.count,
                                                                       hostUpdate: model.hostUpdate != nil,
-                                                                      markAllRead: true))])
+                                                                      markAllRead: true,
+                                                                      rooms: waitingRooms.count))])
         case .startGroupChat:
             StartGroupChatSheet(
                 bots: model.bots,
@@ -776,8 +804,8 @@ struct BotListScreen: View {
     /// Open a room the one way the list opens rooms: pushed by the app, or covered by this screen
     /// when it is on its own.
     private func open(_ room: RoomSummary) {
-        // Reading it counts as read: the badge clears now, not when the list next refreshes.
-        model.markRoomRead(room)
+        // Do NOT mark the summary's latest_seq read here: the room view advances the frontier only
+        // after it has actually loaded/delivered rows (pagination gaps stay unread).
         if let onOpenRoom { onOpenRoom(room) } else { openRoom = room }
     }
 
@@ -1373,12 +1401,14 @@ struct BotListScreen: View {
 
     private var updateNeedsAttention: Bool { model.hostUpdate?.wantsAttention == true }
 
+    private var waitingChatCount: Int { waitingBots.count + waitingRooms.count }
+
     private var notificationsAccessibilityLabel: String {
-        if !waitingBots.isEmpty {
-            let replies = "\(waitingBots.count) unread \(waitingBots.count == 1 ? "reply" : "replies")"
+        if waitingChatCount > 0 {
+            let chats = "\(waitingChatCount) unread \(waitingChatCount == 1 ? "chat" : "chats")"
             return updateNeedsAttention
-                ? "Notifications, \(replies), host update available"
-                : "Notifications, \(replies)"
+                ? "Notifications, \(chats), host update available"
+                : "Notifications, \(chats)"
         }
         return updateNeedsAttention ? "Notifications, host update available" : "Notifications, nothing waiting"
     }
@@ -1390,9 +1420,9 @@ struct BotListScreen: View {
             Image(systemName: "bell")
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(Tokens.textPrimary)
-                .waitingDot(!waitingBots.isEmpty, size: 6)
+                .waitingDot(waitingChatCount > 0, size: 6)
                 .overlay(alignment: .topTrailing) {
-                    if waitingBots.isEmpty && updateNeedsAttention {
+                    if waitingChatCount == 0 && updateNeedsAttention {
                         Image(systemName: "arrow.down.circle.fill")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Tokens.warning)

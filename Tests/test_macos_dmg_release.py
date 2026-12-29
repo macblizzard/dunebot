@@ -64,8 +64,8 @@ class TheDownloadDoesNotStall(unittest.TestCase):
                       "a fresh single commit each release, or the repo gains 7 MB per version")
 
     def test_the_docs_point_to_the_app_release(self) -> None:
-        self.assertIn("github.com/macblizzard/dunebot-releases/releases/latest", DOCS)
-        self.assertIn("Dunebot-macOS-<version>.dmg", DOCS)
+        self.assertIn("github.com/macblizzard/dunebot-releases/releases/tag/v0.1.848", DOCS)
+        self.assertIn("Dunebot-macOS-0.1.848.dmg", DOCS)
 
 
 class TheReleaseCarriesIt(unittest.TestCase):
@@ -90,7 +90,7 @@ class TheReleaseCarriesIt(unittest.TestCase):
 
 class TheDocsSaySo(unittest.TestCase):
     def test_the_mac_instructions_lead_with_the_image(self) -> None:
-        self.assertIn("Dunebot-macOS-<version>.dmg", DOCS)
+        self.assertIn("Dunebot-macOS-0.1.848.dmg", DOCS)
 
     def test_the_quarantine_command_is_written_out(self) -> None:
         # An unsigned app that will not open is the first thing a Mac user hits; the command that

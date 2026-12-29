@@ -154,7 +154,7 @@ class TheGroupComposerIsQuietToo(unittest.TestCase):
             "/// The files waiting to go", 1)[0]
 
     def group_call(self) -> str:
-        return self.composer_body().split("Composer(text: $draft,", 1)[1].split("onAttach:", 1)[0]
+        return self.composer_body().split("Composer(text: $session.draft,", 1)[1].split("onAttach:", 1)[0]
 
     def test_the_room_builds_no_hint_string(self) -> None:
         # No hint line, and none of the keyboard glyphs that carried one, anywhere in the room view.

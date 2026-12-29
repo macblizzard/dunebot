@@ -17,7 +17,7 @@ def between(text: str, start: str, end: str) -> str:
 
 MODEL = read("Sources", "DuneAppKit", "AppModel.swift")
 POLICY = read("Sources", "DuneKit", "ComposerGesturePolicy.swift")
-REGION = read("Apps", "DuneMobile", "Views", "ComposerGestureRegion.swift")
+REGION = read("Sources", "DuneUI", "ComposerGestureRegion.swift")
 POP = read("Apps", "DuneMobile", "Views", "PopGestureEnabler.swift")
 SCREEN = read("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
 RENDER = read("Sources", "DuneUI", "MarkdownPreviewText.swift")
@@ -40,7 +40,7 @@ class G01ComposerGestureIsolation(unittest.TestCase):
 
     def test_protected_region_is_live_non_interactive_geometry_in_host_space(self) -> None:
         region = REGION
-        self.assertIn("final class ComposerGestureRegionView: UIView", region)
+        self.assertIn("public final class ComposerGestureRegionView: UIView", region)
         self.assertIn("isUserInteractionEnabled = false", region)
         self.assertIn("isAccessibilityElement = false", region)
         self.assertIn("override func didMoveToWindow()", region)

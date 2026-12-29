@@ -33,6 +33,7 @@ public struct StartGroupChatSheet: View {
     @State private var picked: [String] = []
     @State private var busy = false
     @State private var failure: String?
+    @State private var createTask: Task<Void, Never>?
 
     public init(bots: [Bot], icons: [String: BotFaceChoice],
                 onCreate: @escaping (String, [String]) async throws -> RoomSummary,
@@ -88,12 +89,22 @@ public struct StartGroupChatSheet: View {
             .inlineSheetTitle()
             .sheetSizing(minWidth: 420, minHeight: 520)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.duneFocusQuiet() }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        createTask?.cancel()
+                        createTask = nil
+                        dismiss()
+                    }
+                    .duneFocusQuiet()
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     if busy { ProgressView() } else {
-                        Button("Start") { Task { await create() } }
-                            .disabled(!(2...6).contains(picked.count))
-                            .duneFocusQuiet()
+                        Button("Start") {
+                            guard !busy else { return }
+                            createTask = Task { await create() }
+                        }
+                        .disabled(!(2...6).contains(picked.count))
+                        .duneFocusQuiet()
                     }
                 }
             }
@@ -134,16 +145,21 @@ public struct StartGroupChatSheet: View {
     }
 
     private func create() async {
+        guard !busy else { return }
         busy = true
         failure = nil
+        defer { busy = false; createTask = nil }
         do {
             let room = try await onCreate(name.trimmingCharacters(in: .whitespacesAndNewlines), picked)
+            guard !Task.isCancelled else { return }
             dismiss()
             onCreated(room)
+        } catch is CancellationError {
+            return
         } catch {
+            guard !Task.isCancelled else { return }
             failure = error.localizedDescription
         }
-        busy = false
     }
 }
 
@@ -159,6 +175,7 @@ public struct GroupChatsSheet: View {
     @State private var rooms: [RoomSummary] = []
     @State private var loading = true
     @State private var failure: String?
+    @State private var reloadToken = 0
 
     public init(load: @escaping () async throws -> [RoomSummary],
                 onOpen: @escaping (RoomSummary) -> Void,
@@ -171,8 +188,26 @@ public struct GroupChatsSheet: View {
     public var body: some View {
         NavigationStack {
             Group {
-                if loading {
+                if loading && rooms.isEmpty {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let failure, rooms.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 24))
+                            .foregroundStyle(Tokens.warning)
+                        Text("Could not load group chats")
+                            .font(TypeScale.font(TypeScale.lg, weight: .medium))
+                            .foregroundStyle(Tokens.textPrimary)
+                        Text(failure)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textMuted)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 28)
+                        Button("Retry now") { reloadToken += 1 }
+                            .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                            .duneFocusQuiet()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if rooms.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "person.3")
@@ -184,6 +219,19 @@ public struct GroupChatsSheet: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
+                    if let failure {
+                        HStack(spacing: 6) {
+                            Text(failure)
+                                .font(TypeScale.font(TypeScale.caption))
+                                .foregroundStyle(Tokens.textMuted)
+                            Spacer(minLength: 4)
+                            Button("Retry now") { reloadToken += 1 }
+                                .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                                .duneFocusQuiet()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                    }
                     List(rooms) { room in
                         Button {
                             dismiss()
@@ -228,8 +276,19 @@ public struct GroupChatsSheet: View {
                     .duneFocusQuiet()
                 }
             }
-            .task {
-                do { rooms = try await load() } catch { failure = error.localizedDescription }
+            .task(id: reloadToken) {
+                loading = rooms.isEmpty
+                do {
+                    let loaded = try await load()
+                    guard !Task.isCancelled else { return }
+                    rooms = loaded
+                    failure = nil
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failure = error.localizedDescription
+                }
                 loading = false
             }
         }
@@ -259,7 +318,12 @@ public struct RoomChatView: View {
     private let presentation: Presentation
     private let icons: [String: BotFaceChoice]
     private let load: (String, Int?) async throws -> RoomPage
+    private let loadOlder: ((String, Int) async throws -> RoomPage)?
+    private let loadCached: ((String) async -> (page: RoomPage, savedAt: Date)?)?
+    private let storeCached: ((String, RoomPage) async -> Void)?
     private let send: (String, String, [RoomAttachment]) async throws -> Void
+    private let sendIdentified: ((String, String, String) async throws -> Void)?
+    private let storageScope: String
     /// Called after the newest message arrives, so the list row behind this window keeps up.
     private let onActivity: (() -> Void)?
     /// The room's high-water `seq`, reported whenever it moves. The model turns it into the
@@ -293,13 +357,18 @@ public struct RoomChatView: View {
     /// for the same reason a list row does: the speaker's colour is its avatar's, not only the one
     /// `icons` remembers.
     @Environment(\.botAvatars) private var avatarLibrary
-    @State private var messages: [RoomMessage] = []
-    @State private var draft = ""
-    @State private var latestSeq = 0
-    @State private var loading = true
-    @State private var sending = false
+    @StateObject private var session: RoomChatSession
     @State private var failure: String?
     @State private var mentionQuery: String?
+    @State private var speakingSeq: Int?
+    @State private var readTask: Task<Void, Never>?
+    @State private var reactionMap: [String: String] = [:]
+    @State private var viewportHeight: CGFloat = 0
+    @State private var contentBottomY: CGFloat = 0
+    @State private var nearBottom = true
+    @State private var hasNewBelow = false
+    @State private var pendingFilesUnsupported = false
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var findOpen = false
     /// Files picked but not yet sent: the same bargain a bot's composer makes.
@@ -323,10 +392,16 @@ public struct RoomChatView: View {
     @State private var reactingSeq: Int?
     private static let reactionEmoji = ["👍", "❤️", "😂", "😮", "😢", "🎉"]
 
+    @MainActor
     public init(room: RoomSummary, icons: [String: BotFaceChoice],
                 presentation: Presentation = .sheet,
                 load: @escaping (String, Int?) async throws -> RoomPage,
+                loadOlder: ((String, Int) async throws -> RoomPage)? = nil,
+                loadCached: ((String) async -> (page: RoomPage, savedAt: Date)?)? = nil,
+                storeCached: ((String, RoomPage) async -> Void)? = nil,
                 send: @escaping (String, String, [RoomAttachment]) async throws -> Void,
+                sendIdentified: ((String, String, String) async throws -> Void)? = nil,
+                storageScope: String = "default",
                 onActivity: (() -> Void)? = nil,
                 onLatestSeq: ((Int) -> Void)? = nil,
                 onClose: (() -> Void)? = nil,
@@ -342,7 +417,37 @@ public struct RoomChatView: View {
         self.presentation = presentation
         self.icons = icons
         self.load = load
+        self.loadOlder = loadOlder
+        self.loadCached = loadCached
+        self.storeCached = storeCached
         self.send = send
+        self.sendIdentified = sendIdentified
+        self.storageScope = storageScope
+        let roomID = room.id
+        let scope = storageScope
+        let oldSend = send
+        let idSend = sendIdentified
+        let older = loadOlder
+        let cachedLoad = loadCached
+        let cachedStore = storeCached
+        _session = StateObject(wrappedValue: RoomChatSession(
+            roomID: roomID,
+            scope: scope,
+            supportsAttachments: room.supportsAttachments,
+            readOnly: room.disbanded,
+            load: { id, since, before, _ in
+                if let before, let older { return try await older(id, before) }
+                return try await load(id, since)
+            },
+            loadOlder: older,
+            loadCached: cachedLoad.map { loader in { await loader(roomID) } },
+            storeCache: cachedStore.map { storer in { page in await storer(roomID, page) } },
+            send: { id, text, eventID in
+                if let idSend { try await idSend(id, text, eventID) }
+                else { try await oldSend(id, text, []) }
+            },
+            onLatestSeq: onLatestSeq,
+            onActivity: onActivity))
         self.onActivity = onActivity
         self.onLatestSeq = onLatestSeq
         self.onClose = onClose
@@ -360,7 +465,15 @@ public struct RoomChatView: View {
         chrome
             // A long press on the row names this room: open with the field up, or flip to it if
             // the room is already the one on screen (the Mac's sidebar can name the open room).
-            .onAppear { consumeRenameSignal() }
+            .onAppear {
+                consumeRenameSignal()
+                loadReactions()
+            }
+            .onDisappear {
+                readTask?.cancel()
+                readTask = nil
+                speakingSeq = nil
+            }
             .onChange(of: renameSignal.wrappedValue) { _, _ in consumeRenameSignal() }
     }
 
@@ -471,8 +584,8 @@ public struct RoomChatView: View {
 
             Spacer(minLength: 8)
 
-            if sending {
-                StatusChip("running", tone: .success, showsDot: true, size: .small)
+            if session.sending {
+                StatusChip("sending", tone: .success, showsDot: true, size: .small)
             }
 
             DuneIconButton(findOpen ? "xmark" : "magnifyingglass",
@@ -507,7 +620,7 @@ public struct RoomChatView: View {
     /// "3 bots · 12 messages" — the two facts a room's header can know without asking the host.
     private var subtitle: String {
         let bots = room.members.count == 1 ? "1 bot" : "\(room.members.count) bots"
-        let said = messages.filter { !$0.isOwner }.count
+        let said = session.messages.filter { $0.isBot }.count
         guard said > 0 else { return bots }
         return "\(bots) · \(said) repl\(said == 1 ? "y" : "ies")"
     }
@@ -543,6 +656,9 @@ public struct RoomChatView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 7)
             .background(Tokens.surface)
+            #if os(iOS)
+            .background(ComposerGestureRegion().allowsHitTesting(false))
+            #endif
             Hairline(color: Tokens.border)
         }
     }
@@ -578,19 +694,35 @@ public struct RoomChatView: View {
                     TextField("Find in this group chat", text: $findQuery)
                         .font(TypeScale.font(TypeScale.sm))
                         .textFieldStyle(.plain)
-                    Text("\(visibleMessages.count) of \(messages.count)")
+                    Text("\(visibleMessages.count) of \(session.messages.count) loaded")
                         .font(TypeScale.font(TypeScale.micro))
                         .foregroundStyle(Tokens.textTertiary)
                         .monospacedDigit()
                 }
                 .padding(.horizontal, Geometry.chatGutter)
                 .padding(.vertical, 7)
+                #if os(iOS)
+                .background(ComposerGestureRegion().allowsHitTesting(false))
+                #endif
                 Hairline(color: Tokens.border)
+            }
+
+            if session.readOnly {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10))
+                    Text("This group was disbanded. History stays readable; sending is disabled.")
+                        .font(TypeScale.font(TypeScale.caption))
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Tokens.textMuted)
+                .padding(.horizontal, Geometry.chatGutter)
+                .padding(.vertical, 7)
+                .background(Tokens.surface)
             }
 
             ZStack(alignment: .top) {
                 transcript
-
                 roster
             }
 
@@ -612,10 +744,24 @@ public struct RoomChatView: View {
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
             photoItem = nil
+            guard room.supportsAttachments, !session.readOnly else {
+                failure = RoomFailure.unsupportedAttachments.localizedDescription
+                return
+            }
             Task {
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    pendingFiles.append(RoomAttachment(name: "photo-\(Int(Date().timeIntervalSince1970)).jpg",
-                                                       data: data, isImage: true))
+                do {
+                    if let data = try await item.loadTransferable(type: Data.self) {
+                        guard data.count <= Self.maxAttachmentBytes else {
+                            failure = "That file is larger than the 8 MB group attachment limit."
+                            return
+                        }
+                        pendingFiles.append(RoomAttachment(name: "photo-\(Int(Date().timeIntervalSince1970)).jpg",
+                                                           data: data, isImage: true))
+                    } else {
+                        failure = "The picked photo could not be read."
+                    }
+                } catch {
+                    failure = "The picked photo could not be read: \(error.localizedDescription)"
                 }
             }
         }
@@ -623,16 +769,27 @@ public struct RoomChatView: View {
         .fileImporter(isPresented: $showingImporter,
                       allowedContentTypes: [.item],
                       allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            pendingFiles.append(contentsOf: urls.compactMap(load))
+            switch result {
+            case .success(let urls):
+                guard room.supportsAttachments, !session.readOnly else {
+                    failure = RoomFailure.unsupportedAttachments.localizedDescription
+                    return
+                }
+                Task { await loadFiles(urls) }
+            case .failure(let error):
+                failure = "File picker: \(error.localizedDescription)"
+            }
         }
-        .task { await poll() }
-        .onChange(of: refreshSignal) { _, _ in
-            // ⌘R: re-read the whole log, not just the delta — the point of asking is that the
-            // window might be showing something older than the host has.
-            Task { await refresh(reset: true) }
+        .task { await session.run() }
+        .task(id: refreshSignal) {
+            if refreshSignal > 0 { await session.sync(reset: true) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            session.setActive(phase == .active)
         }
     }
+
+    private static let maxAttachmentBytes = 8 * 1024 * 1024
 
     /// Who is in the room, always visible: a group chat's whole point is that several bots answer.
     private var roster: some View {
@@ -654,45 +811,172 @@ public struct RoomChatView: View {
     }
 
     private var transcript: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    if loading {
-                        ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
-                    }
-                    ForEach(visibleMessages) { message in
-                        bubble(message)
-                            .id(message.seq)
-                    }
-                    if sending {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Sent — the bots named in the message are answering")
-                                .font(TypeScale.font(TypeScale.caption))
-                                .foregroundStyle(Tokens.textTertiary)
+        GeometryReader { outer in
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if session.hasOlder {
+                            Button {
+                                Task { @MainActor in
+                                    let anchor = session.messages.first?.seq
+                                    await session.loadOlder()
+                                    if let anchor {
+                                        await Task.yield()
+                                        proxy.scrollTo(anchor, anchor: .top)
+                                    }
+                                }
+                            } label: {
+                                if session.loadingOlder { ProgressView().controlSize(.small) }
+                                else { Text("Load earlier messages") }
+                            }
+                            .font(TypeScale.font(TypeScale.caption))
+                            .frame(maxWidth: .infinity)
+                            .duneFocusQuiet()
                         }
-                        .padding(.horizontal, 4)
-                        .id("pending")
+                        if let cachedAt = session.cachedAt, session.failure != nil {
+                            HStack(spacing: 6) {
+                                Image(systemName: "wifi.slash")
+                                Text("Showing saved messages from \(RelativeTime.stamp(cachedAt))")
+                                Spacer(minLength: 4)
+                                Button("Retry now") { Task { await session.sync(reset: true) } }
+                                    .foregroundStyle(Tokens.accentText)
+                                    .duneFocusQuiet()
+                            }
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textMuted)
+                            .padding(.horizontal, 4)
+                        }
+                        if session.loading && session.messages.isEmpty {
+                            ProgressView().frame(maxWidth: .infinity).padding(.top, 30)
+                        } else if session.messages.isEmpty {
+                            if let failure {
+                                VStack(spacing: 8) {
+                                    Image(systemName: "exclamationmark.triangle")
+                                        .foregroundStyle(Tokens.warning)
+                                    Text("Could not load this group")
+                                        .font(TypeScale.font(TypeScale.md, weight: .medium))
+                                        .foregroundStyle(Tokens.textPrimary)
+                                    Text(failure)
+                                        .font(TypeScale.font(TypeScale.caption))
+                                        .foregroundStyle(Tokens.textMuted)
+                                        .multilineTextAlignment(.center)
+                                    Button("Retry now") { Task { await session.sync(reset: true) } }
+                                        .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                                        .duneFocusQuiet()
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 28)
+                            } else {
+                                Text("No messages yet. Say hello to the group.")
+                                    .font(TypeScale.font(TypeScale.caption))
+                                    .foregroundStyle(Tokens.textTertiary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, 30)
+                            }
+                        }
+                        ForEach(visibleMessages) { message in
+                            bubble(message)
+                                .id(message.seq)
+                        }
+                        if let gap = session.syncGap {
+                            HStack(spacing: 6) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .font(.system(size: 10))
+                                Text(gap)
+                                    .font(TypeScale.font(TypeScale.caption))
+                                Spacer(minLength: 4)
+                                Button("Retry now") { Task { await session.sync(reset: true) } }
+                                    .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                                    .duneFocusQuiet()
+                            }
+                            .foregroundStyle(Tokens.warning)
+                            .padding(.horizontal, 4)
+                        }
+                        if session.sending {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Sending to the group — waiting for the host (it allows up to 90 s)")
+                                    .font(TypeScale.font(TypeScale.caption))
+                                    .foregroundStyle(Tokens.textTertiary)
+                            }
+                            .padding(.horizontal, 4)
+                            .id("pending")
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .background(GeometryReader { geometry in
+                                Color.clear.preference(key: RoomBottomPreferenceKey.self,
+                                                       value: geometry.frame(in: .named("roomTranscript")).maxY)
+                            })
+                            .id("roomBottomAnchor")
+                    }
+                    // The conversation's own gutter, so a room's bubbles start exactly where a bot
+                    // chat's do and where this room's composer will.
+                    .padding(.horizontal, Geometry.chatGutter)
+                    // Inside the scroll view, not outside it: the first row clears the floating
+                    // roster, and a row above it scrolls *under* the strip rather than the whole
+                    // viewport starting below it.
+                    .padding(.top, Geometry.roomHeaderFade + 12)
+                    .padding(.bottom, 12)
+                }
+                .coordinateSpace(name: "roomTranscript")
+                .onPreferenceChange(RoomBottomPreferenceKey.self) { bottom in
+                    contentBottomY = bottom
+                    nearBottom = bottom <= viewportHeight + 80
+                }
+                .onAppear { viewportHeight = outer.size.height }
+                .onChange(of: outer.size.height) { _, height in
+                    viewportHeight = height
+                    nearBottom = contentBottomY <= height + 80
+                }
+                // Scrolling the transcript puts the keyboard away, the way a conversation does.
+                .scrollDismissesKeyboard(.interactively)
+                .onChange(of: session.messages.count) { _, _ in
+                    // Never yank a reader who is in history or a filtered search to the bottom.
+                    if findOpen && !findQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        return
+                    }
+                    if nearBottom {
+                        scrollToLatest(proxy, animated: true)
+                        hasNewBelow = false
+                    } else {
+                        hasNewBelow = true
                     }
                 }
-                // The conversation's own gutter, so a room's bubbles start exactly where a bot
-                // chat's do and where this room's composer will.
-                .padding(.horizontal, Geometry.chatGutter)
-                // Inside the scroll view, not outside it: the first row clears the floating
-                // roster, and a row above it scrolls *under* the strip rather than the whole
-                // viewport starting below it.
-                .padding(.top, Geometry.roomHeaderFade + 12)
-                .padding(.bottom, 12)
-            }
-            // Scrolling the transcript puts the keyboard away, the way a conversation does: reading
-            // further back and typing are two different things, and the keyboard was covering the
-            // room for as long as the field held focus.
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: messages.count) { _, _ in
-                withAnimation(.easeOut(duration: 0.15)) {
-                    if let last = messages.last { proxy.scrollTo(last.seq, anchor: .bottom) }
+                .onChange(of: session.tailSignal) { _, _ in
+                    hasNewBelow = false
+                    scrollToLatest(proxy, animated: true)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if hasNewBelow {
+                        Button {
+                            hasNewBelow = false
+                            scrollToLatest(proxy, animated: true)
+                        } label: {
+                            Label("New messages", systemImage: "arrow.down")
+                                .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(Tokens.surface))
+                                .overlay(Capsule().strokeBorder(Tokens.border, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Tokens.accentText)
+                        .padding(.trailing, Geometry.chatGutter)
+                        .padding(.bottom, 10)
+                        .duneFocusQuiet()
+                    }
                 }
             }
+        }
+    }
+
+    private func scrollToLatest(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard let last = session.messages.last else { return }
+        if animated {
+            withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(last.seq, anchor: .bottom) }
+        } else {
+            proxy.scrollTo(last.seq, anchor: .bottom)
         }
     }
 
@@ -700,23 +984,24 @@ public struct RoomChatView: View {
     /// every line, the view shows the matches, so closing the field restores the conversation.
     private var visibleMessages: [RoomMessage] {
         let needle = findQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard findOpen, !needle.isEmpty else { return messages }
-        return messages.filter {
+        guard findOpen, !needle.isEmpty else { return session.messages }
+        return session.messages.filter {
             $0.text.localizedCaseInsensitiveContains(needle)
                 || $0.speaker.localizedCaseInsensitiveContains(needle)
         }
     }
 
     private func bubble(_ message: RoomMessage) -> some View {
+        if message.isSystem {
+            return AnyView(systemBubble(message))
+        }
         let mine = message.isOwner
-        // 16 pt of asymmetry, not 44: the side a message is on already says who said it, and two
-        // bubbles per screen each giving up 44 points of a 393-point phone is most of a line of
-        // text per message. The avatar shrinks with it for the same reason.
-        return HStack(alignment: .top, spacing: 6) {
+        let speaking = speakingSeq == message.seq
+        return AnyView(HStack(alignment: .top, spacing: 6) {
             if mine { Spacer(minLength: 16) }
             if !mine {
                 BotAvatarView(identity: message.speaker, color: icons[message.speaker]?.raw,
-                                  activity: .idle, size: 20, animates: false)
+                              activity: .idle, size: 20, animates: false)
             }
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
                 if !mine {
@@ -724,11 +1009,6 @@ public struct RoomChatView: View {
                         .font(TypeScale.font(TypeScale.sm, weight: .semibold))
                         .foregroundStyle(Tokens.textMuted)
                 }
-                // A bot's answer is prose, and prose in this app is markdown at the chat's own
-                // metrics — that is what makes a reply in a conversation readable. Both paths are
-                // drawn inside the *speaker's* bubble now: in a room several bots speak into one
-                // stream, so the bubble is the identity mark, and it is the one place a bot's own
-                // message can be painted in its own colour. Your own bubble is untouched.
                 Group {
                     if mine {
                         messageBubble(message.text)
@@ -745,42 +1025,46 @@ public struct RoomChatView: View {
                         )
                     }
                 }
-                // Long press a line: the two verbs a bot's message offers, so a room's transcript is
-                // as quotable as a conversation's. Same rows, same glyphs as the conversation's menu.
                 .contextMenu {
                     MessageMenuRow.action("Copy Message", symbol: "doc.on.doc") {
                         copy(message.text)
                     }
                     MessageMenuRow.share(message.text)
+                    if mine {
+                        MessageMenuRow.action("Edit in Composer", symbol: "pencil") {
+                            editInComposer(message)
+                        }
+                    } else {
+                        MessageMenuRow.action("Reply", symbol: "arrowshape.turn.up.left") {
+                            insertReply(to: message)
+                        }
+                    }
                 }
-                // Under every message: when it was said, and the four things one does with a
-                // message — listen, copy, answer it, mark it. Small and dim, because they are
-                // tools, not content.
-                HStack(spacing: 14) {
+                // Under every message: when it was said, and the actions one does with it.
+                HStack(spacing: 2) {
                     if let at = message.at {
                         Text(at.formatted(date: .omitted, time: .shortened))
                             .font(.system(size: 10, design: .monospaced))
                             .monospacedDigit()
                             .foregroundStyle(Tokens.textMuted)
                     }
-                    messageAction("speaker.wave.2", label: "Read aloud") {
-                        readAloud(message.text)
+                    messageAction(speaking ? "stop.fill" : "speaker.wave.2",
+                                  label: speaking ? "Stop reading aloud" : "Read aloud") {
+                        readAloud(message)
                     }
                     messageAction("doc.on.doc", label: "Copy") {
                         copy(message.text)
                     }
-                    messageAction("arrowshape.turn.up.left", label: "Reply") {
-                        // A reply in a room is an address: the mention decides who answers.
-                        // Answering your own message opens the picker for the same reason.
-                        draft = message.isOwner ? "@" + draft : "@\(message.speaker) " + draft
+                    if !message.isOwner {
+                        messageAction("arrowshape.turn.up.left", label: "Reply") {
+                            insertReply(to: message)
+                        }
                     }
                     messageAction("face.smiling", label: "React") {
                         reactingSeq = message.seq
                     }
                 }
                 .padding(.top, 1)
-                // The same picker a conversation's reaction menu raises: a small emoji grid
-                // anchored to the row that asked for it.
                 .popover(isPresented: reactingBinding(for: message),
                          attachmentAnchor: .rect(.bounds),
                          arrowEdge: .bottom) {
@@ -788,7 +1072,7 @@ public struct RoomChatView: View {
                         .presentationCompactAdaptation(.popover)
                 }
 
-                if let emoji = reactions[reactionKey(for: message)] {
+                if let emoji = reactionMap[reactionKey(for: message)] {
                     Button {
                         setReaction(emoji, for: message)
                     } label: {
@@ -798,6 +1082,7 @@ public struct RoomChatView: View {
                             .padding(.vertical, 2)
                             .background(Capsule().fill(Tokens.surface))
                             .overlay(Capsule().strokeBorder(Tokens.border, lineWidth: 1))
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Remove reaction \(emoji)")
@@ -805,6 +1090,54 @@ public struct RoomChatView: View {
                     .duneFocusQuiet()
                 }
             }
+        })
+    }
+
+    /// A host notice (a member failed, a turn timed out): neutral, not a bot, never @mentioned or
+    /// counted as a reply.
+    private func systemBubble(_ message: RoomMessage) -> some View {
+        VStack(spacing: 2) {
+            Text("System")
+                .font(TypeScale.font(TypeScale.micro, weight: .semibold))
+                .foregroundStyle(Tokens.textTertiary)
+            Text(message.text)
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textSecondary)
+                .textSelection(.enabled)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let at = message.at {
+                Text(at.formatted(date: .omitted, time: .shortened))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Tokens.textTertiary)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: Tokens.radiusGrouped, style: .continuous)
+            .fill(Tokens.surface))
+        .frame(maxWidth: .infinity)
+        .contextMenu {
+            MessageMenuRow.action("Copy Message", symbol: "doc.on.doc") {
+                copy(message.text)
+            }
+        }
+    }
+
+    private func insertReply(to message: RoomMessage) {
+        let prefix = "@\(message.speaker) "
+        // Reply is an address hint, not a routing promise, and never overwrites existing draft text.
+        if !session.draft.hasPrefix(prefix) {
+            session.draft = prefix + session.draft
+        }
+    }
+
+    private func editInComposer(_ message: RoomMessage) {
+        guard message.isOwner else { return }
+        if session.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            session.draft = message.text
+        } else {
+            failure = "Clear the composer first to edit an older message, or use Copy Message."
         }
     }
 
@@ -870,17 +1203,36 @@ public struct RoomChatView: View {
     /// through an `.playback` audio session — because a bare `AVSpeechSynthesizer` is silent under
     /// the ringer switch, which is exactly how this button looked broken. The Mac has no
     /// server-side voice, and a desktop has no silent switch, so it speaks locally.
-    private func readAloud(_ text: String) {
-        if let speak {
-            Task {
-                do { try await speak(text) } catch { failure = error.localizedDescription }
-            }
+    private func readAloud(_ message: RoomMessage) {
+        if speakingSeq == message.seq {
+            readTask?.cancel()
+            readTask = nil
+            speakingSeq = nil
             return
         }
+        readTask?.cancel()
+        speakingSeq = message.seq
         #if os(macOS) && canImport(AVFoundation)
-        Self.speaker.stopSpeaking(at: .immediate)
-        Self.speaker.speak(AVSpeechUtterance(string: text))
+        if speak == nil {
+            Self.speaker.stopSpeaking(at: .immediate)
+            Self.speaker.speak(AVSpeechUtterance(string: message.text))
+            speakingSeq = nil
+            return
+        }
         #endif
+        if let speak {
+            let seq = message.seq
+            let text = message.text
+            readTask = Task {
+                defer { if speakingSeq == seq { speakingSeq = nil } }
+                do { try await speak(text) }
+                catch {
+                    if !Task.isCancelled { failure = error.localizedDescription }
+                }
+            }
+        } else {
+            speakingSeq = nil
+        }
     }
 
     private func copy(_ text: String) {
@@ -899,7 +1251,7 @@ public struct RoomChatView: View {
             Image(systemName: systemName)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Tokens.textTertiary)
-                .frame(width: 24, height: 22)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -910,19 +1262,24 @@ public struct RoomChatView: View {
     /// Reactions live on this device, keyed by room and log position: the host's room log has no
     /// reaction verb, so writing one into the transcript would invent an event that never happened.
     private func reactionKey(for message: RoomMessage) -> String {
-        "\(room.id):\(message.seq)"
+        "\(storageScope):\(room.id):\(message.seq)"
     }
 
-    private var reactions: [String: String] {
+    /// Decode the local reaction map once per room visit, not once per visible bubble.
+    private func loadReactions() {
         guard let data = storedReactions.data(using: .utf8),
-              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
-        return decoded
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            reactionMap = [:]
+            return
+        }
+        reactionMap = decoded
     }
 
     private func setReaction(_ emoji: String, for message: RoomMessage) {
-        var values = reactions
+        var values = reactionMap
         let key = reactionKey(for: message)
         values[key] = values[key] == emoji ? nil : emoji
+        reactionMap = values
         if let data = try? JSONEncoder().encode(values), let encoded = String(data: data, encoding: .utf8) {
             storedReactions = encoded
         }
@@ -959,7 +1316,8 @@ public struct RoomChatView: View {
         .frame(width: 156)
     }
 
-    /// Typing `@` offers the room's bots, because a mention is the thing that decides who answers.
+    /// Typing `@` offers the room's bots as an address hint. The direct host currently fans a room
+    /// message out to every member regardless of mentions, so the UI never promises targeting.
     ///
     /// The field itself is the design system's `Composer` — the same control a bot's chat uses — so
     /// the two conversations in this app feel like one app: same card, same Return. There is no hint
@@ -973,31 +1331,58 @@ public struct RoomChatView: View {
                 suggestionList(query)
                 Hairline(color: Tokens.border)
             }
-            if let failure {
+            if !session.outbox.isEmpty { outboxSection }
+            if !room.supportsAttachments && !session.readOnly {
+                Text("Files aren't supported in group chats on this host yet.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textTertiary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, Geometry.chatGutter)
+                    .padding(.top, 4)
+            }
+            if let failureText = failure ?? session.failure {
                 HStack(spacing: 6) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 10))
                         .foregroundStyle(Tokens.warning)
-                    Text(failure)
+                    Text(failureText)
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textMuted)
-                        .lineLimit(2)
+                        .lineLimit(3)
                     Spacer(minLength: 4)
-                    Button("Dismiss") { self.failure = nil }
-                        .font(TypeScale.font(TypeScale.caption))
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Tokens.textTertiary)
-                        .duneFocusQuiet()
+                    Button("Retry now") {
+                        failure = nil
+                        session.clearFailure()
+                        Task { await session.sync(reset: true) }
+                    }
+                    .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Tokens.accentText)
+                    .duneFocusQuiet()
+                    Button("Dismiss") {
+                        failure = nil
+                        session.clearFailure()
+                    }
+                    .font(TypeScale.font(TypeScale.caption))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Tokens.textTertiary)
+                    .duneFocusQuiet()
                 }
                 .padding(.horizontal, Geometry.chatGutter)
                 .padding(.bottom, 4)
             }
-            Composer(text: $draft,
+            Composer(text: $session.draft,
                      placeholder: "Message the group",
-                     isSending: sending,
+                     isSending: session.sending,
+                     isDisabled: session.sending || session.readOnly,
                      hasAttachments: !pendingFiles.isEmpty,
-                     onSend: { Task { await post() } },
+                     showsAttach: room.supportsAttachments && !session.readOnly,
+                     onSend: { Task { await postWithGuards() } },
                      onAttach: {
+                         guard room.supportsAttachments, !session.readOnly else {
+                             failure = RoomFailure.unsupportedAttachments.localizedDescription
+                             return
+                         }
                          #if os(iOS)
                          showingAttachOptions = true
                          #else
@@ -1005,18 +1390,115 @@ public struct RoomChatView: View {
                          #endif
                      },
                      onAttachItems: { items in
-                         pendingFiles.append(contentsOf: items.map {
+                         guard room.supportsAttachments, !session.readOnly else {
+                             failure = RoomFailure.unsupportedAttachments.localizedDescription
+                             return
+                         }
+                         let incoming = items.map {
                              RoomAttachment(name: $0.name, data: $0.data, isImage: $0.isImage)
-                         })
+                         }
+                         let remaining = incoming.reduce(0) { $0 + $1.data.count }
+                         let existing = pendingFiles.reduce(0) { $0 + $1.data.count }
+                         guard existing + remaining <= Self.maxAttachmentBytes else {
+                             failure = "Group attachments are capped at 8 MB total."
+                             return
+                         }
+                         pendingFiles.append(contentsOf: incoming)
                      })
-                .onChange(of: draft) { _, text in mentionQuery = Self.trailingMention(text) }
-                // The field is the same `Composer` a bot's chat uses, so it stops at the same
-                // gutter — and at the same 8 pt above and below it.
+                .onChange(of: session.draft) { _, text in mentionQuery = Self.trailingMention(text) }
                 .padding(.horizontal, Geometry.chatGutter)
                 .padding(.top, 8)
                 .padding(.bottom, 8)
         }
         .background(Tokens.canvas)
+        .background(
+            Group {
+                #if os(iOS)
+                ComposerGestureRegion().allowsHitTesting(false)
+                #else
+                Color.clear
+                #endif
+            }
+        )
+    }
+
+    /// Failed / unconfirmed submissions stay visible with explicit actions; nothing is auto-resent
+    /// and recovering a draft never overwrites text typed meanwhile.
+    private var outboxSection: some View {
+        VStack(spacing: 6) {
+            ForEach(session.outbox) { item in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.status == .ambiguous ? "questionmark.circle.fill"
+                              : item.status == .rejected ? "exclamationmark.triangle.fill"
+                              : "arrow.up.circle")
+                            .font(.system(size: 11))
+                            .foregroundStyle(item.status == .ambiguous ? Tokens.warning : Tokens.danger)
+                        Text(item.status == .ambiguous ? "Delivery unconfirmed"
+                             : item.status == .rejected ? "Not sent"
+                             : "Sending")
+                            .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                            .foregroundStyle(Tokens.textSecondary)
+                        Spacer(minLength: 4)
+                    }
+                    Text(item.text)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(2)
+                    if let detail = item.detail {
+                        Text(detail)
+                            .font(TypeScale.font(TypeScale.micro))
+                            .foregroundStyle(Tokens.textTertiary)
+                            .lineLimit(2)
+                    }
+                    HStack(spacing: 12) {
+                        if item.status == .rejected {
+                            Button("Retry") { Task { await session.retryRejected(item.id) } }
+                                .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                                .duneFocusQuiet()
+                        } else if item.status == .ambiguous {
+                            Button("Check status") { Task { await session.reconcile(item.id) } }
+                                .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                                .duneFocusQuiet()
+                        }
+                        if item.status != .sending {
+                            Button("Recover draft") { session.recoverDraft(item.id) }
+                                .font(TypeScale.font(TypeScale.caption))
+                                .duneFocusQuiet()
+                        }
+                        Button("Delete", role: .destructive) { session.deleteOutbox(item.id) }
+                            .font(TypeScale.font(TypeScale.caption))
+                            .duneFocusQuiet()
+                        Spacer(minLength: 0)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Tokens.accentText)
+                }
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Tokens.surface))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Tokens.border, lineWidth: 1))
+            }
+        }
+        .padding(.horizontal, Geometry.chatGutter)
+        .padding(.top, 6)
+    }
+
+    @MainActor
+    private func postWithGuards() async {
+        guard !session.readOnly else {
+            failure = "This group was disbanded; history is read-only."
+            return
+        }
+        guard !session.sending else { return }
+        if !pendingFiles.isEmpty {
+            if room.supportsAttachments {
+                failure = "File attachments aren't wired into this room's send path yet; remove them to send text."
+            } else {
+                failure = RoomFailure.unsupportedAttachments.localizedDescription
+            }
+            return
+        }
+        await session.post()
     }
 
     /// The files waiting to go with the next message.
@@ -1035,6 +1517,7 @@ public struct RoomChatView: View {
                         } label: {
                             Image(systemName: "xmark")
                                 .font(.system(size: 8, weight: .bold))
+                                .frame(minWidth: 28, minHeight: 28)
                         }
                         .buttonStyle(.plain)
                         .duneFocusQuiet()
@@ -1051,14 +1534,41 @@ public struct RoomChatView: View {
         }
     }
 
-    /// Read one picked file into memory, as the bridge wants it.
-    private func load(_ url: URL) -> RoomAttachment? {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let type = UTType(filenameExtension: url.pathExtension)
-        return RoomAttachment(name: url.lastPathComponent, data: data,
-                              isImage: type?.conforms(to: .image) ?? false)
+    /// Read picked files asynchronously and bounded, surfacing every failure instead of dropping it.
+    private func loadFiles(_ urls: [URL]) async {
+        for url in urls {
+            guard !Task.isCancelled else { return }
+            do {
+                let attachment = try await Self.readAttachment(url)
+                let existing = pendingFiles.reduce(0) { $0 + $1.data.count }
+                guard existing + attachment.data.count <= Self.maxAttachmentBytes else {
+                    failure = "\(url.lastPathComponent) would push the group attachment past 8 MB."
+                    continue
+                }
+                pendingFiles.append(attachment)
+            } catch {
+                failure = "\(url.lastPathComponent): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private static func readAttachment(_ url: URL) async throws -> RoomAttachment {
+        try await Task.detached(priority: .userInitiated) {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            if let isRegular = values.isRegularFile, !isRegular {
+                throw RoomAttachmentError.notAFile
+            }
+            if let size = values.fileSize, size > maxAttachmentBytes {
+                throw RoomAttachmentError.tooLarge
+            }
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard data.count <= maxAttachmentBytes else { throw RoomAttachmentError.tooLarge }
+            let type = UTType(filenameExtension: url.pathExtension)
+            return RoomAttachment(name: url.lastPathComponent, data: data,
+                                  isImage: type?.conforms(to: .image) ?? false)
+        }.value
     }
 
     private func suggestionList(_ query: String) -> some View {
@@ -1075,6 +1585,7 @@ public struct RoomChatView: View {
                             .padding(.vertical, 5)
                             .background(Tokens.surface)
                             .clipShape(Capsule())
+                            .frame(minHeight: 36)
                     }
                     .buttonStyle(.plain)
                     .duneFocusQuiet()
@@ -1086,79 +1597,50 @@ public struct RoomChatView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 4)
         }
     }
 
-    /// The `@word` being typed at the very end of the draft, if any.
+    /// The `@word` being typed at the end of the draft, only after a real mention boundary (not an
+    /// email address or mid-word `@`).
     private static func trailingMention(_ text: String) -> String? {
-        guard let at = text.lastIndex(of: "@") else { return nil }
+        guard let at = mentionAt(in: text) else { return nil }
         let tail = text[text.index(after: at)...]
-        guard !tail.contains(" "), !tail.contains("\n") else { return nil }
+        guard !tail.contains(" "), !tail.contains("\n"), !tail.contains("\t") else { return nil }
         return String(tail)
     }
 
+    private static func mentionAt(in text: String) -> String.Index? {
+        guard let at = text.lastIndex(of: "@") else { return nil }
+        if at != text.startIndex {
+            let previous = text[text.index(before: at)]
+            guard previous == " " || previous == "\n" || previous == "\t" else { return nil }
+        }
+        return at
+    }
+
     private func insert(_ handle: String) {
-        guard let at = draft.lastIndex(of: "@") else { return }
-        draft = String(draft[..<at]) + "@\(handle) "
+        guard let at = Self.mentionAt(in: session.draft) else { return }
+        session.draft = String(session.draft[..<at]) + "@\(handle) "
         mentionQuery = nil
     }
+}
 
-    // MARK: Host
-
-    private func poll() async {
-        await refresh(reset: true)
-        while !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if Task.isCancelled { return }
-            await refresh(reset: false)
-        }
+private struct RoomBottomPreferenceKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
+}
 
-    private func refresh(reset: Bool) async {
-        do {
-            let page = try await load(room.id, reset ? nil : latestSeq)
-            if reset {
-                messages = page.messages
-            } else if !page.messages.isEmpty {
-                let known = Set(messages.map(\.seq))
-                messages.append(contentsOf: page.messages.filter { !known.contains($0.seq) })
-                messages.sort { $0.seq < $1.seq }
-                // A member spoke: the turn the composer was waiting on has produced something.
-                if !page.messages.filter({ !$0.isOwner }).isEmpty { sending = false }
-                if !page.messages.isEmpty { onActivity?() }
-            }
-            let previousSeq = latestSeq
-            latestSeq = max(latestSeq, page.latestSeq)
-            if latestSeq > previousSeq { onLatestSeq?(latestSeq) }
-            failure = nil
-        } catch {
-            failure = error.localizedDescription
-        }
-        loading = false
-    }
+private enum RoomAttachmentError: LocalizedError {
+    case tooLarge
+    case notAFile
 
-    private func post() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !pendingFiles.isEmpty else { return }
-        let files = pendingFiles
-        draft = ""
-        pendingFiles = []
-        mentionQuery = nil
-        sending = true
-        do {
-            try await send(room.id, text, files)
-            await refresh(reset: false)
-        } catch {
-            // Deliberately *not* restored into the field. A slow host accepts the message and then
-            // times out the reply, and putting the text back made the composer look like it had
-            // ignored the send; the refresh below shows whether it actually landed.
-            sending = false
-            await refresh(reset: false)
-            if !messages.contains(where: { $0.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                                            == text && $0.isOwner }) {
-                failure = error.localizedDescription
-            }
+    var errorDescription: String? {
+        switch self {
+        case .tooLarge: return "The file is larger than the 8 MB group attachment limit."
+        case .notAFile: return "That item is not a regular file."
         }
     }
 }
@@ -1210,11 +1692,17 @@ public struct GroupChatRow: View {
                     }
                 }
                 HStack(spacing: 4) {
-                    if let speaker = room.lastSpeaker {
-                        Text(room.lastFromOwner ? "You" : "@\(speaker)")
+                    if room.lastFromOwner || room.lastSpeaker != nil {
+                        Text(room.lastFromOwner ? "You" : "@\(room.lastSpeaker ?? "")")
                             .font(TypeScale.font(Tokens.rosterMeta, weight: .semibold))
                             .foregroundStyle(Tokens.textMuted)
-                        Text(speakerLine)
+                        MarkdownPreviewText(raw: room.lastText, plain: speakerLine, limit: 140)
+                            .font(TypeScale.font(Tokens.rosterMeta))
+                            .foregroundStyle(Tokens.textTertiary)
+                            .lineLimit(1)
+                    } else if let text = room.lastText, !text.isEmpty {
+                        // A system line or a legacy row with no speaker label still previews its text.
+                        MarkdownPreviewText(raw: text, plain: speakerLine, limit: 140)
                             .font(TypeScale.font(Tokens.rosterMeta))
                             .foregroundStyle(Tokens.textTertiary)
                             .lineLimit(1)

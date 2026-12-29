@@ -110,9 +110,69 @@ final class AppModelRoomUnreadTests: XCTestCase {
         await model.refreshRooms()
         XCTAssertEqual(model.roomUnreadCount("r1"), 2)
 
+        // Opening from the list does not stamp the summary's latest seq read before load.
         model.openRoom(model.rooms[0])
+        XCTAssertEqual(model.roomUnreadCount("r1"), 2)
+        XCTAssertEqual(storedMark(host, "r1"), 1)
+        // Only the delivered cursor confirmed by the room view advances the mark and clears.
+        model.markRoomRead("r1", seq: 3)
         XCTAssertEqual(model.roomUnreadCount("r1"), 0)
         XCTAssertEqual(storedMark(host, "r1"), 3)
+    }
+
+    func testEmptyRoomStoresAZeroBaselineAndTheFirstReplyBadges() async {
+        let host = hostName("zero")
+        defer { UserDefaults.standard.removeObject(forKey: readKey(host)) }
+        let client = ScriptedHost(session: "s1")
+        client.roomList = [room("r1", latest: 0)]
+        client.roomLogs = ["r1": []]
+        let model = AppModel(client: client, hostName: host)
+        await model.refreshRooms()
+        XCTAssertEqual(storedMark(host, "r1"), 0)
+
+        client.roomLogs = ["r1": [line(1, fromOwner: false)]]
+        client.roomList = [room("r1", latest: 1)]
+        await model.refreshRooms()
+        XCTAssertEqual(model.roomUnreadCount("r1"), 1)
+    }
+
+    func testDelayedUnreadAnswerCannotReintroduceAClearedBadge() async {
+        let host = hostName("race")
+        defer { UserDefaults.standard.removeObject(forKey: readKey(host)) }
+        let client = ScriptedHost(session: "s1")
+        client.roomList = [room("r1", latest: 1)]
+        client.roomLogs = ["r1": [line(1, fromOwner: false)]]
+        let model = AppModel(client: client, hostName: host)
+        await model.refreshRooms()
+
+        client.roomLogs = ["r1": (1 ... 4).map { line($0, fromOwner: false) }]
+        client.roomList = [room("r1", latest: 4)]
+        let gate = RoomTestGate()
+        client.roomPageWaiter = { await gate.wait() }
+        let refresh = Task { await model.refreshRooms() }
+        await gate.waitUntilEntered()
+        model.markRoomRead("r1", seq: 4)
+        await gate.release()
+        await refresh.value
+        XCTAssertEqual(model.roomUnreadCount("r1"), 0)
+        XCTAssertEqual(storedMark(host, "r1"), 4)
+    }
+
+    func testUnreadCountDrainsAllPagesInsteadOfSkippingAfter200() async {
+        let host = hostName("pages")
+        defer { UserDefaults.standard.removeObject(forKey: readKey(host)) }
+        let client = ScriptedHost(session: "s1")
+        client.roomList = [room("r1", latest: 1)]
+        client.roomLogs = ["r1": [line(1, fromOwner: false)]]
+        let model = AppModel(client: client, hostName: host)
+        await model.refreshRooms()
+
+        client.roomLogs = ["r1": (1 ... 451).map { line($0, fromOwner: false) }]
+        client.roomList = [room("r1", latest: 451)]
+        let before = client.roomPageReads
+        await model.refreshRooms()
+        XCTAssertEqual(model.roomUnreadCount("r1"), 450, "every bot row after seq 1 is counted")
+        XCTAssertEqual(client.roomPageReads - before, 3, "200 + 200 + 51")
     }
 
     func testUnreadElsewhereCountsRoomsAndSkipsTheGraphite() async {
@@ -150,6 +210,33 @@ final class AppModelRoomUnreadTests: XCTestCase {
         client.roomList = []
         await model.refreshRooms()
         XCTAssertEqual(model.roomUnreadCount("r1"), 0)
+    }
+}
+
+/// A tiny two-phase async gate for racing an in-flight unread read against a local read action.
+actor RoomTestGate {
+    private var entered = false
+    private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        entered = true
+        let waiters = enteredWaiters
+        enteredWaiters = []
+        for waiter in waiters { waiter.resume() }
+        await withCheckedContinuation { releaseWaiters.append($0) }
+    }
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { enteredWaiters.append($0) }
+    }
+
+    func release() {
+        let waiters = releaseWaiters
+        releaseWaiters = []
+        for waiter in waiters { waiter.resume() }
+        entered = false
     }
 }
 #endif

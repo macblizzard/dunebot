@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import DuneKit
+import DuneUI
 
 /// A one-finger swipe-back recogniser that decides for itself when a drag starts.
 ///

@@ -46,6 +46,36 @@ public struct WaitingBot: Identifiable, Equatable, Sendable {
     }
 }
 
+/// One face in a waiting room's stacked portrait.
+public struct WaitingRoomFace: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let color: String?
+    public init(id: String, color: String? = nil) { self.id = id; self.color = color }
+}
+
+/// One group chat with unread bot messages: the drawer/bell gets group rows with their own identity,
+/// faces, count, preview and timestamp, not just bot rows.
+public struct WaitingRoom: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let count: Int
+    public let preview: String?
+    public let faces: [WaitingRoomFace]
+    public let at: Date?
+
+    public init(id: String, name: String, count: Int, preview: String? = nil,
+                faces: [WaitingRoomFace] = [], at: Date? = nil) {
+        self.id = id
+        self.name = name
+        self.count = count
+        self.preview = preview
+        self.faces = faces
+        self.at = at
+    }
+
+    public var waitingLabel: String { count == 1 ? "1 new group message" : "\(count) new group messages" }
+}
+
 /// The waiting list's rules, in one place so the Mac's popover and the phone's sheet cannot order
 /// or filter the same bots differently.
 public enum WaitingBots {
@@ -89,6 +119,37 @@ public enum WaitingBots {
         return rows
     }
 
+    /// Room rows for the same waiting list. Counts come from AppModel's room unread state; system
+    /// notices and owner messages never create a row.
+    public static func roomRows(rooms: [RoomSummary],
+                                counts: [String: Int],
+                                faces: [String: String] = [:],
+                                times: [String: Date] = [:]) -> [WaitingRoom] {
+        var rows: [WaitingRoom] = []
+        for room in rooms {
+            guard let count = counts[room.id], count > 0 else { continue }
+            let members = room.members.map {
+                WaitingRoomFace(id: $0.profile, color: faces[$0.profile])
+            }
+            let speaker = room.lastFromOwner ? "You: "
+                : room.lastSpeaker.map { "@\($0): " } ?? ""
+            let raw = room.lastText.map { speaker + $0 }
+            rows.append(WaitingRoom(id: room.id,
+                                    name: room.name,
+                                    count: count,
+                                    preview: firstLine(raw),
+                                    faces: members,
+                                    at: times[room.id] ?? room.lastAt ?? room.updatedAt))
+        }
+        rows.sort { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            let byName = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+            if byName != .orderedSame { return byName == .orderedAscending }
+            return lhs.id < rhs.id
+        }
+        return rows
+    }
+
     /// The first line of a preview, flattened to one line and bounded.
     ///
     /// `bots/previews` sends the newest message whole, newlines and all; a row is one line, so the
@@ -115,6 +176,8 @@ public enum WaitingBots {
 /// what is waiting, and the caller gives it a bound.
 public struct WaitingBotsInbox: View {
     public var bots: [WaitingBot]
+    public var rooms: [WaitingRoom]
+    public var onOpenRoom: ((String) -> Void)?
     /// The host's own update, drawn above the bots — nil for the normal case where there is none,
     /// no host, or a host that cannot update itself.
     public var hostUpdate: HostUpdate?
@@ -131,13 +194,17 @@ public struct WaitingBotsInbox: View {
     public var canMarkAllRead: Bool
 
     public init(bots: [WaitingBot],
+                rooms: [WaitingRoom] = [],
                 hostUpdate: HostUpdate? = nil,
                 onOpen: @escaping (String) -> Void,
+                onOpenRoom: ((String) -> Void)? = nil,
                 onUpdateHost: @escaping () -> Void = {},
                 onDismissHostUpdate: @escaping () -> Void = {},
                 onMarkAllRead: (() -> Void)? = nil,
                 canMarkAllRead: Bool = true) {
         self.bots = bots
+        self.rooms = rooms
+        self.onOpenRoom = onOpenRoom
         self.hostUpdate = hostUpdate
         self.onOpen = onOpen
         self.onUpdateHost = onUpdateHost
@@ -157,7 +224,7 @@ public struct WaitingBotsInbox: View {
             HStack(spacing: 8) {
                 SectionCaption("WAITING")
                 Spacer(minLength: 0)
-                if !bots.isEmpty {
+                if !bots.isEmpty || !rooms.isEmpty {
                     Text(summary)
                         .font(TypeScale.font(Tokens.rosterMeta))
                         .foregroundStyle(Tokens.textTertiary)
@@ -178,13 +245,24 @@ public struct WaitingBotsInbox: View {
                     .padding(.bottom, 2)
             }
 
-            if bots.isEmpty {
+            if bots.isEmpty && rooms.isEmpty {
                 emptyState
             } else {
                 ScrollView {
                     LazyVStack(spacing: 1) {
                         ForEach(bots) { bot in
                             row(bot)
+                        }
+                        if !rooms.isEmpty {
+                            if !bots.isEmpty {
+                                SectionCaption("GROUPS")
+                                    .padding(.horizontal, Self.rowInset)
+                                    .padding(.top, 6)
+                                    .padding(.bottom, 2)
+                            }
+                            ForEach(rooms) { room in
+                                roomRow(room)
+                            }
                         }
                     }
                     .padding(.horizontal, Self.rowInset)
@@ -306,8 +384,10 @@ public struct WaitingBotsInbox: View {
     /// a long list still caps and scrolls rather than growing past the screen. `hostUpdate` adds the
     /// one non-bot row, which is a fixed height rather than a row pitch.
     public static func sheetHeight(for rowCount: Int, hostUpdate: Bool = false,
-                                   markAllRead: Bool = false) -> CGFloat {
-        let list = min(CGFloat(max(rowCount, 1)) * Self.rowPitch + 4, Self.listCap)
+                                   markAllRead: Bool = false, rooms: Int = 0) -> CGFloat {
+        let groupHeader: CGFloat = (rowCount > 0 && rooms > 0) ? 24 : 0
+        let base = min(CGFloat(max(rowCount, 1)) * Self.rowPitch + 4, Self.listCap)
+        let list = min(base + CGFloat(rooms) * Self.rowPitch + groupHeader, Self.listCap)
         let header = Self.headerTop + 12 + 2 + 6
         let update = hostUpdate ? HostUpdateRow.sheetHeight : 0
         let clear = markAllRead ? Geometry.touchTarget + 2 : 0
@@ -315,13 +395,66 @@ public struct WaitingBotsInbox: View {
     }
 
     private var listHeight: CGFloat {
-        min(CGFloat(bots.count) * Self.rowPitch + 4, Self.listCap)
+        let groupHeader: CGFloat = (!bots.isEmpty && !rooms.isEmpty) ? 24 : 0
+        return min(CGFloat(bots.count + rooms.count) * Self.rowPitch + 4 + groupHeader, Self.listCap)
     }
 
     /// Bots, not replies: "2 waiting" is a statement about what the list holds, and the numbers on
     /// the rows say how much.
     private var summary: String {
-        bots.count == 1 ? "1 bot" : "\(bots.count) bots"
+        let chats = bots.count + rooms.count
+        let roomsPart = rooms.isEmpty ? "" : " · \(rooms.count) group\(rooms.count == 1 ? "" : "s")"
+        return (chats == 1 ? "1 chat" : "\(chats) chats") + roomsPart
+    }
+
+    private func roomRow(_ room: WaitingRoom) -> some View {
+        Button { onOpenRoom?(room.id) } label: {
+            HStack(alignment: .center, spacing: 10) {
+                StackedBotFaces(faces: room.faces.prefix(3).map {
+                    StackedBotFaces.Face(id: $0.id, color: $0.color)
+                }, size: Self.avatarSize - 6, spacing: -7)
+                    .frame(width: Self.avatarSize + 2, height: Self.avatarSize)
+                    .overlay(alignment: .bottomTrailing) {
+                        UnreadBadge(count: room.count, size: Self.badgeSize)
+                            .offset(x: Self.badgeNudge, y: Self.badgeNudge - 4)
+                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(room.name)
+                            .font(TypeScale.font(Tokens.rosterName, weight: .medium))
+                            .foregroundStyle(Tokens.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 6)
+                        if let at = room.at {
+                            Text(RelativeTime.stamp(at))
+                                .font(TypeScale.font(Tokens.rosterMeta))
+                                .foregroundStyle(Tokens.textTertiary)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                                .accessibilityLabel("last message \(RelativeTime.detailed(at))")
+                        }
+                    }
+                    if let preview = room.preview {
+                        Text(preview)
+                            .font(TypeScale.font(Tokens.rosterMeta))
+                            .foregroundStyle(Tokens.textMuted)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Self.rowInset)
+            .padding(.vertical, Self.rowPadding)
+            .frame(maxWidth: .infinity, minHeight: Self.rowPitch - 1, alignment: .leading)
+            .hoverFill(rest: .clear, hover: Tokens.controlHover, radius: Tokens.radiusControl)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .duneFocusQuiet()
+        .accessibilityLabel(room.preview.map { "\(room.name), group chat, \(room.waitingLabel), \($0)" }
+                            ?? "\(room.name), group chat, \(room.waitingLabel)")
+        .accessibilityIdentifier("waiting.room.\(room.id)")
     }
 
     private func row(_ bot: WaitingBot) -> some View {

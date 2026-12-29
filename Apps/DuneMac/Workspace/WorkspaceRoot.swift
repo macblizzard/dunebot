@@ -598,9 +598,18 @@ struct WorkspaceShell: View {
                                      icons: store.botFaces,
                                      presentation: .pane,
                                      load: { roomID, since in try await model.roomPage(roomID, since: since) },
+                                     loadOlder: { roomID, before in
+                                         try await model.roomPage(roomID, since: nil, before: before, limit: 200)
+                                     },
+                                     loadCached: { roomID in await model.cachedRoomPage(roomID) },
+                                     storeCached: { roomID, page in await model.cacheRoomPage(roomID, page: page) },
                                      send: { roomID, text, files in
                                          try await model.sendRoomMessage(roomID, text: text, attachments: files)
                                      },
+                                     sendIdentified: { roomID, text, eventID in
+                                         try await model.sendRoomMessage(roomID, text: text, eventID: eventID)
+                                     },
+                                     storageScope: model.cacheScopeKey,
                                      onActivity: { Task { await model.refreshRooms() } },
                                      onLatestSeq: { model.markRoomRead(room.id, seq: $0) },
                                      onClose: { model.closeRoom() },

@@ -212,7 +212,7 @@ class ThePhoneBellIsTheRightmostBottomPill(unittest.TestCase):
         self.assertNotIn("93", self.pill)
 
     def test_the_bell_wears_a_dot_only_when_something_waits(self) -> None:
-        self.assertIn(".waitingDot(!waitingBots.isEmpty, size: 6)", self.bell)
+        self.assertIn(".waitingDot(waitingChatCount > 0, size: 6)", self.bell)
         self.assertIn('accessibilityIdentifier("botList.notifications")', self.bell)
         self.assertIn("route = .waiting", self.bell)
         self.assertIn("Notifications", IOS_LIST)

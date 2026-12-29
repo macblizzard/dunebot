@@ -38,8 +38,8 @@ class N01BottomBell(unittest.TestCase):
         self.assertIn("Geometry.touchTarget", bell)
 
     def test_update_attention_is_distinct_from_unread_replies(self) -> None:
-        self.assertIn("waitingDot(!waitingBots.isEmpty, size: 6)", IOS_LIST)
-        self.assertIn("if waitingBots.isEmpty && updateNeedsAttention", IOS_LIST)
+        self.assertIn("waitingDot(waitingChatCount > 0, size: 6)", IOS_LIST)
+        self.assertIn("if waitingChatCount == 0 && updateNeedsAttention", IOS_LIST)
         self.assertIn("arrow.down.circle.fill", IOS_LIST)
         self.assertIn("Notifications, host update available", IOS_LIST)
         self.assertIn('Text(hostUpdate != nil ? "No unread replies." : "Nothing waiting.")', INBOX)

@@ -178,7 +178,7 @@ class TheDocumentedMacLinkIsPublished(unittest.TestCase):
     def test_the_docs_point_to_the_dedicated_app_release(self) -> None:
         docs = (ROOT / "docs" / "APPS.md").read_text(encoding="utf-8")
         macos = docs.split("## macOS", 1)[1].split("### Start at login", 1)[0]
-        self.assertIn("https://github.com/macblizzard/dunebot-releases/releases/latest", macos)
+        self.assertIn("https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.848", macos)
         self.assertNotIn("macblizzard.github.io/dunebot-downloads", macos)
 
 

@@ -81,6 +81,10 @@ final class ScriptedHost: HostClientProtocol, @unchecked Sendable {
     /// The room list this host answers with, and each room's log after the highest `seq` asked for.
     var roomList: [RoomSummary] = []
     var roomLogs: [String: [RoomMessage]] = [:]
+    /// Optional pacing gate for unread race tests.
+    var roomPageWaiter: (() async -> Void)?
+    /// Counts of paged log reads, to prove a 450-row delta drains in bounded pages.
+    private(set) var roomPageReads = 0
 
     func rooms() async throws -> [RoomSummary] { roomList }
 
@@ -96,13 +100,37 @@ final class ScriptedHost: HostClientProtocol, @unchecked Sendable {
     }
 
     func roomPage(_ roomID: String, since: Int?) async throws -> RoomPage {
-        let all = roomLogs[roomID] ?? []
-        let floor = since ?? 0
-        return RoomPage(messages: all.filter { $0.seq > floor },
-                        latestSeq: all.map(\.seq).max() ?? 0)
+        try await roomPage(roomID, since: since, before: nil, limit: 200)
     }
 
-    func sendRoomMessage(_ roomID: String, text: String) async throws {}
+    func roomPage(_ roomID: String, since: Int?, before: Int?, limit: Int) async throws -> RoomPage {
+        roomPageReads += 1
+        if let roomPageWaiter { await roomPageWaiter() }
+        let all = (roomLogs[roomID] ?? []).sorted { $0.seq < $1.seq }
+        let latest = all.map(\.seq).max() ?? 0
+        let pageLimit = max(1, min(limit, 200))
+        if let before {
+            let older = all.filter { $0.seq < before }
+            return RoomPage(messages: Array(older.suffix(pageLimit)), latestSeq: latest)
+        }
+        if let since {
+            let newer = all.filter { $0.seq > since }
+            return RoomPage(messages: Array(newer.prefix(pageLimit)), latestSeq: latest)
+        }
+        return RoomPage(messages: Array(all.suffix(pageLimit)), latestSeq: latest)
+    }
+
+    var roomSends: [(room: String, text: String, eventID: String)] = []
+    var sendError: Error?
+
+    func sendRoomMessage(_ roomID: String, text: String) async throws {
+        try await sendRoomMessage(roomID, text: text, eventID: "")
+    }
+
+    func sendRoomMessage(_ roomID: String, text: String, eventID: String) async throws {
+        if let sendError { throw sendError }
+        roomSends.append((roomID, text, eventID))
+    }
 
     func sendRoomMessage(_ roomID: String, text: String,
                          attachments: [RoomAttachment]) async throws {}
