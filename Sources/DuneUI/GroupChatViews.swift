@@ -1044,9 +1044,6 @@ public struct RoomChatView: View {
                         )
                     }
                 }
-                if !message.attachments.isEmpty {
-                    attachmentStrip(message.attachments)
-                }
                 .contextMenu {
                     MessageMenuRow.action("Copy Message", symbol: "doc.on.doc") {
                         copy(message.text)
@@ -1061,6 +1058,9 @@ public struct RoomChatView: View {
                             insertReply(to: message)
                         }
                     }
+                }
+                if !message.attachments.isEmpty {
+                    attachmentStrip(message.attachments)
                 }
                 // Under every message: when it was said, and the actions one does with it.
                 HStack(spacing: 2) {
