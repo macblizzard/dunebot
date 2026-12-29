@@ -149,7 +149,7 @@ class R02RemainingMutations(unittest.TestCase):
 
 class R06StyledPreview(unittest.TestCase):
     def test_uses_shared_inline_renderer_and_keeps_plain_fallback(self) -> None:
-        for token in ("InlineMarkdown.spans(line)", "MarkdownPreview.rawLine(raw",
+        for token in ("InlineMarkdown.spans(line)", "MarkdownPreview.rawPreviewLine(raw",
                       "InlinePresentationIntent", ".stronglyEmphasized", ".emphasized",
                       ".strikethrough", ".code", "PreviewMarkdownCache", "countLimit = 512",
                       "Text(attributed)", "Text(plain)", ".accessibilityLabel(plain)",
