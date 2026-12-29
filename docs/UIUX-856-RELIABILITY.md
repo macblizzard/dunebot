@@ -50,3 +50,11 @@
 4. D06 has no per-room send queue or cancellation endpoint; the UI does not claim Stop. D07 targeting and D08 push/remote Live Activity remain deferred decisions/provisioning.
 5. Bot-produced file outputs are not imported into room manifests (attachment support covers owner-to-group files and downloads). Full-screen/Quick Look viewer and persisted offline downloaded bytes are not added; chips offer lazy image preview, Load and Share.
 6. Host deployment plan when approved: back up `$DUNE_HOME/bridge.db`; schema 9 migrates additively in place; keep `room_attachments/` blobs and room history on rollback; deploy host before enabling 0.1.857 attachments; capability OFF advertising is immediate if routes are removed? (ships only with routes; roll back binary does not delete data).
+
+## Build 857 artifact (CI verified)
+
+- Workflow run `52525722383` on head `e3551032360e98b74254ae9d6d8fb2854b186a8f`: **all jobs passed** — Python guards, Rust `duned`, dependency scan, hygiene, pages, Swift packages build + tests (including the new room attachment/idempotency/revision/session tests), and Apps iOS simulator build + archive + packaged IPA validation. macOS steps skipped by `ios_only=true`.
+- Artifact `Dunebot-debug-ipa` id `18147934420`; IPA `Dunebot-debug-e355103.ipa`, 20,265,020 bytes.
+- Packaged plist verification: parent `dev.dunebot.app.mobile` **0.1.857 (857)** min iOS 17.0; `Dunebot.appex` **0.1.857 (857)**; `DunebotShare.appex` **0.1.857 (857)**.
+- SHA-256 `e2a8c5a90a0ab799d5957decf196de3ed8d27c50b4dd687e9331c49ce9fdff21`; unsigned Debug.
+- **Host deployment was not performed.** On the current deployed host, client-side reliability fixes work and room attachment controls stay hidden because `room_attachments_v1` is not advertised until the schema-9 host is deployed with separate approval.
