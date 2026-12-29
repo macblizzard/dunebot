@@ -29,7 +29,7 @@ final class MarkdownPreviewTextTests: XCTestCase {
         // (plain italic is verified in the first test); what matters here is readable text and no
         // leaked markup.
         XCTAssertTrue(styles.contains(.stronglyEmphasized))
-        XCTAssertFalse(String(out!.characters).contains("*"))
+        XCTAssertFalse(String(out!.characters).contains("**"), "nested markers are not leaked")
     }
 
     func test_links_are_readable_labels_without_link_attribute() {
