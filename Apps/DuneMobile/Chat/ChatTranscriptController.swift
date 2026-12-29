@@ -68,6 +68,9 @@ struct ChatTranscriptHost: UIViewRepresentable {
     @Binding var atBottom: Bool
     let bottomInset: CGFloat
     let topInset: CGFloat
+    /// Measured height of the floating SwiftUI header controls (no safe area); drives only the
+    /// backdrop taper, never content insets.
+    let headerHeight: CGFloat
     let onEdgeSwipe: () -> Void
     let onTap: (CGPoint) -> Void
 
@@ -102,6 +105,7 @@ struct ChatTranscriptHost: UIViewRepresentable {
         table.delegate = context.coordinator
         table.prefetchDataSource = context.coordinator
         container.install(table: table)
+        container.updateHeaderHeight(headerHeight)
         container.onLayout = { [weak coordinator = context.coordinator] in
             coordinator?.containerDidLayout()
         }
@@ -111,6 +115,7 @@ struct ChatTranscriptHost: UIViewRepresentable {
 
     func updateUIView(_ uiView: ChatTranscriptContainerView, context: Context) {
         context.coordinator.parent = self
+        uiView.updateHeaderHeight(headerHeight)
         context.coordinator.apply(rows: rows)
     }
 
@@ -128,6 +133,14 @@ final class ChatTranscriptContainerView: UIView {
     private(set) var table: ChatTranscriptTableView?
     var onLayout: (() -> Void)?
     private var lastSize: CGSize = .zero
+    private var headerContentHeight: CGFloat = 48
+
+    func updateHeaderHeight(_ height: CGFloat) {
+        let clamped = min(max(height, 0), 180)
+        guard abs(headerContentHeight - clamped) > 0.5 else { return }
+        headerContentHeight = clamped
+        setNeedsLayout()
+    }
 
     func install(table: ChatTranscriptTableView) {
         self.table = table
@@ -164,11 +177,16 @@ final class ChatTranscriptContainerView: UIView {
         edgeHost.frame = bounds
         table?.frame = edgeHost.bounds
         edgeHost.contentSize = bounds.size
-        let safeTop = safeAreaInsets.top
+        // Physical screen top + real safe area (window values when the representable itself
+        // reports zero in an edge-to-edge layout) + measured floating controls + short tail.
+        let safeTop = max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)
         topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
                                       height: min(safeTop, bounds.height))
-        let headerBand = min(bounds.height, safeTop + 92)
+        let headerBand = min(bounds.height,
+                             ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop,
+                                                                     headerHeight: headerContentHeight))
         standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
+        standIn.setNeedsLayout()
         if bounds.size != lastSize {
             lastSize = bounds.size
             onLayout?()

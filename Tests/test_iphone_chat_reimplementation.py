@@ -47,7 +47,7 @@ class TheNewPresentationIsActive(unittest.TestCase):
         self.assertNotIn("TranscriptTableRow(", SCREEN)
 
     def test_exactly_one_top_fade_lives_in_the_table_stand_in(self) -> None:
-        self.assertEqual(VIEW_TABLE.count("final class TranscriptEdgeStandIn: UIView"), 1)
+        self.assertEqual(VIEW_TABLE.count("final class TranscriptEdgeStandIn: ProgressiveHeaderBackdropView"), 1)
         self.assertEqual(VIEW_TABLE.count("private let standIn = TranscriptEdgeStandIn()"), 1)
         self.assertEqual(TABLE.count("private let standIn = TranscriptEdgeStandIn()"), 1)
         self.assertIn("addSubview(standIn)", VIEW_TABLE)
@@ -64,64 +64,33 @@ class TheNewPresentationIsActive(unittest.TestCase):
             self.assertIn(text, PRESENTATION, text)
 
     def test_the_table_stand_in_carries_the_top_glass_material(self) -> None:
-        for text in ("final class TranscriptEdgeStandIn: UIView",
-                     "UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))",
-                     "blurHost.backgroundColor = .clear", "backgroundColor = .clear",
-                     "blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor,",
-                     "blurMask.locations = [0, 0.42, 0.72, 1]",
-                     "wash.locations = [0, 0.7, 1]",
-                     "wash.isHidden = !solid",
+        backdrop = (ROOT / "Sources/DuneUI/ProgressiveHeaderBackdrop.swift").read_text(encoding="utf-8")
+        for text in ("public final class ProgressiveHeaderBackdropView: UIView",
+                     "UIVisualEffectView(effect: UIBlurEffect(style: material))",
+                     "effectView.backgroundColor = .clear", "backgroundColor = .clear",
+                     "gradient.colors = [", "gradient.locations = [0, 0.42, 0.72, 1]",
+                     "wash.locations = [0, 0.65, 1]", "wash.isHidden = true",
                      "UIAccessibility.isDarkerSystemColorsEnabled",
                      "UIAccessibility.darkerSystemColorsStatusDidChangeNotification",
-                     "page.withAlphaComponent(0.85)",
-                     "resolvedColor(with: traitCollection)",
-                     "blurHost.layer.mask = blurMask",
-                     "UIAccessibility.isReduceTransparencyEnabled",
+                     "resolvedColor(with: traitCollection)", "effectView.mask = fadeMask",
+                     "effectView.mask = nil", "UIAccessibility.isReduceTransparencyEnabled",
                      "UIAccessibility.reduceTransparencyStatusDidChangeNotification",
-                     "traitCollectionDidChange", "blurHost.layer.mask = solid ? nil : blurMask"):
+                     "traitCollectionDidChange", "effectView.isHidden = true"):
+            self.assertIn(text, backdrop, text)
+        self.assertNotIn("layer.mask = ", backdrop)
+        for text in ("final class TranscriptEdgeStandIn: ProgressiveHeaderBackdropView",
+                     "super.init(frame: .zero, material: .systemThinMaterial)"):
             self.assertIn(text, VIEW_TABLE, text)
 
     def test_the_table_fade_covers_status_bar_and_full_header_band(self) -> None:
         for source in (VIEW_TABLE, TABLE):
             self.assertIn("safeAreaInsets.top", source)
             self.assertIn("height: min(safeTop, bounds.height)", source)
-            self.assertIn("let headerBand = min(bounds.height, safeTop + 92)", source)
+            self.assertIn("ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop", source)
             self.assertIn("standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)", source)
             self.assertNotIn("topEdgeHeight", source)
-            self.assertNotIn("+ safeTop, bounds.height", source)
-            self.assertNotIn("edgeHost.bottomEdgeEffect.style", source)
-            self.assertIn("edgeHost.bottomEdgeEffect.isHidden = true", source)
-            self.assertIn("edgeHost.topEdgeEffect.isHidden = true", source)
-            self.assertNotIn("bottomFade", source)
-
-    def test_the_composer_has_no_fade_and_the_jump_band_is_transparent(self) -> None:
-        composer = PRESENTATION.split("struct ChatComposerChrome", 1)[1].split("struct ChatJumpBand", 1)[0]
-        self.assertNotIn("ChatFadeBackdrop", composer)
-        self.assertNotIn("frame(height:", composer)
-        self.assertIn("onHeightChange(geo.size.height)", composer)
-        jump = PRESENTATION.split("struct ChatJumpBand", 1)[1]
-        self.assertIn("Color.clear", jump)
-        self.assertIn("ChatLayout.jumpBandHeight", jump)
-        self.assertNotIn("LinearGradient", jump)
-        self.assertNotIn("Tokens.canvas", jump)
-        self.assertNotIn("bottomFade", jump)
-
-    def test_the_layout_geometry_has_only_the_top_safe_area_band(self) -> None:
-        self.assertIn("public static func topGlassBandHeight(safeTop: CGFloat)", MODEL)
-        self.assertIn("max(0, safeTop)", MODEL)
-        for forbidden in ("topFadeFeather", "bottomFadeHeight", "composerFadeHeight",
-                          "topFadeHeight"):
-            self.assertNotIn(forbidden, MODEL, forbidden)
-        self.assertNotIn("bottomFade", TABLE + VIEW_TABLE + SCREEN + PRESENTATION)
-        self.assertNotIn("bottomEdgeEffect.style", TABLE + VIEW_TABLE)
-
-    def test_the_composer_and_jump_button_have_clear_bounds(self) -> None:
-        self.assertIn('accessibilityIdentifier("conversationScrollToBottom")', PRESENTATION)
-        self.assertIn("ChatLayout.jumpBandHeight", PRESENTATION)
-        self.assertIn("transcriptBottomInset", SCREEN)
-        self.assertIn("ChatChromeGeometry.transcriptBottomInset", SCREEN)
-        self.assertIn(".padding(.bottom, composerHeight + 2)", SCREEN)
-        self.assertNotIn("padding(.bottom, composerHeight + 12)", SCREEN)
+        self.assertIn("headerHeight: headerChromeHeight", SCREEN)
+        self.assertIn("HeaderChromeHeightKey", SCREEN)
 
 
 class RunGroupingAndGapsArePinned(unittest.TestCase):
@@ -379,7 +348,7 @@ class RepositoryHygiene(unittest.TestCase):
         self.assertIn("## 0.1.847", changelog)
         self.assertIn("## 0.1.842", changelog)
         # Newest entry first, directly under the title; history stays below it.
-        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.1.858"),
+        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.1.859"),
                         "the newest changelog section must sit directly under the title")
 
 

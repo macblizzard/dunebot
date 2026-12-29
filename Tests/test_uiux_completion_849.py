@@ -90,24 +90,24 @@ class O02RealGlassHeader(unittest.TestCase):
     def test_header_uses_real_blur_and_covers_status_bar_through_floating_header(self) -> None:
         table = read("Apps", "DuneMobile", "Views", "TranscriptTable.swift")
         controller = read("Apps", "DuneMobile", "Chat", "ChatTranscriptController.swift")
+        backdrop = read("Sources", "DuneUI", "ProgressiveHeaderBackdrop.swift")
         for source in (table, controller):
-            self.assertIn("let headerBand = min(bounds.height, safeTop + 92)", source)
+            self.assertIn("ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop", source)
             self.assertIn("standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)", source)
-        self.assertIn("UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))", table)
-        self.assertIn("blurHost.layer.mask = blurMask", table)
-        self.assertIn("blurMask.locations = [0, 0.42, 0.72, 1]", table)
-        self.assertIn("wash.isHidden = !solid", table)
-        self.assertNotIn("page.withAlphaComponent(0.18)", table,
-                         "normal mode must not paint a tinted canvas band over the transcript")
-        self.assertNotIn("page.withAlphaComponent(0.08)", table)
-        self.assertIn("isUserInteractionEnabled = false", table)
-        self.assertIn("UIAccessibility.isDarkerSystemColorsEnabled", table)
-        self.assertIn("UIAccessibility.darkerSystemColorsStatusDidChangeNotification", table)
+        self.assertIn("UIBlurEffect(style: material)", backdrop)
+        self.assertIn("effectView.mask = fadeMask", backdrop)
+        self.assertNotIn("layer.mask", backdrop)
+        self.assertIn("gradient.locations = [0, 0.42, 0.72, 1]", backdrop)
+        self.assertIn("case .solidFallback:", backdrop)
+        self.assertIn("case .blurWithContrastVeil:", backdrop)
+        self.assertIn("isUserInteractionEnabled = false", backdrop)
+        self.assertIn("UIAccessibility.isDarkerSystemColorsEnabled", backdrop)
+        self.assertIn("UIAccessibility.darkerSystemColorsStatusDidChangeNotification", backdrop)
 
     def test_solid_fallback_is_documented_as_the_fallback(self) -> None:
-        table = read("Apps", "DuneMobile", "Views", "TranscriptTable.swift")
-        self.assertIn("Reduce Transparency / Increase Contrast get an explicitly designed solid fallback", table)
-        self.assertIn("Normal mode uses only the real blur", table)
+        backdrop = read("Sources", "DuneUI", "ProgressiveHeaderBackdrop.swift")
+        self.assertIn("Reduce Transparency needs a readable surface", backdrop)
+        self.assertIn("Increase Contrast alone keeps the real blur", backdrop)
 
 
 class O03HomePillOrder(unittest.TestCase):

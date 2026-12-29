@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import DuneUI
+import DuneKit
 
 /// One row of the transcript table: its identity, a fingerprint of everything that changes its
 /// look, the ids a search/load anchor can name inside it, and the SwiftUI view the cell hosts.
@@ -96,88 +97,14 @@ struct TranscriptTableHost: UIViewRepresentable {
     }
 }
 
-/// The top-edge material stand-in for the chat header. It is masked to nothing at the foot, under
-/// a light page-colour veil, without a bottom counterpart.
-final class TranscriptEdgeStandIn: UIView {
-    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
-    private let blurHost = UIView()
-    private let blurMask = CAGradientLayer()
-    private let wash = CAGradientLayer()
-    private var reduceToken: NSObjectProtocol?
-    private var contrastToken: NSObjectProtocol?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        backgroundColor = .clear
-        blurHost.isUserInteractionEnabled = false
-        blurHost.backgroundColor = .clear
-        blur.backgroundColor = .clear
-        addSubview(blurHost)
-        blurHost.addSubview(blur)
-        // A real backdrop blur masked by a spatial fade: strongest under the status bar/Dynamic
-        // Island, thinning smoothly through the floating header instead of ending in a painted
-        // band. The material samples the live transcript underneath; the transcript itself is
-        // never erased by a coloured gradient in the normal (transparent) path.
-        blurMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor,
-                           UIColor.black.withAlphaComponent(0.45).cgColor, UIColor.clear.cgColor]
-        blurMask.locations = [0, 0.42, 0.72, 1]
-        blurHost.layer.mask = blurMask
-        layer.addSublayer(wash)
-        wash.locations = [0, 0.7, 1]
-        updateColors()
-        reduceToken = NotificationCenter.default.addObserver(
-            forName: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
-            object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.updateColors() }
-        }
-        contrastToken = NotificationCenter.default.addObserver(
-            forName: UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
-            object: nil, queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.updateColors() }
-        }
+/// The top-edge material view for the chat header. The live blur and its direct mask live in
+/// `ProgressiveHeaderBackdropView` (DuneUI); this app-level name is kept for the transcript hosts.
+final class TranscriptEdgeStandIn: ProgressiveHeaderBackdropView {
+    init() {
+        super.init(frame: .zero, material: .systemThinMaterial)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    deinit {
-        if let reduceToken { NotificationCenter.default.removeObserver(reduceToken) }
-        if let contrastToken { NotificationCenter.default.removeObserver(contrastToken) }
-    }
-
-    private func updateColors() {
-        // Reduce Transparency / Increase Contrast get an explicitly designed solid fallback.
-        // Normal mode uses only the real blur so content visibly moves through the glass.
-        let solid = UIAccessibility.isReduceTransparencyEnabled
-            || UIAccessibility.isDarkerSystemColorsEnabled
-        blur.isHidden = solid
-        blurHost.layer.mask = solid ? nil : blurMask
-        let page = UIColor(Tokens.canvas).resolvedColor(with: traitCollection)
-        wash.isHidden = !solid
-        wash.colors = [page.cgColor, page.withAlphaComponent(0.85).cgColor,
-                       page.withAlphaComponent(0).cgColor]
-        setNeedsLayout()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        blurHost.frame = bounds
-        blur.frame = bounds
-        blurMask.frame = bounds
-        wash.frame = bounds
-        CATransaction.commit()
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.userInterfaceStyle != previousTraitCollection?.userInterfaceStyle {
-            updateColors()
-        }
-    }
 }
 
 /// The host around the flipped table, mirroring HQ's `edgeHost`: a still, unflipped scroll view
@@ -234,8 +161,8 @@ final class TranscriptContainerView: UIView {
         edgeHost.contentSize = bounds.size
         // The host now extends up behind the status bar, so both the fade and the visual top
         // content inset take the safe-area height the container itself sees.
-        let safeTop = safeAreaInsets.top
-        let safeBottom = safeAreaInsets.bottom
+        let safeTop = max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)
+        let safeBottom = max(safeAreaInsets.bottom, window?.safeAreaInsets.bottom ?? 0)
         if let table {
             var inset = table.contentInset
             let wantedTop = topContentInset + safeTop
@@ -248,7 +175,9 @@ final class TranscriptContainerView: UIView {
         }
         topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
                                       height: min(safeTop, bounds.height))
-        let headerBand = min(bounds.height, safeTop + 92)
+        let headerBand = min(bounds.height,
+                             ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop,
+                                                                     headerHeight: topContentInset))
         standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
         onLayout?()
     }

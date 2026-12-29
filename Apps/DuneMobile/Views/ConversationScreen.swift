@@ -73,6 +73,7 @@ struct ConversationScreen: View {
     /// The capsule changes height with the field, and a guessed constant left the last message
     /// under the controls as soon as a second line was typed.
     @State private var composerHeight: CGFloat = 0
+    @State private var headerChromeHeight: CGFloat = 48
 
     /// The bot's swatch, from the shared face cache: your own bubbles are drawn in it, so the one
     /// place that says which bot you are talking to does not need a label.
@@ -336,7 +337,20 @@ struct ConversationScreen: View {
     /// `.safeAreaBar`'s scroll-edge effect, so the overlay is used on every iOS version.
     private var transcriptAndHeader: some View {
         transcriptScroll
-            .overlay(alignment: .top) { floatingTop }
+            .overlay(alignment: .top) {
+                floatingTop
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: HeaderChromeHeightKey.self,
+                                                   value: geo.size.height)
+                        }
+                    )
+                    .onPreferenceChange(HeaderChromeHeightKey.self) { height in
+                        if height > 1, abs(height - headerChromeHeight) > 0.5 {
+                            headerChromeHeight = height
+                        }
+                    }
+            }
     }
 
     /// The screen's own chrome, up to but not including the sheets.
@@ -1230,6 +1244,7 @@ struct ConversationScreen: View {
                                    atBottom: $atBottom,
                                    bottomInset: transcriptBottomInset,
                                    topInset: transcriptTopPadding,
+                                   headerHeight: headerChromeHeight,
                                    onEdgeSwipe: {
                                        Haptics.impact()
                                        showDrawer = true
@@ -2560,6 +2575,13 @@ struct ConversationScreen: View {
     .task { await environment.start() }
 }
 #endif
+
+private struct HeaderChromeHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 48
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
 
 #if DEBUG
 #Preview("Conversation · streaming") {

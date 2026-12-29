@@ -194,7 +194,9 @@ class ThePhoneFloatsLikeTheWindow(unittest.TestCase):
         self.assertIn('accessibilityIdentifier("chatDrawerButton")', pill)
 
     def test_the_transcript_runs_behind_both_ends(self) -> None:
-        self.assertIn(".overlay(alignment: .top) { floatingTop }", self.CHAT)
+        self.assertIn(".overlay(alignment: .top) {", self.CHAT)
+        self.assertIn("floatingTop", self.CHAT)
+        self.assertIn("HeaderChromeHeightKey", self.CHAT)
         self.assertIn(".overlay(alignment: .bottom) { floatingComposer }", self.CHAT)
         # No safe-area insets: those are what clipped the transcript short of the chrome.
         self.assertNotIn(".safeAreaInset(edge: .top", self.CHAT)

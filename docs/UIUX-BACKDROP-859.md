@@ -1,0 +1,34 @@
+# Dunebot iOS — progressive frosted-glass chat header (candidate 0.1.859)
+
+**Date:** 30 December 2026  
+**Base:** head `6faf9ef5` (verified build 0.1.858) on `uiux/completion-849`; candidate **0.1.859 / build 859**. iOS only; no host, macOS or release changes.
+
+## Root cause (source-confirmed) and path
+
+- **Root cause:** `TranscriptEdgeStandIn` applied the fade gradient as `blurHost.layer.mask = blurMask` on an **ancestor** of the `UIVisualEffectView` instead of the effect view's own mask. Apple's `UIVisualEffectView` contract warns that an ancestor layer mask can invalidate or suppress the effect; the resulting sharp/dimmed glyphs match the owner's report. The native iOS 26 top edge effect was simultaneously hidden on both the table and wrapper, so it could not rescue the material. The old band was also a hardcoded `safeTop + 92` unrelated to measured header chrome, and covered no group roster backdrop.
+- **Path used:** Phase B (supported direct UIKit mask of a real live blur). No private filter/KVC, no variable-radius blur claim, no Core Image screenshot pipeline, no SwiftUI `blur()` overlay. The gradient is an alpha taper of a genuinely defocused backdrop; transition may blend sharp/blurred copies (accepted only if device review approves).
+
+## Implemented
+
+- `Sources/DuneUI/ProgressiveHeaderBackdrop.swift` (`iOS`): upright noninteractive `ProgressiveHeaderBackdropView` with `UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))`, clear alpha-1 ancestors, no clipping/rasterisation/compositing-group isolation; gradient `HeaderFadeMaskView` attached with `effectView.mask = fadeMask` (direct `UIView.mask`), reapplied with implicit actions disabled on size/mode change and when moving to a window. Gradient stops: black 0–0.42 (max softness through status/upper header), 45% at 0.72, clear at 1 (foot).
+- Accessibility modes via pure `ChatChromeGeometry.headerBackdropMode(reduceTransparency:increaseContrast:)`:
+  - normal → pure live blur (no wash/tint);
+  - Increase Contrast alone → real blur + subordinate page-colour veil (0.24→0.10→0);
+  - Reduce Transparency → purposeful solid page gradient fallback (effect hidden);
+  - observers for `reduceTransparencyStatusDidChangeNotification`, `darkerSystemColorsStatusDidChangeNotification` and trait/theme changes update live; decorative non-accessible (`accessibilityElementsHidden`, `isUserInteractionEnabled = false`).
+- `Apps/DuneMobile/Views/TranscriptTable.swift`: `TranscriptEdgeStandIn` is now a thin `ProgressiveHeaderBackdropView` subclass; legacy and active containers use it; no ancestor mask remains. `TranscriptContainerView` uses measured geometry and window safe area fallback.
+- `Apps/DuneMobile/Chat/ChatTranscriptController.swift`: `ChatTranscriptHost` takes `headerHeight`; active `ChatTranscriptContainerView` lays the backdrop from y=0 (physical top given `.ignoresSafeArea`) to `ChatChromeGeometry.headerBackdropHeight(safeTop:headerHeight:tail:)` using `max(safeAreaInsets.top, window.safeAreaInsets.top ?? 0)`, clamped to bounds. Backdrop frame change never alters content insets, row heights, anchors or streaming follow logic. Top edge effect stays disabled (no competing effect).
+- `Apps/DuneMobile/Views/ConversationScreen.swift`: measures the actual `floatingTop` height through a preference (`HeaderChromeHeightKey`, default 48) and passes it as `headerHeight`, so expanded search/status chips extend the backdrop; `transcriptTopPadding` remains unchanged layout clearance.
+- `Sources/DuneUI/GroupChatViews.swift`: iOS group rooms add the same `ProgressiveHeaderBackdrop` behind the floating roster strip (`Geometry.roomHeaderFade + 16` = 52 pt, aligned top of the transcript, below the native navigation bar) as a noninteractive layer between transcript and roster. Native room header/back button untouched; macOS/browser unchanged.
+- `Sources/DuneKit/ChatRowLayout.swift`: pure `headerBackdropHeight(safeTop:headerHeight:tail:)` (tail bounded 0–28 pt) and `headerBackdropMode`; unit tests added.
+
+## Files changed
+
+`Sources/DuneKit/ChatRowLayout.swift`, `Sources/DuneUI/ProgressiveHeaderBackdrop.swift` (new), `Sources/DuneUI/GroupChatViews.swift`, `Apps/DuneMobile/Views/TranscriptTable.swift`, `Apps/DuneMobile/Chat/ChatTranscriptController.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift`, `Tests/DuneKitTests/ChatReimplementationTests.swift`, updated prior material guards (`Tests/test_reply_banner_style.py`, `Tests/test_iphone_chat_reimplementation.py`, `Tests/test_uiux_completion_849.py`), new `Tests/test_backdrop_859.py`, `CHANGELOG.md`, this report.
+
+## Verification and what is NOT verified
+
+- Local: Rust suite/guards and Swift parse/CI for this candidate (see build section below).
+- **No physical iPhone evidence was captured by this agent.** Mandatory acceptance screenshots (baseline, unmasked diagnostic, final candidate, Reduce Transparency / Increase Contrast, direct + group, light/dark, scrolling recording) and visual acceptance against the owner's comparison are **NOT RUN / AWAITING DEVICE VALIDATION**. Simulator/CI compilation does not prove the physical material. The feature is not to be reported as visually accepted until the owner verifies on device.
+- Performance/Instruments comparison, Reduce Motion/Dynamic Type/VoiceOver and rotation matrix, and edge-swipe/selection regression on device are **NOT RUN**. Source preserved 856 scroll optimizations and gesture protection; backdrop is one persistent view per screen, no snapshot/frame pipeline and no per-token rebuild.
+- The 16 pt default tail (clamped 12–28 possible) is an initial tuning value; compare screenshots on device and adjust `tail` / material style (`.systemMaterial` vs `.systemThinMaterial`) if the transition or colour retention needs it. This is masked uniform blur, not true variable-radius blur.

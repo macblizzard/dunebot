@@ -279,6 +279,15 @@ final class ChatReimplementationTests: XCTestCase {
     func testTopGlassBandIsSafeAreaHeightAndEndsAtHeaderTop() {
         XCTAssertEqual(ChatChromeGeometry.topGlassBandHeight(safeTop: 59), 59, accuracy: 0.001)
         XCTAssertEqual(ChatChromeGeometry.topGlassBandHeight(safeTop: -4), 0, accuracy: 0.001)
+        XCTAssertEqual(ChatChromeGeometry.headerBackdropHeight(safeTop: 59, headerHeight: 48), 123, accuracy: 0.001)
+        XCTAssertEqual(ChatChromeGeometry.headerBackdropHeight(safeTop: -10, headerHeight: -4, tail: -9), 0, accuracy: 0.001)
+        XCTAssertEqual(ChatChromeGeometry.headerBackdropHeight(safeTop: 0, headerHeight: 120, tail: 60),
+                       148, accuracy: 0.001, "tail is bounded to 12…28 pt")
+        XCTAssertEqual(ChatChromeGeometry.headerBackdropHeight(safeTop: 0, headerHeight: 90, tail: 12),
+                       102, accuracy: 0.001, "expanded search/chips extend coverage with the measured header")
+        XCTAssertEqual(ChatChromeGeometry.headerBackdropMode(reduceTransparency: false, increaseContrast: false), .blur)
+        XCTAssertEqual(ChatChromeGeometry.headerBackdropMode(reduceTransparency: false, increaseContrast: true), .blurWithContrastVeil)
+        XCTAssertEqual(ChatChromeGeometry.headerBackdropMode(reduceTransparency: true, increaseContrast: true), .solidFallback)
         let withJump = ChatChromeGeometry.transcriptBottomInset(
             composerHeight: 60, safeBottom: 34, jumpVisible: true)
         XCTAssertEqual(withJump,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.859
+
+- **Progressive frosted-glass header backdrop (iOS)** — replaced the ancestor-layer-masked blur with a direct `UIVisualEffectView.mask` gradient on an upright, full-width live backdrop behind the floating chat header. Coverage follows physical screen top + real window safe area + measured floating header height + short taper; search/status rows expand it automatically without touching content insets or scroll behavior. Reduce Transparency uses a solid page fallback; Increase Contrast alone keeps the real blur with a subordinate veil; normal mode is pure live blur. Group rooms get the same progressive backdrop behind the floating roster strip.
+
 ## 0.1.858
 
 - **HEIC fix** — Photos/Files/paste/individual attachments now share one image preparation pipeline: HEIC/HEIF and mislabeled images are converted to real JPEG with `.jpg` names (bounded off-main ImageIO ladder, orientation baked, metadata stripped on conversion); valid JPEG/PNG/WebP keep original bytes with honest extensions; fake/animated/unsupported images are refused explicitly instead of being relabelled.

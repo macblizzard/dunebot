@@ -743,6 +743,16 @@ public struct RoomChatView: View {
 
             ZStack(alignment: .top) {
                 transcript
+                #if os(iOS)
+                // A room's floating roster sits over a SwiftUI ScrollView, so it gets the same
+                // live backdrop principle as the bot chat: real defocus behind the band, fading
+                // into the transcript. The native navigation bar above stays untouched.
+                ProgressiveHeaderBackdrop()
+                    .frame(height: Geometry.roomHeaderFade + 16)
+                    .frame(maxWidth: .infinity)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                #endif
                 roster
             }
 

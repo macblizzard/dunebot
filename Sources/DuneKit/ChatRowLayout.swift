@@ -538,4 +538,27 @@ public enum ChatChromeGeometry {
     public static func topGlassBandHeight(safeTop: CGFloat) -> CGFloat {
         max(0, safeTop)
     }
+
+    /// Full-screen-space height of the live top backdrop: physical top through the status area
+    /// and measured floating header, with a short taper into the transcript below the controls.
+    public static func headerBackdropHeight(safeTop: CGFloat, headerHeight: CGFloat,
+                                            tail: CGFloat = 16) -> CGFloat {
+        max(0, safeTop) + max(0, headerHeight) + min(max(0, tail), 28)
+    }
+
+    /// Accessibility rendering decision for the header backdrop. Reduce Transparency asks for a
+    /// legible solid page fallback. Increase Contrast alone keeps the real blur and adds only a
+    /// subordinate page-colour veil; normal mode uses the pure live blur.
+    public static func headerBackdropMode(reduceTransparency: Bool,
+                                          increaseContrast: Bool) -> HeaderBackdropMode {
+        if reduceTransparency { return .solidFallback }
+        if increaseContrast { return .blurWithContrastVeil }
+        return .blur
+    }
+}
+
+public enum HeaderBackdropMode: Equatable, Sendable {
+    case blur
+    case blurWithContrastVeil
+    case solidFallback
 }

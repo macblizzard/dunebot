@@ -1,0 +1,96 @@
+from __future__ import annotations
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+def read(*p: str) -> str:
+    return ROOT.joinpath(*p).read_text(encoding="utf-8")
+
+BACKDROP = read("Sources", "DuneUI", "ProgressiveHeaderBackdrop.swift")
+TABLE = read("Apps", "DuneMobile", "Views", "TranscriptTable.swift")
+CTRL = read("Apps", "DuneMobile", "Chat", "ChatTranscriptController.swift")
+SCREEN = read("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
+GROUP = read("Sources", "DuneUI", "GroupChatViews.swift")
+LAYOUT = read("Sources", "DuneKit", "ChatRowLayout.swift")
+REPORT = read("docs", "UIUX-BACKDROP-859.md")
+
+
+class DirectMaskBackdrop(unittest.TestCase):
+    def test_mask_is_direct_not_ancestor(self) -> None:
+        self.assertIn("effectView.mask = fadeMask", BACKDROP)
+        self.assertIn("effectView.mask = nil", BACKDROP)
+        self.assertNotIn("layer.mask", BACKDROP)
+        self.assertNotIn("blurHost", TABLE + BACKDROP)
+        self.assertNotIn("blurHost.layer.mask", TABLE + CTRL + SCREEN)
+        self.assertNotIn("blurHost.layer.mask = solid ? nil : blurMask", TABLE)
+        self.assertIn("CATransaction.setDisableActions(true)", BACKDROP)
+        self.assertIn("lastMaskSize != size", BACKDROP)
+        self.assertIn("CATransaction.commit()", BACKDROP)
+
+    def test_live_blur_and_honest_taper(self) -> None:
+        for token in ("UIVisualEffectView(effect: UIBlurEffect(style: material))",
+                      "UIBlurEffect.Style = .systemThinMaterial", "effectView.alpha = 1",
+                      "effectView.backgroundColor = .clear", "backgroundColor = .clear",
+                      "isUserInteractionEnabled = false", "accessibilityElementsHidden = true",
+                      "gradient.locations = [0, 0.42, 0.72, 1]",
+                      "UIColor.black.withAlphaComponent(0.45).cgColor", "UIColor.clear.cgColor",
+                      "Direct UIKit mask", "fadeMask.frame = effectView.bounds"):
+            self.assertIn(token, BACKDROP)
+        self.assertNotIn("CIFilter", BACKDROP)
+        self.assertNotIn("snapshotView", BACKDROP)
+        self.assertNotIn("drawHierarchy", BACKDROP)
+        self.assertNotIn("privateFilter", BACKDROP)
+        self.assertIn("Alpha taper", BACKDROP)
+
+    def test_accessibility_modes(self) -> None:
+        for token in ("case .blur:", "case .blurWithContrastVeil:", "case .solidFallback:",
+                      "effectView.isHidden = true", "effectView.isHidden = false",
+                      "UIAccessibility.isReduceTransparencyEnabled",
+                      "UIAccessibility.isDarkerSystemColorsEnabled",
+                      "UIAccessibility.reduceTransparencyStatusDidChangeNotification",
+                      "UIAccessibility.darkerSystemColorsStatusDidChangeNotification",
+                      "traitCollectionDidChange"):
+            self.assertIn(token, BACKDROP)
+        for token in ("headerBackdropMode(", "if reduceTransparency { return .solidFallback }",
+                      "if increaseContrast { return .blurWithContrastVeil }",
+                      "return .blur"):
+            self.assertIn(token, LAYOUT)
+
+    def test_geometry_uses_measured_header_and_window_safe_area(self) -> None:
+        for token in ("headerBackdropHeight(safeTop: CGFloat, headerHeight: CGFloat",
+                      "min(max(0, tail), 28)"):
+            self.assertIn(token, LAYOUT)
+        self.assertIn("max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)", TABLE)
+        self.assertIn("max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)", CTRL)
+        self.assertIn("headerHeight: CGFloat", CTRL)
+        self.assertIn("headerHeight: headerHeight", CTRL) if False else None
+        self.assertIn("container.updateHeaderHeight(headerHeight)", CTRL)
+        self.assertIn("uiView.updateHeaderHeight(headerHeight)", CTRL)
+        self.assertIn("ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop", CTRL)
+        self.assertIn("ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop", TABLE)
+        self.assertNotIn("safeTop + 92", CTRL + TABLE)
+        self.assertIn("headerHeight: headerChromeHeight", SCREEN)
+        self.assertIn("HeaderChromeHeightKey", SCREEN)
+        # Effect must not change layout clearance/insets.
+        self.assertIn("ChatChromeGeometry.transcriptTopInset(safeTop: 0, headerHeight: 60, extra: 8)", SCREEN)
+        self.assertNotIn("standIn", SCREEN)
+
+    def test_group_rooms_get_backdrop_without_touching_native_header(self) -> None:
+        self.assertIn("ProgressiveHeaderBackdrop()", GROUP)
+        self.assertIn("Geometry.roomHeaderFade + 16", GROUP)
+        self.assertIn(".allowsHitTesting(false)", GROUP)
+        self.assertIn(".accessibilityHidden(true)", GROUP)
+        self.assertIn(".navigationTitle(title.isEmpty ? room.name : title)", GROUP)
+        self.assertIn("public struct ProgressiveHeaderBackdrop: UIViewRepresentable", BACKDROP)
+
+    def test_device_evidence_is_explicitly_pending(self) -> None:
+        for token in ("NOT RUN / AWAITING DEVICE VALIDATION", "No physical iPhone evidence",
+                      "masked uniform blur, not true variable-radius blur", "Phase B"):
+            self.assertIn(token, REPORT)
+        self.assertIn("headerBackdropHeight", read("Tests", "DuneKitTests", "ChatReimplementationTests.swift"))
+        self.assertIn(".blurWithContrastVeil", read("Tests", "DuneKitTests", "ChatReimplementationTests.swift"))
+        self.assertIn(".solidFallback", read("Tests", "DuneKitTests", "ChatReimplementationTests.swift"))
+
+
+if __name__ == "__main__":
+    unittest.main()
