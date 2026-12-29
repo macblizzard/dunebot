@@ -180,7 +180,7 @@ public final class RoomChatSession: ObservableObject {
                 tailSignal &+= 1
             }
             await writeCache()
-            if remoteLatestSeq > deliveredSeq { await drainForward(gen: gen) }
+            if remoteLatestSeq > deliveredSeq { try await drainForward(gen: gen) }
             reconcileOutbox()
         } catch is CancellationError {
             return
