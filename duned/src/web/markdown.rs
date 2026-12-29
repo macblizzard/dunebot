@@ -1019,7 +1019,7 @@ fn trim_url_end(text: &str, start: usize, mut end: usize) -> usize {
             Some(ch) => ch,
             None => return end,
         };
-        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '\u{2019}' | '\u{2026}') {
+        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '\u{2019}' | '\u{2026}' | '。' | '！' | '？') {
             end -= last.len_utf8();
             continue;
         }
@@ -1154,6 +1154,13 @@ mod tests {
 
     #[test]
     fn a_bare_url_in_prose_is_linkified_but_not_inside_code() {
+        for stop in ["。", "！", "？"] {
+            let sentence = html_of(&format!("参照 https://example.com/docs{stop}"));
+            assert!(sentence.contains(r#"href="https://example.com/docs""#), "{sentence}");
+            assert!(sentence.contains(&format!("</a>{stop}")), "{sentence}");
+            let path = html_of(&format!("https://example.com/a{stop}b"));
+            assert!(path.contains(&format!(r#"href="https://example.com/a{stop}b""#)), "{path}");
+        }
         let body = html_of("go to https://example.com/x. now");
         assert!(body.contains("href=\"https://example.com/x\""), "{body}");
         assert!(body.contains("</a>."), "the full stop stays prose: {body}");
