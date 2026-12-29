@@ -55,7 +55,9 @@ fail=0
 check() {  # path, text that must appear
     local path="$1" text="$2" body
     body=$(curl -fsSL -m 30 "$SITE_URL$path") || { echo "error: $SITE_URL$path did not answer" >&2; fail=1; return; }
-    printf '%s' "$body" | grep -qF -- "$text" || { echo "error: $SITE_URL$path does not contain “$text”" >&2; fail=1; return; }
+    # Here-string, not a pipe: with `pipefail`, grep -q exiting after the first match can
+    # SIGPIPE printf on a large page and turn a successful match into a false failure.
+    grep -qF -- "$text" <<<"$body" || { echo "error: $SITE_URL$path does not contain “$text”" >&2; fail=1; return; }
     echo "ok: $path"
 }
 
