@@ -7864,7 +7864,7 @@ public final class AppModel: ObservableObject {
     public func tasksOnHost() async throws -> [HostTask] { try await client.tasksOnHost() }
     public func addTask(_ title: String, bot: String? = nil) async throws -> HostTask {
         try requireRemoteAction()
-        try await client.addTaskOnHost(title: title, bot: bot)
+        return try await client.addTaskOnHost(title: title, bot: bot)
     }
     public func setTaskDone(_ id: String, done: Bool) async throws {
         try requireRemoteAction()
@@ -7879,7 +7879,7 @@ public final class AppModel: ObservableObject {
     /// Create a routine from the New Routine form.
     public func createRoutine(_ draft: RoutineDraft, for profile: String) async throws -> BotRoutine {
         try requireRemoteAction()
-        try await client.createRoutineOnHost(profile, draft: draft)
+        return try await client.createRoutineOnHost(profile, draft: draft)
     }
 
     /// Pause one routine, or put it back on its schedule.
