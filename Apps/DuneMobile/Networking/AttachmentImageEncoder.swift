@@ -22,18 +22,47 @@ enum AttachmentImageEncoder {
         let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
         let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
         let fileBytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        let steps = ImageDownscale.steps(decodedBytes: fileBytes,
+        let sourceType = CGImageSourceGetType(source).map { UTType($0 as String) }
+        let isHEIC = sourceType?.conforms(to: .heic) == true || sourceType?.conforms(to: .heif) == true
+        let isSafeType = sourceType?.conforms(to: .jpeg) == true
+            || sourceType?.conforms(to: .png) == true || sourceType?.conforms(to: .webP) == true
+        let ext = url.pathExtension.lowercased()
+        let extMatches: Bool
+        if sourceType?.conforms(to: .jpeg) == true {
+            extMatches = ext == "jpg" || ext == "jpeg"
+        } else if sourceType?.conforms(to: .png) == true {
+            extMatches = ext == "png"
+        } else if sourceType?.conforms(to: .webP) == true {
+            extMatches = ext == "webp"
+        } else {
+            extMatches = false
+        }
+        var steps = ImageDownscale.steps(decodedBytes: fileBytes,
                                          pixelWidth: width, pixelHeight: height, limit: limit)
 
-        // Already under the limit: keep the original bytes, so the host gets the full-quality
-        // image instead of a re-encode that only loses.
-        if steps.isEmpty, fileBytes > 0 {
+        // JPEG/PNG/WebP already under the limit and honestly named: keep the original bytes.
+        // HEIC/HEIF and mislabeled files are never passed through as-is: the host vision path
+        // expects real JPEG bytes and trusts the suffix/content pair.
+        if steps.isEmpty, fileBytes > 0, fileBytes <= limit, isSafeType, extMatches {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             guard !data.isEmpty else { throw AttachmentBudgetError.empty }
             let name = AttachmentName.sanitized(url.lastPathComponent) ?? "attachment"
             return AttachmentPayload(name: name, data: data, isImage: true)
         }
-
+        if isSafeType, fileBytes > 0, fileBytes <= limit, let actual = sourceType {
+            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            guard !data.isEmpty else { throw AttachmentBudgetError.empty }
+            let extOut = actual.conforms(to: .png) ? "png" : (actual.conforms(to: .webP) ? "webp" : "jpg")
+            return AttachmentPayload(name: renameExtension(url.lastPathComponent, to: extOut),
+                                     data: data, isImage: true)
+        }
+        if steps.isEmpty, width > 0 || height > 0 {
+            steps = [ImageDownscaleStep(maxPixelDimension: min(max(width, height), 4096), quality: 0.85)]
+        }
+        if isHEIC || sourceType?.conforms(to: .heic) == true || sourceType?.conforms(to: .heif) == true {
+            // Always produce a bounded JPEG, even for a small HEIC: native HEIC blocks are not
+            // reliably accepted by the selected vision driver.
+        }
         for step in steps {
             guard let data = jpegData(from: source, step: step) else { continue }
             if data.isEmpty { throw AttachmentBudgetError.empty }
@@ -128,6 +157,12 @@ enum AttachmentImageEncoder {
 
     /// `IMG_0001.HEIC` becomes `IMG_0001.jpg`: the bytes are JPEG now, and the host trusts the
     /// suffix when it decides what it was given.
+    private static func renameExtension(_ name: String, to ext: String) -> String {
+        let stem = (name as NSString).deletingPathExtension
+        let base = stem.isEmpty ? "Photo" : stem
+        return AttachmentName.sanitized(base + "." + ext) ?? "attachment.\(ext)"
+    }
+
     private static func jpegName(basedOn name: String) -> String {
         let stem = (name as NSString).deletingPathExtension
         let base = stem.isEmpty ? "Photo" : stem

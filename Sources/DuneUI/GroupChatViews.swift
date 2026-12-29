@@ -373,6 +373,7 @@ public struct RoomChatView: View {
     @State private var nearBottom = true
     @State private var hasNewBelow = false
     @State private var pendingFilesUnsupported = false
+    @State private var viewerAttachment: RoomAttachmentDescriptor?
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var findOpen = false
@@ -464,6 +465,7 @@ public struct RoomChatView: View {
             statusLookup: statusLookup,
             downloadAttachment: downloadAttachment,
             draftFilesRoot: draftFilesRoot,
+            memberNames: room.members.map(\.profile),
             onLatestSeq: onLatestSeq,
             onActivity: onActivity))
         self.onActivity = onActivity
@@ -769,12 +771,11 @@ public struct RoomChatView: View {
             Task {
                 do {
                     if let data = try await item.loadTransferable(type: Data.self) {
-                        guard data.count <= 8 * 1024 * 1024 else {
-                            failure = "That file is larger than the 8 MB group attachment limit."
-                            return
-                        }
-                        session.addPendingFile(RoomAttachment(name: "photo-\(Int(Date().timeIntervalSince1970)).jpg",
-                                                           data: data, isImage: true))
+                        let ext = item.supportedContentTypes.compactMap { $0.preferredFilenameExtension }.first
+                            ?? "heic"
+                        let raw = RoomAttachment(name: "photo-\(UUID().uuidString.prefix(8).lowercased()).\(ext)",
+                                                 data: data, isImage: true)
+                        await ingest([raw])
                     } else {
                         failure = "The picked photo could not be read."
                     }
@@ -804,6 +805,10 @@ public struct RoomChatView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             session.setActive(phase == .active)
+        }
+        .sheet(item: $viewerAttachment) { attachment in
+            RoomAttachmentViewer(descriptor: attachment,
+                                 url: session.attachmentURLs[attachment.id])
         }
     }
 
@@ -1130,13 +1135,21 @@ public struct RoomChatView: View {
     @ViewBuilder
     private func attachmentChip(_ attachment: RoomAttachmentDescriptor) -> some View {
         let data = session.attachmentData[attachment.id]
+        let url = session.attachmentURLs[attachment.id]
         VStack(alignment: .leading, spacing: 4) {
             if let data, attachment.kind == "image", let image = Self.previewImage(data) {
-                image
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 220, maxHeight: 220)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                Button {
+                    viewerAttachment = attachment
+                } label: {
+                    image
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 220, maxHeight: 220)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .duneFocusQuiet()
+                .accessibilityLabel("\(attachment.name), open image preview")
             }
             HStack(spacing: 6) {
                 Image(systemName: attachment.kind == "image" ? "photo" : "doc")
@@ -1148,15 +1161,22 @@ public struct RoomChatView: View {
                     .font(TypeScale.font(TypeScale.micro))
                     .foregroundStyle(Tokens.textTertiary)
                 Spacer(minLength: 4)
-                if data == nil {
-                    Button("Load") { Task { await session.loadAttachment(attachment.id) } }
+                if url == nil {
+                    Button("Load") {
+                        Task { await session.loadAttachment(attachment.id, descriptor: attachment) }
+                    }
+                    .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                    .duneFocusQuiet()
+                } else {
+                    Button("Open") { viewerAttachment = attachment }
                         .font(TypeScale.font(TypeScale.caption, weight: .semibold))
                         .duneFocusQuiet()
-                } else {
-                    ShareLink(item: data ?? Data(), preview: SharePreview(attachment.name)) {
-                        Text("Share").font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                    if let url {
+                        ShareLink(item: url, preview: SharePreview(attachment.name)) {
+                            Text("Share").font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                        }
+                        .duneFocusQuiet()
                     }
-                    .duneFocusQuiet()
                 }
             }
             .foregroundStyle(Tokens.textSecondary)
@@ -1164,6 +1184,9 @@ public struct RoomChatView: View {
         .padding(6)
         .background(RoundedRectangle(cornerRadius: 8).fill(Tokens.surface))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Tokens.border, lineWidth: 1))
+        .task(id: attachment.id) {
+            await session.loadCachedAttachment(attachment.id, descriptor: attachment)
+        }
     }
 
     #if os(iOS)
@@ -1423,6 +1446,7 @@ public struct RoomChatView: View {
                 Hairline(color: Tokens.border)
             }
             if !session.outbox.isEmpty { outboxSection }
+            if !session.activeSends.isEmpty { activeSendsSection }
             if let note = session.uploadingNote {
                 Text(note)
                     .font(TypeScale.font(TypeScale.caption))
@@ -1495,17 +1519,7 @@ public struct RoomChatView: View {
                          let incoming = items.map {
                              RoomAttachment(name: $0.name, data: $0.data, isImage: $0.isImage)
                          }
-                         let remaining = incoming.reduce(0) { $0 + $1.data.count }
-                         let existing = pendingFiles.reduce(0) { $0 + $1.data.count }
-                         guard pendingFiles.count + incoming.count <= Self.maxAttachmentFiles else {
-                             failure = "At most 4 files can go in one group message."
-                             return
-                         }
-                         guard existing + remaining <= Self.maxAttachmentBytes else {
-                             failure = "Group attachments are capped at 24 MB total across up to 4 files."
-                             return
-                         }
-                         for file in incoming { session.addPendingFile(file) }
+                         Task { await ingest(incoming) }
                      })
                 .onChange(of: session.draft) { _, text in mentionQuery = Self.trailingMention(text) }
                 .padding(.horizontal, Geometry.chatGutter)
@@ -1526,6 +1540,55 @@ public struct RoomChatView: View {
 
     /// Failed / unconfirmed submissions stay visible with explicit actions; nothing is auto-resent
     /// and recovering a draft never overwrites text typed meanwhile.
+    /// Accepted sends: the upload/submission finished, but bot answers may still be running.
+    /// Follows host member states; never pretends an accepted message failed because one bot did.
+    private var activeSendsSection: some View {
+        VStack(spacing: 4) {
+            ForEach(session.activeSends) { send in
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: send.isTerminal ? "checkmark.circle" : "clock")
+                        .font(.system(size: 11))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Self.activeSendLabel(send))
+                            .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                        if !send.members.isEmpty {
+                            Text(send.members.map { "\($0.bot): \($0.status)" }.joined(separator: " · "))
+                                .font(TypeScale.font(TypeScale.micro))
+                                .foregroundStyle(Tokens.textTertiary)
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if !send.isTerminal {
+                        Button("Check") { Task { await session.pollActiveSend(send.eventID) } }
+                            .font(TypeScale.font(TypeScale.caption))
+                            .duneFocusQuiet()
+                    }
+                }
+                .foregroundStyle(Tokens.textSecondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Tokens.surface))
+            }
+        }
+        .padding(.horizontal, Geometry.chatGutter)
+        .padding(.top, 4)
+    }
+
+    private static func activeSendLabel(_ send: RoomActiveSend) -> String {
+        switch send.status {
+        case "accepted": return "Accepted — bots starting…"
+        case "responding":
+            let working = send.members.filter { $0.status == "responsive" || $0.status == "responding" || $0.status == "pending" }.count
+            return working > 0 ? "Bots working — \(working) still answering…" : "Bots working…"
+        case "completed": return "Sent — all bots answered"
+        case "partial": return "Sent — some bots did not answer"
+        case "failed": return "Sent — bot replies failed"
+        case "interrupted": return "Host restarted — replies interrupted"
+        default: return "Status unavailable — Check status"
+        }
+    }
+
     private var outboxSection: some View {
         VStack(spacing: 6) {
             ForEach(session.outbox) { item in
@@ -1642,26 +1705,50 @@ public struct RoomChatView: View {
         }
     }
 
-    /// Read picked files asynchronously and bounded, surfacing every failure instead of dropping it.
-    private func loadFiles(_ urls: [URL]) async {
-        for url in urls {
+    /// Prepare and add picked/pasted/shared files through the one shared image pipeline. Every
+    /// path (Photos, Files, paste) lands here, so HEIC is normalized to real JPEG and mislabeled
+    /// bytes never reach Send as a fake `.jpg`. Budget failures name the file instead of dropping it.
+    private func ingest(_ incoming: [RoomAttachment]) async {
+        for raw in incoming {
             guard !Task.isCancelled else { return }
             do {
-                let attachment = try await Self.readAttachment(url)
+                let prepared = try await Self.prepareAttachment(raw)
                 let existing = pendingFiles.reduce(0) { $0 + $1.data.count }
                 guard pendingFiles.count < Self.maxAttachmentFiles else {
                     failure = "At most 4 files can go in one group message."
                     continue
                 }
-                guard existing + attachment.data.count <= Self.maxAttachmentBytes else {
-                    failure = "\(url.lastPathComponent) would push the group attachments past 24 MB."
+                guard existing + prepared.data.count <= Self.maxAttachmentBytes else {
+                    failure = "\(raw.name) would push the group attachments past 24 MB."
                     continue
                 }
-                session.addPendingFile(attachment)
+                session.addPendingFile(prepared)
+            } catch {
+                failure = "\(raw.name): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    private func loadFiles(_ urls: [URL]) async {
+        for url in urls {
+            guard !Task.isCancelled else { return }
+            do {
+                let attachment = try await Self.readAttachment(url)
+                await ingest([attachment])
             } catch {
                 failure = "\(url.lastPathComponent): \(error.localizedDescription)"
             }
         }
+    }
+
+    private static func prepareAttachment(_ file: RoomAttachment) async throws -> RoomAttachment {
+        try await Task.detached(priority: .userInitiated) {
+            let prepared = try AttachmentImagePreparation.prepare(
+                data: file.data, name: file.name, isImage: file.isImage,
+                limit: 8 * 1024 * 1024)
+            return RoomAttachment(id: file.id, name: prepared.name,
+                                  data: prepared.data, isImage: prepared.isImage)
+        }.value
     }
 
     private static func readAttachment(_ url: URL) async throws -> RoomAttachment {
@@ -1672,14 +1759,12 @@ public struct RoomChatView: View {
             if let isRegular = values.isRegularFile, !isRegular {
                 throw RoomAttachmentError.notAFile
             }
-            if let size = values.fileSize, size > 8 * 1024 * 1024 {
-                throw RoomAttachmentError.tooLarge
-            }
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
-            guard data.count <= 8 * 1024 * 1024 else { throw RoomAttachmentError.tooLarge }
             let type = UTType(filenameExtension: url.pathExtension)
-            return RoomAttachment(name: url.lastPathComponent, data: data,
-                                  isImage: type?.conforms(to: .image) ?? false)
+            let isImage = type?.conforms(to: .image) ?? false
+            let prepared = try AttachmentImagePreparation.prepare(
+                url: url, name: url.lastPathComponent, isImage: isImage,
+                limit: 8 * 1024 * 1024)
+            return RoomAttachment(name: prepared.name, data: prepared.data, isImage: prepared.isImage)
         }.value
     }
 

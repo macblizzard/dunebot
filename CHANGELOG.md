@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.858
+
+- **HEIC fix** — Photos/Files/paste/individual attachments now share one image preparation pipeline: HEIC/HEIF and mislabeled images are converted to real JPEG with `.jpg` names (bounded off-main ImageIO ladder, orientation baked, metadata stripped on conversion); valid JPEG/PNG/WebP keep original bytes with honest extensions; fake/animated/unsupported images are refused explicitly instead of being relabelled.
+- **Immutable attachment outbox** — draft files have UUID identities and SHA-256 manifests; outbox items own their exact file snapshots, upload with stable per-file ids, verify receipt digest/size and require a complete manifest before send; retry uses vault bytes even after composer files are cleared; settling/reconciliation only touches exact snapshot ids/revision; ordinary Send cannot duplicate an unconfirmed snapshot; cache reset preserves drafts/outbox/staging.
+- **Host staging/recovery hardening (candidate, pending deployment)** — upload retry validates existing staged bytes and refreshes expired staging under the same identity; atomic quota/duplicate reservation; restart recovery marks interrupted sends without re-running member turns; member work lease and per-room send queue; member copies verified and cleaned after each turn.
+- **Accepted group progress** — accepted sends are tracked separately from the outbox and followed through bots-working/completed/partial/interrupted states with per-member status and resume after reopen; no fake Stop.
+- **Room attachment cache/viewer** — verified, scope-keyed disk cache with SHA-256/size checks and 100 MB eviction; offline cached previews survive relaunch; file-backed Share, zoomable image viewer and Quick Look on iOS.
+- **Unread ordering** — per-room read request order guard prevents an older unread count from replacing a newer answer.
+
 ## 0.1.856
 
 - **Scroll responsiveness fix** — the full-screen swipe recognizer no longer makes the transcript scroll pan wait for it (`require(toFail:)` removed), so scrolling starts on the first pixel of a drag instead of after a ~14 pt delay. The old 4 Hz hierarchy walk that re-claimed every scroll pan is gone; the lightweight delegate re-arm now runs once a second, and only the edge recogniser does a per-touch protected check.

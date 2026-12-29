@@ -366,6 +366,9 @@ fn materialize_for_member(
     for row in &rows {
         let bytes = std::fs::read(crate::room_attachments::storage_path(st, room_id, &row.storage_name))
             .map_err(|e| format!("cannot read attachment for {bot}: {e}"))?;
+        if bytes.len() as i64 != row.byte_count || crate::auth::sha256_hex(&bytes) != row.sha256 {
+            return Err(format!("attachment `{}` failed integrity verification", row.name));
+        }
         let image = crate::harness::images::image_mime(&row.name).is_some();
         let folder = if image { "images" } else { "attachments" };
         let safe: String = row.name.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '-' }).collect();
@@ -378,6 +381,24 @@ fn materialize_for_member(
         refs.push(format!("{marker}profiles/{bot}/{folder}/{stored}"));
     }
     Ok(refs)
+}
+
+fn room_send_queue(room_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static QUEUES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = std::sync::OnceLock::new();
+    let map = QUEUES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = map.lock().unwrap();
+    guard.entry(room_id.to_string()).or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))).clone()
+}
+
+/// Startup reconciliation: accepted/responding sends left by a previous process become
+/// interrupted. Already-started member work is never blindly re-executed; only status is truthful.
+pub async fn recover_interrupted_sends(st: &Arc<AppState>) {
+    let at = crate::pairing::now();
+    for send in st.store.room_sends_nonterminal() {
+        st.store.room_send_interrupt(&send.room_id, &send.event_id, at);
+        append_system(st, &send.room_id,
+            "The host restarted before this group send finished; unconfirmed replies were not repeated.");
+    }
 }
 
 async fn run_fan_out<F, Fut>(
@@ -401,6 +422,9 @@ where
             st.store.room_send_member_update(&room.room_id, event_id, &bot, "timeout", Some("room budget ran out"), crate::pairing::now());
             continue;
         }
+        if !st.store.room_send_member_claim(&room.room_id, event_id, &bot, crate::pairing::now()) {
+            continue;
+        }
         let refs = match materialize_for_member(st, &room.room_id, event_id, &bot) {
             Ok(refs) => refs,
             Err(reason) => {
@@ -418,9 +442,21 @@ where
                 append_system(st, &room.room_id,
                     &format!("{bot} did not answer within {}s, so the room carried on", slice.as_secs().max(1)));
                 st.store.room_send_member_update(&room.room_id, event_id, &bot, "timeout", Some("member turn timed out"), crate::pairing::now());
+                for reference in &refs {
+                    if let Some(rel) = reference.strip_prefix("@image:").or_else(|| reference.strip_prefix("@file:")) {
+                        let _ = std::fs::remove_file(st.data_home.join(rel));
+                    }
+                }
                 continue;
             }
         };
+        // Per-member copies are short-lived staging: remove them once the turn has returned so
+        // another session cannot keep reading room bytes from a bot's profile folder.
+        for reference in &refs {
+            if let Some(rel) = reference.strip_prefix("@image:").or_else(|| reference.strip_prefix("@file:")) {
+                let _ = std::fs::remove_file(st.data_home.join(rel));
+            }
+        }
         member_outcome_append(st, &room.room_id, &bot, event_id, outcome, &mut any_failed);
     }
     let status = if any_failed { "partial" } else { "completed" };
@@ -508,6 +544,8 @@ pub async fn send_message(
                 let eid = event_id.clone();
                 tokio::spawn(async move {
                     let rid2 = rid.clone();
+                    let queue = room_send_queue(&room2.room_id);
+                    let _turn = queue.lock().await;
                     run_fan_out(&st2, &room2, &eid, owner_seq,
                         |bot, prompt| {
                             let st3 = Arc::clone(&st2);
@@ -522,6 +560,8 @@ pub async fn send_message(
                 return Ok(Json(value));
             }
             let run_st = Arc::clone(st);
+            let queue = room_send_queue(&room.room_id);
+            let _turn = queue.lock().await;
             run_fan_out(&run_st, &room, &event_id, owner_seq,
                 |bot, prompt| ask_member(Arc::clone(st), room_id, bot, prompt),
                 ROOM_TURN_SLICE, ROOM_SEND_BUDGET).await;
@@ -604,6 +644,8 @@ where
             Ok(Json(value))
         }
         crate::store::RoomSendClaim::Created { owner_seq, send, .. } => {
+            let queue = room_send_queue(&room.room_id);
+            let _turn = queue.lock().await;
             run_fan_out(st, room, &event_id, owner_seq, turn, slice_ceiling, budget).await;
             let send_now = st.store.room_send_get(&room.room_id, &event_id).unwrap_or(send);
             let attached = st.store.room_attachments_for_event(&room.room_id, &event_id);
@@ -1125,6 +1167,55 @@ mod tests {
         assert_eq!(crate::room_attachments::media_type_for_tests("notes.txt", None), "text/plain");
         assert_eq!(crate::room_attachments::media_type_for_tests("x.bin", Some("text/html")),
                    "application/octet-stream", "untrusted active types fall back to opaque bytes");
+    }
+
+
+    #[tokio::test]
+    async fn restart_marks_interrupted_sends_without_reexecuting_member_turns() {
+        let (st, dir) = host("rooms-interrupt", &["aria", "cody"]);
+        let room = make_room(&st, "Restart", &["aria", "cody"]).await;
+        let now = crate::pairing::now();
+        let members = member_profiles(&room);
+        let fp = send_fingerprint(&st, &room.room_id, "hello", &[]);
+        let claim = st.store.room_send_claim(&room.room_id, "ios-restart-1", &fp, "hello", &[], &members, now);
+        assert!(matches!(claim, crate::store::RoomSendClaim::Created { .. }));
+        // One member turn already claimed; another worker/restart must not claim it again.
+        assert!(st.store.room_send_member_claim(&room.room_id, "ios-restart-1", "aria", now));
+        assert!(!st.store.room_send_member_claim(&room.room_id, "ios-restart-1", "aria", now + 1.0));
+        recover_interrupted_sends(&st).await;
+        let send = st.store.room_send_get(&room.room_id, "ios-restart-1").unwrap();
+        assert_eq!(send.status, "interrupted");
+        let rows = st.store.room_send_members(&room.room_id, "ios-restart-1");
+        assert!(rows.iter().all(|m| m.status == "interrupted"));
+        let events = st.store.room_events(&room.room_id, Some(0), None, 200);
+        assert_eq!(events.iter().filter(|e| e.kind == "message.member").count(), 0,
+                   "restart never repeats a possibly completed member turn");
+        assert!(events.iter().any(|e| e.kind == "message.system" && e.text.contains("host restarted")));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn staging_insert_is_atomic_for_duplicate_upload_id_and_quota() {
+        let (st, dir) = host("rooms-stage-quota", &["aria"]);
+        let now = crate::pairing::now();
+        let row = crate::store::RoomAttachmentRow {
+            attachment_id: "att-atomic".into(), room_id: "r1".into(), upload_id: "up-1".into(),
+            name: "a.txt".into(), media_type: "text/plain".into(), byte_count: 12,
+            sha256: "h".into(), kind: "file".into(), storage_name: "obj-1".into(),
+            status: "staged".into(), created_at: now, expires_at: now + 60.0,
+            event_id: None, position: 0,
+        };
+        let first = st.store.room_attachment_insert_checked(&row, 32, 64 * 1024 * 1024, now);
+        assert!(matches!(first, crate::store::RoomAttachmentInsert::Inserted));
+        let second = st.store.room_attachment_insert_checked(&row, 32, 64 * 1024 * 1024, now);
+        assert!(matches!(second, crate::store::RoomAttachmentInsert::Existing(_)));
+        let mut other = row.clone();
+        other.attachment_id = "att-atomic-2".into();
+        other.upload_id = "up-2".into();
+        other.byte_count = 65 * 1024 * 1024;
+        let full = st.store.room_attachment_insert_checked(&other, 32, 64 * 1024 * 1024, now);
+        assert!(matches!(full, crate::store::RoomAttachmentInsert::Full));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
 }

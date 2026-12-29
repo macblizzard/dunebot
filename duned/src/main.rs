@@ -436,6 +436,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Banners for replies that arrive while no app is open. See push.rs for why the watcher, not
     // the WS relay, is the hook: the relay only exists while a device is connected.
+    // Sends accepted/responding before a restart become interrupted with honest member outcomes;
+    // unconfirmed member work is never blindly re-run.
+    rooms_host::recover_interrupted_sends(&state).await;
+
     push::spawn_watcher(Arc::clone(&state));
 
     // The host's own routine scheduler (`routines_host.rs`): started with the listeners, so a

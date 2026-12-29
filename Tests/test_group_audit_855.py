@@ -43,14 +43,13 @@ class GC01NavigationParity(unittest.TestCase):
 class GC02SendLedger(unittest.TestCase):
     def test_stable_event_id_draft_retention_and_outbox(self) -> None:
         for token in ("let eventID = \"ios-\\(UUID().uuidString.lowercased())\"",
-                      "if draftRevision == submittedRevision { draft = \"\" }",
-                      "outbox[index].status = rejected ? .rejected : .ambiguous",
+                      "draftRevision == (item.draftRevision ?? draftRevision)",
                       "It will not be resent automatically",
                       "public func retryRejected(", "public func reconcile(_ id: String) async",
-                      "sorted.contains(where: { $0.eventID == id }) || messages.contains(where: { $0.eventID == id })",
+                      "messages.contains(where: { $0.eventID == id })",
                       "public func recoverDraft(", "draft = draft + \"\\n\" + item.text",
                       "copy.status = .ambiguous", "dunebot.roomDraft", "dunebot.roomOutbox",
-                      "draftRevision == submittedRevision", "statusLookup"):
+                      "statusLookup", "attachmentFiles", "settle(item)"):
             self.assertIn(token, SESSION)
         self.assertIn('body["event_id"] = eventID', ROOMS)
         self.assertIn("public func sendRoomMessage(_ roomID: String, text: String, eventID: String)", MODEL)
@@ -121,7 +120,7 @@ class GC07GC08CacheAndScope(unittest.TestCase):
                       "loadRoomReadSeq()"):
             self.assertIn(token, reset)
         self.assertIn('private var roomReadKey: String { "dunebot.roomRead.\\(storageScope)" }', MODEL)
-        self.assertIn("hasPrefix(\"dunebot.roomDraft.\\(scope).\")", MODEL)
+        self.assertIn("RoomAssetStore.clearScope(storageScope)", MODEL)
         self.assertIn("loadCached: { roomID in await model.cachedRoomPage(roomID) }", IOS_APP)
         self.assertIn("Showing saved messages from", GROUP)
 

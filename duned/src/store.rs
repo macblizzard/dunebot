@@ -2588,6 +2588,16 @@ pub struct RoomSendMemberRow {
     pub updated_at: f64,
 }
 
+/// Outcome of atomically reserving a staging upload row under quota.
+#[derive(Debug)]
+pub enum RoomAttachmentInsert {
+    Inserted,
+    Existing(RoomAttachmentRow),
+    Conflict,
+    Full,
+    Failed,
+}
+
 /// Outcome of atomically claiming one owner send.
 #[derive(Debug)]
 pub enum RoomSendClaim {
@@ -3136,6 +3146,99 @@ impl Store {
                 detail = excluded.detail, updated_at = excluded.updated_at",
             params![room_id, event_id, bot, status, detail, at],
         );
+    }
+
+    /// One worker may claim a member work intent. Claims only from `pending`; a restart or a
+    /// duplicate worker can never execute the same member turn twice.
+    pub fn room_send_member_claim(&self, room_id: &str, event_id: &str, bot: &str, at: f64) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE room_send_members SET status = 'responding', updated_at = ?4
+             WHERE room_id = ?1 AND event_id = ?2 AND bot = ?3 AND status = 'pending'",
+            params![room_id, event_id, bot, at],
+        ).map(|n| n == 1).unwrap_or(false)
+    }
+
+    /// Sends left accepted/responding by a previous process. On startup these become interrupted;
+    /// work that may already have run is never blindly re-executed.
+    pub fn room_sends_nonterminal(&self) -> Vec<RoomSendRow> {
+        let conn = self.conn.lock().unwrap();
+        let Ok(mut stmt) = conn.prepare(
+            "SELECT room_id, event_id, fingerprint, status, owner_seq, created_at, updated_at
+             FROM room_sends WHERE status IN ('accepted', 'responding') ORDER BY created_at"
+        ) else { return Vec::new() };
+        stmt.query_map([], |r| Ok(RoomSendRow {
+            room_id: r.get(0)?, event_id: r.get(1)?, fingerprint: r.get(2)?, status: r.get(3)?,
+            owner_seq: r.get(4)?, created_at: r.get(5)?, updated_at: r.get(6)?,
+        })).map(|rows| rows.filter_map(|r| r.ok()).collect()).unwrap_or_default()
+    }
+
+    pub fn room_send_interrupt(&self, room_id: &str, event_id: &str, at: f64) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE room_send_members SET status = 'interrupted', detail = 'host restarted', updated_at = ?3
+             WHERE room_id = ?1 AND event_id = ?2 AND status IN ('pending', 'responding')",
+            params![room_id, event_id, at],
+        );
+        let _ = conn.execute(
+            "UPDATE room_sends SET status = 'interrupted', updated_at = ?3
+             WHERE room_id = ?1 AND event_id = ?2 AND status IN ('accepted', 'responding')",
+            params![room_id, event_id, at],
+        );
+    }
+
+    /// Atomically reserve a staging row if the room's active staged quota allows it. A concurrent
+    /// duplicate upload_id returns Existing (same row) so the caller can compare digest/size.
+    pub fn room_attachment_insert_checked(
+        &self, row: &RoomAttachmentRow, max_count: usize, max_bytes: i64, now: f64,
+    ) -> RoomAttachmentInsert {
+        let mut conn = self.conn.lock().unwrap();
+        let Ok(tx) = conn.transaction() else { return RoomAttachmentInsert::Failed };
+        if let Some(existing) = tx.query_row(
+            &format!("{} WHERE room_id = ?1 AND upload_id = ?2", Self::ATTACHMENT_SELECT),
+            params![row.room_id, row.upload_id], Self::attachment_row,
+        ).optional().ok().flatten() {
+            let _ = tx.commit();
+            return RoomAttachmentInsert::Existing(existing);
+        }
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM room_attachments WHERE room_id = ?1 AND status = 'staged' AND expires_at > ?2",
+            params![row.room_id, now], |r| r.get(0),
+        ).unwrap_or(0);
+        let bytes: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(byte_count), 0) FROM room_attachments
+             WHERE room_id = ?1 AND status = 'staged' AND expires_at > ?2",
+            params![row.room_id, now], |r| r.get(0),
+        ).unwrap_or(0);
+        if count as usize >= max_count || bytes + row.byte_count > max_bytes {
+            return RoomAttachmentInsert::Full;
+        }
+        if tx.execute(
+            "INSERT INTO room_attachments
+                (attachment_id, room_id, upload_id, name, media_type, byte_count, sha256, kind,
+                 storage_name, status, created_at, expires_at, event_id, position)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            params![row.attachment_id, row.room_id, row.upload_id, row.name, row.media_type,
+                    row.byte_count, row.sha256, row.kind, row.storage_name, row.status,
+                    row.created_at, row.expires_at, row.event_id, row.position],
+        ).is_err() {
+            let _ = tx.rollback();
+            return RoomAttachmentInsert::Failed;
+        }
+        if tx.commit().is_err() { return RoomAttachmentInsert::Failed; }
+        RoomAttachmentInsert::Inserted
+    }
+
+    /// Refresh an expired/corrupt unclaimed staging object under its existing upload id/hash.
+    pub fn room_attachment_refresh_staged(
+        &self, room_id: &str, attachment_id: &str, storage_name: &str, expires_at: f64,
+    ) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE room_attachments SET storage_name = ?3, created_at = ?4, expires_at = ?4, status = 'staged', event_id = NULL
+             WHERE room_id = ?1 AND attachment_id = ?2 AND status = 'staged'",
+            params![room_id, attachment_id, storage_name, expires_at],
+        ).map(|n| n == 1).unwrap_or(false)
     }
 }
 

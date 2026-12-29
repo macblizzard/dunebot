@@ -280,7 +280,7 @@ final class RoomChatSessionTests: XCTestCase {
             uploadAttachment: { _, uploadID, name, _, data in
                 uploaded.append((uploadID, name, "image/jpeg", data.count))
                 return RoomUploadReceipt(id: "att-\(uploadID)", uploadID: uploadID, name: name,
-                                         mediaType: "image/jpeg", byteCount: data.count, sha256: "h",
+                                         mediaType: "image/jpeg", byteCount: data.count, sha256: RoomChatSession.digest(data),
                                          kind: "image", status: "staged", expiresAt: nil)
             },
             sendWithAttachmentIDs: { _, text, _, ids in sent.append((text, "", ids)) },
@@ -313,7 +313,7 @@ final class RoomChatSessionTests: XCTestCase {
                 uploadIDs.append(uploadID)
                 if failUpload { throw RoomFailure.uploadTooLarge }
                 return RoomUploadReceipt(id: "att-1", uploadID: uploadID, name: name,
-                                         mediaType: "text/plain", byteCount: data.count, sha256: "h",
+                                         mediaType: "text/plain", byteCount: data.count, sha256: RoomChatSession.digest(data),
                                          kind: "file", status: "staged", expiresAt: nil)
             },
             sendWithAttachmentIDs: { _, _, _, _ in sendCount += 1 },
@@ -369,6 +369,169 @@ final class RoomChatSessionTests: XCTestCase {
         reopened.recoverDraft("ios-x")
         XCTAssertEqual(reopened.draft, "kept once")
         XCTAssertTrue(reopened.outbox.isEmpty)
+    }
+
+
+    func test_two_same_named_files_with_different_bytes_survive_reopen() async {
+        let (defaults, name) = suite(); defer { defaults.removePersistentDomain(forName: name) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("room-files-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = FakeRoomLog()
+        func fileSession() -> RoomChatSession {
+            RoomChatSession(roomID: "r", scope: "s", supportsAttachments: true, readOnly: false,
+                            load: { _, since, before, limit in log.page(since: since, before: before, limit: limit) },
+                            loadOlder: nil, loadCached: nil, storeCache: nil,
+                            send: { _, _, _ in }, draftFilesRoot: dir, defaults: defaults)
+        }
+        let first = fileSession()
+        XCTAssertTrue(first.addPendingFile(RoomAttachment(name: "image.jpg", data: Data([1, 1, 1]), isImage: true)))
+        XCTAssertTrue(first.addPendingFile(RoomAttachment(name: "image.jpg", data: Data([2, 2, 2, 2]), isImage: true)))
+        let reopened = fileSession()
+        await reopened.restoreStagedDraftFiles()
+        XCTAssertEqual(reopened.pendingFiles.count, 2)
+        XCTAssertEqual(reopened.pendingFiles.map(\.data), [Data([1, 1, 1]), Data([2, 2, 2, 2])],
+                       "distinct immutable ids keep same-named files from overwriting each other")
+    }
+
+    func test_retry_uses_immutable_snapshot_after_pending_files_are_removed() async {
+        let (defaults, name) = suite(); defer { defaults.removePersistentDomain(forName: name) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("room-files-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = FakeRoomLog()
+        var failUpload = true
+        var uploadedBytes: [Data] = []
+        var sendCount = 0
+        let session = RoomChatSession(
+            roomID: "r", scope: "s", supportsAttachments: true, readOnly: false,
+            load: { _, since, before, limit in log.page(since: since, before: before, limit: limit) },
+            loadOlder: nil, loadCached: nil, storeCache: nil,
+            send: { _, _, _ in },
+            uploadAttachment: { _, uploadID, name, _, data in
+                if failUpload { throw RoomFailure.uploadTooLarge }
+                uploadedBytes.append(data)
+                return RoomUploadReceipt(id: "att-\(uploadID)", uploadID: uploadID, name: name,
+                                         mediaType: "text/plain", byteCount: data.count,
+                                         sha256: RoomChatSession.digest(data),
+                                         kind: "file", status: "staged", expiresAt: nil)
+            },
+            sendWithAttachmentIDs: { _, _, _, _ in sendCount += 1 },
+            draftFilesRoot: dir, defaults: defaults)
+        await session.sync(reset: true)
+        session.draft = ""
+        XCTAssertTrue(session.addPendingFile(RoomAttachment(name: "a.txt", data: Data("original".utf8), isImage: false)))
+        await session.post()
+        XCTAssertEqual(session.outbox.first?.status, .rejected)
+        let itemID = session.outbox.first!.id
+        // The person clears the composer files while the rejected send stays in the outbox.
+        session.clearPendingFiles()
+        XCTAssertTrue(session.pendingFiles.isEmpty)
+        failUpload = false
+        await session.retryRejected(itemID)
+        XCTAssertEqual(sendCount, 1, "retry submits the original snapshot, never text-only or a subset")
+        XCTAssertEqual(uploadedBytes, [Data("original".utf8)])
+        XCTAssertTrue(session.outbox.isEmpty)
+    }
+
+    func test_reconcile_keeps_newer_draft_with_different_files_of_same_count() async {
+        let (defaults, name) = suite(); defer { defaults.removePersistentDomain(forName: name) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("room-files-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let log = FakeRoomLog()
+        let session = RoomChatSession(
+            roomID: "r", scope: "s", supportsAttachments: true, readOnly: false,
+            load: { _, since, before, limit in log.page(since: since, before: before, limit: limit) },
+            loadOlder: nil, loadCached: nil, storeCache: nil,
+            send: { _, _, _ in },
+            uploadAttachment: { _, uploadID, name, _, data in
+                RoomUploadReceipt(id: "att-\(uploadID)", uploadID: uploadID, name: name,
+                                  mediaType: "text/plain", byteCount: data.count,
+                                  sha256: RoomChatSession.digest(data), kind: "file",
+                                  status: "staged", expiresAt: nil)
+            },
+            sendWithAttachmentIDs: { _, _, _, _ in throw URLError(.timedOut) },
+            statusLookup: { _, id in
+                RoomSendStatus(eventID: id, seq: 3, status: "accepted", accepted: true,
+                               duplicate: false, members: [], attachments: [])
+            },
+            draftFilesRoot: dir, defaults: defaults)
+        await session.sync(reset: true)
+        session.draft = "first"
+        XCTAssertTrue(session.addPendingFile(RoomAttachment(name: "a.txt", data: Data("A".utf8), isImage: false)))
+        await session.post()
+        let old = session.outbox.first!
+        XCTAssertEqual(old.status, .ambiguous)
+        // New draft with the same count/text but a different file identity.
+        session.draft = "second"
+        session.clearPendingFiles()
+        XCTAssertTrue(session.addPendingFile(RoomAttachment(name: "b.txt", data: Data("B".utf8), isImage: false)))
+        await session.reconcile(old.id)
+        XCTAssertTrue(session.outbox.isEmpty)
+        XCTAssertEqual(session.pendingFiles.map(\.name), ["b.txt"], "settling the old send never erases the newer file")
+        XCTAssertEqual(session.draft, "second")
+    }
+
+    func test_ordinary_send_cannot_duplicate_an_uncertain_snapshot() async {
+        let (defaults, name) = suite(); defer { defaults.removePersistentDomain(forName: name) }
+        let log = FakeRoomLog()
+        var sends = 0
+        let session = RoomChatSession(
+            roomID: "r", scope: "s", supportsAttachments: false, readOnly: false,
+            load: { _, since, before, limit in log.page(since: since, before: before, limit: limit) },
+            loadOlder: nil, loadCached: nil, storeCache: nil,
+            send: { _, _, _ in sends += 1; throw URLError(.timedOut) },
+            defaults: defaults)
+        await session.sync(reset: true)
+        session.draft = "once"
+        await session.post()
+        XCTAssertEqual(session.outbox.first?.status, .ambiguous)
+        await session.post()
+        XCTAssertEqual(sends, 1, "ordinary Send must not create a second event for the same unconfirmed snapshot")
+        XCTAssertNotNil(session.failure)
+    }
+
+    func test_asset_cache_verifies_digest_and_restores_offline() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("room-assets-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bytes = Data("cached file bytes".utf8)
+        let descriptor = RoomAttachmentDescriptor(id: "att-1", name: "report.txt", mediaType: "text/plain",
+                                                   byteCount: bytes.count,
+                                                   sha256: RoomAssetStore.sha256(bytes), kind: "file")
+        let store = RoomAssetStore(scope: "scope", roomID: "r", root: dir)
+        let url = try store.save(bytes, for: descriptor)
+        XCTAssertEqual(store.load(descriptor), bytes)
+        XCTAssertEqual(store.cachedURL(descriptor), url)
+        // Corrupt bytes are rejected and removed, never shown.
+        try Data("tampered".utf8).write(to: url)
+        XCTAssertNil(store.load(descriptor))
+        XCTAssertNil(store.cachedURL(descriptor))
+        XCTAssertThrowsError(try store.save(Data("wrong".utf8), for: descriptor))
+        // Scope isolation.
+        let other = RoomAssetStore(scope: "other", roomID: "r", root: dir)
+        XCTAssertNil(other.load(descriptor))
+    }
+
+    func test_downloaded_asset_restores_after_reopen_and_status_tracks_accepted_send() async {
+        let (defaults, name) = suite(); defer { defaults.removePersistentDomain(forName: name) }
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("room-files-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let bytes = Data("attachment content".utf8)
+        let descriptor = RoomAttachmentDescriptor(id: "att-1", name: "note.txt", mediaType: "text/plain",
+                                                   byteCount: bytes.count,
+                                                   sha256: RoomAssetStore.sha256(bytes), kind: "file")
+        let log = FakeRoomLog()
+        log.events = [RoomMessage(seq: 1, eventID: "e1", speaker: "you", isOwner: true,
+                                  text: "", attachments: [descriptor])]
+        let store = RoomAssetStore(scope: "s", roomID: "r", root: dir)
+        _ = try? store.save(bytes, for: descriptor)
+        let reopened = RoomChatSession(
+            roomID: "r", scope: "s", supportsAttachments: true, readOnly: false,
+            load: { _, since, before, limit in log.page(since: since, before: before, limit: limit) },
+            loadOlder: nil, loadCached: nil, storeCache: nil,
+            send: { _, _, _ in }, draftFilesRoot: dir, defaults: defaults)
+        await reopened.sync(reset: true)
+        await reopened.restoreCachedAssets()
+        XCTAssertNotNil(reopened.attachmentURLs["att-1"])
+        XCTAssertNil(reopened.attachmentData["att-1"], "non-image file is referenced by URL without loading bytes into memory")
     }
 
     func test_readonly_session_refuses_send_and_keeps_draft() async {

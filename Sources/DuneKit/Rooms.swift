@@ -107,11 +107,14 @@ public struct RoomMessage: Identifiable, Hashable, Codable, Sendable {
 /// beside its own database and the message carries the absolute path, which is what the member
 /// bots open. This type is the wire shape of that bargain.
 public struct RoomAttachment: Hashable, Sendable {
+    public let id: String
     public let name: String
     public let data: Data
     public let isImage: Bool
 
-    public init(name: String, data: Data, isImage: Bool) {
+    public init(id: String = UUID().uuidString.lowercased(), name: String,
+                data: Data, isImage: Bool) {
+        self.id = id
         self.name = name
         self.data = data
         self.isImage = isImage
@@ -222,6 +225,22 @@ public enum RoomDeliveryStatus: String, Codable, Sendable {
     case ambiguous
 }
 
+/// Immutable local manifest entry owned by an outbox submission (no bytes in UserDefaults).
+public struct RoomOutboxFile: Hashable, Codable, Sendable {
+    public let id: String
+    public let name: String
+    public let mediaType: String
+    public let byteCount: Int
+    public let sha256: String
+    public let isImage: Bool
+
+    public init(id: String, name: String, mediaType: String, byteCount: Int,
+                sha256: String, isImage: Bool) {
+        self.id = id; self.name = name; self.mediaType = mediaType
+        self.byteCount = byteCount; self.sha256 = sha256; self.isImage = isImage
+    }
+}
+
 public struct RoomOutboxItem: Identifiable, Codable, Equatable, Sendable {
     public var id: String
     public var text: String
@@ -230,10 +249,12 @@ public struct RoomOutboxItem: Identifiable, Codable, Equatable, Sendable {
     public var detail: String?
     public var attachmentNames: [String]
     public var attachmentIDs: [String]
+    public var attachmentFiles: [RoomOutboxFile]
     public var draftRevision: Int?
 
     private enum CodingKeys: String, CodingKey {
-        case id, text, createdAt, status, detail, attachmentNames, attachmentIDs, draftRevision
+        case id, text, createdAt, status, detail, attachmentNames, attachmentIDs,
+             attachmentFiles, draftRevision
     }
 
     public init(from decoder: Decoder) throws {
@@ -245,12 +266,14 @@ public struct RoomOutboxItem: Identifiable, Codable, Equatable, Sendable {
         detail = try c.decodeIfPresent(String.self, forKey: .detail)
         attachmentNames = try c.decodeIfPresent([String].self, forKey: .attachmentNames) ?? []
         attachmentIDs = try c.decodeIfPresent([String].self, forKey: .attachmentIDs) ?? []
+        attachmentFiles = try c.decodeIfPresent([RoomOutboxFile].self, forKey: .attachmentFiles) ?? []
         draftRevision = try c.decodeIfPresent(Int.self, forKey: .draftRevision)
     }
 
     public init(id: String, text: String, createdAt: Date = Date(),
                 status: RoomDeliveryStatus = .sending, detail: String? = nil,
                 attachmentNames: [String] = [], attachmentIDs: [String] = [],
+                attachmentFiles: [RoomOutboxFile] = [],
                 draftRevision: Int? = nil) {
         self.id = id
         self.text = text
@@ -259,6 +282,7 @@ public struct RoomOutboxItem: Identifiable, Codable, Equatable, Sendable {
         self.detail = detail
         self.attachmentNames = attachmentNames
         self.attachmentIDs = attachmentIDs
+        self.attachmentFiles = attachmentFiles
         self.draftRevision = draftRevision
     }
 }

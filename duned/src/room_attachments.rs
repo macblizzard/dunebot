@@ -154,23 +154,49 @@ pub async fn upload(
     }
     let digest = sha256_hex(&body);
     let now = crate::pairing::now();
-    // Idempotent retry of the same staging upload.
+    // Idempotent retry of the same staging upload. A claimed accepted object is immutable: same
+    // bytes returns the original receipt. An unclaimed ready staging object is verified on disk
+    // before replay; expired or missing/corrupt staging is refreshed under the same upload id and
+    // hash (never a stale "valid" receipt, never a duplicate attachment id). Different bytes under
+    // the same upload id is a typed 409.
     if let Some(existing) = st.store.room_attachment_by_upload(&room_id, &upload_id) {
-        if existing.sha256 == digest && existing.byte_count as usize == body.len() {
+        if existing.sha256 != digest || existing.byte_count as usize != body.len() {
+            return Err(bad(StatusCode::CONFLICT, "upload_conflict",
+                           "that upload id was already used for different bytes"));
+        }
+        if existing.status == "claimed" {
             return Ok(Json(json!({ "attachment": receipt_value(&existing) })));
         }
-        return Err(bad(StatusCode::CONFLICT, "upload_conflict",
-                       "that upload id was already used for different bytes"));
+        if existing.status == "staged" {
+            let path = storage_path(&st, &room_id, &existing.storage_name);
+            let intact = existing.expires_at > now
+                && std::fs::read(&path).map(|bytes| bytes.len() as i64 == existing.byte_count
+                    && sha256_hex(&bytes) == existing.sha256).unwrap_or(false);
+            if intact {
+                return Ok(Json(json!({ "attachment": receipt_value(&existing) })));
+            }
+            // Refresh expired/corrupt staging with the now-validated bytes under the same identity.
+            let new_storage = format!("obj-{}", random_token(16));
+            if write_object(&st, &room_id, &new_storage, &body).is_err() {
+                return Err(bad(StatusCode::INSUFFICIENT_STORAGE, "disk_full", "cannot refresh the room file"));
+            }
+            let expires = now + STAGING_TTL_SECONDS;
+            if !st.store.room_attachment_refresh_staged(&room_id, &existing.attachment_id, &new_storage, expires) {
+                let _ = std::fs::remove_file(storage_path(&st, &room_id, &new_storage));
+                return Err(bad(StatusCode::CONFLICT, "upload_conflict", "that upload was claimed concurrently"));
+            }
+            let _ = std::fs::remove_file(path);
+            let mut fresh = existing;
+            fresh.storage_name = new_storage;
+            fresh.expires_at = expires;
+            fresh.created_at = now;
+            fresh.status = "staged".into();
+            return Ok(Json(json!({ "attachment": receipt_value(&fresh) })));
+        }
     }
-    // Expire abandoned staging and enforce room staging quota.
+    // Expire abandoned staging and enforce room staging quota atomically with the insert.
     for storage in st.store.room_attachments_expire(&room_id, now) {
         let _ = std::fs::remove_file(storage_path(&st, &room_id, &storage));
-    }
-    let staged = st.store.room_attachments_staged(&room_id, now);
-    if staged.len() >= MAX_STAGED_COUNT
-        || staged.iter().map(|r| r.byte_count).sum::<i64>() + body.len() as i64 > MAX_STAGED_BYTES {
-        return Err(bad(StatusCode::TOO_MANY_REQUESTS, "staging_full",
-                       "too many unclaimed room files are staged; send or remove them first"));
     }
     let attachment_id = format!("att-{}", random_token(12));
     let storage_name = format!("obj-{}", random_token(16));
@@ -187,24 +213,60 @@ pub async fn upload(
     let row = RoomAttachmentRow {
         attachment_id: attachment_id.clone(),
         room_id: room_id.clone(),
-        upload_id,
+        upload_id: upload_id.clone(),
         name,
         media_type: media_type.clone(),
         byte_count: body.len() as i64,
         sha256: digest,
         kind,
-        storage_name,
+        storage_name: storage_name.clone(),
         status: "staged".into(),
         created_at: now,
         expires_at: now + STAGING_TTL_SECONDS,
         event_id: None,
         position: 0,
     };
-    if !st.store.room_attachment_insert(&row) {
-        let _ = std::fs::remove_file(&final_path);
-        return Err(bad(StatusCode::INTERNAL_SERVER_ERROR, "storage", "the room file could not be recorded"));
+    match st.store.room_attachment_insert_checked(&row, MAX_STAGED_COUNT, MAX_STAGED_BYTES, now) {
+        crate::store::RoomAttachmentInsert::Inserted => {
+            Ok(Json(json!({ "attachment": receipt_value(&row) })))
+        }
+        crate::store::RoomAttachmentInsert::Existing(existing) => {
+            let _ = std::fs::remove_file(&final_path);
+            if existing.sha256 == row.sha256 && existing.byte_count == row.byte_count {
+                Ok(Json(json!({ "attachment": receipt_value(&existing) })))
+            } else {
+                Err(bad(StatusCode::CONFLICT, "upload_conflict",
+                        "that upload id was already used for different bytes"))
+            }
+        }
+        crate::store::RoomAttachmentInsert::Conflict => {
+            let _ = std::fs::remove_file(&final_path);
+            Err(bad(StatusCode::CONFLICT, "upload_conflict",
+                    "that upload id was already used for different bytes"))
+        }
+        crate::store::RoomAttachmentInsert::Full => {
+            let _ = std::fs::remove_file(&final_path);
+            Err(bad(StatusCode::TOO_MANY_REQUESTS, "staging_full",
+                    "too many unclaimed room files are staged; send or remove them first"))
+        }
+        crate::store::RoomAttachmentInsert::Failed => {
+            let _ = std::fs::remove_file(&final_path);
+            Err(bad(StatusCode::INTERNAL_SERVER_ERROR, "storage", "the room file could not be recorded"))
+        }
     }
-    Ok(Json(json!({ "attachment": receipt_value(&row) })))
+}
+
+fn write_object(st: &AppState, room_id: &str, storage_name: &str, body: &[u8]) -> std::io::Result<()> {
+    let dir = directory(st, room_id);
+    std::fs::create_dir_all(&dir)?;
+    let final_path = dir.join(storage_name);
+    let temp_path = dir.join(format!("{storage_name}.part"));
+    std::fs::write(&temp_path, body)?;
+    if let Err(e) = std::fs::rename(&temp_path, &final_path) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn receipt_value(row: &RoomAttachmentRow) -> Value {

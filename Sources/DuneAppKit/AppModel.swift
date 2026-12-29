@@ -1303,6 +1303,7 @@ public final class AppModel: ObservableObject {
         // and rename signals before any stale async answer can land.
         roomListGeneration &+= 1
         roomUnreadRevision.removeAll()
+        roomUnreadRequest.removeAll()
         roomCountedSeq.removeAll()
         rooms = []
         roomUnreadCounts = [:]
@@ -1397,12 +1398,9 @@ public final class AppModel: ObservableObject {
             cacheUsage = await cache.usage()
             cacheUsageMeasured = true
             lastCacheMeasure = Date()
-            let scope = storageScope
-            for key in Self.defaults.dictionaryRepresentation().keys
-            where key.hasPrefix("dunebot.roomDraft.\(scope).")
-                || key.hasPrefix("dunebot.roomOutbox.\(scope).") {
-                Self.defaults.removeObject(forKey: key)
-            }
+            // Downloaded room assets are disposable; drafts, outbox rows and their staged files
+            // are unsent user data and are deliberately NOT erased by a cache reset.
+            RoomAssetStore.clearScope(storageScope)
         }
         ClientLog.note("cache reset on \(name)", level: .info, category: "cache")
     }
@@ -8173,6 +8171,8 @@ public final class AppModel: ObservableObject {
     /// Per-room revision bumped whenever read state changes locally; an in-flight unread query
     /// with an older revision is discarded instead of overwriting a cleared/newer state.
     private var roomUnreadRevision: [String: Int] = [:]
+    /// Monotonic per-room read-request order; an older unread count never replaces a newer one.
+    private var roomUnreadRequest: [String: Int] = [:]
     /// The delivered seq the current unread count covers; a stale/lower read mark cannot clear it.
     private var roomCountedSeq: [String: Int] = [:]
     /// Coalesces room list refreshes and fences late responses after a host-scope switch.
@@ -8221,6 +8221,7 @@ public final class AppModel: ObservableObject {
             roomCountedSeq[roomID] = nil
         }
         roomUnreadRevision[roomID, default: 0] &+= 1
+        roomUnreadRequest[roomID, default: 0] &+= 1
     }
 
     public func markRoomRead(_ room: RoomSummary) {
@@ -8268,6 +8269,8 @@ public final class AppModel: ObservableObject {
                 continue
             }
             let revisionAtStart = roomUnreadRevision[room.id] ?? 0
+            roomUnreadRequest[room.id, default: 0] &+= 1
+            let unreadRequest = roomUnreadRequest[room.id]!
             do {
                 var cursor = mark
                 var fresh = 0
@@ -8276,7 +8279,8 @@ public final class AppModel: ObservableObject {
                 while pages < 60, !Task.isCancelled {
                     let page = try await client.roomPage(room.id, since: cursor, before: nil, limit: 200)
                     guard scope == storageScope, cacheGenerationAtStart == cacheGeneration else { return }
-                    if (roomUnreadRevision[room.id] ?? 0) != revisionAtStart { continue roomsLoop }
+                    if (roomUnreadRevision[room.id] ?? 0) != revisionAtStart
+                        || (roomUnreadRequest[room.id] ?? 0) != unreadRequest { continue roomsLoop }
                     let sorted = page.messages.filter { $0.seq > cursor }.sorted { $0.seq < $1.seq }
                     if sorted.isEmpty {
                         if page.latestSeq > cursor {
@@ -8296,7 +8300,8 @@ public final class AppModel: ObservableObject {
                     if page.latestSeq <= delivered { break }
                 }
                 guard scope == storageScope, cacheGenerationAtStart == cacheGeneration else { return }
-                if (roomUnreadRevision[room.id] ?? 0) != revisionAtStart { continue roomsLoop }
+                if (roomUnreadRevision[room.id] ?? 0) != revisionAtStart
+                    || (roomUnreadRequest[room.id] ?? 0) != unreadRequest { continue roomsLoop }
                 if fresh > 0 {
                     roomUnreadCounts[room.id] = fresh
                     roomCountedSeq[room.id] = delivered

@@ -75,12 +75,13 @@ class ClientReliabilityAndAttachments(unittest.TestCase):
         self.assertIn("func bridgeSendWithHeaders", read("Sources", "DuneKit", "EndlessSessionPointer.swift"))
 
     def test_session_draft_revision_gap_and_attachment_pipeline(self) -> None:
-        for token in ("draftRevision", "draftRevisionKey", "if draftRevision == submittedRevision { draft = \"\" }",
+        for token in ("draftRevision", "draftRevisionKey",
                       "if message.seq != expected + 1 {", "if !encounteredGap { syncGap = nil }",
                       "statusLookup", "public func restoreStagedDraftFiles()",
                       "guard file.data.count <= 8 * 1024 * 1024", "24 * 1024 * 1024",
-                      "private func persistDraftFiles()", "attachmentData", "uploadingNote",
-                      "item.status != .sending", "let rejected = kind == .rejected"):
+                      "private func persistStaging()", "attachmentData", "uploadingNote",
+                      "item.status != .sending", "let rejected = kind == .rejected",
+                      "attachmentFiles", "snapshotData(for:", "submitSnapshot("):
             self.assertIn(token, SESSION)
 
     def test_view_wires_real_attachments_and_shows_manifest(self) -> None:
