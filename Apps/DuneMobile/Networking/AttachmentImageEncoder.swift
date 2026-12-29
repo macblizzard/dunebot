@@ -22,7 +22,7 @@ enum AttachmentImageEncoder {
         let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
         let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
         let fileBytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        let sourceType = CGImageSourceGetType(source).map { UTType($0 as String) }
+        let sourceType: UTType? = CGImageSourceGetType(source).flatMap { UTType($0 as String) }
         let isHEIC = sourceType?.conforms(to: .heic) == true || sourceType?.conforms(to: .heif) == true
         let isSafeType = sourceType?.conforms(to: .jpeg) == true
             || sourceType?.conforms(to: .png) == true || sourceType?.conforms(to: .webP) == true
