@@ -14,3 +14,11 @@
 - Python guard suite and Swift parse gate updated; new deterministic source guards in `Tests/test_perf_856.py`; spacing tests for the gesture contract updated.
 - No physical iPhone profile/scroll recording was possible from this host. CI iOS Debug build 856 compiles/tests the exact commit; device feel and any remaining scroll cost are owner-verified.
 - Composer gesture isolation, full-screen swipe back, edge swipe and room navigation are preserved.
+
+## Build 856 artifact (CI verified)
+
+- Workflow run `52501205491` on head `a4d1ffe008df7ec7a950f1908e04d3a738fec02b`: **all jobs passed** (Python guards, Rust `duned`, hygiene, dependency scan, pages, Swift packages build + tests, Apps iOS simulator build + archive + packaged IPA validation; macOS skipped by `ios_only=true`).
+- Artifact `Dunebot-debug-ipa` id `18138653882`; IPA `Dunebot-debug-a4d1ffe.ipa`, 20,110,624 bytes.
+- Packaged plist verification: parent `dev.dunebot.app.mobile` **0.1.856 (856)** min iOS 17.0; `Dunebot.appex` **0.1.856 (856)**; `DunebotShare.appex` **0.1.856 (856)**.
+- SHA-256 `b48ed3d40c521bfc4df86d5ce2496c935a5fd2e919bb1a4cd1c0efc9e062febf`; unsigned Debug.
+- Device scroll feel/perf remains owner-verified; no physical profiling was possible from this host.
