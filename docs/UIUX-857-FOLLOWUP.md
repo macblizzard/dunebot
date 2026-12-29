@@ -32,3 +32,11 @@
 3. H05 bot-produced file import remains unsupported without an explicit safe driver output-file contract; Quick Look/Share/offline restart need device checks.
 4. H06 deterministic fake-clock reconnect and stale-list/unread behavioral Swift tests remain; do not claim full H06 closure.
 5. Staged-file writes use atomic temp+rename but synchronously on the main actor; off-main bounded write queue is still a follow-up. Large-photo decoding via ImageIO thumbnail is off-main, so scrolling during preparation is not blocked by full decode.
+
+## Build 858 artifact (CI verified)
+
+- Workflow run `52602330783` on head `4789f1491730f359f8aeb4ecc4ed6ac325ad2bc0`: **all jobs passed** — Python guard suite, Rust `duned`, secret/hygiene, dependency scan, published pages, Swift packages build + tests (including `AttachmentImagePreparationTests` and new room session/asset fixtures), and Apps iOS simulator build + archive + packaged IPA validation. macOS steps skipped by `ios_only=true`.
+- Artifact `Dunebot-debug-ipa` id `18178959779`; IPA `Dunebot-debug-4789f14.ipa`, 20,435,252 bytes.
+- Packaged plist verification: parent `dev.dunebot.app.mobile` **0.1.858 (858)** min iOS 17.0; `Dunebot.appex` **0.1.858 (858)**; `DunebotShare.appex` **0.1.858 (858)**.
+- SHA-256 `50f6313e18b3df6185dea7d35c4629ed6cfac73f507688659970e7131771d9fe`; unsigned Debug.
+- Host deployment was **not** performed for this follow-up; live host remains 0.11.71 (schema 9) and supports client HEIC uploads, manifests/downloads and send-status polling. Host H03/H04 recovery/retry hardening is in branch code and awaits separate deployment approval. Physical HEIC reproduction/vision-driver reading, Quick Look/Share/offline restart and two-device status tests remain **NOT RUN**.
