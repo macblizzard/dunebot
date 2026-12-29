@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.1.854
+
+**iOS-only release.** macOS remains at 0.1.848; no Mac build is part of this cut.
+
+- **Composer gestures stay in the composer** — text selection, cursor/caret drags and all controls inside the composer no longer trigger the swipe-back to the bot list. A non-interactive geometry marker reads the live composer/handle area in host coordinates at touch-down, ownership is latched at the first touch, and the editor's own scroll pans are excluded from navigation claims.
+- **Styled Markdown previews** — the iOS bot-list message preview now renders bold, italic, strikethrough and inline code from the shared inline Markdown parser on a bounded single line. Links remain readable labels and are not tappable; code-fence excerpts stay literal; the plain string remains the accessibility label, search text and notification body, with a bounded render cache.
+- **Reliable unread state** — stale/equal read-through timestamps can no longer clear a genuinely new unread event. Clearing badges without a known host watermark uses a persisted, account-scoped pending-clear intent instead of a device-clock future mark; the next authoritative record resolves it while keeping a newer reply unread. In-flight preview answers preserve unread events that arrived during the request and no longer roll back preview text, time or order.
+- **Truly bounded reconnect** — recovery probes and start passes run under a hard monotonic 60 s budget with cancellation that does not wait for a stalled operation; attempt-id/TaskLocal fences stop retired attempts from publishing connected or authorized later. Backoff, cooldown, auth/TLS stop, Retry interruption and a single coordinator remain.
+- **Remote actions and cache consistency** — all remaining non-UI mutations (tasks, routines, rooms, imports/restores, host-update press, integration/vault/settings writes) require an authenticated live connection. Coherent categorized cached rosters and authoritative empty-roster clearing are retained.
+- **Live Activity and conversation polish** — terminal-only card ending with immediate dismissal, idempotent lifecycle, model-published turn identity, queued-edit adoption, tool-run geometry/search, offline transcript reading and settings/scope fences carried forward from the 0.1.850–0.1.853 batches.
+- **Version alignment** — the share and Live Activity extensions inherit the app's marketing version and build number; CI validates the archive and packaged IPA parent plus every embedded `.appex` before upload.
+- **Build 854** — unsigned Debug IPA; plist verification confirms parent and both extensions at 0.1.854 (854).
+
+## 0.1.853
+
+- **Live Activity turn identity** — card start/end comes from the model's authoritative turn and completed-turn state instead of reading streaming state, so an old card cannot end a newer turn; guarded remote mutation methods return their values after adding the authorization gate.
+- **Home floating pill** — order remains Usage → More → Settings → Notifications with the top trailing plus button and independent unread/host-update indicators.
+
+## 0.1.852
+
+- **Composer activation fixed** — the post-open navigation fence no longer requires the pre-open epoch after the session id legitimately bumps it, so the composer enables immediately on chat open; removed a duplicate memory-restore log.
+
+## 0.1.851
+
+- **Queued edit and send fixes** — queued-row reconcile removes stale local optimistic rows on authoritative pages, queued edits adopt in the existing task without body type-check blowup, and per-route error/scope fences keep queue failures out of `lastSendError`.
+
+## 0.1.850
+
+- **Offline reading and cache scope** — cached transcript age resets on bot switch, cached historical requests are never shown as live approvals, quiet-stream wording matches the actual heartbeat/turn-state check, and cache setting results are fenced against a host switch mid-await.
+
 ## 0.1.849
 
 - **No false login on launch** — the phone keeps a saved host open while its Keychain credential is temporarily unreadable (locked device/protected data), showing Connecting and retrying automatically instead of flashing the sign-in screen; a genuinely missing or revoked credential still signs out. The first paired/cached launch now reveals the shell immediately while network reads continue behind the banner, rather than holding a splash for the host.
