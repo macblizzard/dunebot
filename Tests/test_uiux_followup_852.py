@@ -48,11 +48,15 @@ class N01BottomBell(unittest.TestCase):
 class N02UnreadConsistency(unittest.TestCase):
     def test_read_frontier_clears_every_mirror(self) -> None:
         mark = between(MODEL, "public func markRead(_ botID: String, at date: Date = Date()) {", "private var lastReadKey")
+        self.assertLess(mark.index("if let existing = lastRead[botID], existing >= date { return }"),
+                        mark.index("unreadBots.remove(botID)"),
+                        "a stale read must not erase a newer unread event")
         for token in ("unreadBots.remove(botID)", "unreadCounts[botID] = nil",
-                      "harnessUnread[botID] = nil", "if let existing = lastRead[botID], existing >= date { return }"):
+                      "harnessUnread[botID] = nil"):
             self.assertIn(token, mark)
         all_read = between(MODEL, "public func markAllRead(at date: Date = Date()) {", "public func markUnread(")
-        self.assertIn("harnessUnread.removeAll()", all_read)
+        self.assertIn("harnessUnread[id] = nil", all_read)
+        self.assertIn("pendingClearBots.insert(id)", all_read)
         self.assertIn("ids.formUnion(harnessUnread.keys)", all_read)
         self.assertIn("markRoomRead(room.id, seq: room.latestSeq ?? 0)", all_read)
 
@@ -60,9 +64,10 @@ class N02UnreadConsistency(unittest.TestCase):
         previews = between(MODEL, "private func readPreviews(force: Bool) async {", "/// Re-read the open conversation shortly")
         for token in ("let marksAtRequest = marks", "let changedMarks: Set<String> = Set(ids.filter",
                       "guard generation == cacheGeneration, diskCache === cache else { return }",
-                      "for (bot, count) in feed.unread where ids.contains(bot) && !changedMarks.contains(bot)",
+                      "let changedUnreadBots = changedMarks.union",
+                      "for (bot, count) in feed.unread where ids.contains(bot) && !changedUnreadBots.contains(bot)",
                       "for (bot, count) in harnessUnread where ids.contains(bot)",
-                      "&& !changedMarks.contains(bot) && count > 0 && bot != visibleBotID",
+                      "&& !changedUnreadBots.contains(bot) && count > 0 && bot != visibleBotID",
                       "schedulePreviewsCatchUp()", "unreadBots = Set(applied.keys)"):
             self.assertIn(token, previews)
         apply = between(MODEL, "private func applyHarnessRoster(_ roster: [HarnessBot]) {", "/// Read the host's roster again")
@@ -187,12 +192,14 @@ class R04ReconnectDeadline(unittest.TestCase):
                       "try? await Task.sleep(for: .seconds(min(Double(delay), beforeSleep)))",
                       "guard ContinuousClock.now < burstDeadline else { break }",
                       "let probeBudget = Self.secondsRemaining(until: burstDeadline)",
-                      "Self.bounded(seconds: probeBudget,", "Self.bounded(seconds: startBudget,",
-                      "if started == nil {", "if self.startTask != nil { continue }"):
+                      "self.runWithBudget(seconds: probeBudget,", "self.runWithBudget(seconds: startBudget,",
+                      "guard case .completed = startOutcome", "if self.startTask != nil { continue }"):
             self.assertIn(token, recovery)
-        helper = between(MODEL, "private static func bounded<T: Sendable>", "private func scheduleLaunchRecovery() {")
-        self.assertIn("group.cancelAll()", helper)
-        self.assertIn("try? await Task.sleep(for: .seconds(seconds))", helper)
+        self.assertNotIn("Self.bounded", recovery)
+        helper = between(MODEL, "private func runWithBudget(seconds: Double,", "private final class TimerBox")
+        self.assertIn("withCheckedContinuation", helper)
+        self.assertIn("work.cancel()", helper)
+        self.assertIn("TimerBox", MODEL)
 
 
 if __name__ == "__main__":

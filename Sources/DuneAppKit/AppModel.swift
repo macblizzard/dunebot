@@ -977,6 +977,9 @@ public final class AppModel: ObservableObject {
     /// and `session.list` answers a `preview` — the newest message, flattened. Keyed by bot id so
     /// a switch never shows one bot's line under another's name.
     @Published public private(set) var botPreviews: [String: String] = [:]
+    /// Raw newest-message text for the attributed iOS preview; `botPreviews` stays the plain
+    /// accessible/search/notification projection.
+    @Published public private(set) var botPreviewRaw: [String: String] = [:]
 
     /// How many turns each bot wrote after this device last looked at it.
     ///
@@ -1645,6 +1648,12 @@ public final class AppModel: ObservableObject {
     /// conversation. The host verifies the download's checksum and rolls back if the new build does
     /// not start; the app is a button and a progress line, and claims nothing it did not see.
     public func beginHostUpdate() async {
+        guard canPerformRemoteActions else {
+            let reason = remoteActionBlockReason ?? "This action needs an authenticated host connection."
+            updateTracker.refused(reason)
+            hostUpdate = updateTracker.update
+            return
+        }
         // The button always says something: a press that cannot be sent is a row that reports why,
         // not a click that falls into a `guard`.
         guard let client = hostUpdateClient else {
@@ -1720,6 +1729,14 @@ public final class AppModel: ObservableObject {
     /// The background probe that heals a launch whose first dial reached nothing.
     /// See `scheduleLaunchRecovery`.
     private var launchRecoveryTask: Task<Void, Never>?
+    /// Monotonic attempt identity fencing late mutations from a retired recovery attempt.
+    private var connectionAttemptID = 0
+    @TaskLocal private static var startAttemptID: Int?
+
+    private var startAttemptIsCurrent: Bool {
+        guard let id = Self.startAttemptID else { return true }
+        return id == connectionAttemptID
+    }
     /// Which probe owns the slot, so a cancelled one finishing late cannot clear the handle of the
     /// one that replaced it.
     private var launchRecoveryGeneration = 0
@@ -1747,13 +1764,19 @@ public final class AppModel: ObservableObject {
             await inFlight.value
             return
         }
+        connectionAttemptID &+= 1
+        let attemptID = connectionAttemptID
         let pass = Task { [weak self] in
             guard let self else { return }
-            await self.performStart()
+            await AppModel.$startAttemptID.withValue(attemptID) {
+                await self.performStart()
+            }
         }
         startTask = pass
         await pass.value
-        startTask = nil
+        if connectionAttemptID == attemptID {
+            startTask = nil
+        }
     }
 
     private func performStart() async {
@@ -1776,9 +1799,11 @@ public final class AppModel: ObservableObject {
         // paints the last known bots (and the launch gate can lift) without waiting for any network
         // round trip. A failure/timeout later never clears these rows.
         await hydrateLocalRoster()
+        guard startAttemptIsCurrent else { return }
         // **The host, over HTTP.** `GET /v1/health` is what "connected" means: the daemon answered.
         let started = Date()
         hostReachable = await probeHost()
+        guard startAttemptIsCurrent else { return }
         if hostReachable {
             // Health is public reachability only. Stay `.connecting` until the authenticated
             // roster read succeeds; `canPerformRemoteActions` also requires `.authorized`.
@@ -1796,6 +1821,7 @@ public final class AppModel: ObservableObject {
         // One roster read, not two: `loadBots` asks `GET /v1/bots` itself and paints it. This is
         // the first authenticated route: health alone never authorizes remote actions.
         await loadBots()
+        guard startAttemptIsCurrent else { return }
         if hostAuthorization == .authRequired {
             connection = .failed("Sign-in required for \(hostName)")
             ClientLog.note("authenticated roster read refused (401/403); not scheduling retries",
@@ -1809,6 +1835,7 @@ public final class AppModel: ObservableObject {
             scheduleLaunchRecovery()
             return
         }
+        guard startAttemptIsCurrent else { return }
         connection = .connected
         nextReconnectAt = nil
         // The launch gate's second answer is this bot's session, known without a request; it
@@ -1816,6 +1843,7 @@ public final class AppModel: ObservableObject {
         // rather than after the categories, the model pill and the update check each went out in
         // turn over the wire.
         await loadSessions()
+        guard startAttemptIsCurrent else { return }
         startUnreadSweep()
         // Independent reads, in parallel, once the app is already on screen: the categories, the
         // model label and the host-update check each used to sit between the roster and the
@@ -1831,11 +1859,15 @@ public final class AppModel: ObservableObject {
     /// One base URL, and no credential: the route answers anyone. A model with no HTTP client
     /// injected (the unpaired preview, a test) has no host to ask.
     private func probeHost() async -> Bool {
+        let attemptID = connectionAttemptID
         probeWasPermanentFailure = false
         guard let botEvents else { return false }
         do {
-            return try await botEvents.health()
+            let reachable = try await botEvents.health()
+            guard attemptID == connectionAttemptID else { return false }
+            return reachable
         } catch {
+            guard attemptID == connectionAttemptID else { return false }
             if let url = error as? URLError, Self.isPermanentTransportFailure(url) {
                 probeWasPermanentFailure = true
             }
@@ -1877,20 +1909,65 @@ public final class AppModel: ObservableObject {
         return max(0, seconds)
     }
 
-    /// Race a network operation against a hard seconds budget. Returning nil means the budget
-    /// expired; the operation's task is cancelled so it cannot later mutate state out of band.
-    private static func bounded<T: Sendable>(seconds: Double,
-                                             operation: @escaping @Sendable () async -> T) async -> T? {
-        guard seconds > 0 else { return nil }
-        return await withTaskGroup(of: T?.self) { group in
-            group.addTask { await operation() }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(seconds))
-                return nil
+    private enum BudgetOutcome: Sendable {
+        case completed(Bool)
+        case expired
+    }
+
+    /// One-shot continuation gate: whichever of work/timeout arrives first resumes once.
+    private final class BudgetOnce: @unchecked Sendable {
+        private let lock = NSLock()
+        private var finished = false
+        func run(_ body: () -> Void) {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !finished else { return }
+            finished = true
+            body()
+        }
+    }
+
+    /// Run a network operation under a hard budget without a task group. Exiting a task group
+    /// waits for every child, so a non-cooperative operation could outlive the deadline; here the
+    /// timeout cancels the attempt and resumes immediately, and the attempt is fenced separately
+    /// by its attempt id. The work Task is unstructured and never retained in a list.
+    private func runWithBudget(seconds: Double,
+                               operation: @escaping @Sendable () async -> Bool) async -> BudgetOutcome {
+        guard seconds > 0 else { return .expired }
+        let gate = BudgetOnce()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<BudgetOutcome, Never>) in
+            let timerBox = TimerBox()
+            let work = Task {
+                let result = await operation()
+                gate.run {
+                    timerBox.cancel()
+                    continuation.resume(returning: .completed(result))
+                }
             }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+            let timer = Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                if Task.isCancelled { return }
+                gate.run {
+                    work.cancel()
+                    continuation.resume(returning: .expired)
+                }
+            }
+            timerBox.set(timer)
+        }
+    }
+
+    private final class TimerBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var timer: Task<Void, Never>?
+        func set(_ task: Task<Void, Never>) {
+            lock.lock(); defer { lock.unlock() }
+            if cancelled { task.cancel() } else { timer = task }
+        }
+        private var cancelled = false
+        func cancel() {
+            lock.lock(); defer { lock.unlock() }
+            cancelled = true
+            timer?.cancel()
         }
     }
 
@@ -1934,12 +2011,17 @@ public final class AppModel: ObservableObject {
                     self.nextReconnectAt = nil
                     let probeBudget = Self.secondsRemaining(until: burstDeadline)
                     guard probeBudget > 0.05 else { break }
-                    guard let reachable = await Self.bounded(seconds: probeBudget,
-                                                             operation: { await self.probeHost() }) else {
-                        ClientLog.note("reconnect probe exceeded the burst deadline; ending this burst",
+                    let probeOutcome = await self.runWithBudget(seconds: probeBudget,
+                                                                operation: { await self.probeHost() })
+                    guard case let .completed(reachable) = probeOutcome else {
+                        // Retire this attempt without awaiting the stalled operation; its late
+                        // mutations are fenced by the bumped attempt id.
+                        self.connectionAttemptID &+= 1
+                        ClientLog.note("reconnect probe exceeded the burst deadline; retired attempt and ending this burst",
                                        level: .info, category: "connection")
                         break
                     }
+                    guard !Task.isCancelled else { return }
                     guard !Task.isCancelled else { return }
                     if !reachable, self.probeWasPermanentFailure {
                         // A certificate/TLS refusal or a cancelled dial is not transient: do not
@@ -1953,12 +2035,17 @@ public final class AppModel: ObservableObject {
                     guard startBudget > 0.05 else { break }
                     // start() itself can wait on several authenticated reads; run it inside the
                     // same deadline so a hung request cannot extend the burst indefinitely.
-                    let started = await Self.bounded(seconds: startBudget, operation: {
+                    let startOutcome = await self.runWithBudget(seconds: startBudget, operation: {
                         await self.start()
                         return true
                     })
-                    if started == nil {
-                        ClientLog.note("start pass exceeded the burst deadline; ending this burst",
+                    guard case .completed = startOutcome else {
+                        // Cancel the shared pass and fence its task-local attempt id so nothing it
+                        // writes later can publish connected/authorized for this generation.
+                        self.connectionAttemptID &+= 1
+                        self.startTask?.cancel()
+                        self.startTask = nil
+                        ClientLog.note("start pass exceeded the burst deadline; retired attempt and ending this burst",
                                        level: .info, category: "connection")
                         break
                     }
@@ -2013,6 +2100,9 @@ public final class AppModel: ObservableObject {
         prewarmedAt = [:]
         // A press in flight keeps its poll: the owner asked for an update, and cancelling here would
         // leave the row frozen at "Downloading…" with nothing looking for the answer.
+        connectionAttemptID &+= 1
+        startTask?.cancel()
+        startTask = nil
         connection = .offline
         nextReconnectAt = nil
     }
@@ -2443,19 +2533,21 @@ public final class AppModel: ObservableObject {
 
     private func applyHarnessRoster(_ roster: [HarnessBot]) {
         harnessRoster = roster
-        harnessUnread = roster.reduce(into: [:]) { into, row in
-            let covered = isCoveredByReadFrontier(row.id, at: row.lastAt)
-            let count = covered || row.id == visibleBotID ? 0 : max(0, row.unread)
-            if count > 0 { into[row.id] = count }
-        }
+        harnessUnread = [:]
         for row in roster {
-            if let line = Self.previewLine(row.previewLine) { botPreviews[row.id] = line }
+            // A pending clear for a bot read without a host stamp is resolved by this
+            // authoritative record before any badge/banner is raised.
+            let pendingOld = reconcilePendingClear(botID: row.id, stamp: row.lastAt, hostCount: row.unread)
+            if let line = Self.previewLine(row.previewLine) {
+                botPreviews[row.id] = line
+                botPreviewRaw[row.id] = row.previewLine
+            }
             if let at = row.lastAt {
                 recordActivity(for: row.id, at: at)
                 // Only the bot's own answer is an incoming reply. The newest row may be the
                 // owner's message (sent here or on another device); it may order the list and
                 // fill the third line, but it must never badge or banner as a new message.
-                if row.lastRole == "assistant" {
+                if row.lastRole == "assistant", !pendingOld {
                     noteRemoteActivity(for: row.id, at: at)
                 } else if row.id == visibleBotID {
                     markRead(row.id, at: at)
@@ -2467,17 +2559,20 @@ public final class AppModel: ObservableObject {
             if row.id == visibleBotID {
                 unreadCounts[row.id] = nil
                 unreadBots.remove(row.id)
+                bumpUnreadRevision(row.id)
                 continue
             }
-            let covered = isCoveredByReadFrontier(row.id, at: row.lastAt)
+            let covered = pendingOld || isCoveredByReadFrontier(row.id, at: row.lastAt)
             let count = covered ? 0 : max(0, row.unread)
             if count > 0 {
+                harnessUnread[row.id] = count
                 unreadCounts[row.id] = count
                 unreadBots.insert(row.id)
             } else {
                 unreadCounts[row.id] = nil
                 unreadBots.remove(row.id)
             }
+            bumpUnreadRevision(row.id)
         }
     }
 
@@ -2502,7 +2597,10 @@ public final class AppModel: ObservableObject {
     /// cached one would announce messages that may already have been read on another device.
     private func applyCachedPreviews(_ document: CachedChatList) {
         for (bot, preview) in document.previews where botPreviews[bot] == nil {
-            if let line = Self.previewLine(preview.text) { botPreviews[bot] = line }
+            if let line = Self.previewLine(preview.text) {
+                botPreviews[bot] = line
+                botPreviewRaw[bot] = preview.text
+            }
             if let at = Self.seconds(preview.timestamp) { botPreviewTimes[bot] = at }
         }
     }
@@ -2604,6 +2702,8 @@ public final class AppModel: ObservableObject {
         // Kept so a response computed against an old frontier can invalidate only the bots whose
         // mark advanced while it was in flight, rather than reapplying stale counts.
         let marksAtRequest = marks
+        let revisionsAtRequest = unreadEventRevision
+        let previewTimesBeforeResponse = botPreviewTimes
         // Now, which of the requests already open is this one. The list has several doors in here —
         // it appears, it is pulled to refresh, the app returns to the foreground, a turn finishes,
         // and the 25 s sweep — so the device log shows bursts of four or five reads inside three
@@ -2643,6 +2743,11 @@ public final class AppModel: ObservableObject {
             default: return true
             }
         })
+        // An unread event arriving during this request (event stream, manual unread, roster
+        // change) bumps that bot's revision. Its newer local unread must survive an older answer.
+        let changedUnreadBots = changedMarks.union(ids.filter { id in
+            (unreadEventRevision[id] ?? 0) != (revisionsAtRequest[id] ?? 0)
+        })
 
         // Older than an answer this list already has: it was computed before that one and knows
         // less, so it is dropped whole rather than merged field by field.
@@ -2650,10 +2755,23 @@ public final class AppModel: ObservableObject {
         var freshUnreadApplied = false
         if let feed, requestID >= previewsAppliedID {
             previewsAppliedID = requestID
-            // Counts from an answer computed before a mark advanced are not applied for those bots;
-            // only the response for bots whose frontier did not move is authoritative.
+            // Preserve any unread that changed while this request was in flight (new event, manual
+            // mark-unread), never whole-map replacing it away.
             var applied: [String: Int] = [:]
-            for (bot, count) in feed.unread where ids.contains(bot) && !changedMarks.contains(bot) {
+            for bot in changedUnreadBots where ids.contains(bot) && bot != visibleBotID {
+                if unreadBots.contains(bot) {
+                    applied[bot] = max(1, unreadCounts[bot] ?? 1)
+                } else if let count = unreadCounts[bot], count > 0 {
+                    applied[bot] = count
+                }
+            }
+            // Counts computed before a mark/revision changed are skipped for those bots; only bots
+            // whose frontier and unread revision did not move take the host's value.
+            for (bot, count) in feed.unread where ids.contains(bot) && !changedUnreadBots.contains(bot) {
+                if let at = feed.previews[bot].flatMap({ Self.seconds($0.timestamp) }),
+                   let known = previewTimesBeforeResponse[bot], at < known - 0.0005 { continue }
+                let stamp = feed.previews[bot].flatMap { Self.seconds($0.timestamp) }
+                if reconcilePendingClear(botID: bot, stamp: stamp, hostCount: count) { continue }
                 let value = bot == visibleBotID ? 0 : max(0, count)
                 if value > 0 { applied[bot] = value }
             }
@@ -2661,19 +2779,18 @@ public final class AppModel: ObservableObject {
             unreadBots = Set(applied.keys)
             freshUnreadApplied = true
             fromBridge = feed.previews
-        } else if feed != nil {
-            fromBridge = feed?.previews ?? [:]
         }
+        // A stale/older answer applies neither unread nor preview text/time (it is dropped whole).
         // Harness counts are layered only on a fresh authoritative answer, and only for bots whose
-        // mark did not move during the request. An old response never resurrects a read badge.
+        // frontier/revision did not move during the request.
         if freshUnreadApplied {
             for (bot, count) in harnessUnread where ids.contains(bot)
-                && !changedMarks.contains(bot) && count > 0 && bot != visibleBotID {
+                && !changedUnreadBots.contains(bot) && count > 0 && bot != visibleBotID {
                 unreadCounts[bot] = count
                 unreadBots.insert(bot)
             }
         }
-        if !changedMarks.isEmpty, freshUnreadApplied {
+        if !changedUnreadBots.isEmpty, freshUnreadApplied {
             // Coalesced catch-up read: the host is asked again with the *current* frontier.
             schedulePreviewsCatchUp()
         }
@@ -2681,18 +2798,23 @@ public final class AppModel: ObservableObject {
         // Write-through after the host answered, and read-through when it did not: the third line
         // is the one piece of the list that is expensive to fetch (one request per bot on a host
         // without the bridge route), so it is worth keeping between launches.
-        if let feed {
-            let rows = feed.previews.filter { ids.contains($0.key) }
-            let unread = feed.unread.reduce(into: [String: Int]()) { into, pair in
-                guard ids.contains(pair.key), !changedMarks.contains(pair.key),
-                      pair.key != visibleBotID, pair.value > 0 else { return }
+        if let feed, freshUnreadApplied {
+            // Do not roll cached preview text/time back to an older record for any bot.
+            let rows = feed.previews.filter { bot, preview in
+                guard ids.contains(bot),
+                      let at = Self.seconds(preview.timestamp) else { return ids.contains(bot) }
+                guard let known = previewTimesBeforeResponse[bot] else { return true }
+                return at >= known - 0.0005
+            }
+            let unread = unreadCounts.reduce(into: [String: Int]()) { into, pair in
+                guard ids.contains(pair.key), pair.value > 0, pair.key != visibleBotID else { return }
                 if let at = Self.seconds(feed.previews[pair.key]?.timestamp ?? 0),
                    isCoveredByReadFrontier(pair.key, at: at) { return }
                 into[pair.key] = pair.value
             }
             await cache.storePreviews(rows.mapValues { CachedPreview($0) }, unread: unread)
             guard generation == cacheGeneration, diskCache === cache else { return }
-        } else if let cached = await cache.chatList() {
+        } else if feed == nil, let cached = await cache.chatList() {
             guard generation == cacheGeneration, diskCache === cache else { return }
             applyCachedPreviews(cached)
         }
@@ -2700,8 +2822,17 @@ public final class AppModel: ObservableObject {
         // not a claim about how much is waiting.
         if !fromBridge.isEmpty {
             for (bot, preview) in fromBridge where ids.contains(bot) {
+                let previewStamp = Self.seconds(preview.timestamp)
+                // An older record for this bot cannot roll its preview text, time or order back.
+                if let previewStamp, let known = previewTimesBeforeResponse[bot],
+                   previewStamp < known - 0.0005 { continue }
+                let hostCount = feed?.unread[bot] ?? 0
+                let pendingOld = reconcilePendingClear(botID: bot, stamp: previewStamp, hostCount: hostCount)
                 let line = Self.previewLine(preview.text)
-                if let line { botPreviews[bot] = line }
+                if let line {
+                    botPreviews[bot] = line
+                    botPreviewRaw[bot] = preview.text
+                }
                 // The host's own timestamp for the newest message, so both devices order the list
                 // the same way. Ordering by local activity meant a reply read on the phone never
                 // moved that bot up on the Mac.
@@ -2710,7 +2841,7 @@ public final class AppModel: ObservableObject {
                     // The feed preview is the newest message whatever role wrote it. Only an
                     // assistant row is news and may raise a badge or banner; the owner's own
                     // message only orders the row and updates the preview/clock.
-                    if preview.role == "assistant" {
+                    if preview.role == "assistant", !pendingOld {
                         noteRemoteActivity(for: bot, at: at)
                     } else if bot == visibleBotID {
                         markRead(bot, at: at)
@@ -3550,10 +3681,21 @@ public final class AppModel: ObservableObject {
     /// the mark in the host's future and silence that bot for good.
     private func clearUnread(_ botID: String) {
         let had = unreadBots.contains(botID) || (unreadCounts[botID] ?? 0) > 0 || (harnessUnread[botID] ?? 0) > 0
+        let snapshotCount = max(1, unreadCounts[botID] ?? harnessUnread[botID] ?? 1)
         unreadBots.remove(botID)
         unreadCounts[botID] = nil
         harnessUnread[botID] = nil
-        markRead(botID, at: hostActivityStamp(botID) ?? Date())
+        bumpUnreadRevision(botID)
+        if let stamp = hostActivityStamp(botID) {
+            markRead(botID, at: stamp)
+        } else if had {
+            // No host watermark: remember a scoped pending-clear intent instead of inventing a
+            // device-clock future timestamp that could hide a legitimate reply.
+            pendingClearBots.insert(botID)
+            pendingClearSnapshot[botID] = snapshotCount
+            pendingClearSnapshotAt[botID] = nil
+            savePendingClears()
+        }
         guard had else { return }
         ClientLog.note("cleared \(botID)'s badge: its transcript is current",
                        level: .info, category: "session")
@@ -5470,20 +5612,23 @@ public final class AppModel: ObservableObject {
     /// (from the phone, from another agent, from cron) could never light it. Unread is now a
     /// comparison between the host's message time and this mark.
     @Published private(set) var lastRead: [String: Date] = [:]
+    /// Per-bot revision bumped whenever an unread count/set changes outside a preview response.
+    /// An in-flight preview answer skips bots whose revision moved, so it cannot erase a new event.
+    private var unreadEventRevision: [String: Int] = [:]
+    /// Local pending-clear intents for bots read while no host watermark was known. Never converted
+    /// into a device-clock future watermark; consumed when an authoritative host record arrives.
+    private var pendingClearBots: Set<String> = []
+    private var pendingClearSnapshot: [String: Int] = [:]
+    private var pendingClearSnapshotAt: [String: Double] = [:]
 
     /// Call when a conversation appears or disappears: whatever arrived while it was open counts as
     /// read, and a reply that lands while the list is showing marks its bot unread.
     public func setVisibleBot(_ botID: String?) {
         visibleBotID = botID
         if let botID {
-            unreadBots.remove(botID)
-            unreadCounts[botID] = nil
-            harnessUnread[botID] = nil
-            // Marked at the newest message the *host* has reported, not at this device's clock. The
-            // comparison that lights a row is against host timestamps, so a phone whose clock runs
-            // even a minute fast would write a mark in the host's future and then never light that
-            // bot again — the silence this is here to prevent.
-            markRead(botID, at: hostActivityStamp(botID) ?? Date())
+            // One read path for visible/read-list/clear: host watermark only, or a scoped pending
+            // clear intent when no host timestamp is known — never a device-clock future mark.
+            clearUnread(botID)
         }
     }
 
@@ -5503,13 +5648,33 @@ public final class AppModel: ObservableObject {
         ids.formUnion(unreadBots)
         ids.formUnion(unreadCounts.keys)
         ids.formUnion(harnessUnread.keys)
-        // The same clock rule as `setVisibleBot`: the host's newest message is the mark, so a fast
-        // device clock cannot place every future reply behind it.
-        for id in ids { markRead(id, at: hostActivityStamp(id) ?? date) }
-
-        unreadBots.removeAll()
-        unreadCounts.removeAll()
-        harnessUnread.removeAll()
+        ids.formUnion(pendingClearBots)
+        for id in ids {
+            let snapshotCount = max(1, unreadCounts[id] ?? harnessUnread[id] ?? (unreadBots.contains(id) ? 1 : 0))
+            let hadUnread = unreadBots.contains(id) || (unreadCounts[id] ?? 0) > 0 || (harnessUnread[id] ?? 0) > 0
+            if let stamp = hostActivityStamp(id) {
+                if lastRead[id] == nil || stamp > lastRead[id]! {
+                    markRead(id, at: stamp)
+                }
+                // An explicit user clear also clears local mirrors at an equal/older host stamp.
+                unreadBots.remove(id)
+                unreadCounts[id] = nil
+                harnessUnread[id] = nil
+                bumpUnreadRevision(id)
+                dropPendingClear(id)
+            } else if hadUnread || pendingClearBots.contains(id) {
+                // No host watermark yet: clear locally under a pending intent; never advance
+                // lastRead to device now. The first authoritative host record resolves it.
+                pendingClearBots.insert(id)
+                pendingClearSnapshot[id] = snapshotCount
+                pendingClearSnapshotAt[id] = nil
+                unreadBots.remove(id)
+                unreadCounts[id] = nil
+                harnessUnread[id] = nil
+                bumpUnreadRevision(id)
+                savePendingClears()
+            }
+        }
 
         // A room is read up to its own latest seq, not to a number this side invents: a mark past
         // the host's counter would hide the room's next message for good.
@@ -5528,11 +5693,18 @@ public final class AppModel: ObservableObject {
     /// the next sweep (asked for 2026-11-15).
     public func markUnread(_ botID: String) {
         guard !botID.isEmpty else { return }
-        let newest = botPreviewTimes[botID] ?? Date()
-        lastRead[botID] = newest.addingTimeInterval(-1)
+        dropPendingClear(botID)
+        // Manual mark-unread is a reminder; never use a future timestamp. If the host timestamp is
+        // unknown, keep the local count and let the next roster reconcile from the same frontier.
+        if let newest = botPreviewTimes[botID] {
+            lastRead[botID] = newest.addingTimeInterval(-1)
+        } else if lastRead[botID] == nil {
+            lastRead[botID] = Date.distantPast
+        }
         Self.defaults.set(lastRead.mapValues(\.timeIntervalSince1970), forKey: lastReadKey)
         unreadBots.insert(botID)
         if (unreadCounts[botID] ?? 0) == 0 { unreadCounts[botID] = 1 }
+        bumpUnreadRevision(botID)
     }
 
     /// Whether there is anything to mark: the menu item greys out rather than promising a no-op.
@@ -5544,22 +5716,98 @@ public final class AppModel: ObservableObject {
 
     public func markRead(_ botID: String, at date: Date = Date()) {
         guard !botID.isEmpty else { return }
-        // Any read frontier advance clears every local mirror of this bot's unread state, including
-        // the private harness count and cached snapshot entries, so an old roster/preview answer
-        // or a later reconnect cannot bring the badge back.
-        unreadBots.remove(botID)
-        unreadCounts[botID] = nil
-        harnessUnread[botID] = nil
+        // Only an advancing host watermark may clear unread mirrors. A stale/repeated read-through
+        // with an equal or older timestamp must not erase a genuinely new unread event.
         if let existing = lastRead[botID], existing >= date { return }
         lastRead[botID] = date
         Self.defaults.set(lastRead.mapValues(\.timeIntervalSince1970), forKey: lastReadKey)
+        unreadBots.remove(botID)
+        unreadCounts[botID] = nil
+        harnessUnread[botID] = nil
+        bumpUnreadRevision(botID)
+        dropPendingClear(botID)
     }
 
     private var lastReadKey: String { "dunebot.lastRead.\(storageScope)" }
 
     private func loadLastRead() {
-        guard let raw = Self.defaults.dictionary(forKey: lastReadKey) as? [String: Double] else { return }
-        lastRead = raw.mapValues(Date.init(timeIntervalSince1970:))
+        if let raw = Self.defaults.dictionary(forKey: lastReadKey) as? [String: Double] {
+            lastRead = raw.mapValues(Date.init(timeIntervalSince1970:))
+        }
+        pendingClearBots = Set(Self.defaults.stringArray(forKey: pendingClearKey) ?? [])
+        pendingClearSnapshot = (Self.defaults.dictionary(forKey: pendingClearCountKey) as? [String: Int]) ?? [:]
+        pendingClearSnapshotAt = (Self.defaults.dictionary(forKey: pendingClearAtKey) as? [String: Double]) ?? [:]
+    }
+
+    private var pendingClearKey: String { "dunebot.pendingClear.\(storageScope)" }
+    private var pendingClearCountKey: String { "dunebot.pendingClearCount.\(storageScope)" }
+    private var pendingClearAtKey: String { "dunebot.pendingClearAt.\(storageScope)" }
+
+    private func savePendingClears() {
+        Self.defaults.set(Array(pendingClearBots), forKey: pendingClearKey)
+        Self.defaults.set(pendingClearSnapshot, forKey: pendingClearCountKey)
+        Self.defaults.set(pendingClearSnapshotAt, forKey: pendingClearAtKey)
+    }
+
+    private func bumpUnreadRevision(_ botID: String) {
+        unreadEventRevision[botID] = (unreadEventRevision[botID] ?? 0) &+ 1
+    }
+
+    private func dropPendingClear(_ botID: String) {
+        guard pendingClearBots.remove(botID) != nil else { return }
+        pendingClearSnapshot[botID] = nil
+        pendingClearSnapshotAt[botID] = nil
+        savePendingClears()
+    }
+
+    /// Called before applying an authoritative host record for a bot read without a host stamp.
+    /// Returns true when this record is the old already-cleared message and must not badge.
+    private func reconcilePendingClear(botID: String, stamp: Date?, hostCount: Int) -> Bool {
+        guard pendingClearBots.contains(botID) else { return false }
+        let snapshotCount = max(1, pendingClearSnapshot[botID] ?? 1)
+        if hostCount <= 0 {
+            dropPendingClear(botID)
+            return true
+        }
+        let snapAt = pendingClearSnapshotAt[botID].map(Date.init(timeIntervalSince1970:))
+        if let stamp, let snapAt {
+            if stamp <= snapAt {
+                dropPendingClear(botID)
+                if lastRead[botID] == nil || stamp > lastRead[botID]! {
+                    lastRead[botID] = stamp
+                    Self.defaults.set(lastRead.mapValues(\.timeIntervalSince1970), forKey: lastReadKey)
+                }
+                bumpUnreadRevision(botID)
+                return true
+            }
+            // A newer host reply exists. Advance only to the cleared snapshot stamp, keep the new
+            // reply unread, and ask for a fresh current answer with that frontier.
+            dropPendingClear(botID)
+            if lastRead[botID] == nil || snapAt > lastRead[botID]! {
+                lastRead[botID] = snapAt
+                Self.defaults.set(lastRead.mapValues(\.timeIntervalSince1970), forKey: lastReadKey)
+            }
+            bumpUnreadRevision(botID)
+            schedulePreviewsCatchUp()
+            return false
+        }
+        if let stamp {
+            if hostCount <= snapshotCount {
+                dropPendingClear(botID)
+                if lastRead[botID] == nil || stamp > lastRead[botID]! {
+                    lastRead[botID] = stamp
+                    Self.defaults.set(lastRead.mapValues(\.timeIntervalSince1970), forKey: lastReadKey)
+                }
+                bumpUnreadRevision(botID)
+                return true
+            }
+            dropPendingClear(botID)
+            bumpUnreadRevision(botID)
+            schedulePreviewsCatchUp()
+            return false
+        }
+        dropPendingClear(botID)
+        return false
     }
 
     /// Raise the dot from the host's own clock: a message newer than the last time this bot was
@@ -5570,6 +5818,7 @@ public final class AppModel: ObservableObject {
         if let seen {
             if date > seen {
                 unreadBots.insert(botID)
+                unreadEventRevision[botID] = (unreadEventRevision[botID] ?? 0) &+ 1
                 // A floor under the number, at the same instant the banner goes up. The count
                 // normally travels in the same answer as the timestamp, but it is a *snapshot*
                 // that a slower answer can regress and a failed one can empty, so the badge used
@@ -5584,6 +5833,7 @@ public final class AppModel: ObservableObject {
             // with the newest message instead of lighting every row on first launch.
             lastRead[botID] = date
             Self.defaults.set(lastRead.mapValues(\.timeIntervalSince1970), forKey: lastReadKey)
+            bumpUnreadRevision(botID)
         }
     }
 
@@ -6588,6 +6838,9 @@ public final class AppModel: ObservableObject {
 
     /// Apply the import, then re-read the roster so the change is visible without a relaunch.
     public func applyImport(_ file: Data, mode: BotImportMode) async -> (BackupImportResult?, String?) {
+        guard canPerformRemoteActions else {
+            return (nil, remoteActionBlockReason ?? "This action needs an authenticated host connection.")
+        }
         rosterBusy = true
         defer { rosterBusy = false }
         do {
@@ -6611,6 +6864,9 @@ public final class AppModel: ObservableObject {
     /// Rebuild what the document has and this host does not, then re-read the roster so the change is
     /// visible without a relaunch.
     public func restoreBackup(_ document: Data) async -> (BackupRestoreResult?, String?) {
+        guard canPerformRemoteActions else {
+            return (nil, remoteActionBlockReason ?? "This action needs an authenticated host connection.")
+        }
         rosterBusy = true
         do {
             let outcome = try await client.restoreBackup(document)
@@ -7607,31 +7863,40 @@ public final class AppModel: ObservableObject {
 
     public func tasksOnHost() async throws -> [HostTask] { try await client.tasksOnHost() }
     public func addTask(_ title: String, bot: String? = nil) async throws -> HostTask {
+        try requireRemoteAction()
         try await client.addTaskOnHost(title: title, bot: bot)
     }
     public func setTaskDone(_ id: String, done: Bool) async throws {
+        try requireRemoteAction()
         try await client.updateTaskOnHost(id: id, done: done)
     }
-    public func deleteTask(_ id: String) async throws { try await client.deleteTaskOnHost(id: id) }
+    public func deleteTask(_ id: String) async throws {
+        try requireRemoteAction()
+        try await client.deleteTaskOnHost(id: id)
+    }
     public func artifactsOnHost() async throws -> [HostArtifact] { try await client.artifactsOnHost() }
 
     /// Create a routine from the New Routine form.
     public func createRoutine(_ draft: RoutineDraft, for profile: String) async throws -> BotRoutine {
+        try requireRemoteAction()
         try await client.createRoutineOnHost(profile, draft: draft)
     }
 
     /// Pause one routine, or put it back on its schedule.
     public func setRoutinePaused(_ jobID: String, paused: Bool, for profile: String) async throws {
+        try requireRemoteAction()
         try await client.setRoutinePausedOnHost(profile, jobID: jobID, paused: paused)
     }
 
     /// Remove a routine from the host's store.
     public func deleteRoutine(_ id: String, for profile: String) async throws {
+        try requireRemoteAction()
         try await client.deleteRoutine(profile, id: id)
     }
 
     /// Fire a routine now.
     public func runRoutineNow(_ id: String, for profile: String) async throws {
+        try requireRemoteAction()
         try await client.runRoutine(profile, id: id)
     }
 
@@ -7934,6 +8199,7 @@ public final class AppModel: ObservableObject {
     /// Open a room and put it at the top of the list immediately, without waiting for a re-read.
     @discardableResult
     public func createRoom(name: String, members: [String]) async throws -> RoomSummary {
+        try requireRemoteAction()
         let room = try await client.createRoom(name: name, members: members)
         rooms.removeAll { $0.id == room.id }
         rooms.insert(room, at: 0)
@@ -7953,6 +8219,7 @@ public final class AppModel: ObservableObject {
 
     /// Rename a room on the host, then here.
     public func renameRoom(_ roomID: String, to name: String) async throws {
+        try requireRemoteAction()
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         try await client.renameRoom(roomID, name: trimmed)
@@ -7969,6 +8236,7 @@ public final class AppModel: ObservableObject {
 
     /// Remove a room from the host, then from the list.
     public func disbandRoom(_ roomID: String) async throws {
+        try requireRemoteAction()
         try await client.disbandRoom(roomID)
         rooms.removeAll { $0.id == roomID }
     }
@@ -7989,12 +8257,14 @@ public final class AppModel: ObservableObject {
 
     /// Say something in a room; `@bot` names who should answer.
     public func sendRoomMessage(_ roomID: String, text: String) async throws {
+        try requireRemoteAction()
         try await client.sendRoomMessage(roomID, text: text)
     }
 
     /// The same, with files: the host stores them and the message carries their paths.
     public func sendRoomMessage(_ roomID: String, text: String,
                                 attachments: [RoomAttachment]) async throws {
+        try requireRemoteAction()
         try await client.sendRoomMessage(roomID, text: text, attachments: attachments)
     }
 
@@ -8336,6 +8606,7 @@ public final class AppModel: ObservableObject {
             // The list's third line follows the conversation without waiting for a re-list.
             if let bot = selectedBotID, let line = Self.previewLine(finalText) {
                 botPreviews[bot] = line
+                botPreviewRaw[bot] = finalText
                 botPreviewTimes[bot] = Date()
             }
             setStreamed("")

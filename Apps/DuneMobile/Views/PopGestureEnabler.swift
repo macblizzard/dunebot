@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import DuneKit
 
 /// A one-finger swipe-back recogniser that decides for itself when a drag starts.
 ///
@@ -21,6 +22,7 @@ final class SwipeBackRecognizer: UIGestureRecognizer {
     /// Called with the starting point: true means "not for me" (the edge band, a carousel).
     var refusesStart: ((CGPoint) -> Bool)?
     private var failed = false
+    private var ownership = SwipeTouchOwnership()
     private var lastX: CGFloat = 0
     private var lastTime: TimeInterval = 0
 
@@ -36,7 +38,10 @@ final class SwipeBackRecognizer: UIGestureRecognizer {
         start = point
         lastX = point.x
         lastTime = touch.timestamp
-        if refusesStart?(point) == true {
+        // Touch ownership is decided once, here, at the first touch. If it is ours to refuse, the
+        // latch keeps refusing even after the finger drags outside the composer.
+        let refused = refusesStart?(point) == true
+        if !ownership.start(isProtected: refused) {
             failed = true
             state = .failed
         }
@@ -51,11 +56,14 @@ final class SwipeBackRecognizer: UIGestureRecognizer {
 
         if state == .possible {
             // A vertical drag belongs to the transcript; a leftward one is not ours either.
-            if abs(dy) > 14 && abs(dy) >= abs(dx) { failed = true; state = .failed; return }
-            if dx < -12 && abs(dx) > abs(dy) { failed = true; state = .failed; return }
-            if dx > 12 && abs(dx) > abs(dy) {
+            switch ComposerGesturePolicy.dragAxes(dx: dx, dy: dy) {
+            case .vertical, .horizontalLeft:
+                failed = true; state = .failed; return
+            case .horizontalRight:
                 travel = dx
                 state = .began
+            case .undecided:
+                break
             }
         } else if state == .began || state == .changed {
             let dt = touch.timestamp - lastTime
@@ -95,6 +103,7 @@ final class SwipeBackRecognizer: UIGestureRecognizer {
     override func reset() {
         super.reset()
         failed = false
+        ownership.reset()
         travel = 0
         speedX = 0
     }
@@ -184,11 +193,7 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             custom.isEnabled = isWanted
             custom.refusesStart = { [weak self] point in
                 guard let self, let host = self.host else { return false }
-                // The left-edge band is the edge recogniser's own path.
-                if point.x < 28 { return true }
-                // A horizontally scrollable strip inside the page (attachment chips) owns its drags.
-                if let hit = host.hitTest(point, with: nil), Probe.inHorizontalScroll(hit) { return true }
-                return false
+                return self.refusesNavigationStart(at: point, in: host)
             }
             target.addGestureRecognizer(custom)
             swipe = custom
@@ -362,7 +367,51 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
             }
         }
 
+        // MARK: Protected composer starts
+
+        private func protectedRects(in host: UIView) -> [CGRect] {
+            ComposerGestureRegistry.shared.protectedRects(
+                inHost: host,
+                topView: navigationController?.topViewController?.view)
+        }
+
+        /// True when the touch that landed at `point` (host coordinates) belongs to the composer's
+        /// text editing/interactive region or its selection-handle margin.
+        private func isProtectedTouch(at point: CGPoint, in host: UIView, includeHorizontal: Bool) -> Bool {
+            let hit = host.hitTest(point, with: nil)
+            let textInput = ComposerGestureRegistry.isTextInputChrome(hit)
+            let horizontal = includeHorizontal && (hit.map { Self.inHorizontalScroll($0) } ?? false)
+            let regions = protectedRects(in: host)
+            if includeHorizontal {
+                return ComposerGesturePolicy.shouldRefuseFullScreenStart(
+                    point: point, hostBounds: host.bounds, regions: regions,
+                    hitIsTextInput: textInput, hitInHorizontalScroll: horizontal)
+            }
+            return ComposerGesturePolicy.shouldRejectEdgeTouch(
+                point: point, hostBounds: host.bounds, regions: regions,
+                hitIsTextInput: textInput)
+        }
+
+        private func refusesNavigationStart(at point: CGPoint, in host: UIView) -> Bool {
+            isProtectedTouch(at: point, in: host, includeHorizontal: true)
+        }
+
         // MARK: UIGestureRecognizerDelegate
+
+        /// Touch-receive rejection for both recognisers. The edge recogniser has no custom
+        /// touchesBegan, so this delegate check is its first-touch ownership decision.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldReceive touch: UITouch) -> Bool {
+            guard let host else { return true }
+            let point = touch.location(in: host)
+            if gestureRecognizer === edgePan {
+                return !isProtectedTouch(at: point, in: host, includeHorizontal: false)
+            }
+            if gestureRecognizer === swipe {
+                return !refusesNavigationStart(at: point, in: host)
+            }
+            return true
+        }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -375,13 +424,23 @@ struct PopGestureEnabler: UIViewControllerRepresentable {
         /// once, so scrolling is unaffected. Called by the poll as the hierarchy settles.
         private func claimScrollPans() {
             guard let swipe, let root = host else { return }
+            let topView = navigationController?.topViewController?.view
             func walk(_ view: UIView) {
                 if let scroll = view as? UIScrollView,
                    !(scroll.contentSize.width > scroll.bounds.width + 4) {
-                    let id = ObjectIdentifier(scroll)
-                    if !claimedScrolls.contains(id) {
-                        claimedScrolls.insert(id)
-                        scroll.panGestureRecognizer.require(toFail: swipe)
+                    // Native text editing has priority: never make the editor's own scroll pan
+                    // wait for the navigation recogniser, and never claim a scroll inside the
+                    // composer container (attachment strip, multiline draft).
+                    let isEditor = scroll is UITextView
+                        || ComposerGestureRegistry.isTextInputChrome(scroll)
+                        || ComposerGestureRegistry.shared.isInsideComposerContainer(
+                            scroll, inHost: root, topView: topView)
+                    if !isEditor {
+                        let id = ObjectIdentifier(scroll)
+                        if !claimedScrolls.contains(id) {
+                            claimedScrolls.insert(id)
+                            scroll.panGestureRecognizer.require(toFail: swipe)
+                        }
                     }
                 }
                 for sub in view.subviews { walk(sub) }

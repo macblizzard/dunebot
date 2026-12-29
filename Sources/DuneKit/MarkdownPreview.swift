@@ -28,6 +28,65 @@ public enum MarkdownPreview {
         return nil
     }
 
+    /// The first meaningful line with block structure removed but inline Markdown markers kept,
+    /// for the attributed iOS preview. Bounded before any inline parsing; code fences stay literal.
+    public static func rawLine(_ text: String, limit: Int = 240) -> String? {
+        let source = text.replacingOccurrences(of: "\r\n", with: "\n")
+        var inFence = false
+        for raw in source.split(separator: "\n", omittingEmptySubsequences: false) {
+            let trimmed = String(raw).trimmingCharacters(in: .whitespaces)
+            if isFence(trimmed) {
+                inFence.toggle()
+                continue
+            }
+            if inFence {
+                if !trimmed.isEmpty { return clip(trimmed, limit: limit) }
+                continue
+            }
+            guard let candidate = rawContentLine(trimmed), !candidate.isEmpty else { continue }
+            return clip(candidate, limit: limit)
+        }
+        return nil
+    }
+
+    private static func rawContentLine(_ trimmed: String) -> String? {
+        guard !trimmed.isEmpty else { return nil }
+        let ruleChars = Set("-*_ ")
+        if trimmed.count >= 3, trimmed.allSatisfy({ ruleChars.contains($0) }) { return nil }
+        if trimmed.contains("-"), trimmed.allSatisfy({ "|:- ".contains($0) }) { return nil }
+        var line = trimmed
+        if line.hasPrefix("#") {
+            let stripped = line.drop { $0 == "#" }
+            if stripped.isEmpty || stripped.first == " " || stripped.first == "\t" {
+                line = stripped.trimmingCharacters(in: .whitespaces)
+                if line.isEmpty { return nil }
+            }
+        }
+        while line.hasPrefix(">") {
+            line.removeFirst()
+            line = line.trimmingCharacters(in: .whitespaces)
+        }
+        if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ") {
+            line = String(line.dropFirst(2))
+            line = stripTaskPrefix(line)
+        } else if let numbered = numberedListContent(line) {
+            line = numbered
+        }
+        if line.hasPrefix("[^"), let close = line.firstIndex(of: "]"),
+           line[line.index(after: close)...].hasPrefix(":") {
+            line = String(line[line.index(close, offsetBy: 2)...]).trimmingCharacters(in: .whitespaces)
+        }
+        guard !line.isEmpty else { return nil }
+        if line.hasPrefix("|") {
+            let cells = line.split(separator: "|", omittingEmptySubsequences: true)
+                .map { String($0).trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            guard !cells.isEmpty else { return nil }
+            return cells.joined(separator: " · ")
+        }
+        return line
+    }
+
     private static func clip(_ text: String, limit: Int) -> String {
         let cleaned = text.trimmingCharacters(in: .whitespaces)
         guard cleaned.count > limit else { return cleaned }

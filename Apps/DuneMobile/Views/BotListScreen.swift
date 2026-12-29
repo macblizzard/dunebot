@@ -591,7 +591,14 @@ struct BotListScreen: View {
 
                     }
 
-                    Text(opening ? "Opening…" : (model.botPreviews[bot.id] ?? subtitle(for: bot)))
+                    Group {
+                        if opening {
+                            Text("Opening…")
+                        } else {
+                            MarkdownPreviewText(raw: model.botPreviewRaw[bot.id],
+                                                plain: model.botPreviews[bot.id] ?? subtitle(for: bot))
+                        }
+                    }
                         .font(TypeScale.font(metrics.previewSize,
                                              weight: model.hasUnread(bot.id) ? .medium : .regular))
                         .foregroundStyle(model.hasUnread(bot.id) ? Tokens.textSecondary : Tokens.textMuted)

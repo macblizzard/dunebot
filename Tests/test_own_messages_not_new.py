@@ -11,8 +11,8 @@ COORDINATOR = (ROOT / "Apps/DuneMobile/Views/LiveActivityCoordinator.swift").rea
 
 class OwnMessagesAreNotNewsTests(unittest.TestCase):
     def test_roster_and_bridge_only_notify_for_assistant_rows(self) -> None:
-        self.assertIn('if row.lastRole == "assistant" {\n                    noteRemoteActivity(for: row.id, at: at)', MODEL)
-        self.assertIn('if preview.role == "assistant" {\n                        noteRemoteActivity(for: bot, at: at)', MODEL)
+        self.assertIn('if row.lastRole == "assistant", !pendingOld {\n                    noteRemoteActivity(for: row.id, at: at)', MODEL)
+        self.assertIn('if preview.role == "assistant", !pendingOld {\n                        noteRemoteActivity(for: bot, at: at)', MODEL)
         self.assertIn('else if row.id == visibleBotID {\n                    markRead(row.id, at: at)', MODEL)
         self.assertIn('else if bot == visibleBotID {\n                        markRead(bot, at: at)', MODEL)
 

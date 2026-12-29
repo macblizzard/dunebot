@@ -290,6 +290,10 @@ targets:
       path: Apps/DuneShareExtension/Info.plist
       properties:
         CFBundleDisplayName: Dunebot
+        # B01: extensions must inherit the same version/build variables as the parent app. Without
+        # these XcodeGen defaults them to 1.0 / 1 and the archive warns/mismatches.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
@@ -357,6 +361,9 @@ targets:
       path: Apps/DuneLiveActivity/Info.plist
       properties:
         CFBundleDisplayName: Dunebot
+        # B01: same MARKETING_VERSION / CURRENT_PROJECT_VERSION variables as the parent app.
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

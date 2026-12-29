@@ -171,7 +171,8 @@ class OneOpenAtATime(unittest.TestCase):
     def test_the_row_shows_that_its_tap_landed(self) -> None:
         row = member(LIST, "private func row(for bot: Bot) -> some View {")
         self.assertIn("let opening = model.openingBotID == bot.id", row)
-        self.assertIn('Text(opening ? "Opening…" : ', row)
+        self.assertIn('Text("Opening…")', row)
+        self.assertIn("MarkdownPreviewText(raw: model.botPreviewRaw[bot.id]", row)
         self.assertIn(".opacity(opening ? 0.6 : 1)", row)
 
 

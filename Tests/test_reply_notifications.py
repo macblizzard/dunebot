@@ -161,8 +161,11 @@ class ThePhoneDelivers(unittest.TestCase):
         # Every comparison is against host timestamps, so a mark written from a phone whose clock
         # runs fast sits in the host's future — and that bot never lights again. Both doors that
         # mark a bot read use the host's newest message for it.
-        self.assertIn("markRead(botID, at: hostActivityStamp(botID) ?? Date())", MODEL)
-        self.assertIn("for id in ids { markRead(id, at: hostActivityStamp(id) ?? date) }", MODEL)
+        self.assertNotIn("markRead(botID, at: hostActivityStamp(botID) ?? Date())", MODEL)
+        self.assertIn("if let stamp = hostActivityStamp(botID)", MODEL)
+        self.assertIn("markRead(botID, at: stamp)", MODEL)
+        self.assertIn("if let stamp = hostActivityStamp(id)", MODEL)
+        self.assertIn("pendingClearBots.insert(id)", MODEL)
 
     def test_the_icon_badge_is_set(self) -> None:
         self.assertIn("setBadgeCount", IOS_NOTIFIER)

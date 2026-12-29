@@ -298,7 +298,8 @@ class TheHealthProbeTakesNoCredential(unittest.TestCase):
         fallback = health.index("base = try await endpoint().baseURL")
         self.assertLess(first, fallback)
         probe = function(MODEL, "private func probeHost() async -> Bool {")
-        self.assertIn("return try await botEvents.health()", probe)
+        self.assertIn("let reachable = try await botEvents.health()", probe)
+        self.assertIn("return reachable", probe)
 
     def test_both_apps_hand_the_client_a_plain_origin(self) -> None:
         for source, name in ((STORE, "the Mac"), (MOBILE, "the phone")):

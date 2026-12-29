@@ -920,6 +920,13 @@ struct ConversationScreen: View {
         }) {
             composerArea
         }
+        // G01: non-interactive geometry marker for the whole composer container. The navigation
+        // gesture recogniser reads its live frame in host coordinates at touch-down; it never
+        // intercepts touches itself.
+        .background(
+            ComposerGestureRegion(focused: composerFocused)
+                .allowsHitTesting(false)
+        )
         .padding(.bottom, 2)
     }
 

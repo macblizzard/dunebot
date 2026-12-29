@@ -194,6 +194,23 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             CODE_SIGN_ENTITLEMENTS="" PROVISIONING_PROFILE_SPECIFIER="" \
             MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" archive
+      - name: Validate archive version alignment (app + embedded extensions)
+        run: |
+          set -euo pipefail
+          APP=$(find build/DuneMobile.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
+          test -n "$APP"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")" = "$APP_VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")" = "$APP_BUILD"
+          EXT_COUNT=0
+          for EXT in "$APP"/PlugIns/*.appex; do
+            test -d "$EXT"
+            EXT_COUNT=$((EXT_COUNT + 1))
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$EXT/Info.plist")" = "$APP_VERSION"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$EXT/Info.plist")" = "$APP_BUILD"
+          done
+          test "$EXT_COUNT" -ge 2
+          echo "version alignment OK: $APP_VERSION ($APP_BUILD), $EXT_COUNT embedded extensions"
+
       - name: Package Payload into .ipa
         run: |
           set -euo pipefail
@@ -223,11 +240,38 @@ jobs:
             IPA="$PRODUCT-debug-${GITHUB_SHA:0:7}.ipa"
             zip -qry "dist/$IPA" Payload
             unzip -tq "dist/$IPA"
+            VERIFY=$(mktemp -d)
+            unzip -q "dist/$IPA" -d "$VERIFY"
+            VP="$VERIFY/Payload/$PRODUCT.app"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$VP/Info.plist")" = "$APP_VERSION"
+            test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$VP/Info.plist")" = "$APP_BUILD"
+            VE=0
+            for EXT in "$VP"/PlugIns/*.appex; do
+              test -d "$EXT"
+              VE=$((VE + 1))
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$EXT/Info.plist")" = "$APP_VERSION"
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$EXT/Info.plist")" = "$APP_BUILD"
+            done
+            test "$VE" -ge 2
+            rm -rf "$VERIFY"
             (cd dist && shasum -a 256 "$IPA" > "$IPA.sha256")
             du -h "dist/$IPA"
           else
             codesign --force --deep --sign - "Payload/$PRODUCT.app" || echo "ad-hoc signing skipped"
+            VA=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "Payload/$PRODUCT.app/Info.plist")
+            VB=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "Payload/$PRODUCT.app/Info.plist")
+            test "$VA" = "$APP_VERSION"
+            test "$VB" = "$APP_BUILD"
+            VC=0
+            for EXT in "Payload/$PRODUCT.app"/PlugIns/*.appex; do
+              test -d "$EXT"
+              VC=$((VC + 1))
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$EXT/Info.plist")" = "$APP_VERSION"
+              test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$EXT/Info.plist")" = "$APP_BUILD"
+            done
+            test "$VC" -ge 2
             zip -qry "dist/$PRODUCT-unsigned.ipa" Payload
+            unzip -tq "dist/$PRODUCT-unsigned.ipa"
             unzip -l "dist/$PRODUCT-unsigned.ipa" | head -20
             du -h "dist/$PRODUCT-unsigned.ipa"
           fi

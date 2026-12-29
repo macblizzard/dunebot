@@ -133,10 +133,11 @@ class TheBotListIsTheRosters(unittest.TestCase):
         self.assertIn("botPreviewTimes[row.id] = at", apply)
         self.assertIn("isCoveredByReadFrontier(row.id, at: row.lastAt)", apply)
         self.assertIn("unreadCounts[row.id] = count", apply)
-        self.assertIn("harnessUnread = roster.reduce", apply)
+        self.assertIn("harnessUnread = [:]", apply)
+        self.assertIn("reconcilePendingClear(botID: row.id", apply)
         # N02: harness counts layer only on a fresh current-frontier response, never a stale answer.
         previews = block(MODEL, "private func readPreviews(force: Bool) async {", "// Write-through after the host answered")
-        self.assertIn("changedMarks", previews)
+        self.assertIn("changedUnreadBots", previews)
         self.assertIn("if freshUnreadApplied {", previews)
         self.assertIn("for (bot, count) in harnessUnread", previews)
 

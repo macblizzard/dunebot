@@ -112,8 +112,9 @@ class MarkUnreadIsAReminderNotAMeasurement(unittest.TestCase):
     def test_the_mark_moves_behind_the_newest_message(self) -> None:
         # Not removed: a missing mark reads as "first sight" on this device, and the host would
         # answer with the whole history as unread.
-        self.assertIn("botPreviewTimes[botID] ?? Date()", self.body)
+        self.assertIn("if let newest = botPreviewTimes[botID]", self.body)
         self.assertIn("addingTimeInterval(-1)", self.body)
+        self.assertNotIn("?? Date()", self.body, "never invent a device-clock future watermark")
 
     def test_the_dot_goes_up_now_and_survives_a_relaunch(self) -> None:
         self.assertIn("unreadBots.insert(botID)", self.body)

@@ -175,7 +175,9 @@ class I08MarkdownPreviews(unittest.TestCase):
 
     def test_one_projection_used_by_every_preview_path(self) -> None:
         self.assertIn("return MarkdownPreview.line(text, limit: 120)", self.MODEL)
-        self.assertIn("if let line = Self.previewLine(row.previewLine) { botPreviews[row.id] = line }", self.MODEL)
+        self.assertIn("if let line = Self.previewLine(row.previewLine)", self.MODEL)
+        self.assertIn("botPreviews[row.id] = line", self.MODEL)
+        self.assertIn("botPreviewRaw[row.id] = row.previewLine", self.MODEL)
         for marker in ("replaceLinks(in: text, image: true)", "replaceLinks(in: text, image: false)",
                        "stripMarkers(text, marker: \"**\")", "stripSingle(text, marker: \"_\")",
                        r'let source = text.replacingOccurrences(of: "\r\n", with: "\n")'):
@@ -221,8 +223,9 @@ class I06StatusTokenAndReconnect(unittest.TestCase):
         self.assertIn("guard ContinuousClock.now < burstDeadline else { break }", recovery)
         self.assertIn("let beforeSleep = Self.secondsRemaining(until: burstDeadline)", recovery)
         self.assertIn("min(Double(delay), beforeSleep)", recovery)
-        self.assertIn("Self.bounded(seconds: probeBudget", recovery)
-        self.assertIn("Self.bounded(seconds: startBudget", recovery)
+        self.assertIn("self.runWithBudget(seconds: probeBudget", recovery)
+        self.assertIn("self.runWithBudget(seconds: startBudget", recovery)
+        self.assertNotIn("Self.bounded", recovery)
         self.assertIn("if !reachable, self.probeWasPermanentFailure {", recovery)
         self.assertIn("case .serverCertificateUntrusted, .serverCertificateHasBadDate,", self.MODEL)
         self.assertIn(".secureConnectionFailed, .cancelled:", self.MODEL)

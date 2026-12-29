@@ -25,16 +25,21 @@ class MarkAllRead(unittest.TestCase):
         self.body = MODEL.split("public func markAllRead(at date: Date = Date())", 1)[1].split("\n    }", 1)[0]
 
     def test_every_badge_is_cleared(self) -> None:
-        self.assertIn("unreadBots.removeAll()", self.body)
-        self.assertIn("unreadCounts.removeAll()", self.body)
+        self.assertIn("unreadBots.remove(id)", self.body)
+        self.assertIn("unreadCounts[id] = nil", self.body)
+        self.assertIn("harnessUnread[id] = nil", self.body)
         self.assertIn("roomUnreadCounts.removeAll()", self.body)
 
     def test_the_mark_is_written_so_the_dot_cannot_come_back(self) -> None:
         # The mark is the host's newest message for that bot when the sweep knows one: every
         # comparison is against host timestamps, so a device clock running fast would otherwise
         # place the mark in the host's future and silence that bot for good.
-        self.assertIn("markRead(id, at: hostActivityStamp(id) ?? date)", self.body,
-                      "clearing the badge without moving the mark re-badges on the next refresh")
+        self.assertIn("if let stamp = hostActivityStamp(id)", self.body)
+        self.assertIn("markRead(id, at: stamp)", self.body)
+        self.assertNotIn("hostActivityStamp(id) ?? date", self.body,
+                         "no device-clock fallback: missing host watermark uses a pending-clear intent")
+        self.assertIn("pendingClearBots.insert(id)", self.body)
+        self.assertIn("savePendingClears()", self.body)
 
     def test_rooms_are_marked_to_their_own_latest_seq(self) -> None:
         self.assertIn("markRoomRead(room.id, seq: room.latestSeq ?? 0)", self.body)
