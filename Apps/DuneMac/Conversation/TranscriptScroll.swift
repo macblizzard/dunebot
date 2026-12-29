@@ -417,7 +417,8 @@ struct TranscriptScroll: View {
             // sends. Shown only once a session is open and there is nothing else in it yet.
             if model.visibleTranscript.isEmpty, !model.isStreaming, let bot = model.selectedBot {
                 ChatStarterList(starters: ChatStarter.suggestions(bot: bot.displayName,
-                                                                  about: bot.description)) { starter in
+                                                                  about: bot.description),
+                                currentDraft: { model.draft }) { starter in
                     model.draft = starter.draft
                 }
                 .frame(maxWidth: 460)

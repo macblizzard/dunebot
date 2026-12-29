@@ -1518,7 +1518,7 @@ struct ConversationScreen: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
-            ChatStarterList(starters: starters) { starter in
+            ChatStarterList(starters: starters, currentDraft: { model.draft }) { starter in
                 model.draft = starter.draft
                 composerFocused = true
             }
