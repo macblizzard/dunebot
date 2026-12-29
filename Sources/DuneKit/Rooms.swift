@@ -588,7 +588,7 @@ public enum RoomDeliveryClass: Equatable, Sendable {
             default: return .ambiguous
             }
         }
-        if let failure = error as? Failure, case let .rejected(status, _) = failure {
+        if let failure = error as? HostHTTPClient.Failure, case let .rejected(status, _) = failure {
             return (400..<500).contains(status) ? .rejected : .ambiguous
         }
         if let url = error as? URLError {
