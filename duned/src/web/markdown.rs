@@ -144,6 +144,9 @@ fn parse(text: &str) -> Vec<Block> {
             let mut items = vec![rest.to_string()];
             i += 1;
             while i < lines.len() {
+                if is_rule(lines[i]) {
+                    break;
+                }
                 match bullet_line(lines[i]) {
                     Some(next) => {
                         items.push(next.to_string());
@@ -161,6 +164,9 @@ fn parse(text: &str) -> Vec<Block> {
             let mut items = vec![rest.to_string()];
             i += 1;
             while i < lines.len() {
+                if is_rule(lines[i]) {
+                    break;
+                }
                 match numbered_line(lines[i]) {
                     Some((_, next)) => {
                         items.push(next.to_string());
@@ -198,7 +204,8 @@ fn quote_line(line: &str) -> Option<&str> {
     if line.len() - trimmed.len() > 3 {
         return None;
     }
-    trimmed.strip_prefix("> ")
+    let rest = trimmed.strip_prefix('>')?;
+    Some(rest.strip_prefix([' ', '\t']).unwrap_or(rest))
 }
 
 /// `- text`, `* text`, or `+ text`.
@@ -244,6 +251,10 @@ fn opening_fence(line: &str) -> Option<(char, usize, usize, &str)> {
 }
 
 fn heading_line(line: &str) -> Option<(usize, &str)> {
+    if indentation_width(line) >= 4 {
+        return None;
+    }
+    let line = line.trim_start_matches(' ');
     let text = line.trim_start_matches('#');
     let level = line.len() - text.len();
     if !(1..=6).contains(&level) || !(text.is_empty() || text.starts_with([' ', '\t'])) {
@@ -253,7 +264,16 @@ fn heading_line(line: &str) -> Option<(usize, &str)> {
 }
 
 fn is_rule(line: &str) -> bool {
-    matches!(line.trim_end_matches([' ', '\t']), "---" | "***")
+    if indentation_width(line) >= 4 {
+        return false;
+    }
+    let mut markers = line.bytes().filter(|b| !matches!(b, b' ' | b'\t'));
+    let Some(marker @ (b'-' | b'*' | b'_')) = markers.next() else {
+        return false;
+    };
+    markers.next() == Some(marker)
+        && markers.next() == Some(marker)
+        && markers.all(|b| b == marker)
 }
 
 fn is_block_start(line: &str) -> bool {
@@ -271,6 +291,13 @@ fn is_block_start(line: &str) -> bool {
 
 fn parse_table(lines: &[&str], start: usize) -> Option<(Block, usize)> {
     if start + 1 >= lines.len() {
+        return None;
+    }
+    if heading_line(lines[start]).is_some()
+        || quote_line(lines[start]).is_some()
+        || bullet_line(lines[start]).is_some()
+        || numbered_line(lines[start]).is_some()
+    {
         return None;
     }
     let aligns = delimiter_alignments(lines[start + 1])?;
@@ -320,8 +347,8 @@ fn delimiter_alignments(line: &str) -> Option<Vec<Align>> {
         }
         let leading = text.starts_with(':');
         let trailing = text.ends_with(':');
-        let body = text.trim_start_matches(':');
-        let body = body.trim_end_matches(':');
+        let body = text.strip_prefix(':').unwrap_or(text);
+        let body = body.strip_suffix(':').unwrap_or(body);
         if body.is_empty() || !body.chars().all(|c| c == '-') {
             return None;
         }
@@ -365,7 +392,6 @@ fn is_row_line(line: &str) -> bool {
     }
     if heading_line(trimmed).is_some()
         || trimmed.starts_with('>')
-        || trimmed.starts_with("```")
         || opening_fence(line).is_some()
         || bullet_line(trimmed).is_some()
         || numbered_line(line).is_some()
@@ -1019,7 +1045,13 @@ fn trim_url_end(text: &str, start: usize, mut end: usize) -> usize {
             Some(ch) => ch,
             None => return end,
         };
-        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '\u{2019}' | '\u{2026}') {
+        if (last == '»' && text[..start].ends_with('«'))
+            || (last == '«' && text[..start].ends_with('»'))
+        {
+            end -= last.len_utf8();
+            continue;
+        }
+        if matches!(last, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '\u{2019}' | '\u{2026}' | '。' | '！' | '？') {
             end -= last.len_utf8();
             continue;
         }
@@ -1051,10 +1083,41 @@ mod tests {
     }
 
     #[test]
-    fn tab_separated_lists_end_tables() {
+    fn list_items_are_neither_table_rows_nor_headers() {
         for marker in ["-", "+", "*", "2."] {
             let body = html_of(&format!("Key | Value\n--- | ---\na | b\n{marker}\tleft | right"));
             assert!(body.contains("<li>left | right</li>"), "{body}");
+            let body = html_of(&format!("{marker} left | right\n--- | ---"));
+            assert!(body.contains("<li>left | right</li>"), "{body}");
+        }
+    }
+
+    #[test]
+    fn indented_headings_interrupt_prose() {
+        for spaces in 1..=3 {
+            let body = html_of(&format!("Intro\n{}## Setup", " ".repeat(spaces)));
+            assert!(body.contains(r#"<h2 class="md-heading">Setup</h2>"#), "{body}");
+        }
+        assert_eq!(heading_line("    ## Setup"), None);
+        assert_eq!(heading_line("  #123"), None);
+    }
+
+    #[test]
+    fn thematic_breaks_interrupt_bullets() {
+        for rule in ["----", "___", "   ***", "- - -", "*\t* *"] {
+            let html = html_of(&format!("- item\n{rule}\nAfter"));
+            assert!(html.contains("</ul><hr class=\"md-rule\">"), "{html}");
+        }
+        for text in ["    ---", "- * -", "**", "---x"] {
+            assert!(!is_rule(text));
+        }
+    }
+
+    #[test]
+    fn quotes_accept_an_optional_separator() {
+        for marker in [">", "> ", ">\t"] {
+            let body = html_of(&format!("Intro\n  {marker}quoted words"));
+            assert!(body.contains(r#"<blockquote class="md-quote">quoted words</blockquote>"#), "{body}");
         }
     }
 
@@ -1117,6 +1180,8 @@ mod tests {
 
     #[test]
     fn headings_lists_code_and_links_are_elements() {
+        let quote = html_of("> a | b\n--- | ---");
+        assert!(quote.contains("<blockquote"), "{quote}");
         let body = html_of("# Title\n\n- one\n- two\n\n1. first\n2. second\n\n```rust\nfn main() {}\n```");
         assert!(body.contains("<h1 class=\"md-heading\">Title</h1>"), "{body}");
         assert!(body.contains("<ul class=\"md-list\"><li>one</li><li>two</li></ul>"), "{body}");
@@ -1162,6 +1227,19 @@ mod tests {
         let quoted = html_of("Open ‘https://example.com/docs’.");
         assert!(quoted.contains("href=\"https://example.com/docs\""), "{quoted}");
         assert!(quoted.contains("</a>’."), "{quoted}");
+        for (open, close) in [('«', '»'), ('»', '«')] {
+            let quoted = html_of(&format!("Open {open}https://example.com/docs{close}."));
+            assert!(quoted.contains("href=\"https://example.com/docs\""), "{quoted}");
+        }
+        let path = html_of("https://example.com/a»b");
+        assert!(path.contains("href=\"https://example.com/a»b\""), "{path}");
+        for stop in ["。", "！", "？"] {
+            let sentence = html_of(&format!("参照 https://example.com/docs{stop}"));
+            assert!(sentence.contains(r#"href="https://example.com/docs""#), "{sentence}");
+            assert!(sentence.contains(&format!("</a>{stop}")), "{sentence}");
+            let path = html_of(&format!("https://example.com/a{stop}b"));
+            assert!(path.contains(&format!(r#"href="https://example.com/a{stop}b""#)), "{path}");
+        }
         let code = html_of("`https://example.com`");
         assert!(!code.contains("<a "), "a URL in a code span is text about a URL: {code}");
     }
@@ -1175,6 +1253,8 @@ mod tests {
 
     #[test]
     fn blank_table_headers_require_a_matching_delimiter() {
+        let heading = html_of("# a | b\n--- | ---");
+        assert!(!heading.contains("<table>") && heading.contains(r#"<h1 class="md-heading">a | b</h1>"#), "{heading}");
         let body = html_of("| | |\n| --- | ---: |\n| a | b |");
         assert!(body.contains(r#"<th class=""></th><th class="md-right"></th>"#), "{body}");
         assert!(body.contains(r#"<td class="md-right">b</td>"#), "{body}");
@@ -1191,6 +1271,14 @@ mod tests {
     }
 
     #[test]
+    fn inline_code_at_row_start_does_not_end_a_table() {
+        assert!(!is_row_line("```rust | example"));
+        let body = html_of("Name | State\n--- | ---\n```foo``` | Ready\nbar | Done");
+        assert_eq!(body.matches("<td").count(), 4, "{body}");
+        assert!(body.contains("<code>foo</code>"), "{body}");
+    }
+
+    #[test]
     fn escaped_backticks_do_not_join_table_cells() {
         let body = html_of("| Key | Example |\n| --- | --- |\n| \\` | \\`x |");
         assert!(body.contains(r#"<td class="">`</td><td class="">`x</td>"#), "{body}");
@@ -1198,6 +1286,10 @@ mod tests {
 
     #[test]
     fn a_pipe_table_is_a_table() {
+        for invalid in ["::---", "---::"] {
+            let body = html_of(&format!("Name | Status\n{invalid} | ---\na | b"));
+            assert!(!body.contains("<table>") && body.contains(invalid), "{body}");
+        }
         let body = html_of("| a | b |\n| --- | ---: |\n| 1 | 2 |");
         assert!(body.contains("<table>"), "{body}");
         assert!(body.contains("<th class=\"\">a</th>"), "{body}");
