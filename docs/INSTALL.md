@@ -104,15 +104,15 @@ served — after it, `/setup` is a `404`. A headless host uses `duned user add <
 status` says which of the two is still pending. `docs/ACCOUNTS.md` §0 has the details, including why
 there is no second run.
 
-**Versions.** As of 29 Dec 2026, the latest published `duned` release is **0.11.70**. It moves only
+**Versions.** As of 30 Dec 2026, the latest published `duned` release is **0.11.70**. It moves only
 when `duned/src/` or its bundled skills change — a client release does not bump it, and CI refuses a
 source change that leaves the version alone (`Tools/check_duned_version_bump.py`). The macOS and iOS
-apps track separately. The current published **iOS app is 0.1.854 (build 854)**; the current
+apps track separately. The current published **iOS app is 0.1.865 (build 865)**; the current
 published **macOS app is 0.1.848 (build 848)** — this cut changed only the phone app.
 The web app ships with `duned` and has no separate version. So `duned --version` on the host and the
 app build number are different numbers by design.
 [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.70) ·
-[iOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.854) ·
+[iOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.865) ·
 [macOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.848) ·
 [All releases](https://github.com/macblizzard/dunebot-releases/releases).
 
