@@ -86,10 +86,11 @@ class TheNewPresentationIsActive(unittest.TestCase):
     def test_the_table_fade_covers_status_bar_and_full_header_band(self) -> None:
         for source in (VIEW_TABLE, TABLE):
             self.assertIn("safeAreaInsets.top", source)
-            self.assertIn("height: min(safeTop, bounds.height)", source)
             self.assertIn("ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop", source)
             self.assertIn("standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)", source)
             self.assertNotIn("topEdgeHeight", source)
+        self.assertIn("height: min(safeTop, bounds.height)", VIEW_TABLE)
+        self.assertIn("topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)", TABLE)
         self.assertIn("headerHeight: headerChromeHeight", SCREEN)
         self.assertIn("HeaderChromeHeightKey", SCREEN)
 
