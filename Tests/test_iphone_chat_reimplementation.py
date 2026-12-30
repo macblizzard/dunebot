@@ -65,7 +65,7 @@ class TheNewPresentationIsActive(unittest.TestCase):
 
     def test_the_table_stand_in_carries_the_top_glass_material(self) -> None:
         backdrop = (ROOT / "Sources/DuneUI/ProgressiveHeaderBackdrop.swift").read_text(encoding="utf-8")
-        for text in ("public class ProgressiveHeaderBackdropView: UIView",
+        for text in ("open class ProgressiveHeaderBackdropView: UIView",
                      "UIVisualEffectView(effect: UIBlurEffect(style: material))",
                      "effectView.backgroundColor = .clear", "backgroundColor = .clear",
                      "gradient.colors = [", "gradient.locations = [0, 0.42, 0.72, 1]",

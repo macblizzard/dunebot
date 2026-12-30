@@ -9,7 +9,7 @@ import DuneKit
 /// layer mask on an ancestor of the effect view. Every ancestor is clear and fully opaque (alpha
 /// 1) with no clipping/rasterisation/compositing-group isolation, so the effect samples the live
 /// transcript underneath. The view is upright, noninteractive and decorative only.
-public class ProgressiveHeaderBackdropView: UIView {
+open class ProgressiveHeaderBackdropView: UIView {
     public let effectView: UIVisualEffectView
     private let fadeMask = HeaderFadeMaskView(frame: .zero)
     private let wash = CAGradientLayer()
