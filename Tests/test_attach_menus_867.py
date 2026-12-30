@@ -9,13 +9,16 @@ GROUP = (ROOT / "Sources/DuneUI/GroupChatViews.swift").read_text(encoding="utf-8
 
 class AttachmentMenus867(unittest.TestCase):
     def test_bot_chat_plus_menu_dismisses_outside_focus_and_draft_change(self) -> None:
+        scrim = CHAT[CHAT.index("private var transcriptWithAttachmentScrim: some View {"):CHAT.index("private var baseScreen: some View {")]
         base = CHAT[CHAT.index("private var baseScreen: some View {"):CHAT.index("// The speaker finished", CHAT.index("private var baseScreen: some View {"))]
-        catcher = base.index("if showAttachmentMenu {")
-        self.assertLess(catcher, base.index(".overlay(alignment: .bottom) { floatingComposer }"))
-        self.assertIn("Color.clear", base[catcher:])
-        self.assertIn(".contentShape(Rectangle())", base[catcher:])
-        self.assertIn(".onTapGesture", base[catcher:])
-        self.assertIn("closeAttachmentMenu()", base[catcher:])
+        catcher = scrim.index("if showAttachmentMenu {")
+        self.assertLess(CHAT.index("private var transcriptWithAttachmentScrim"), CHAT.index("private var baseScreen"))
+        self.assertIn("transcriptWithAttachmentScrim", base)
+        self.assertLess(CHAT.index("transcriptWithAttachmentScrim"), CHAT.index(".overlay(alignment: .bottom) { floatingComposer }"))
+        self.assertIn("Color.clear", scrim[catcher:])
+        self.assertIn(".contentShape(Rectangle())", scrim[catcher:])
+        self.assertIn(".onTapGesture", scrim[catcher:])
+        self.assertIn("closeAttachmentMenu()", scrim[catcher:])
         self.assertIn("if focused { closeAttachmentMenu() }", CHAT)
         self.assertIn("if showAttachmentMenu { closeAttachmentMenu() }", CHAT)
         # The card is still anchored to the composer's + and still closes before picking.

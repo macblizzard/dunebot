@@ -328,22 +328,26 @@ struct ConversationScreen: View {
             }
     }
 
+    /// Transcript and header with the transparent tap-outside catcher for the + card between
+    /// them and the composer. Kept as its own view so the screen's long modifier chain stays
+    /// quick for the Swift type checker.
+    private var transcriptWithAttachmentScrim: some View {
+        transcriptAndHeader
+            .overlay {
+                if showAttachmentMenu {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.16)) { closeAttachmentMenu() }
+                        }
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
-        transcriptAndHeader
-        // Tapping anywhere outside the '+ ' card dismisses it. This overlay sits above the
-        // transcript and header but below the composer, so the card and every composer control
-        // stay tappable; focusing the field or editing the draft also closes it below.
-        .overlay {
-            if showAttachmentMenu {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.16)) { closeAttachmentMenu() }
-                    }
-                    .accessibilityHidden(true)
-            }
-        }
+        transcriptWithAttachmentScrim
         .overlay(alignment: .bottom) { floatingComposer }
         // The speaker finished (or was stopped): no row claims to be reading any more.
         .onChange(of: voice.state) { _, state in
