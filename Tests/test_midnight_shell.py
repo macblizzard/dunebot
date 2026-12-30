@@ -159,7 +159,9 @@ class MidnightIOSShellTests(unittest.TestCase):
         self.assertIn("TypeScale.font(Tokens.chatHeaderTitle, weight: .semibold)", pill)
         # The description line moved to the roster; only the two actionable chips survive.
         self.assertNotIn("if let described = bot.description", IOS_CHAT)
-        self.assertIn("if unreadElsewhere > 0 {", IOS_CHAT)
+        self.assertIn("UnreadBackBadge.visible(unreadElsewhere)", IOS_CHAT)
+        self.assertIn("accessibilityLabel(UnreadBackBadge.accessibilityLabel(unreadElsewhere))", IOS_CHAT)
+        self.assertNotIn('StatusChip("\\(unreadElsewhere) unread"', IOS_CHAT)
         self.assertNotIn("SectionCaption", IOS_CHAT)
 
 

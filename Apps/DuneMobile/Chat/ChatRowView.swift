@@ -30,6 +30,7 @@ struct ChatRowView: View {
     var onEditAndResend: ((TranscriptEntry) -> Void)? = nil
     var onDelete: ((TranscriptEntry) -> Void)? = nil
     var onExpandApproval: () -> Void = {}
+    var onOpenToolDetails: (TranscriptEntry) -> Void = { _ in }
     var onCardState: (String, CardLoader.State) -> Void = { _, _ in }
 
     var body: some View {
@@ -837,9 +838,9 @@ struct ChatRowView: View {
                      isRunning: runningToolIDs.contains(entry.id),
                      expanded: expansions.expandedTools.contains(entry.id),
                      messageID: entry.id,
-                     cardWidth: max(1, rowWidth - Geometry.chatGutter * 2)) {
-            expansions.toggleTool(entry.id)
-        }
+                     cardWidth: max(1, rowWidth - Geometry.chatGutter * 2),
+                     onOpen: { onOpenToolDetails(entry) },
+                     onToggle: { expansions.toggleTool(entry.id) })
         .cardColumn()
         .padding(.horizontal, Geometry.chatGutter)
         .padding(.top, row.layout.gap)
@@ -885,9 +886,9 @@ struct ChatRowView: View {
                                      isRunning: run.isRunning && runningToolIDs.contains(entry.id),
                                      expanded: expansions.expandedTools.contains(entry.id),
                                      messageID: entry.id,
-                                     cardWidth: ToolCardLayout.cardWidth(rowWidth: rowWidth)) {
-                            expansions.toggleTool(entry.id)
-                        }
+                                     cardWidth: ToolCardLayout.cardWidth(rowWidth: rowWidth),
+                                     onOpen: { onOpenToolDetails(entry) },
+                                     onToggle: { expansions.toggleTool(entry.id) })
                     }
                 }
                 .padding(.leading, 2)
@@ -1024,59 +1025,77 @@ struct ChatToolCard: View {
     let messageID: String
     /// The card's own measured width, from the same `ToolCardLayout` contract the row model uses.
     let cardWidth: CGFloat
+    /// Primary card tap: opens the full, selectable invocation/output details modal.
+    let onOpen: () -> Void
+    /// The separate preview disclosure: expands or hides the capped inline output.
     let onToggle: () -> Void
 
     private var name: String { ToolCardLayout.name(for: entry) }
     private var summary: String? { ToolCardLayout.summary(for: entry) }
     private var output: String? { ToolCardLayout.output(for: entry) }
+    private var failed: Bool { ToolPayload.rememberedFailure(entry.tool?.detail) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                guard output != nil else { return }
-                Haptics.selection()
-                onToggle()
-            } label: {
-                HStack(spacing: 8) {
-                    if isRunning {
-                        SpinningRing(color: Tokens.accent, size: 11, lineWidth: 1.5)
-                            .frame(width: 14, height: 14)
-                    } else {
-                        ZStack {
-                            Circle().fill(ToolPayload.rememberedFailure(entry.tool?.detail)
-                                          ? Tokens.dangerSoft : Tokens.controlActive)
-                            Image(systemName: ToolPayload.rememberedFailure(entry.tool?.detail)
-                                  ? "xmark" : "checkmark")
-                                .font(.system(size: 7.5, weight: .bold))
-                                .foregroundStyle(ToolPayload.rememberedFailure(entry.tool?.detail)
-                                                 ? Tokens.danger : Tokens.textMuted)
-                        }
-                        .frame(width: 14, height: 14)
-                    }
-                    Text(name)
-                        .font(Tokens.mono)
-                        .foregroundStyle(Tokens.textPrimary)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    if let summary, !summary.isEmpty {
-                        Text(summary)
+            HStack(spacing: 0) {
+                Button {
+                    Haptics.selection()
+                    onOpen()
+                } label: {
+                    HStack(spacing: 8) {
+                        statusMark
+                        Text(name)
                             .font(Tokens.mono)
-                            .foregroundStyle(Tokens.textTertiary)
+                            .foregroundStyle(Tokens.textPrimary)
                             .lineLimit(1)
-                            .truncationMode(.middle)
+                            .layoutPriority(1)
+                        if let summary, !summary.isEmpty {
+                            Text(summary)
+                                .font(Tokens.mono)
+                                .foregroundStyle(Tokens.textTertiary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Tokens.textTertiary)
                     }
-                    Spacer(minLength: 8)
-                    if output != nil {
-                        DisclosureGlyph(expanded: expanded)
-                    }
+                    .padding(.leading, 11)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Tool \(name), \(isRunning ? "running" : (failed ? "failed" : "done"))")
+                .accessibilityHint("Opens the full command and output details")
+                .accessibilityIdentifier("toolDetails-\(entry.id)")
+                .duneFocusQuiet()
+
+                if output != nil {
+                    Button {
+                        Haptics.selection()
+                        onToggle()
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text(expanded ? "Hide preview" : "Preview")
+                                .font(TypeScale.font(TypeScale.micro, weight: .semibold))
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 8, weight: .bold))
+                                .rotationEffect(.degrees(expanded ? 180 : 0))
+                        }
+                        .foregroundStyle(Tokens.textSecondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "Hide output preview" : "Show output preview")
+                    .duneFocusQuiet()
+                    .padding(.trailing, 4)
+                } else {
+                    Color.clear.frame(width: 9, height: 1)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Tool \(name), \(isRunning ? "running" : "done")")
-            .duneFocusQuiet()
 
             if expanded, let output {
                 Hairline()
@@ -1100,6 +1119,22 @@ struct ChatToolCard: View {
             }
         }
         .cardSurface()
+    }
+
+    @ViewBuilder
+    private var statusMark: some View {
+        if isRunning {
+            SpinningRing(color: Tokens.accent, size: 11, lineWidth: 1.5)
+                .frame(width: 14, height: 14)
+        } else {
+            ZStack {
+                Circle().fill(failed ? Tokens.dangerSoft : Tokens.controlActive)
+                Image(systemName: failed ? "xmark" : "checkmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(failed ? Tokens.danger : Tokens.textMuted)
+            }
+            .frame(width: 14, height: 14)
+        }
     }
 }
 
