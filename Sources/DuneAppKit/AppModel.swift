@@ -4101,10 +4101,15 @@ public final class AppModel: ObservableObject {
         if isStreaming, !text.isEmpty, pendingAttachments.isEmpty,
            let bot = selectedBotID {
             let epoch = navigationEpoch
+            let originalDraft = draft
             let turn = await liveHostTurn(for: bot)
             // Navigation can replace the composer while the actor lookup is suspended.
             // A missing turn would also consume the new draft via the ordinary send path.
             guard navigationOwns(epoch, bot: bot) else { return }
+            guard draft == originalDraft, pendingAttachments.isEmpty else {
+                lastSendError = "Your draft changed. Nothing was sent. Review it and send again."
+                return
+            }
             if let turn {
                 draft = ""
                 await steer(text, turnID: turn)

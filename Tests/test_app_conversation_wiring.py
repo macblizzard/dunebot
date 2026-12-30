@@ -249,6 +249,15 @@ class ResetShowsTheEmptyConversationWithoutARefresh(unittest.TestCase):
 
 
 class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
+    def test_edits_during_turn_lookup_survive_both_send_paths(self) -> None:
+        send = body(MODEL_SRC, "public func send() async {", "\n    }")
+        lookup = send.index("let turn = await liveHostTurn(for: bot)")
+        self.assertIn("let originalDraft = draft", send[:lookup])
+        decision = send[lookup:send.index("if let turn {", lookup)]
+        guard = decision.index("guard draft == originalDraft, pendingAttachments.isEmpty else {")
+        self.assertIn("lastSendError =", decision[guard:])
+        self.assertIn("return", decision[guard:])
+
     def test_navigation_during_turn_lookup_stops_both_send_paths(self) -> None:
         send = body(MODEL_SRC, "public func send() async {", "\n    }")
         lookup = send.index("let turn = await liveHostTurn(for: bot)")

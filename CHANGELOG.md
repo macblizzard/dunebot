@@ -4,7 +4,7 @@
 
 **iOS-only release.** macOS remains at 0.1.848; no Mac build is part of this cut. The published host and web release remains `duned 0.11.70`.
 
-- **Unsent draft protection** — editing or retrying a queued message now refuses before deleting the host row when a different unsent draft is in the composer; chat starters ask "Replace your current draft?" before overwriting unsent text on iPhone and Mac; navigation during a live-turn lookup cancels the send instead of consuming the newly opened chat's draft; a busy-turn `409 turn_running` retry no longer clears the next draft written while the send was in flight.
+- **Unsent draft protection** — editing or retrying a queued message now refuses before deleting the host row when a different unsent draft is in the composer; chat starters ask "Replace your current draft?" before overwriting unsent text on iPhone and Mac; navigation or edits during a live-turn lookup cancel the send instead of consuming newer text; a busy-turn `409 turn_running` retry no longer clears the next draft written while the send was in flight.
 - **Browser Markdown parsing fixes (host source `duned 0.11.72`, next host cut)** — indented (1–3 spaces) headings render as headings; repeated, spaced and underscore thematic breaks render as rules and interrupt bullet/ordered lists; inline code at the start of a table row no longer ends the table; quotes accept `>` without a following space; repeated alignment colons stay literal instead of becoming tables; heading, quote and list rows above a table delimiter no longer become table headers; paired guillemets stay outside bare URLs; CJK sentence endings `。！？` stay out of bare URLs while remaining valid inside paths.
 
 ## 0.1.865
