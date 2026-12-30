@@ -32,3 +32,11 @@
 - **No physical iPhone evidence was captured by this agent.** Mandatory acceptance screenshots (baseline, unmasked diagnostic, final candidate, Reduce Transparency / Increase Contrast, direct + group, light/dark, scrolling recording) and visual acceptance against the owner's comparison are **NOT RUN / AWAITING DEVICE VALIDATION**. Simulator/CI compilation does not prove the physical material. The feature is not to be reported as visually accepted until the owner verifies on device.
 - Performance/Instruments comparison, Reduce Motion/Dynamic Type/VoiceOver and rotation matrix, and edge-swipe/selection regression on device are **NOT RUN**. Source preserved 856 scroll optimizations and gesture protection; backdrop is one persistent view per screen, no snapshot/frame pipeline and no per-token rebuild.
 - The 16 pt default tail (clamped 12–28 possible) is an initial tuning value; compare screenshots on device and adjust `tail` / material style (`.systemMaterial` vs `.systemThinMaterial`) if the transition or colour retention needs it. This is masked uniform blur, not true variable-radius blur.
+
+## Build 859 artifact (CI verified; device visual gate pending)
+
+- Workflow run `52647924654` on head `f2b2d8eaf3b1413c85ad4f64427982972890ddcd`: **all jobs passed** after rerunning one unrelated Rust timing flake (`harness::update`); Apps iOS simulator build + archive + IPA validation succeeded on attempt 1, artifact retained. Python guards, secret/hygiene, dependency scan, Swift packages build + tests (including new geometry/mode tests) passed.
+- Artifact `Dunebot-debug-ipa` id `18199563394`; IPA `Dunebot-debug-f2b2d8e.ipa`, 20,464,881 bytes.
+- Packaged plist verification: parent `dev.dunebot.app.mobile` **0.1.859 (859)** min iOS 17.0; `Dunebot.appex` **0.1.859 (859)**; `DunebotShare.appex` **0.1.859 (859)**.
+- SHA-256 `06b9178224ef7a54d61a4905c7fbc2340adfc02fcd70aee9a6bfd53dd3862879`; unsigned Debug.
+- **Visual/device acceptance remains NOT RUN**: this build proves compilation/guards and the source-level direct-mask fix only. Owner must compare full-screen screenshots/scroll on iPhone (direct + group, light/dark, Reduce Transparency and Increase Contrast independently); adjust `tail` 12–28 pt or material style if needed. No host/macOS/release changes.
