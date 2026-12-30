@@ -58,7 +58,7 @@ class TheHeaderControlsSurvive(unittest.TestCase):
     def test_the_room_roster_and_first_row_clearance_are_untouched(self) -> None:
         room = read(ROOM)
         self.assertIn('TextField("Find in this group chat"', room)
-        self.assertIn(".padding(.top, Geometry.roomHeaderFade + 12)", room)
+        self.assertIn(".padding(.top, usesNativeRoomEdge ? 8 : Geometry.roomHeaderFade + 12)", room)
         self.assertIn("private var roster: some View", room)
 
 

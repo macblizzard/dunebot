@@ -507,8 +507,46 @@ public struct RoomChatView: View {
         renameSignal.wrappedValue = nil
     }
 
+    /// iOS 26 uses one native scroll-edge bar for title, roster and transient controls.
+    /// The old system navigation bar and separate backdrop are retained on earlier iOS and macOS.
+    private var usesNativeRoomEdge: Bool {
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            switch presentation {
+            case .pushed, .sheet: return true
+            case .pane: return false
+            }
+        }
+        #endif
+        return false
+    }
+
     @ViewBuilder
     private var chrome: some View {
+        #if os(iOS)
+        if #available(iOS 26.0, *), usesNativeRoomEdge {
+            switch presentation {
+            case .pushed:
+                core
+                    .toolbar(.hidden, for: .navigationBar)
+            case .sheet:
+                NavigationStack {
+                    core
+                        .toolbar(.hidden, for: .navigationBar)
+                }
+            case .pane:
+                legacyChrome
+            }
+        } else {
+            legacyChrome
+        }
+        #else
+        legacyChrome
+        #endif
+    }
+
+    @ViewBuilder
+    private var legacyChrome: some View {
         switch presentation {
         case .sheet:
             NavigationStack {
@@ -696,64 +734,139 @@ public struct RoomChatView: View {
         }
     }
 
-    /// Roster, transcript, composer — the part that is the room rather than the frame around it.
-    ///
-    /// The roster floats over the transcript: the room's name lives in the navigation bar (or the
-    /// Mac's pane header), while the members stay on the reading surface. The rows scroll under
-    /// the strip and the control takes no touch — only the roster and the controls above it do.
-    /// The two presentations that carry a system navigation bar keep it: a room's back
-    /// button, centred title and edge-swipe are one package, and a custom bar is how that package
-    /// gets broken (`docs/UI-PITFALLS.md`).
+    @ViewBuilder
+    private var roomFindBar: some View {
+        if findOpen {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Tokens.textTertiary)
+                TextField("Find in this group chat", text: $findQuery)
+                    .font(TypeScale.font(TypeScale.sm))
+                    .textFieldStyle(.plain)
+                Text("\(visibleMessages.count) of \(session.messages.count) loaded")
+                    .font(TypeScale.font(TypeScale.micro))
+                    .foregroundStyle(Tokens.textTertiary)
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, Geometry.chatGutter)
+            .padding(.vertical, 7)
+            #if os(iOS)
+            .background(ComposerGestureRegion().allowsHitTesting(false))
+            #endif
+            Hairline(color: Tokens.border)
+        }
+    }
+
+    @ViewBuilder
+    private var roomReadOnlyBar: some View {
+        if session.readOnly {
+            HStack(spacing: 6) {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 10))
+                Text("This group was disbanded. History stays readable; sending is disabled.")
+                    .font(TypeScale.font(TypeScale.caption))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(Tokens.textMuted)
+            .padding(.horizontal, Geometry.chatGutter)
+            .padding(.vertical, 7)
+            .background(Tokens.surface)
+        }
+    }
+
+    #if os(iOS)
+    private var nativeRoomIsSheet: Bool {
+        if case .sheet = presentation { return true }
+        return false
+    }
+
+    /// Single interactive native top bar. No opaque backing, separator, gradient or
+    /// captured transcript: the system extends its scroll-edge effect over the status area.
+    private var nativeRoomHeader: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: nativeRoomIsSheet ? "xmark" : "chevron.left")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .duneGlass(Circle(), interactive: true)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(nativeRoomIsSheet ? "Close group chat" : "Back to the bots")
+                .accessibilityIdentifier("roomBackButton")
+                .duneFocusQuiet()
+
+                Text(title.isEmpty ? room.name : title)
+                    .font(TypeScale.font(Tokens.chatHeaderTitle, weight: .semibold))
+                    .foregroundStyle(Tokens.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityAddTraits(.isHeader)
+
+                Menu {
+                    Button {
+                        findOpen.toggle()
+                        if !findOpen { findQuery = "" }
+                    } label: {
+                        Label(findOpen ? "Close search" : "Search", systemImage: "magnifyingglass")
+                    }
+                    Button { Task { await session.refresh() } } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    if let onDelete {
+                        Divider()
+                        Button(role: .destructive) { onDelete() } label: {
+                            Label("Delete chat", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .frame(width: 44, height: 44)
+                        .duneGlass(Circle(), interactive: true)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Group chat menu")
+                .duneFocusQuiet()
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 4)
+            roster
+            renameBar
+            roomFindBar
+            roomReadOnlyBar
+        }
+    }
+    #endif
+
+    /// Older systems keep the existing floating roster. On iOS 26 the scroll view itself
+    /// owns the header and its safe-area geometry, while the composer remains unchanged.
     private var core: some View {
         VStack(spacing: 0) {
-            if findOpen {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Tokens.textTertiary)
-                    TextField("Find in this group chat", text: $findQuery)
-                        .font(TypeScale.font(TypeScale.sm))
-                        .textFieldStyle(.plain)
-                    Text("\(visibleMessages.count) of \(session.messages.count) loaded")
-                        .font(TypeScale.font(TypeScale.micro))
-                        .foregroundStyle(Tokens.textTertiary)
-                        .monospacedDigit()
-                }
-                .padding(.horizontal, Geometry.chatGutter)
-                .padding(.vertical, 7)
-                #if os(iOS)
-                .background(ComposerGestureRegion().allowsHitTesting(false))
-                #endif
-                Hairline(color: Tokens.border)
-            }
-
-            if session.readOnly {
-                HStack(spacing: 6) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 10))
-                    Text("This group was disbanded. History stays readable; sending is disabled.")
-                        .font(TypeScale.font(TypeScale.caption))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(Tokens.textMuted)
-                .padding(.horizontal, Geometry.chatGutter)
-                .padding(.vertical, 7)
-                .background(Tokens.surface)
-            }
-
-            ZStack(alignment: .top) {
+            if usesNativeRoomEdge {
                 transcript
-                #if os(iOS)
-                // A room's floating roster sits over a SwiftUI ScrollView, so it gets the same
-                // live backdrop principle as the bot chat: real defocus behind the band, fading
-                // into the transcript. The native navigation bar above stays untouched.
-                ProgressiveHeaderBackdrop()
-                    .frame(height: Geometry.roomHeaderFade + 16)
-                    .frame(maxWidth: .infinity)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                #endif
-                roster
+            } else {
+                roomFindBar
+                roomReadOnlyBar
+                ZStack(alignment: .top) {
+                    transcript
+                    #if os(iOS)
+                    ProgressiveHeaderBackdrop()
+                        .frame(height: Geometry.roomHeaderFade + 16)
+                        .frame(maxWidth: .infinity)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    #endif
+                    roster
+                }
             }
 
             Hairline(color: Tokens.border)
@@ -950,9 +1063,12 @@ public struct RoomChatView: View {
                     // Inside the scroll view, not outside it: the first row clears the floating
                     // roster, and a row above it scrolls *under* the strip rather than the whole
                     // viewport starting below it.
-                    .padding(.top, Geometry.roomHeaderFade + 12)
+                    .padding(.top, usesNativeRoomEdge ? 8 : Geometry.roomHeaderFade + 12)
                     .padding(.bottom, 12)
                 }
+                #if os(iOS)
+                .modifier(RoomNativeScrollEdge(enabled: usesNativeRoomEdge, header: nativeRoomHeader))
+                #endif
                 .coordinateSpace(name: "roomTranscript")
                 .onPreferenceChange(RoomBottomPreferenceKey.self) { bottom in
                     contentBottomY = bottom
@@ -1832,6 +1948,27 @@ public struct RoomChatView: View {
         mentionQuery = nil
     }
 }
+
+#if os(iOS)
+/// Keep the modifier on the actual vertical ScrollView, not its parent or the horizontal
+/// roster. The real controls set the effect's geometry and the safe area exactly once.
+private struct RoomNativeScrollEdge<Header: View>: ViewModifier {
+    let enabled: Bool
+    let header: Header
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), enabled {
+            content
+                .safeAreaBar(edge: .top, spacing: 0) { header }
+                .scrollEdgeEffectStyle(.soft, for: .top)
+                .scrollEdgeEffectHidden(false, for: .top)
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 private struct RoomBottomPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0

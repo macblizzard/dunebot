@@ -35,8 +35,10 @@ class GC01NavigationParity(unittest.TestCase):
         groups = GROUP
         self.assertIn("ComposerGestureRegion().allowsHitTesting(false)", groups)
         self.assertNotIn("claimScrollPans()\n            claimScrollPans()", read("Apps", "DuneMobile", "Views", "PopGestureEnabler.swift"))
-        # Native back button/header preserved: no custom bar is declared for pushed rooms.
+        # Older iOS uses the system title; modern iOS uses native soft-edge bar and the same pop bridge.
         self.assertIn(".navigationTitle(title.isEmpty ? room.name : title)", groups)
+        self.assertIn(".accessibilityIdentifier(\"roomBackButton\")", groups)
+        self.assertIn(".toolbar(.hidden, for: .navigationBar)", groups)
         self.assertIn("onReceive(NotificationCenter.default.publisher(for: .duneSwipePopCompleted))", IOS_APP)
 
 

@@ -88,12 +88,14 @@ class DirectMaskBackdrop(unittest.TestCase):
         self.assertIn("private var transcriptTopPadding: CGFloat { 8 }", SCREEN)
         self.assertNotIn("standIn", SCREEN)
 
-    def test_group_rooms_get_backdrop_without_touching_native_header(self) -> None:
+    def test_group_rooms_retain_legacy_backdrop_only_for_fallback(self) -> None:
         self.assertIn("ProgressiveHeaderBackdrop()", GROUP)
         self.assertIn("Geometry.roomHeaderFade + 16", GROUP)
         self.assertIn(".allowsHitTesting(false)", GROUP)
         self.assertIn(".accessibilityHidden(true)", GROUP)
         self.assertIn(".navigationTitle(title.isEmpty ? room.name : title)", GROUP)
+        self.assertIn(".safeAreaBar(edge: .top, spacing: 0)", GROUP)
+        self.assertIn(".scrollEdgeEffectStyle(.soft, for: .top)", GROUP)
         self.assertIn("public struct ProgressiveHeaderBackdrop: UIViewRepresentable", BACKDROP)
 
     def test_device_evidence_is_explicitly_pending(self) -> None:
