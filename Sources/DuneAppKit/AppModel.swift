@@ -5041,6 +5041,7 @@ public final class AppModel: ObservableObject {
             announceNote(HostRouteRefusal(.sessionSteer).message)
             return
         }
+        let originScope = storageScope
         do {
             let ack: HostSteerAck
             if card {
@@ -5084,7 +5085,16 @@ public final class AppModel: ObservableObject {
             let why = Self.retireReason(error)
             lastSendError = why
             if !card { announceNote(why) }
-            if !card { draft = text }
+            if !card, storageScope == originScope {
+                // A follow-up may already be in progress. Recover the refused words first.
+                if selectedBotID == bot {
+                    draft = draft.isEmpty ? text : text + "\n\n" + draft
+                } else {
+                    let parked = storedDraft(for: bot)
+                    storeDraft(parked.isEmpty ? text : text + "\n\n" + parked,
+                               for: bot)
+                }
+            }
             ClientLog.note("steer refused: \(why)", level: .warning, category: "send")
         }
     }

@@ -9,6 +9,16 @@ PHONE = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
 
 
 class ComposerDraftIsolation(unittest.TestCase):
+    def test_refused_correction_preserves_followup_text(self) -> None:
+        steer = APP.split("public func steer(_ text:", 1)[1].split("\n    }", 1)[0]
+        refusal = steer.split("lastSendError = why", 1)[1]
+        self.assertIn("if !card, storageScope == originScope {", refusal)
+        self.assertIn("if selectedBotID == bot {", refusal)
+        self.assertIn("let parked = storedDraft(for: bot)", refusal)
+        self.assertIn('storeDraft(parked.isEmpty ? text : text + "\\n\\n" + parked', refusal)
+        self.assertIn('draft = draft.isEmpty ? text : text + "\\n\\n" + draft', refusal)
+        self.assertNotIn("if !card { draft = text }", refusal)
+
     def test_busy_retry_leaves_the_next_draft_alone(self) -> None:
         send = APP.split("public func send() async {", 1)[1]
         before, after = send.split("try await submitTurn(sid: sid, text: outgoing)", 1)
