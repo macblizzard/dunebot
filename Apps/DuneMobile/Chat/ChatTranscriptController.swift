@@ -1,7 +1,5 @@
 import SwiftUI
 import UIKit
-import CoreImage
-import CoreImage.CIFilterBuiltins
 import DuneKit
 import DuneUI
 
@@ -20,25 +18,6 @@ struct ChatTableRow: Identifiable {
     func contains(_ anchor: String) -> Bool {
         id == anchor || anchorIDs.contains(anchor)
     }
-}
-
-/// Direct-chat-only diagnostics. Release builds keep the existing masked effect.
-enum ChatBackdropMode: String, CaseIterable, Identifiable, Hashable {
-    case legacy, unmaskedUIKit, swiftUIMaterial, swiftUITaper, nativeBottom, nativeTop, variableRadius
-
-    var id: String { rawValue }
-    var title: String {
-        switch self {
-        case .legacy: return "860 baseline"
-        case .unmaskedUIKit: return "UIKit plain"
-        case .swiftUIMaterial: return "SwiftUI material"
-        case .swiftUITaper: return "SwiftUI taper"
-        case .nativeBottom: return "Native bottom"
-        case .nativeTop: return "Native top"
-        case .variableRadius: return "Variable radius"
-        }
-    }
-    var usesSwiftUIOverlay: Bool { self == .swiftUIMaterial || self == .swiftUITaper }
 }
 
 enum ChatTableAnchor: Equatable {
@@ -79,20 +58,18 @@ final class ChatTranscriptController {
     }
 }
 
-/// A native flipped table whose rows are fixed-height cells. Row heights are computed by the row
-/// model before `apply(rows:)`; nothing in the cell measures itself, and no preference feeds a
-/// proposed height back into the table.
-struct ChatTranscriptHost: UIViewRepresentable {
+/// A native upright table, with fixed measured heights and one real hosted header container.
+/// The scroll view and its interactive header share a UIKit hierarchy so iOS can render the
+/// native soft scroll-edge effect directly, without frame capture or transparency masking.
+struct ChatTranscriptHost: UIViewControllerRepresentable {
     let rows: [ChatTableRow]
     let controller: ChatTranscriptController
     @Binding var followsStream: Bool
     @Binding var atBottom: Bool
     let bottomInset: CGFloat
     let topInset: CGFloat
-    /// Measured height of the floating SwiftUI header controls (no safe area); drives only the
-    /// backdrop taper, never content insets.
-    let headerHeight: CGFloat
-    var backdropMode: ChatBackdropMode = .legacy
+    let header: AnyView
+    let headerLayoutKey: String
     let onEdgeSwipe: () -> Void
     let onTap: (CGPoint) -> Void
 
@@ -102,10 +79,9 @@ struct ChatTranscriptHost: UIViewRepresentable {
         return coordinator
     }
 
-    func makeUIView(context: Context) -> ChatTranscriptContainerView {
-        let container = ChatTranscriptContainerView()
+    func makeUIViewController(context: Context) -> ChatTranscriptContainerController {
+        let container = ChatTranscriptContainerController(header: header, layoutKey: headerLayoutKey)
         let table = ChatTranscriptTableView(frame: .zero, style: .plain)
-        table.transform = CGAffineTransform(scaleX: 1, y: -1)
         table.backgroundColor = .clear
         table.layoutMargins = .zero
         table.separatorStyle = .none
@@ -126,305 +102,149 @@ struct ChatTranscriptHost: UIViewRepresentable {
         table.dataSource = context.coordinator
         table.delegate = context.coordinator
         table.prefetchDataSource = context.coordinator
-        container.install(table: table)
-        container.updateHeaderHeight(headerHeight)
-        container.updateBackdropMode(backdropMode)
-        container.onLayout = { [weak coordinator = context.coordinator] in
+        container.loadViewIfNeeded()
+        container.transcript.install(table: table, header: container.headerHost.view)
+        container.transcript.onLayout = { [weak coordinator = context.coordinator] in
             coordinator?.containerDidLayout()
         }
-        context.coordinator.attach(to: table)
+        context.coordinator.attach(to: table, container: container.transcript)
         return container
     }
 
-    func updateUIView(_ uiView: ChatTranscriptContainerView, context: Context) {
+    func updateUIViewController(_ uiViewController: ChatTranscriptContainerController, context: Context) {
         context.coordinator.parent = self
-        uiView.updateHeaderHeight(headerHeight)
-        uiView.updateBackdropMode(backdropMode)
+        uiViewController.updateHeader(header, layoutKey: headerLayoutKey)
         context.coordinator.apply(rows: rows)
-        uiView.invalidateVariableBackdrop()
     }
 
-    static func dismantleUIView(_ uiView: ChatTranscriptContainerView, coordinator: ChatTranscriptCoordinator) {
-        uiView.stopVariableBackdrop()
+    static func dismantleUIViewController(_ uiViewController: ChatTranscriptContainerController,
+                                           coordinator: ChatTranscriptCoordinator) {
         coordinator.detach()
     }
 }
 
-/// Hosts the flipped table at the full bounds of the representable so it extends behind the status
-/// bar and home indicator, with the single top-edge material stand-in behind the floating header.
-final class ChatTranscriptContainerView: UIView {
-    let edgeHost = UIScrollView()
-    let topEdgeElement = UIView()
-    private let standIn = TranscriptEdgeStandIn()
-    // Independent, unmasked probe; never shares the suspect gradient layer.
-    private let plainBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-    private let variableBackdrop = VariableRadiusBackdropView()
-    private var backdropMode: ChatBackdropMode = .legacy
-    private(set) var table: ChatTranscriptTableView?
-    var onLayout: (() -> Void)?
-    private var lastSize: CGSize = .zero
-    private var headerContentHeight: CGFloat = 48
+/// A true child controller manages the SwiftUI header lifecycle and environment. Its view contains
+/// the actual Back, bot title, Find, actions and optional unread/search controls (not a marker).
+final class ChatTranscriptContainerController: UIViewController {
+    let transcript = ChatTranscriptContainerView()
+    let headerHost: UIHostingController<AnyView>
 
-    func updateHeaderHeight(_ height: CGFloat) {
-        let clamped = min(max(height, 0), 180)
-        guard abs(headerContentHeight - clamped) > 0.5 else { return }
-        headerContentHeight = clamped
-        setNeedsLayout()
-    }
+    private var headerLayoutKey: String
 
-    func install(table: ChatTranscriptTableView) {
-        self.table = table
-        backgroundColor = .clear
-        clipsToBounds = false
-        edgeHost.backgroundColor = .clear
-        edgeHost.isScrollEnabled = false
-        edgeHost.contentInsetAdjustmentBehavior = .never
-        edgeHost.showsVerticalScrollIndicator = false
-        edgeHost.showsHorizontalScrollIndicator = false
-        edgeHost.scrollsToTop = false
-        edgeHost.clipsToBounds = false
-        addSubview(edgeHost)
-        edgeHost.addSubview(table)
-        topEdgeElement.isUserInteractionEnabled = false
-        topEdgeElement.backgroundColor = .clear
-        addSubview(topEdgeElement)
-        addSubview(standIn)
-        plainBlur.backgroundColor = .clear
-        plainBlur.alpha = 1
-        plainBlur.isUserInteractionEnabled = false
-        plainBlur.accessibilityElementsHidden = true
-        plainBlur.isHidden = true
-        addSubview(plainBlur)
-        variableBackdrop.source = edgeHost
-        variableBackdrop.scrollView = table
-        variableBackdrop.isHidden = true
-        addSubview(variableBackdrop)
-        configureBackdropMode()
-    }
-
-    func updateBackdropMode(_ mode: ChatBackdropMode) {
-        guard mode != backdropMode else { return }
-        backdropMode = mode
-        configureBackdropMode()
-        setNeedsLayout()
-    }
-
-    private var resolvedMode: ChatBackdropMode {
-        if #available(iOS 26.0, *) { return backdropMode }
-        if backdropMode == .nativeBottom || backdropMode == .nativeTop { return .unmaskedUIKit }
-        return backdropMode
-    }
-
-    private func configureBackdropMode() {
-        let mode = resolvedMode
-        standIn.isHidden = mode != .legacy
-        plainBlur.isHidden = mode != .unmaskedUIKit
-        variableBackdrop.isHidden = mode != .variableRadius
-        variableBackdrop.setActive(mode == .variableRadius)
-        if #available(iOS 26.0, *), let table {
-            // The wrapper never scrolls. Only the real table gets an edge effect.
-            edgeHost.topEdgeEffect.isHidden = true
-            edgeHost.bottomEdgeEffect.isHidden = true
-            table.topEdgeEffect.style = .soft
-            table.bottomEdgeEffect.style = .soft
-            table.topEdgeEffect.isHidden = mode != .nativeTop
-            table.bottomEdgeEffect.isHidden = mode != .nativeBottom
-            for interaction in topEdgeElement.interactions {
-                topEdgeElement.removeInteraction(interaction)
-            }
-            if mode == .nativeBottom || mode == .nativeTop {
-                let interaction = UIScrollEdgeElementContainerInteraction()
-                interaction.scrollView = table
-                interaction.edge = mode == .nativeBottom ? .bottom : .top
-                topEdgeElement.addInteraction(interaction)
-            }
-        }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        edgeHost.frame = bounds
-        table?.frame = edgeHost.bounds
-        edgeHost.contentSize = bounds.size
-        // Physical screen top + real safe area (window values when the representable itself
-        // reports zero in an edge-to-edge layout) + measured floating controls + short tail.
-        let safeTop = max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)
-        let headerBand = min(bounds.height,
-                             ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop,
-                                                                     headerHeight: headerContentHeight))
-        // Upright marker covers the physical header, even though the table is flipped.
-        topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
-        standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
-        plainBlur.frame = standIn.frame
-        variableBackdrop.frame = standIn.frame
-        variableBackdrop.invalidateFrame()
-        switch resolvedMode {
-        case .legacy:
-            standIn.isHidden = false
-            plainBlur.isHidden = true
-            bringSubviewToFront(standIn)
-            standIn.setNeedsLayout()
-        case .unmaskedUIKit:
-            standIn.isHidden = true
-            plainBlur.isHidden = false
-            bringSubviewToFront(plainBlur)
-        case .variableRadius:
-            standIn.isHidden = true
-            plainBlur.isHidden = true
-            bringSubviewToFront(variableBackdrop)
-        default:
-            standIn.isHidden = true
-            plainBlur.isHidden = true
-        }
-        if bounds.size != lastSize {
-            lastSize = bounds.size
-            onLayout?()
-        }
-    }
-    func invalidateVariableBackdrop() { variableBackdrop.invalidateFrame() }
-    func stopVariableBackdrop() { variableBackdrop.setActive(false) }
-}
-
-
-/** Debug-only selectable rendering experiment using the public Core Image variable-radius filter.
-    Unlike alpha masking a UIVisualEffectView, this replaces the sharp pixels throughout the band.
-    Captures only the transcript subtree, never the header, composer or window. No image is stored
-    or sent; the current frame lives in memory only. Capture cost and scrolling must be measured
-    on a physical device before promoting this approach. */
-@MainActor
-private final class VariableRadiusBackdropView: UIView {
-    weak var source: UIView?
-    weak var scrollView: UIScrollView?
-    private let imageView = UIImageView()
-    private let fallback = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
-    private lazy var context = CIContext(options: [.cacheIntermediates: false])
-    private var displayLink: CADisplayLink?
-    private var active = false
-    private var dirty = true
-    private var previousOffset: CGPoint?
-    private var previousSize: CGSize = .zero
-
-    override init(frame: CGRect = .zero) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        accessibilityElementsHidden = true
-        backgroundColor = .clear
-        fallback.isUserInteractionEnabled = false
-        addSubview(fallback)
-        imageView.contentMode = .scaleToFill
-        imageView.isUserInteractionEnabled = false
-        addSubview(imageView)
+    init(header: AnyView, layoutKey: String) {
+        headerLayoutKey = layoutKey
+        headerHost = UIHostingController(rootView: header)
+        super.init(nibName: nil, bundle: nil)
+        headerHost.safeAreaRegions = []
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
-    func setActive(_ active: Bool) {
-        self.active = active
-        dirty = true
-        updateLink()
+    override func loadView() {
+        view = transcript
+        addChild(headerHost)
+        headerHost.view.backgroundColor = .clear
+        transcript.headerContainer.addSubview(headerHost.view)
+        headerHost.didMove(toParent: self)
+        transcript.measureHeader = { [weak self] width in
+            guard let self else { return 48 }
+            return ceil(self.headerHost.sizeThatFits(in: CGSize(width: width, height: 500)).height)
+        }
     }
 
-    func invalidateFrame() { if active { dirty = true } }
+    func updateHeader(_ header: AnyView, layoutKey: String) {
+        headerHost.rootView = header
+        if headerLayoutKey != layoutKey {
+            headerLayoutKey = layoutKey
+            transcript.invalidateHeaderMeasurement()
+        }
+    }
+}
 
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        updateLink()
+/// Full-viewport upright scroll view and real interactive header above it. Use public UIKit
+/// soft edge effects on iOS 26+, leaving the old material only as an earlier-OS fallback.
+final class ChatTranscriptContainerView: UIView {
+    let headerContainer = ChatHeaderContainer()
+    private let standIn = TranscriptEdgeStandIn()
+    private(set) var table: ChatTranscriptTableView?
+    private weak var headerView: UIView?
+    var measureHeader: ((CGFloat) -> CGFloat)?
+    var onLayout: (() -> Void)?
+    private var needsHeaderMeasurement = true
+    private var lastSize: CGSize = .zero
+    private var lastSafeInsets: UIEdgeInsets = .zero
+    private(set) var headerContentHeight: CGFloat = 48
+    var physicalSafeTop: CGFloat { max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0) }
+    var physicalSafeBottom: CGFloat { max(safeAreaInsets.bottom, window?.safeAreaInsets.bottom ?? 0) }
+
+    func install(table: ChatTranscriptTableView, header: UIView) {
+        self.table = table
+        headerView = header
+        backgroundColor = .clear
+        clipsToBounds = false
+        addSubview(table)
+        addSubview(standIn)
+        addSubview(headerContainer)
+        headerContainer.backgroundColor = .clear
+        if #available(iOS 26.0, *) {
+            standIn.isHidden = true
+            table.topEdgeEffect.style = .soft
+            table.topEdgeEffect.isHidden = false
+            table.bottomEdgeEffect.isHidden = true
+            let interaction = UIScrollEdgeElementContainerInteraction()
+            interaction.scrollView = table
+            interaction.edge = .top
+            headerContainer.addInteraction(interaction)
+        } else {
+            standIn.isHidden = false
+        }
+    }
+
+    func invalidateHeaderMeasurement() {
+        needsHeaderMeasurement = true
+        setNeedsLayout()
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        imageView.frame = bounds
-        fallback.frame = bounds
-        if previousSize != bounds.size { dirty = true }
-    }
-
-    private func updateLink() {
-        if active && window != nil {
-            guard displayLink == nil else { return }
-            let target = VariableBackdropTick(owner: self)
-            let link = CADisplayLink(target: target, selector: #selector(VariableBackdropTick.tick))
-            // This experiment intentionally caps captures; never render the entire transcript
-            // at 120 Hz. Native material remains the preferred production solution if it works.
-            link.preferredFramesPerSecond = 30
-            link.add(to: .main, forMode: .common)
-            displayLink = link
-            dirty = true
-        } else {
-            displayLink?.invalidate()
-            displayLink = nil
-            imageView.image = nil
-            previousOffset = nil
-            previousSize = .zero
+        table?.frame = bounds
+        let safeTop = physicalSafeTop
+        let safeBottom = physicalSafeBottom
+        let oldHeight = headerContentHeight
+        if bounds.width > 1, let measureHeader,
+           needsHeaderMeasurement || bounds.size != lastSize || safeTop != lastSafeInsets.top {
+            needsHeaderMeasurement = false
+            let measured = min(max(44, measureHeader(bounds.width)), max(44, bounds.height - safeTop))
+            if abs(measured - oldHeight) > 0.5 { headerContentHeight = measured }
         }
-    }
-
-    fileprivate func renderFrame() {
-        guard active, window != nil, let source, let scrollView,
-              bounds.width > 1, bounds.height > 1 else { return }
-        if UIAccessibility.isReduceTransparencyEnabled {
-            imageView.image = nil
-            fallback.isHidden = false
-            return
+        headerContainer.frame = CGRect(x: 0, y: 0, width: bounds.width,
+                                       height: min(bounds.height, safeTop + headerContentHeight))
+        headerView?.frame = CGRect(x: 0, y: safeTop, width: bounds.width, height: headerContentHeight)
+        let headerBand = min(bounds.height,
+                             ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop,
+                                                                     headerHeight: headerContentHeight))
+        standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
+        let insets = UIEdgeInsets(top: safeTop, left: 0, bottom: safeBottom, right: 0)
+        if bounds.size != lastSize || insets != lastSafeInsets
+            || abs(headerContentHeight - oldHeight) > 0.5 {
+            lastSize = bounds.size
+            lastSafeInsets = insets
+            onLayout?()
         }
-        let offset = scrollView.contentOffset
-        guard dirty || previousOffset != offset || previousSize != bounds.size
-                    || imageView.image == nil else { return }
-        let width = bounds.width
-        let band = min(bounds.height, source.bounds.height)
-        // Padding beneath the last visible blur pixel keeps the kernel from hitting a cropped
-        // source boundary. The radius reaches zero before the image's lower edge.
-        let sampleHeight = min(source.bounds.height, band + 30)
-        guard width > 1, band > 1 else { return }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = min(window?.screen.scale ?? 2, 2)
-        format.opaque = true
-        var drew = false
-        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: sampleHeight),
-                                            format: format).image { renderer in
-            UIColor(Tokens.canvas).setFill()
-            renderer.fill(CGRect(x: 0, y: 0, width: width, height: sampleHeight))
-            drew = source.drawHierarchy(in: CGRect(origin: .zero, size: source.bounds.size),
-                                       afterScreenUpdates: false)
-        }
-        guard drew, let cg = image.cgImage else {
-            imageView.image = nil
-            fallback.isHidden = false
-            return
-        }
-
-        let input = CIImage(cgImage: cg)
-        let extent = input.extent
-        let bandPixels = min(extent.height, (band * format.scale).rounded())
-        let lowerY = extent.maxY - bandPixels
-        let mask = CIFilter.smoothLinearGradient()
-        // Core Image coordinates start at the bottom. Black = zero blur, white = maximum.
-        mask.point0 = CGPoint(x: 0, y: lowerY + bandPixels * 0.06)
-        mask.point1 = CGPoint(x: 0, y: lowerY + bandPixels * 0.67)
-        mask.color0 = CIColor.black
-        mask.color1 = CIColor.white
-        let filter = CIFilter.maskedVariableBlur()
-        filter.inputImage = input.clampedToExtent()
-        filter.mask = mask.outputImage
-        filter.radius = Float(21 * format.scale)
-        let crop = CGRect(x: extent.minX, y: lowerY, width: extent.width, height: bandPixels)
-        guard let output = filter.outputImage, let result = context.createCGImage(output, from: crop) else {
-            imageView.image = nil
-            fallback.isHidden = false
-            return
-        }
-        imageView.image = UIImage(cgImage: result, scale: format.scale, orientation: .up)
-        fallback.isHidden = true
-        previousOffset = offset
-        previousSize = bounds.size
-        dirty = false
     }
 }
 
-@MainActor
-private final class VariableBackdropTick: NSObject {
-    weak var owner: VariableRadiusBackdropView?
-    init(owner: VariableRadiusBackdropView) { self.owner = owner }
-    @objc func tick() { owner?.renderFrame() }
+/// The status area itself is transparent to touches; only the mounted controls are interactive.
+final class ChatHeaderContainer: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
 }
 
 final class ChatTranscriptTableView: UITableView {
@@ -481,14 +301,13 @@ final class ChatTranscriptCell: UITableViewCell {
     }
 }
 
-/// The table is flipped, so the hosted SwiftUI content counter-flips to read upright.
+/// The row content is upright, matching the physical table coordinates.
 struct ChatCellRoot: View {
     let view: AnyView
 
     var body: some View {
         view
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .scaleEffect(x: 1, y: -1)
     }
 }
 
@@ -496,6 +315,7 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
     UITableViewDataSourcePrefetching, UIGestureRecognizerDelegate {
     var parent: ChatTranscriptHost
     private weak var tableView: ChatTranscriptTableView?
+    private weak var container: ChatTranscriptContainerView?
     private var rows: [ChatTableRow] = []
     private var heightTable = ChatFixedHeightTable()
     private var pendingRows: [ChatTableRow]?
@@ -522,8 +342,9 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         tap.addTarget(self, action: #selector(handleTap(_:)))
     }
 
-    func attach(to table: ChatTranscriptTableView) {
+    func attach(to table: ChatTranscriptTableView, container: ChatTranscriptContainerView) {
         tableView = table
+        self.container = container
         table.addGestureRecognizer(tap)
         attachWindowGestureIfNeeded()
     }
@@ -544,10 +365,29 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
     // MARK: Insets and layout
 
     private func effectiveInsets() -> (top: CGFloat, bottom: CGFloat) {
-        guard let table = tableView else { return (0, 0) }
-        let safeTop = table.window?.safeAreaInsets.top ?? table.safeAreaInsets.top
-        let safeBottom = table.window?.safeAreaInsets.bottom ?? table.safeAreaInsets.bottom
-        return (parent.bottomInset + safeBottom, parent.topInset + safeTop)
+        guard let table = tableView, let container else { return (0, 0) }
+        let bottom = parent.bottomInset + container.physicalSafeBottom
+        let header = container.physicalSafeTop + container.headerContentHeight + parent.topInset
+        let total = rows.reduce(CGFloat.zero) { $0 + (heightTable[$1.id] ?? $1.height) }
+        let top = ChatUprightGeometry.topInset(header: header, bottom: bottom,
+                                               contentHeight: total, viewportHeight: table.bounds.height)
+        return (top, bottom)
+    }
+
+    private func endOffset(_ table: UIScrollView) -> CGFloat {
+        ChatUprightGeometry.endOffset(contentHeight: table.contentSize.height,
+                                       viewportHeight: table.bounds.height,
+                                       topInset: table.contentInset.top,
+                                       bottomInset: table.contentInset.bottom)
+    }
+
+    /// Existing anchor and follower policies operate in newest-first coordinates. Reflection maps
+    /// the upright native viewport to that tested coordinate space and back.
+    private func reflectedOffset(_ offset: CGFloat, table: UIScrollView,
+                                   contentHeight: CGFloat? = nil) -> CGFloat {
+        ChatUprightGeometry.reflectedOffset(offset,
+                                            contentHeight: contentHeight ?? table.contentSize.height,
+                                            viewportHeight: table.bounds.height)
     }
 
     func containerDidLayout() {
@@ -556,7 +396,7 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         table.layoutIfNeeded()
     }
 
-    private func applyInsetsIfNeeded() {
+    private func applyInsetsIfNeeded(keepEnd: Bool? = nil) {
         guard let table = tableView, !applyingInset else { return }
         let insets = effectiveInsets()
         let currentTop = table.contentInset.top
@@ -566,12 +406,13 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         }
         applyingInset = true
         defer { applyingInset = false }
-        let wasAtEnd = isAtBottomNow || parent.followsStream
+        let wasAtEnd = keepEnd ?? (isAtBottomNow || parent.followsStream)
         table.contentInset = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
         table.verticalScrollIndicatorInsets = UIEdgeInsets(top: insets.top, left: 0,
                                                           bottom: insets.bottom, right: 0)
         if wasAtEnd && !rows.isEmpty {
-            table.setContentOffset(CGPoint(x: 0, y: -insets.top), animated: false)
+            table.layoutIfNeeded()
+            table.setContentOffset(CGPoint(x: 0, y: endOffset(table)), animated: false)
             isAtBottomNow = true
             if !parent.atBottom { parent.atBottom = true }
             if !parent.followsStream { parent.followsStream = true }
@@ -589,6 +430,9 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         _ = heightTable.ensure(measured) { entry in
             byID[entry.id]?.height ?? entry.height
         }
+        // The row already supplies its measured height; if a fingerprint accidentally stays
+        // stable, the committed UITableView height must still match the view's new geometry.
+        for row in list { _ = heightTable.updateHeight(rowID: row.id, to: row.height) }
     }
 
     func apply(rows newRows: [ChatTableRow]) {
@@ -633,6 +477,7 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
             rows = new
             table.reloadData()
             table.layoutIfNeeded()
+            applyInsetsIfNeeded(keepEnd: true)
             scrollToBottom(animated: false)
             follower = ChatStreamingFollower(followsEnd: true)
             follower.followLanded(at: newContentHeight)
@@ -765,37 +610,35 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
     /// Carry growth at the live end without starting a new scroll animation or glide.
     private func carryLiveEnd(growth: CGFloat, contentHeight: CGFloat) {
         guard let table = tableView else { return }
-        let target = CGPoint(x: 0, y: -table.contentInset.top)
+        applyInsetsIfNeeded(keepEnd: false)
         follower.setFollowsEnd(true)
+        let reflected = reflectedOffset(table.contentOffset.y, table: table)
         let decision = follower.contentChanged(contentHeight: contentHeight,
-                                               contentOffset: table.contentOffset.y,
-                                               topInset: table.contentInset.top,
+                                               contentOffset: reflected,
+                                               topInset: table.contentInset.bottom,
                                                userInteracting: false)
         switch decision {
-        case .carry(let offset, _):
-            // The offset is already the live end. Growth is reflected by contentSize; setting the
-            // same offset again would interrupt an in-flight glide.
-            if abs(table.contentOffset.y - offset) > 0.5 {
-                table.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
+        case .carry(let offset, _), .follow(let offset):
+            let target = reflectedOffset(offset, table: table)
+            if abs(table.contentOffset.y - target) > 0.5 {
+                table.setContentOffset(CGPoint(x: 0, y: target), animated: false)
             }
-            follower.followLanded(at: contentHeight)
-            if !isAtBottomNow { isAtBottomNow = true }
-            if !parent.atBottom { parent.atBottom = true }
-            if !parent.followsStream { parent.followsStream = true }
-        case .follow(let offset):
-            table.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
-            follower.followLanded(at: contentHeight)
-            syncAtBottom()
         case .none, .hold:
-            _ = target
+            // A same-height update or viewport resize can still have moved the native end.
+            let target = endOffset(table)
+            if abs(table.contentOffset.y - target) > 0.5 {
+                table.setContentOffset(CGPoint(x: 0, y: target), animated: false)
+            }
         }
+        follower.followLanded(at: contentHeight)
+        syncAtBottom()
         _ = growth
     }
 
     // MARK: Anchors
 
     private func currentHeights() -> [ChatRowHeight] {
-        rows.map { ChatRowHeight(id: $0.id, height: heightTable[$0.id] ?? $0.height) }
+        rows.reversed().map { ChatRowHeight(id: $0.id, height: heightTable[$0.id] ?? $0.height) }
     }
 
     private func captureAnchor() -> ChatAnchor? {
@@ -805,28 +648,43 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
             table.layoutIfNeeded()
             visible = table.indexPathsForVisibleRows ?? []
         }
-        let ordered = visible.map(\.row).sorted(by: >).filter { $0 >= 0 && $0 < rows.count }
+        let header = (container?.physicalSafeTop ?? 0) + (container?.headerContentHeight ?? 48)
+        let top = table.contentOffset.y + header
+        let bottom = table.contentOffset.y + table.bounds.height - table.contentInset.bottom
+        let all = visible.map(\.row).sorted().filter { $0 >= 0 && $0 < rows.count }
+        let unobscured = all.filter { index in
+            let rect = table.rectForRow(at: IndexPath(row: index, section: 0))
+            return rect.maxY > top && rect.minY < bottom
+        }
+        let ordered = unobscured.isEmpty ? all : unobscured + all.filter { !unobscured.contains($0) }
         guard !ordered.isEmpty else { return nil }
         let visibleIDs = ordered.map { rows[$0].id }
-        return ChatTranscriptAnchorKeeper.capture(rows: currentHeights(),
+        let heights = currentHeights()
+        let offset = reflectedOffset(table.contentOffset.y, table: table,
+                                     contentHeight: ChatTranscriptAnchorKeeper.contentHeight(heights))
+        return ChatTranscriptAnchorKeeper.capture(rows: heights,
                                                   visibleRowIDs: visibleIDs,
-                                                  contentOffsetY: table.contentOffset.y)
+                                                  contentOffsetY: offset)
     }
 
     private func restore(_ anchor: ChatAnchor?) {
-        guard let table = tableView, let anchor else { return }
+        guard let table = tableView else { return }
+        applyInsetsIfNeeded(keepEnd: false)
+        guard let anchor else { return }
         let heights = currentHeights()
-        guard let target = ChatTranscriptAnchorKeeper.restore(
+        guard let reflected = ChatTranscriptAnchorKeeper.restore(
             anchor,
             rows: heights,
-            topInset: table.contentInset.top,
-            bottomInset: table.contentInset.bottom,
+            topInset: table.contentInset.bottom,
+            bottomInset: table.contentInset.top,
             viewportHeight: table.bounds.height
         ) else {
             if parent.followsStream { scrollToBottom(animated: false) }
             syncAtBottom()
             return
         }
+        let target = reflectedOffset(reflected, table: table,
+                                     contentHeight: ChatTranscriptAnchorKeeper.contentHeight(heights))
         if abs(table.contentOffset.y - target) > 0.5 {
             table.setContentOffset(CGPoint(x: 0, y: target), animated: false)
         }
@@ -842,7 +700,7 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
 
     func scrollToBottom(animated: Bool) {
         guard let table = tableView else { return }
-        let target = CGPoint(x: 0, y: -table.contentInset.top)
+        let target = CGPoint(x: 0, y: endOffset(table))
         follower.setFollowsEnd(true)
         if animated { table.setContentOffset(target, animated: true) }
         else { table.setContentOffset(target, animated: false) }
@@ -860,17 +718,15 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
         table.layoutIfNeeded()
         let rect = table.rectForRow(at: indexPath)
         let minOffset = -table.contentInset.top
-        let maxOffset = max(minOffset,
-                            table.contentSize.height + table.contentInset.bottom - table.bounds.height)
+        let maxOffset = endOffset(table)
         let desired: CGFloat
+        let header = (container?.physicalSafeTop ?? 0) + (container?.headerContentHeight ?? 48)
         switch anchor {
-        case .top: desired = rect.maxY - parent.topInset - 8
+        case .top: desired = rect.minY - header - parent.topInset
         case .center:
-            // The table is flipped, so the visual top of a row is rect.maxY. Offsetting the focus
-            // point by the premeasured card center lets a tall run land on the selected member.
-            let focusY = rect.maxY - (memberCenterFromTop ?? rect.height / 2)
+            let focusY = rect.minY + (memberCenterFromTop ?? rect.height / 2)
             desired = focusY - table.bounds.height / 2
-        case .bottom: desired = rect.minY - table.bounds.height + parent.bottomInset + 8
+        case .bottom: desired = rect.maxY - table.bounds.height + table.contentInset.bottom
         }
         let offset = CGPoint(x: 0, y: min(maxOffset, max(minOffset, desired)))
         table.setContentOffset(offset, animated: animated)
@@ -920,7 +776,7 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        let nowBottom = scrollView.contentOffset.y <= -scrollView.contentInset.top + 6
+        let nowBottom = scrollView.contentOffset.y >= endOffset(scrollView) - 6
         if nowBottom != isAtBottomNow { isAtBottomNow = nowBottom }
         if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
             let following = nowBottom
@@ -951,7 +807,7 @@ final class ChatTranscriptCoordinator: NSObject, UITableViewDataSource, UITableV
 
     private func syncAtBottom() {
         guard let table = tableView else { return }
-        let nowBottom = table.contentOffset.y <= -table.contentInset.top + 6
+        let nowBottom = table.contentOffset.y >= endOffset(table) - 6
         if nowBottom != isAtBottomNow { isAtBottomNow = nowBottom }
         if nowBottom != parent.atBottom { parent.atBottom = nowBottom }
         if !dragging, !table.isDragging, !table.isDecelerating,

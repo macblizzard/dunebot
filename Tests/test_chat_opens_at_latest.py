@@ -1,6 +1,6 @@
 """Opening a bot chat lands on its newest message, not the top of the session.
 
-The phone transcript is a native flipped UITableView (same as HQ's chat): the first apply scrolls
+The phone transcript is a native upright UITableView: the first apply scrolls
 to the newest end, and `settleAtBottom` re-checks after the open signal.
 """
 import pathlib
@@ -12,9 +12,11 @@ TABLE = (ROOT / "Apps/DuneMobile/Chat/ChatTranscriptController.swift").read_text
 
 
 class ChatOpensAtTheLatestMessageTests(unittest.TestCase):
-    def test_the_phone_transcript_is_a_flipped_table_that_starts_at_the_end(self) -> None:
+    def test_the_phone_transcript_is_an_upright_table_that_starts_at_the_end(self) -> None:
         self.assertIn("ChatTranscriptHost(rows: chatTableRows", PHONE)
-        self.assertIn("table.transform = CGAffineTransform(scaleX: 1, y: -1)", TABLE)
+        self.assertNotIn("table.transform =", TABLE)
+        self.assertIn("return rows.reversed().map", PHONE)
+        self.assertIn("endOffset(table)", TABLE)
         first = TABLE.split("if old.isEmpty {", 1)[1].split("return", 1)[0]
         self.assertIn("table.reloadData()", first)
         self.assertIn("scrollToBottom(animated: false)", first)

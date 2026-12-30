@@ -22,7 +22,7 @@ class LayerMaskFollowup860(unittest.TestCase):
         self.assertIn("effectView.layer.mask = nil", BACKDROP)
         self.assertNotIn("effectView.mask =", BACKDROP)
         self.assertNotIn("HeaderFadeMaskView", BACKDROP)
-        self.assertIn("bringSubviewToFront(standIn)", CTRL)
+        self.assertIn("headerContainer.addInteraction(interaction)", CTRL)
         self.assertIn("standIn.isHidden = false", CTRL)
         self.assertIn("fadeMaskLayer", REPORT + BACKDROP)
         self.assertIn("0.1.860", read("CHANGELOG.md"))
@@ -75,17 +75,17 @@ class DirectMaskBackdrop(unittest.TestCase):
             self.assertIn(token, LAYOUT)
         self.assertIn("max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)", TABLE)
         self.assertIn("max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)", CTRL)
-        self.assertIn("headerHeight: CGFloat", CTRL)
-        self.assertIn("headerHeight: headerHeight", CTRL) if False else None
-        self.assertIn("container.updateHeaderHeight(headerHeight)", CTRL)
-        self.assertIn("uiView.updateHeaderHeight(headerHeight)", CTRL)
+        self.assertIn("headerContentHeight: CGFloat", CTRL)
+        self.assertIn("headerHost.sizeThatFits", CTRL)
+        self.assertIn("container.physicalSafeTop + container.headerContentHeight + parent.topInset", CTRL)
+        self.assertIn("standIn.isHidden = true", CTRL)
         self.assertIn("ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop", CTRL)
         self.assertIn("ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop", TABLE)
         self.assertNotIn("safeTop + 92", CTRL + TABLE)
-        self.assertIn("headerHeight: headerChromeHeight", SCREEN)
-        self.assertIn("HeaderChromeHeightKey", SCREEN)
+        self.assertIn("header: AnyView(floatingTop.environmentObject(app))", SCREEN)
+        self.assertIn("headerLayoutKey:", SCREEN)
         # Effect must not change layout clearance/insets.
-        self.assertIn("ChatChromeGeometry.transcriptTopInset(safeTop: 0, headerHeight: 60, extra: 8)", SCREEN)
+        self.assertIn("private var transcriptTopPadding: CGFloat { 8 }", SCREEN)
         self.assertNotIn("standIn", SCREEN)
 
     def test_group_rooms_get_backdrop_without_touching_native_header(self) -> None:

@@ -226,7 +226,7 @@ class G02MobileFind(unittest.TestCase):
         self.assertIn("token == searchScrollToken", body)
         self.assertNotIn("DispatchQueue.main.async", body)
         controller = read("Apps", "DuneMobile", "Chat", "ChatTranscriptController.swift")
-        self.assertIn("let focusY = rect.maxY - (memberCenterFromTop ?? rect.height / 2)", controller)
+        self.assertIn("let focusY = rect.minY + (memberCenterFromTop ?? rect.height / 2)", controller)
         self.assertIn("func scrollTo(id: String, anchor: ChatTableAnchor, animated: Bool,\n                  memberCenterFromTop: CGFloat? = nil)", controller)
         rows = read("Apps", "DuneMobile", "Chat", "ChatRowModel.swift")
         self.assertIn("static func memberCenterOffset(run: ToolRun, entryID: String, width: CGFloat) -> CGFloat?", rows)

@@ -504,4 +504,32 @@ final class ChatReimplementationTests: XCTestCase {
                                                topInset: 120, userInteracting: true)
         XCTAssertEqual(decision, .hold(offset: -50))
     }
+    // MARK: Upright native transcript geometry
+
+    func testUprightShortAndLongChatsLandAtNewest() {
+        let longTop = ChatUprightGeometry.topInset(header: 120, bottom: 100,
+                                                   contentHeight: 900, viewportHeight: 500)
+        XCTAssertEqual(longTop, 120)
+        XCTAssertEqual(ChatUprightGeometry.endOffset(contentHeight: 900, viewportHeight: 500,
+                                                       topInset: longTop, bottomInset: 100), 500)
+        let shortTop = ChatUprightGeometry.topInset(header: 120, bottom: 100,
+                                                    contentHeight: 150, viewportHeight: 500)
+        XCTAssertEqual(shortTop, 250)
+        XCTAssertEqual(ChatUprightGeometry.endOffset(contentHeight: 150, viewportHeight: 500,
+                                                       topInset: shortTop, bottomInset: 100), -250)
+    }
+
+    func testUprightOffsetReflectionIsReversibleAcrossPrepend() {
+        let oldOffset = ChatUprightGeometry.reflectedOffset(240, contentHeight: 900,
+                                                            viewportHeight: 500)
+        XCTAssertEqual(oldOffset, 160)
+        XCTAssertEqual(ChatUprightGeometry.reflectedOffset(oldOffset, contentHeight: 900,
+                                                            viewportHeight: 500), 240)
+        // Earlier history adds 100 points above the viewport: preserve its visual position.
+        XCTAssertEqual(ChatUprightGeometry.reflectedOffset(oldOffset, contentHeight: 1000,
+                                                            viewportHeight: 500), 340)
+        // The native live end remains -bottomInset in the reflected policy.
+        XCTAssertEqual(ChatUprightGeometry.reflectedOffset(600, contentHeight: 1000,
+                                                            viewportHeight: 500), -100)
+    }
 }

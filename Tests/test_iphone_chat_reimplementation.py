@@ -90,9 +90,11 @@ class TheNewPresentationIsActive(unittest.TestCase):
             self.assertIn("standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)", source)
             self.assertNotIn("topEdgeHeight", source)
         self.assertIn("height: min(safeTop, bounds.height)", VIEW_TABLE)
-        self.assertIn("topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)", TABLE)
-        self.assertIn("headerHeight: headerChromeHeight", SCREEN)
-        self.assertIn("HeaderChromeHeightKey", SCREEN)
+        self.assertIn("headerContainer.frame = CGRect(x: 0, y: 0, width: bounds.width,", TABLE)
+        self.assertIn("headerContainer.addInteraction(interaction)", TABLE)
+        self.assertIn("interaction.scrollView = table", TABLE)
+        self.assertIn("header: AnyView(floatingTop.environmentObject(app))", SCREEN)
+        self.assertIn("headerHost.sizeThatFits", TABLE)
 
 
 class RunGroupingAndGapsArePinned(unittest.TestCase):
@@ -143,9 +145,10 @@ class FixedMeasuredHeightsAndTextKit(unittest.TestCase):
         self.assertIn("func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat", TABLE)
         self.assertIn("heightTable[row.id] ?? row.height", TABLE)
         for forbidden in ("UIHostingConfiguration", "systemLayoutSizeFitting", "fittingHeight",
-                          "TranscriptRowHeightKey", "onPreferenceChange(TranscriptRowHeightKey",
-                          "sizeThatFits("):
+                          "TranscriptRowHeightKey", "onPreferenceChange(TranscriptRowHeightKey"):
             self.assertNotIn(forbidden, TABLE, forbidden)
+        self.assertEqual(TABLE.count("sizeThatFits("), 1)
+        self.assertIn("headerHost.sizeThatFits(", TABLE)
 
     def test_textkit_is_the_shared_drawing_contract(self) -> None:
         for text in ("NSLayoutManager()", "NSTextContainer(size:", "ensureLayout(for: container)",

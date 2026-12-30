@@ -73,14 +73,6 @@ struct ConversationScreen: View {
     /// The capsule changes height with the field, and a guessed constant left the last message
     /// under the controls as soon as a second line was typed.
     @State private var composerHeight: CGFloat = 0
-    @State private var headerChromeHeight: CGFloat = 48
-    #if DEBUG
-    @AppStorage("dunebot.debug.chatBackdropMode") private var backdropMode: ChatBackdropMode = .variableRadius
-    @State private var showNativeBlurFixture = false
-    #else
-    private let backdropMode: ChatBackdropMode = .legacy
-    #endif
-
     /// The bot's swatch, from the shared face cache: your own bubbles are drawn in it, so the one
     /// place that says which bot you are talking to does not need a label.
     ///
@@ -227,14 +219,8 @@ struct ConversationScreen: View {
     /// back to the list where every row carries its own badge.
     private var unreadElsewhere: Int { model.unreadElsewhere(excludingBot: bot.id) }
 
-    /// First-row top padding inside the transcript.
-    ///
-    /// On iOS 26 the header is a real `safeAreaBar`: it already insets the scroll view, so the
-    /// transcript only wants a small gap under it. Below 26 the header is an overlay and the
-    /// transcript keeps the clearance it always had.
-    private var transcriptTopPadding: CGFloat {
-        ChatChromeGeometry.transcriptTopInset(safeTop: 0, headerHeight: 60, extra: 8)
-    }
+    /// The native header measures its own height; reserve only the gap below it here.
+    private var transcriptTopPadding: CGFloat { 8 }
 
     /// Bottom inset reserved for the composer, the home indicator and the jump band. The table
     /// adds the window's safe-area bottom itself, matching `ChatChromeGeometry`.
@@ -333,91 +319,14 @@ struct ConversationScreen: View {
         screenWithSheets
     }
 
-    /// The transcript with the floating header above it.
-    ///
-    /// iOS 26: the header is a custom `safeAreaBar`, which is what makes the system extend its
-    /// scroll-edge effect under it — rows passing beneath the glass pill blur and fade at the top
-    /// edge like a system bar. Below 26 the header stays a plain overlay (no edge effect exists).
-    /// The header floats over the transcript so rows scroll underneath its glass controls and the
-    /// Liquid Glass material has something to refract. The UIKit table cannot take part in
-    /// `.safeAreaBar`'s scroll-edge effect, so the overlay is used on every iOS version.
+    /// The active chat's actual floating controls are owned by the native table container.
+    /// Empty/unavailable conversations have no scrolling content, so keep their regular header.
     private var transcriptAndHeader: some View {
         transcriptScroll
             .overlay(alignment: .top) {
-                if backdropMode.usesSwiftUIOverlay {
-                    outerBackdropProbe
-                }
+                if isBlank, !isOpening { floatingTop }
             }
-            .overlay(alignment: .top) {
-                floatingTop
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear.preference(key: HeaderChromeHeightKey.self,
-                                                   value: geo.size.height)
-                        }
-                    )
-                    .onPreferenceChange(HeaderChromeHeightKey.self) { height in
-                        if height > 1, abs(height - headerChromeHeight) > 0.5 {
-                            headerChromeHeight = height
-                        }
-                    }
-            }
-            #if DEBUG
-            .overlay(alignment: .bottomLeading) {
-                backdropDiagnosticMenu
-                    .padding(.leading, 12)
-                    .padding(.bottom, composerHeight + 16)
-            }
-            .fullScreenCover(isPresented: $showNativeBlurFixture) {
-                NativeChatBlurFixture()
-            }
-            #endif
     }
-
-    /// The group chat uses a SwiftUI sibling above its scroll view. Try that composition here
-    /// without replacing the UIKit transcript, and without masking the plain material probe.
-    private var outerBackdropProbe: some View {
-        GeometryReader { geo in
-            let height = ChatChromeGeometry.headerBackdropHeight(
-                safeTop: geo.safeAreaInsets.top, headerHeight: headerChromeHeight)
-            Group {
-                if backdropMode == .swiftUIMaterial {
-                    Rectangle().fill(.regularMaterial)
-                } else {
-                    ProgressiveHeaderBackdrop(material: .systemMaterial)
-                }
-            }
-            .frame(height: height)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .ignoresSafeArea(.container, edges: .top)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    #if DEBUG
-    private var backdropDiagnosticMenu: some View {
-        Menu {
-            Picker("Header blur diagnostic", selection: $backdropMode) {
-                ForEach(ChatBackdropMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            Button("Open native blur test", systemImage: "testtube.2") {
-                showNativeBlurFixture = true
-            }
-        } label: {
-            Label("Blur: " + backdropMode.title, systemImage: "circle.lefthalf.filled")
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 12)
-                .frame(minHeight: 44)
-                .foregroundStyle(Tokens.textPrimary)
-                .background(Tokens.surface, in: Capsule())
-        }
-        .accessibilityIdentifier("chatBackdropDiagnosticMenu")
-        .duneFocusQuiet()
-    }
-    #endif
 
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
@@ -1291,7 +1200,7 @@ struct ConversationScreen: View {
         }
     }
 
-    /// The transcript, hosted in the fresh fixed-height flipped table. Row heights are premeasured
+    /// The transcript, hosted in the upright fixed-height native table. Row heights are premeasured
     /// by `ChatRowModelBuilder` before UIKit asks; the table never self-sizes a cell.
     private var transcriptScroll: some View {
         Group {
@@ -1310,8 +1219,8 @@ struct ConversationScreen: View {
                                    atBottom: $atBottom,
                                    bottomInset: transcriptBottomInset,
                                    topInset: transcriptTopPadding,
-                                   headerHeight: headerChromeHeight,
-                                   backdropMode: backdropMode,
+                                   header: AnyView(floatingTop.environmentObject(app)),
+                                   headerLayoutKey: "\(dynamicTypeSize)|\(isSearching)|\(unreadElsewhere > 0)|\(model.isCompressing)|\(ConversationSearch.isActive(searchText) && model.hasEarlierHistory)",
                                    onEdgeSwipe: {
                                        Haptics.impact()
                                        showDrawer = true
@@ -1464,7 +1373,8 @@ struct ConversationScreen: View {
                                  runningToolIDs: activeToolIDs, liveToolPhrase: liveToolPhrase,
                                  measurementEnvironment: measurementEnvironment)
         let measurementFingerprint = measurementEnvironment.hashValue
-        return rows.map { row in
+        // The shared builder returns newest-first; UIKit now displays chronological order.
+        return rows.reversed().map { row in
             let entryID: String? = {
                 switch row.kind {
                 case .message(let entry, _), .reasoning(let entry),
@@ -1521,7 +1431,7 @@ struct ConversationScreen: View {
                 }
             // A day/locale/font change can change height at the same row width. Include that
             // environment in the controller's key as well as the historical projection key.
-            let layoutFingerprint = "\(row.layoutFingerprint)|\(measurementFingerprint)"
+            let layoutFingerprint = "\(row.layoutFingerprint)|\(measurementFingerprint)|\(row.height)"
             return ChatTableRow(id: row.id,
                                 fingerprint: "\(row.fingerprint)|\(layoutFingerprint)",
                                 layoutFingerprint: layoutFingerprint,
@@ -2643,13 +2553,6 @@ struct ConversationScreen: View {
 }
 #endif
 
-private struct HeaderChromeHeightKey: PreferenceKey {
-    static let defaultValue: CGFloat = 48
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 #if DEBUG
 #Preview("Conversation · streaming") {
     let environment = AppEnvironment.preview(scenario: .streaming)
@@ -2671,84 +2574,5 @@ private struct HeaderChromeHeightKey: PreferenceKey {
     .environmentObject(environment)
     .preferredColorScheme(.dark)
     .task { await environment.start() }
-}
-#endif
-
-
-
-
-
-
-#if DEBUG
-/// Apple's native scroll-edge contract, with an upright scroll view + actual safe-area bar.
-/// Separate from the bot transcript: no messages are sent or modified by this reference test.
-private struct NativeChatBlurFixture: View {
-    @Environment(\.dismiss) private var dismiss
-    @State private var useSoft = true
-
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            ScrollView {
-                LazyVStack(spacing: 14) {
-                    ForEach(0..<25) { i in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("SCROLL TEST · \(i + 1)")
-                                .font(.headline)
-                            Text("Sharp letters, vivid colours and thin lines should gradually lose detail as they move behind the header.")
-                                .font(.system(size: 22))
-                            HStack(spacing: 0) {
-                                ForEach(0..<16) { stripe in
-                                    Rectangle().fill(stripe.isMultiple(of: 2) ? Color.white : Color.black)
-                                }
-                            }
-                            .frame(height: 34)
-                        }
-                        .foregroundStyle(.white)
-                        .padding(18)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(i.isMultiple(of: 2) ? Color.blue : Color.purple,
-                                    in: RoundedRectangle(cornerRadius: 18))
-                    }
-                }
-                .padding(16)
-            }
-            .background(Tokens.canvas)
-            .scrollEdgeEffectStyle(.soft, for: .top)
-            .scrollEdgeEffectHidden(!useSoft, for: .top)
-            .scrollEdgeEffectHidden(true, for: .bottom)
-            .safeAreaBar(edge: .top, spacing: 0) {
-                GlassEffectContainer(spacing: 12) {
-                    HStack {
-                        Button { dismiss() } label: {
-                            Image(systemName: "xmark")
-                                .frame(width: 44, height: 44)
-                                .glassEffect(.regular.interactive(), in: .circle)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Close test")
-                        Spacer()
-                        Text("Native test")
-                            .font(.headline)
-                        Spacer()
-                        Button { useSoft.toggle() } label: {
-                            Text(useSoft ? "Soft" : "Off")
-                                .padding(.horizontal, 14)
-                                .frame(height: 44)
-                                .glassEffect(.regular.interactive(), in: .capsule)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Toggle native edge blur")
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                }
-            }
-        } else {
-            VStack(spacing: 16) {
-                Text("Native scroll-edge effects require iOS 26.")
-                Button("Close") { dismiss() }
-            }
-        }
-    }
 }
 #endif

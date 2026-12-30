@@ -334,3 +334,23 @@ public struct ChatStreamingFollower: Equatable, Sendable {
         return .follow(offset: target)
     }
 }
+
+
+/// Geometry bridge between the upright iOS transcript and the established newest-first
+/// scroll-anchor/follow policy. Reflection is its own inverse; no approximate scroll jumps.
+public enum ChatUprightGeometry {
+    public static func topInset(header: CGFloat, bottom: CGFloat, contentHeight: CGFloat,
+                                viewportHeight: CGFloat) -> CGFloat {
+        max(0, header, viewportHeight - max(0, bottom) - max(0, contentHeight))
+    }
+
+    public static func endOffset(contentHeight: CGFloat, viewportHeight: CGFloat,
+                                 topInset: CGFloat, bottomInset: CGFloat) -> CGFloat {
+        max(-max(0, topInset), max(0, contentHeight) + max(0, bottomInset) - max(0, viewportHeight))
+    }
+
+    public static func reflectedOffset(_ offset: CGFloat, contentHeight: CGFloat,
+                                       viewportHeight: CGFloat) -> CGFloat {
+        max(0, contentHeight) - max(0, viewportHeight) - offset
+    }
+}
