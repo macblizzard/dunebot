@@ -29,13 +29,13 @@ final class QueueActionTests: XCTestCase {
         let queued = entry()
         model.installQueueFixtureForTesting(bot: "assistant", session: "harness-assistant",
                                             entries: [queued])
-        model.draft = "keep my draft"
+        model.draft = "follow up"
         client.queueDeleteError = BotEventsError.hostRefused(status: 409, detail: "that message is no longer queued")
         model.queueTranscriptReader = { _, _ in
             self.page(rows: [HarnessTranscriptRow(id: 7, role: "user", text: "follow up", queued: 1)])
         }
         await model.editQueuedMessage(queued)
-        XCTAssertEqual(model.draft, "keep my draft", "a failed removal must not touch the composer")
+        XCTAssertEqual(model.draft, "follow up", "a failed removal must not touch the composer")
         XCTAssertNil(model.queuedEditedText, "text is only handed over after a definitive removal")
         XCTAssertEqual(model.queuedEntries.count, 1)
         XCTAssertNil(model.lastSendError, "queue failures never use the generic send error slot")
@@ -53,9 +53,23 @@ final class QueueActionTests: XCTestCase {
         XCTAssertEqual(client.queueDeletes.map(\.row), [7, 7])
         XCTAssertTrue(client.queuePromotes.isEmpty)
         XCTAssertNil(model.lastSendError)
-        XCTAssertEqual(model.draft, "keep my draft")
+        XCTAssertEqual(model.draft, "follow up")
         XCTAssertEqual(model.queuedEditedText, "follow up")
         XCTAssertTrue(model.transcript.isEmpty)
+    }
+
+    func testEditRefusesBeforeRemovingWhenDraftDiffers() async {
+        let (model, client) = makeModel()
+        let queued = entry()
+        model.installQueueFixtureForTesting(bot: "assistant", session: "harness-assistant",
+                                            entries: [queued])
+        model.draft = "keep my draft"
+        await model.editQueuedMessage(queued)
+        XCTAssertEqual(model.draft, "keep my draft", "the differing draft is never replaced")
+        XCTAssertEqual(model.queuedEntries.count, 1, "the queued host row is not removed first")
+        XCTAssertTrue(client.queueDeletes.isEmpty, "no delete is sent when the composer holds other text")
+        XCTAssertEqual(model.queueActionFailure?.kind, .edit)
+        XCTAssertTrue(model.queueActionFailure?.message.contains("Send or clear your draft") == true)
     }
 
     func testEditConflictWhereRowWasPromotedOffersExplicitCopyOnly() async {
