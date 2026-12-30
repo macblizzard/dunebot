@@ -8,8 +8,13 @@ public struct ChatStarterList: View {
     public let starters: [ChatStarter]
     public let onPick: (ChatStarter) -> Void
 
-    public init(starters: [ChatStarter], onPick: @escaping (ChatStarter) -> Void) {
+    private let currentDraft: () -> String
+    @State private var pendingStarter: ChatStarter?
+
+    public init(starters: [ChatStarter], currentDraft: @escaping () -> String = { "" },
+                onPick: @escaping (ChatStarter) -> Void) {
         self.starters = starters
+        self.currentDraft = currentDraft
         self.onPick = onPick
     }
 
@@ -17,7 +22,12 @@ public struct ChatStarterList: View {
         VStack(spacing: 8) {
             ForEach(starters) { starter in
                 Button {
-                    onPick(starter)
+                    let draft = currentDraft()
+                    if draft.isEmpty || draft == starter.draft {
+                        onPick(starter)
+                    } else {
+                        pendingStarter = starter
+                    }
                 } label: {
                     HStack(spacing: 10) {
                         Image(systemName: starter.symbol)
@@ -50,6 +60,15 @@ public struct ChatStarterList: View {
                 .accessibilityLabel(starter.title)
                 .accessibilityHint("Fills the message box for you to edit.")
             }
+        }
+        .confirmationDialog("Replace your current draft?", isPresented: Binding(
+            get: { pendingStarter != nil },
+            set: { if !$0 { pendingStarter = nil } }
+        ), titleVisibility: .visible, presenting: pendingStarter) { starter in
+            Button("Replace draft") { onPick(starter) }
+            Button("Keep editing", role: .cancel) {}
+        } message: { _ in
+            Text("The starter will replace the unsent text in the composer.")
         }
     }
 }
