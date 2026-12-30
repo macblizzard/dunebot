@@ -47,3 +47,11 @@
 Owner device report on 859: group chat showed live blur, but direct bot chat still showed the old opacity fade without backdrop defocus. Source-level cause: `effectView.mask = fadeMask` (UIView mask on the visual effect view) kept the material's tint opacity but disabled the living blur on device; the direct chat's native top edge is hidden, so nothing supplied real defocus (the group blur came from the native/scroll path).
 
 Correction: the taper is now a `CAGradientLayer` assigned directly to the effect view's own layer (`effectView.layer.mask = fadeMaskLayer`, cleared before reassignment on size/mode change), not `UIView.mask` and never an ancestor layer. `standIn` is explicitly unhidden and brought to front in the transcript container on every layout. Stops and accessibility modes are unchanged. This remains Phase B (masked uniform blur, not variable radius); physical visual acceptance is still required — the 859 IPA was superseded by 0.1.860.
+
+## Build 860 artifact (CI verified; device visual gate pending)
+
+- Workflow run `52661788402` on head `99a049d7445efc180c9dabf60f5b2b3b859f479b`: **all jobs passed** after rerunning one unrelated Rust harness login-test flake; Apps iOS build/archive/IPA validation succeeded and artifact retained. Python guards, Swift packages, hygiene/scans passed.
+- Artifact `Dunebot-debug-ipa` id `18206515265`; IPA `Dunebot-debug-99a049d.ipa`, 20,463,917 bytes.
+- Packaged plist verification: parent `dev.dunebot.app.mobile` **0.1.860 (860)** min iOS 17.0; `Dunebot.appex` **0.1.860 (860)**; `DunebotShare.appex` **0.1.860 (860)**.
+- SHA-256 `280a739d16365e376828c30341bf539f08fa739094bb9c6eaa88832eb37c50b3`; unsigned Debug.
+- Contains the direct `effectView.layer.mask = fadeMaskLayer` correction and frontmost stand-in ordering. **Physical visual acceptance is still NOT RUN**: owner should verify direct bot chat now shows live backdrop blur with the soft faded foot, then group chat and both accessibility settings. If direct chat still shows only tint, the next fallback is an unmasked blurred band plus native soft edge or a variable-radius renderer; no release/host/macOS changes.
