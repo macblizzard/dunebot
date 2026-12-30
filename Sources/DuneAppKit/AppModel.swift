@@ -7604,6 +7604,13 @@ public final class AppModel: ObservableObject {
 
     private func beginQueueOperation(kind: QueueActionKind, target: QueueTarget) -> UUID? {
         guard queueOperationInFlight == nil else { return nil }
+        // Edit removes the host row. Declining a later draft replacement cannot undo it.
+        if kind == .edit, !draft.isEmpty, draft != target.text {
+            publishQueueFailure(kind, target: target,
+                                message: "Send or clear your draft before editing a queued message.",
+                                detail: nil, retryLabel: "Retry edit", canRefresh: false, copyText: nil)
+            return nil
+        }
         let token = UUID()
         queueOperationInFlight = QueueOperationInFlight(kind: kind, row: target.row,
                                                         entryID: target.entryID, token: token)
