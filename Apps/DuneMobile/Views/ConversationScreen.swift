@@ -331,10 +331,29 @@ struct ConversationScreen: View {
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
         transcriptAndHeader
+        // Tapping anywhere outside the '+ ' card dismisses it. This overlay sits above the
+        // transcript and header but below the composer, so the card and every composer control
+        // stay tappable; focusing the field or editing the draft also closes it below.
+        .overlay {
+            if showAttachmentMenu {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.16)) { closeAttachmentMenu() }
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .bottom) { floatingComposer }
         // The speaker finished (or was stopped): no row claims to be reading any more.
         .onChange(of: voice.state) { _, state in
             if state == .idle { readAloudEntryID = nil }
+        }
+        .onChange(of: composerFocused) { _, focused in
+            if focused { closeAttachmentMenu() }
+        }
+        .onChange(of: model.draft) { _, _ in
+            if showAttachmentMenu { closeAttachmentMenu() }
         }
         // The verbs, over the whole screen (composer included): a page, not a card.
         .overlay { drawerLayer }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.867
+
+- **Attachment menu fixes** — bot chat's `+` card now dismisses when tapping anywhere outside it (transcript/header overlay), when the composer gains focus, or when the draft changes. Group chat's attachment menu is now the same in-place glass card anchored above the composer's `+` button (with matching outside-tap dismissal and draft-change close) instead of a centered system `confirmationDialog`.
+
 ## 0.1.866
 
 **iOS-only release.** macOS remains at 0.1.848; no Mac build is part of this cut. The published host and web release remains `duned 0.11.70`.
