@@ -249,6 +249,16 @@ class ResetShowsTheEmptyConversationWithoutARefresh(unittest.TestCase):
 
 
 class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
+    def test_navigation_during_turn_lookup_stops_both_send_paths(self) -> None:
+        send = body(MODEL_SRC, "public func send() async {", "\n    }")
+        lookup = send.index("let turn = await liveHostTurn(for: bot)")
+        self.assertIn("let epoch = navigationEpoch", send[:lookup])
+        # Check ownership even when the lookup returns nil and send would fall through.
+        guard = send.index("guard navigationOwns(epoch, bot: bot) else { return }", lookup)
+        self.assertLess(guard, send.index("if let turn {", lookup))
+        self.assertLess(guard, send.index('draft = ""'))
+        self.assertLess(guard, send.index("let attachedNames"))
+
     def test_a_send_into_a_running_turn_goes_in_as_a_correction(self) -> None:
         send = body(MODEL_SRC, "public func send() async {", "\n    }")
         self.assertIn("let turn = await liveHostTurn(for: bot)", send)
