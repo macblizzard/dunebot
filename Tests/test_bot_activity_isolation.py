@@ -20,6 +20,15 @@ UI_FILES = {
 
 
 class BotActivityIsolation(unittest.TestCase):
+    def test_failed_send_rolls_back_only_its_own_running_marker(self) -> None:
+        send = APP.split("public func send() async {", 1)[1].split("public func sendCardAction", 1)[0]
+        start, failure = send.split("try await submitTurn(sid: sid, text: outgoing)")
+        self.assertIn("markedRunning = runningSessions.insert(sid).inserted", start)
+        rollback = failure.split("await steer(text, turnID: turn)", 1)[1].split("lastSendError =", 1)[0]
+        self.assertIn("if markedRunning { runningSessions.remove(sid) }", rollback)
+        self.assertIn("if !isMidTurn, selectedSessionID == sid { isStreaming = false }", rollback)
+
+
     def test_activity_is_not_published_through_app_model(self) -> None:
         self.assertNotIn("@Published public private(set) var botActivityTracker", APP)
         self.assertIn("public let botActivityStore = BotActivityStore()", APP)

@@ -4195,12 +4195,13 @@ public final class AppModel: ObservableObject {
             // Remembered for the next launch: a transcript reloaded from the host has no pictures.
             SentAttachmentVault.record(sessionID: sid, text: bubbleText, attachments: sentAttachments)
         }
+        var markedRunning = false
         if !isMidTurn {
             setStreamed("")
             resetLiveReasoning()
             compactionNotice = nil
             isStreaming = true
-            runningSessions.insert(sid)
+            markedRunning = runningSessions.insert(sid).inserted
             // The turn's clock starts here, not at the host's first frame: a model that thinks for
             // half a minute before saying anything is still a turn that began when the person sent.
             syncActivityWithRunState()
@@ -4225,7 +4226,8 @@ public final class AppModel: ObservableObject {
                 await steer(text, turnID: turn)
                 return
             }
-            if !isMidTurn { isStreaming = false }
+            if markedRunning { runningSessions.remove(sid) }
+            if !isMidTurn, selectedSessionID == sid { isStreaming = false }
             // Nothing reached the host: take the turn back off the face. A `setStreaming(false)`
             // here would show "Done (00:00:00)" over a message that was never sent.
             if !isMidTurn, let bot = sessionBots[sid] ?? selectedBotID {
