@@ -1236,7 +1236,8 @@ mod tests {
         for stop in ["。", "！", "？"] {
             let sentence = html_of(&format!("参照 https://example.com/docs{stop}"));
             assert!(sentence.contains(r#"href="https://example.com/docs""#), "{sentence}");
-            assert!(sentence.contains(&format!("</a>{stop}")), "{sentence}");
+            let close = String::from("</a>") + stop;
+            assert!(sentence.contains(&close), "{sentence}");
             let path = html_of(&format!("https://example.com/a{stop}b"));
             assert!(path.contains(&format!(r#"href="https://example.com/a{stop}b""#)), "{path}");
         }

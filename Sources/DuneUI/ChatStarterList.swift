@@ -66,7 +66,9 @@ public struct ChatStarterList: View {
             set: { if !$0 { pendingStarter = nil } }
         ), titleVisibility: .visible, presenting: pendingStarter) { starter in
             Button("Replace draft") { onPick(starter) }
+                .duneFocusQuiet()
             Button("Keep editing", role: .cancel) {}
+                .duneFocusQuiet()
         } message: { _ in
             Text("The starter will replace the unsent text in the composer.")
         }

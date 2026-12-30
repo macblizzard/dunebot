@@ -19,7 +19,7 @@ class RowCrop865(unittest.TestCase):
         self.assertIn("headerHost.safeAreaRegions = []", CTRL)
 
     def test_changelog_marks_865(self) -> None:
-        self.assertTrue(CHANGELOG.startswith("# Changelog\n\n## 0.1.865"))
+        self.assertIn("\n## 0.1.865\n", CHANGELOG)
 
 
 if __name__ == "__main__":

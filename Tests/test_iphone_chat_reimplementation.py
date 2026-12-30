@@ -353,7 +353,7 @@ class RepositoryHygiene(unittest.TestCase):
         self.assertIn("## 0.1.847", changelog)
         self.assertIn("## 0.1.842", changelog)
         # Newest entry first, directly under the title; history stays below it.
-        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.1.865"),
+        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.1.866"),
                         "the newest changelog section must sit directly under the title")
 
 
