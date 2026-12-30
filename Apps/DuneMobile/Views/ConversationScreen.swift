@@ -348,16 +348,18 @@ struct ConversationScreen: View {
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
         transcriptWithAttachmentScrim
-        .overlay(alignment: .bottom) { floatingComposer }
+        .overlay(alignment: .bottom) {
+            floatingComposer
+                .onChange(of: composerFocused) { _, focused in
+                    if focused { closeAttachmentMenu() }
+                }
+                .onChange(of: model.draft) { _, _ in
+                    if showAttachmentMenu { closeAttachmentMenu() }
+                }
+        }
         // The speaker finished (or was stopped): no row claims to be reading any more.
         .onChange(of: voice.state) { _, state in
             if state == .idle { readAloudEntryID = nil }
-        }
-        .onChange(of: composerFocused) { _, focused in
-            if focused { closeAttachmentMenu() }
-        }
-        .onChange(of: model.draft) { _, _ in
-            if showAttachmentMenu { closeAttachmentMenu() }
         }
         // The verbs, over the whole screen (composer included): a page, not a card.
         .overlay { drawerLayer }
