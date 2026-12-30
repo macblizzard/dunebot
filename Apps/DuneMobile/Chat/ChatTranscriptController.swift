@@ -285,8 +285,16 @@ final class ChatTranscriptCell: UITableViewCell {
             contentView.setNeedsLayout()
         } else {
             let controller = UIHostingController(rootView: root)
+            // A cell that intersects the status area or home indicator otherwise inherits
+            // window safe-area insets into SwiftUI, shifting/shrinking the premeasured row
+            // and clipping the bubble at the fixed row height. Rows are full-viewport
+            // coordinates owned by the table, so their host must see zero safe-area regions.
+            controller.safeAreaRegions = []
             controller.view.backgroundColor = .clear
             controller.view.clipsToBounds = true
+            controller.view.insetsLayoutMarginsFromSafeArea = false
+            controller.view.preservesSuperviewLayoutMargins = false
+            controller.view.directionalLayoutMargins = .zero
             controller.view.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(controller.view)
             NSLayoutConstraint.activate([

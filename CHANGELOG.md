@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.865
+
+- **Stop transcript row cropping** — row hosting controllers no longer inherit window safe-area insets into SwiftUI (a row intersecting the status area/home indicator was shifted and clipped at its fixed table height). Row hosts use zero safe-area regions and zero layout margins; premeasured row geometry is unchanged.
+
 ## 0.1.861 (debug diagnostic)
 
 - **Direct-chat blur investigation** — Debug-only selector above the composer switches between the 860 reference, a completely unmasked UIKit backdrop, a SwiftUI material sibling, a SwiftUI tapered backdrop sibling, and native soft effects on either logical edge of the actual inverted table. Native bottom is the default; older iOS falls back to the unmasked UIKit probe. Release mode retains the baseline; no changes to group chats or transcript layout/scroll state. Diagnostic candidate, not a visually approved fix.
