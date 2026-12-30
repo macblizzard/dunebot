@@ -75,7 +75,8 @@ struct ConversationScreen: View {
     @State private var composerHeight: CGFloat = 0
     @State private var headerChromeHeight: CGFloat = 48
     #if DEBUG
-    @AppStorage("dunebot.debug.chatBackdropMode") private var backdropMode: ChatBackdropMode = .nativeBottom
+    @AppStorage("dunebot.debug.chatBackdropMode") private var backdropMode: ChatBackdropMode = .variableRadius
+    @State private var showNativeBlurFixture = false
     #else
     private let backdropMode: ChatBackdropMode = .legacy
     #endif
@@ -367,6 +368,9 @@ struct ConversationScreen: View {
                     .padding(.leading, 12)
                     .padding(.bottom, composerHeight + 16)
             }
+            .fullScreenCover(isPresented: $showNativeBlurFixture) {
+                NativeChatBlurFixture()
+            }
             #endif
     }
 
@@ -398,6 +402,9 @@ struct ConversationScreen: View {
                 ForEach(ChatBackdropMode.allCases) { mode in
                     Text(mode.title).tag(mode)
                 }
+            }
+            Button("Open native blur test", systemImage: "testtube.2") {
+                showNativeBlurFixture = true
             }
         } label: {
             Label("Blur: " + backdropMode.title, systemImage: "circle.lefthalf.filled")
@@ -2670,3 +2677,78 @@ private struct HeaderChromeHeightKey: PreferenceKey {
 
 
 
+
+
+#if DEBUG
+/// Apple's native scroll-edge contract, with an upright scroll view + actual safe-area bar.
+/// Separate from the bot transcript: no messages are sent or modified by this reference test.
+private struct NativeChatBlurFixture: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var useSoft = true
+
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            ScrollView {
+                LazyVStack(spacing: 14) {
+                    ForEach(0..<25) { i in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("SCROLL TEST · \(i + 1)")
+                                .font(.headline)
+                            Text("Sharp letters, vivid colours and thin lines should gradually lose detail as they move behind the header.")
+                                .font(.system(size: 22))
+                            HStack(spacing: 0) {
+                                ForEach(0..<16) { stripe in
+                                    Rectangle().fill(stripe.isMultiple(of: 2) ? Color.white : Color.black)
+                                }
+                            }
+                            .frame(height: 34)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(18)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(i.isMultiple(of: 2) ? Color.blue : Color.purple,
+                                    in: RoundedRectangle(cornerRadius: 18))
+                    }
+                }
+                .padding(16)
+            }
+            .background(Tokens.canvas)
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .scrollEdgeEffectHidden(!useSoft, for: .top)
+            .scrollEdgeEffectHidden(true, for: .bottom)
+            .safeAreaBar(edge: .top, spacing: 0) {
+                GlassEffectContainer(spacing: 12) {
+                    HStack {
+                        Button { dismiss() } label: {
+                            Image(systemName: "xmark")
+                                .frame(width: 44, height: 44)
+                                .glassEffect(.regular.interactive(), in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close test")
+                        Spacer()
+                        Text("Native test")
+                            .font(.headline)
+                        Spacer()
+                        Button { useSoft.toggle() } label: {
+                            Text(useSoft ? "Soft" : "Off")
+                                .padding(.horizontal, 14)
+                                .frame(height: 44)
+                                .glassEffect(.regular.interactive(), in: .capsule)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Toggle native edge blur")
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+            }
+        } else {
+            VStack(spacing: 16) {
+                Text("Native scroll-edge effects require iOS 26.")
+                Button("Close") { dismiss() }
+            }
+        }
+    }
+}
+#endif

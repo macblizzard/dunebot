@@ -1,5 +1,7 @@
 import SwiftUI
 import UIKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
 import DuneKit
 import DuneUI
 
@@ -22,7 +24,7 @@ struct ChatTableRow: Identifiable {
 
 /// Direct-chat-only diagnostics. Release builds keep the existing masked effect.
 enum ChatBackdropMode: String, CaseIterable, Identifiable, Hashable {
-    case legacy, unmaskedUIKit, swiftUIMaterial, swiftUITaper, nativeBottom, nativeTop
+    case legacy, unmaskedUIKit, swiftUIMaterial, swiftUITaper, nativeBottom, nativeTop, variableRadius
 
     var id: String { rawValue }
     var title: String {
@@ -33,6 +35,7 @@ enum ChatBackdropMode: String, CaseIterable, Identifiable, Hashable {
         case .swiftUITaper: return "SwiftUI taper"
         case .nativeBottom: return "Native bottom"
         case .nativeTop: return "Native top"
+        case .variableRadius: return "Variable radius"
         }
     }
     var usesSwiftUIOverlay: Bool { self == .swiftUIMaterial || self == .swiftUITaper }
@@ -138,9 +141,11 @@ struct ChatTranscriptHost: UIViewRepresentable {
         uiView.updateHeaderHeight(headerHeight)
         uiView.updateBackdropMode(backdropMode)
         context.coordinator.apply(rows: rows)
+        uiView.invalidateVariableBackdrop()
     }
 
     static func dismantleUIView(_ uiView: ChatTranscriptContainerView, coordinator: ChatTranscriptCoordinator) {
+        uiView.stopVariableBackdrop()
         coordinator.detach()
     }
 }
@@ -153,6 +158,7 @@ final class ChatTranscriptContainerView: UIView {
     private let standIn = TranscriptEdgeStandIn()
     // Independent, unmasked probe; never shares the suspect gradient layer.
     private let plainBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+    private let variableBackdrop = VariableRadiusBackdropView()
     private var backdropMode: ChatBackdropMode = .legacy
     private(set) var table: ChatTranscriptTableView?
     var onLayout: (() -> Void)?
@@ -189,6 +195,10 @@ final class ChatTranscriptContainerView: UIView {
         plainBlur.accessibilityElementsHidden = true
         plainBlur.isHidden = true
         addSubview(plainBlur)
+        variableBackdrop.source = edgeHost
+        variableBackdrop.scrollView = table
+        variableBackdrop.isHidden = true
+        addSubview(variableBackdrop)
         configureBackdropMode()
     }
 
@@ -209,6 +219,8 @@ final class ChatTranscriptContainerView: UIView {
         let mode = resolvedMode
         standIn.isHidden = mode != .legacy
         plainBlur.isHidden = mode != .unmaskedUIKit
+        variableBackdrop.isHidden = mode != .variableRadius
+        variableBackdrop.setActive(mode == .variableRadius)
         if #available(iOS 26.0, *), let table {
             // The wrapper never scrolls. Only the real table gets an edge effect.
             edgeHost.topEdgeEffect.isHidden = true
@@ -244,6 +256,8 @@ final class ChatTranscriptContainerView: UIView {
         topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
         standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
         plainBlur.frame = standIn.frame
+        variableBackdrop.frame = standIn.frame
+        variableBackdrop.invalidateFrame()
         switch resolvedMode {
         case .legacy:
             standIn.isHidden = false
@@ -254,6 +268,10 @@ final class ChatTranscriptContainerView: UIView {
             standIn.isHidden = true
             plainBlur.isHidden = false
             bringSubviewToFront(plainBlur)
+        case .variableRadius:
+            standIn.isHidden = true
+            plainBlur.isHidden = true
+            bringSubviewToFront(variableBackdrop)
         default:
             standIn.isHidden = true
             plainBlur.isHidden = true
@@ -263,6 +281,150 @@ final class ChatTranscriptContainerView: UIView {
             onLayout?()
         }
     }
+    func invalidateVariableBackdrop() { variableBackdrop.invalidateFrame() }
+    func stopVariableBackdrop() { variableBackdrop.setActive(false) }
+}
+
+
+/** Debug-only selectable rendering experiment using the public Core Image variable-radius filter.
+    Unlike alpha masking a UIVisualEffectView, this replaces the sharp pixels throughout the band.
+    Captures only the transcript subtree, never the header, composer or window. No image is stored
+    or sent; the current frame lives in memory only. Capture cost and scrolling must be measured
+    on a physical device before promoting this approach. */
+@MainActor
+private final class VariableRadiusBackdropView: UIView {
+    weak var source: UIView?
+    weak var scrollView: UIScrollView?
+    private let imageView = UIImageView()
+    private let fallback = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    private lazy var context = CIContext(options: [.cacheIntermediates: false])
+    private var displayLink: CADisplayLink?
+    private var active = false
+    private var dirty = true
+    private var previousOffset: CGPoint?
+    private var previousSize: CGSize = .zero
+
+    override init(frame: CGRect = .zero) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        backgroundColor = .clear
+        fallback.isUserInteractionEnabled = false
+        addSubview(fallback)
+        imageView.contentMode = .scaleToFill
+        imageView.isUserInteractionEnabled = false
+        addSubview(imageView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func setActive(_ active: Bool) {
+        self.active = active
+        dirty = true
+        updateLink()
+    }
+
+    func invalidateFrame() { if active { dirty = true } }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateLink()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        imageView.frame = bounds
+        fallback.frame = bounds
+        if previousSize != bounds.size { dirty = true }
+    }
+
+    private func updateLink() {
+        if active && window != nil {
+            guard displayLink == nil else { return }
+            let target = VariableBackdropTick(owner: self)
+            let link = CADisplayLink(target: target, selector: #selector(VariableBackdropTick.tick))
+            // This experiment intentionally caps captures; never render the entire transcript
+            // at 120 Hz. Native material remains the preferred production solution if it works.
+            link.preferredFramesPerSecond = 30
+            link.add(to: .main, forMode: .common)
+            displayLink = link
+            dirty = true
+        } else {
+            displayLink?.invalidate()
+            displayLink = nil
+            imageView.image = nil
+            previousOffset = nil
+            previousSize = .zero
+        }
+    }
+
+    fileprivate func renderFrame() {
+        guard active, window != nil, let source, let scrollView,
+              bounds.width > 1, bounds.height > 1 else { return }
+        if UIAccessibility.isReduceTransparencyEnabled {
+            imageView.image = nil
+            fallback.isHidden = false
+            return
+        }
+        let offset = scrollView.contentOffset
+        guard dirty || previousOffset != offset || previousSize != bounds.size
+                    || imageView.image == nil else { return }
+        let width = bounds.width
+        let band = min(bounds.height, source.bounds.height)
+        // Padding beneath the last visible blur pixel keeps the kernel from hitting a cropped
+        // source boundary. The radius reaches zero before the image's lower edge.
+        let sampleHeight = min(source.bounds.height, band + 30)
+        guard width > 1, band > 1 else { return }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(window?.screen.scale ?? 2, 2)
+        format.opaque = true
+        var drew = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: width, height: sampleHeight),
+                                            format: format).image { renderer in
+            UIColor(Tokens.canvas).setFill()
+            renderer.fill(CGRect(x: 0, y: 0, width: width, height: sampleHeight))
+            drew = source.drawHierarchy(in: CGRect(origin: .zero, size: source.bounds.size),
+                                       afterScreenUpdates: false)
+        }
+        guard drew, let cg = image.cgImage else {
+            imageView.image = nil
+            fallback.isHidden = false
+            return
+        }
+
+        let input = CIImage(cgImage: cg)
+        let extent = input.extent
+        let bandPixels = min(extent.height, (band * format.scale).rounded())
+        let lowerY = extent.maxY - bandPixels
+        let mask = CIFilter.smoothLinearGradient()
+        // Core Image coordinates start at the bottom. Black = zero blur, white = maximum.
+        mask.point0 = CGPoint(x: 0, y: lowerY + bandPixels * 0.06)
+        mask.point1 = CGPoint(x: 0, y: lowerY + bandPixels * 0.67)
+        mask.color0 = CIColor.black
+        mask.color1 = CIColor.white
+        let filter = CIFilter.maskedVariableBlur()
+        filter.inputImage = input.clampedToExtent()
+        filter.mask = mask.outputImage
+        filter.radius = Float(21 * format.scale)
+        let crop = CGRect(x: extent.minX, y: lowerY, width: extent.width, height: bandPixels)
+        guard let output = filter.outputImage, let result = context.createCGImage(output, from: crop) else {
+            imageView.image = nil
+            fallback.isHidden = false
+            return
+        }
+        imageView.image = UIImage(cgImage: result, scale: format.scale, orientation: .up)
+        fallback.isHidden = true
+        previousOffset = offset
+        previousSize = bounds.size
+        dirty = false
+    }
+}
+
+@MainActor
+private final class VariableBackdropTick: NSObject {
+    weak var owner: VariableRadiusBackdropView?
+    init(owner: VariableRadiusBackdropView) { self.owner = owner }
+    @objc func tick() { owner?.renderFrame() }
 }
 
 final class ChatTranscriptTableView: UITableView {
@@ -281,6 +443,10 @@ final class ChatTranscriptCell: UITableViewCell {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         backgroundColor = .clear
         contentView.backgroundColor = .clear
+        // Keep hosted SwiftUI pixels inside the actual committed UITableView row, even during
+        // mixed-height updates and reuse. The row projection still owns the height.
+        clipsToBounds = true
+        contentView.clipsToBounds = true
         selectionStyle = .none
         layoutMargins = .zero
         insetsLayoutMarginsFromSafeArea = false
@@ -294,9 +460,13 @@ final class ChatTranscriptCell: UITableViewCell {
         let root = ChatCellRoot(view: AnyView(row.view.id(row.id)))
         if let host {
             host.rootView = root
+            host.view.invalidateIntrinsicContentSize()
+            host.view.setNeedsLayout()
+            contentView.setNeedsLayout()
         } else {
             let controller = UIHostingController(rootView: root)
             controller.view.backgroundColor = .clear
+            controller.view.clipsToBounds = true
             controller.view.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(controller.view)
             NSLayoutConstraint.activate([
