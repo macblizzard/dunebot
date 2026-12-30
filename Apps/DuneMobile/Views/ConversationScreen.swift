@@ -408,6 +408,7 @@ struct ConversationScreen: View {
                 .background(Tokens.surface, in: Capsule())
         }
         .accessibilityIdentifier("chatBackdropDiagnosticMenu")
+        .duneFocusQuiet()
     }
     #endif
 
