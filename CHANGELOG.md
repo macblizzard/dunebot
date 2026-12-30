@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.861 (debug diagnostic)
+
+- **Direct-chat blur investigation** — Debug-only selector above the composer switches between the 860 reference, a completely unmasked UIKit backdrop, a SwiftUI material sibling, a SwiftUI tapered backdrop sibling, and native soft effects on either logical edge of the actual inverted table. Native bottom is the default; older iOS falls back to the unmasked UIKit probe. Release mode retains the baseline; no changes to group chats or transcript layout/scroll state. Diagnostic candidate, not a visually approved fix.
+
 ## 0.1.860
 
 - **Backdrop blur fix** — the floating header's blur gradient now masks the `UIVisualEffectView`'s own layer directly (`effectView.layer.mask`) instead of `UIView.mask`, which was leaving the material tint/opacity fade without live backdrop blur on device. The backdrop is also explicitly brought to the front of the transcript container on layout.
