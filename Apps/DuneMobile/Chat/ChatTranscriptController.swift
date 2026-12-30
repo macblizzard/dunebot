@@ -20,6 +20,24 @@ struct ChatTableRow: Identifiable {
     }
 }
 
+/// Direct-chat-only diagnostics. Release builds keep the existing masked effect.
+enum ChatBackdropMode: String, CaseIterable, Identifiable, Hashable {
+    case legacy, unmaskedUIKit, swiftUIMaterial, swiftUITaper, nativeBottom, nativeTop
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .legacy: return "860 baseline"
+        case .unmaskedUIKit: return "UIKit plain"
+        case .swiftUIMaterial: return "SwiftUI material"
+        case .swiftUITaper: return "SwiftUI taper"
+        case .nativeBottom: return "Native bottom"
+        case .nativeTop: return "Native top"
+        }
+    }
+    var usesSwiftUIOverlay: Bool { self == .swiftUIMaterial || self == .swiftUITaper }
+}
+
 enum ChatTableAnchor: Equatable {
     case top
     case center
@@ -71,6 +89,7 @@ struct ChatTranscriptHost: UIViewRepresentable {
     /// Measured height of the floating SwiftUI header controls (no safe area); drives only the
     /// backdrop taper, never content insets.
     let headerHeight: CGFloat
+    var backdropMode: ChatBackdropMode = .legacy
     let onEdgeSwipe: () -> Void
     let onTap: (CGPoint) -> Void
 
@@ -106,6 +125,7 @@ struct ChatTranscriptHost: UIViewRepresentable {
         table.prefetchDataSource = context.coordinator
         container.install(table: table)
         container.updateHeaderHeight(headerHeight)
+        container.updateBackdropMode(backdropMode)
         container.onLayout = { [weak coordinator = context.coordinator] in
             coordinator?.containerDidLayout()
         }
@@ -116,6 +136,7 @@ struct ChatTranscriptHost: UIViewRepresentable {
     func updateUIView(_ uiView: ChatTranscriptContainerView, context: Context) {
         context.coordinator.parent = self
         uiView.updateHeaderHeight(headerHeight)
+        uiView.updateBackdropMode(backdropMode)
         context.coordinator.apply(rows: rows)
     }
 
@@ -130,6 +151,9 @@ final class ChatTranscriptContainerView: UIView {
     let edgeHost = UIScrollView()
     let topEdgeElement = UIView()
     private let standIn = TranscriptEdgeStandIn()
+    // Independent, unmasked probe; never shares the suspect gradient layer.
+    private let plainBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+    private var backdropMode: ChatBackdropMode = .legacy
     private(set) var table: ChatTranscriptTableView?
     var onLayout: (() -> Void)?
     private var lastSize: CGSize = .zero
@@ -159,16 +183,49 @@ final class ChatTranscriptContainerView: UIView {
         topEdgeElement.backgroundColor = .clear
         addSubview(topEdgeElement)
         addSubview(standIn)
-        if #available(iOS 26.0, *) {
-            table.topEdgeEffect.isHidden = true
-            table.bottomEdgeEffect.isHidden = true
-            edgeHost.topEdgeEffect.style = .soft
+        plainBlur.backgroundColor = .clear
+        plainBlur.alpha = 1
+        plainBlur.isUserInteractionEnabled = false
+        plainBlur.accessibilityElementsHidden = true
+        plainBlur.isHidden = true
+        addSubview(plainBlur)
+        configureBackdropMode()
+    }
+
+    func updateBackdropMode(_ mode: ChatBackdropMode) {
+        guard mode != backdropMode else { return }
+        backdropMode = mode
+        configureBackdropMode()
+        setNeedsLayout()
+    }
+
+    private var resolvedMode: ChatBackdropMode {
+        if #available(iOS 26.0, *) { return backdropMode }
+        if backdropMode == .nativeBottom || backdropMode == .nativeTop { return .unmaskedUIKit }
+        return backdropMode
+    }
+
+    private func configureBackdropMode() {
+        let mode = resolvedMode
+        standIn.isHidden = mode != .legacy
+        plainBlur.isHidden = mode != .unmaskedUIKit
+        if #available(iOS 26.0, *), let table {
+            // The wrapper never scrolls. Only the real table gets an edge effect.
             edgeHost.topEdgeEffect.isHidden = true
             edgeHost.bottomEdgeEffect.isHidden = true
-            let topEdge = UIScrollEdgeElementContainerInteraction()
-            topEdge.scrollView = edgeHost
-            topEdge.edge = .top
-            topEdgeElement.addInteraction(topEdge)
+            table.topEdgeEffect.style = .soft
+            table.bottomEdgeEffect.style = .soft
+            table.topEdgeEffect.isHidden = mode != .nativeTop
+            table.bottomEdgeEffect.isHidden = mode != .nativeBottom
+            for interaction in topEdgeElement.interactions {
+                topEdgeElement.removeInteraction(interaction)
+            }
+            if mode == .nativeBottom || mode == .nativeTop {
+                let interaction = UIScrollEdgeElementContainerInteraction()
+                interaction.scrollView = table
+                interaction.edge = mode == .nativeBottom ? .bottom : .top
+                topEdgeElement.addInteraction(interaction)
+            }
         }
     }
 
@@ -180,15 +237,27 @@ final class ChatTranscriptContainerView: UIView {
         // Physical screen top + real safe area (window values when the representable itself
         // reports zero in an edge-to-edge layout) + measured floating controls + short tail.
         let safeTop = max(safeAreaInsets.top, window?.safeAreaInsets.top ?? 0)
-        topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width,
-                                      height: min(safeTop, bounds.height))
         let headerBand = min(bounds.height,
                              ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop,
                                                                      headerHeight: headerContentHeight))
+        // Upright marker covers the physical header, even though the table is flipped.
+        topEdgeElement.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
         standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
-        standIn.isHidden = false
-        bringSubviewToFront(standIn)
-        standIn.setNeedsLayout()
+        plainBlur.frame = standIn.frame
+        switch resolvedMode {
+        case .legacy:
+            standIn.isHidden = false
+            plainBlur.isHidden = true
+            bringSubviewToFront(standIn)
+            standIn.setNeedsLayout()
+        case .unmaskedUIKit:
+            standIn.isHidden = true
+            plainBlur.isHidden = false
+            bringSubviewToFront(plainBlur)
+        default:
+            standIn.isHidden = true
+            plainBlur.isHidden = true
+        }
         if bounds.size != lastSize {
             lastSize = bounds.size
             onLayout?()
