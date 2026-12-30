@@ -179,6 +179,8 @@ final class TranscriptContainerView: UIView {
                              ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop,
                                                                      headerHeight: topContentInset))
         standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
+        standIn.isHidden = false
+        bringSubviewToFront(standIn)
         onLayout?()
     }
 }

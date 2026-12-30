@@ -68,16 +68,17 @@ class TheNewPresentationIsActive(unittest.TestCase):
         for text in ("open class ProgressiveHeaderBackdropView: UIView",
                      "UIVisualEffectView(effect: UIBlurEffect(style: material))",
                      "effectView.backgroundColor = .clear", "backgroundColor = .clear",
-                     "gradient.colors = [", "gradient.locations = [0, 0.42, 0.72, 1]",
+                     "fadeMaskLayer.colors = [", "fadeMaskLayer.locations = [0, 0.42, 0.72, 1]",
                      "wash.locations = [0, 0.65, 1]", "wash.isHidden = true",
                      "UIAccessibility.isDarkerSystemColorsEnabled",
                      "UIAccessibility.darkerSystemColorsStatusDidChangeNotification",
-                     "resolvedColor(with: traitCollection)", "effectView.mask = fadeMask",
-                     "effectView.mask = nil", "UIAccessibility.isReduceTransparencyEnabled",
+                     "resolvedColor(with: traitCollection)", "effectView.layer.mask = fadeMaskLayer",
+                     "effectView.layer.mask = nil", "UIAccessibility.isReduceTransparencyEnabled",
                      "UIAccessibility.reduceTransparencyStatusDidChangeNotification",
                      "traitCollectionDidChange", "effectView.isHidden = true"):
             self.assertIn(text, backdrop, text)
-        self.assertNotIn("layer.mask = ", backdrop)
+        self.assertNotIn("blurHost.layer.mask", backdrop)
+        self.assertIn("effectView.layer.mask = fadeMaskLayer", backdrop)
         for text in ("final class TranscriptEdgeStandIn: ProgressiveHeaderBackdropView",
                      "super.init(frame: .zero, material: .systemThinMaterial)"):
             self.assertIn(text, VIEW_TABLE, text)
@@ -348,7 +349,7 @@ class RepositoryHygiene(unittest.TestCase):
         self.assertIn("## 0.1.847", changelog)
         self.assertIn("## 0.1.842", changelog)
         # Newest entry first, directly under the title; history stays below it.
-        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.1.859"),
+        self.assertTrue(changelog.startswith("# Changelog\n\n## 0.1.860"),
                         "the newest changelog section must sit directly under the title")
 
 

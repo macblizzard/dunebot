@@ -40,3 +40,10 @@
 - Packaged plist verification: parent `dev.dunebot.app.mobile` **0.1.859 (859)** min iOS 17.0; `Dunebot.appex` **0.1.859 (859)**; `DunebotShare.appex` **0.1.859 (859)**.
 - SHA-256 `06b9178224ef7a54d61a4905c7fbc2340adfc02fcd70aee9a6bfd53dd3862879`; unsigned Debug.
 - **Visual/device acceptance remains NOT RUN**: this build proves compilation/guards and the source-level direct-mask fix only. Owner must compare full-screen screenshots/scroll on iPhone (direct + group, light/dark, Reduce Transparency and Increase Contrast independently); adjust `tail` 12–28 pt or material style if needed. No host/macOS/release changes.
+
+
+## Build 860 correction — direct layer mask
+
+Owner device report on 859: group chat showed live blur, but direct bot chat still showed the old opacity fade without backdrop defocus. Source-level cause: `effectView.mask = fadeMask` (UIView mask on the visual effect view) kept the material's tint opacity but disabled the living blur on device; the direct chat's native top edge is hidden, so nothing supplied real defocus (the group blur came from the native/scroll path).
+
+Correction: the taper is now a `CAGradientLayer` assigned directly to the effect view's own layer (`effectView.layer.mask = fadeMaskLayer`, cleared before reassignment on size/mode change), not `UIView.mask` and never an ancestor layer. `standIn` is explicitly unhidden and brought to front in the transcript container on every layout. Stops and accessibility modes are unchanged. This remains Phase B (masked uniform blur, not variable radius); physical visual acceptance is still required — the 859 IPA was superseded by 0.1.860.

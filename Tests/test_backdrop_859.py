@@ -15,11 +15,24 @@ LAYOUT = read("Sources", "DuneKit", "ChatRowLayout.swift")
 REPORT = read("docs", "UIUX-BACKDROP-859.md")
 
 
+
+class LayerMaskFollowup860(unittest.TestCase):
+    def test_direct_layer_mask_not_uiview_mask(self) -> None:
+        self.assertIn("effectView.layer.mask = fadeMaskLayer", BACKDROP)
+        self.assertIn("effectView.layer.mask = nil", BACKDROP)
+        self.assertNotIn("effectView.mask =", BACKDROP)
+        self.assertNotIn("HeaderFadeMaskView", BACKDROP)
+        self.assertIn("bringSubviewToFront(standIn)", CTRL)
+        self.assertIn("standIn.isHidden = false", CTRL)
+        self.assertIn("fadeMaskLayer", REPORT + BACKDROP)
+        self.assertIn("0.1.860", read("CHANGELOG.md"))
+
 class DirectMaskBackdrop(unittest.TestCase):
     def test_mask_is_direct_not_ancestor(self) -> None:
-        self.assertIn("effectView.mask = fadeMask", BACKDROP)
-        self.assertIn("effectView.mask = nil", BACKDROP)
-        self.assertNotIn("layer.mask", BACKDROP)
+        self.assertIn("effectView.layer.mask = fadeMaskLayer", BACKDROP)
+        self.assertIn("effectView.layer.mask = nil", BACKDROP)
+        self.assertNotIn("layer.mask", TABLE + CTRL + SCREEN)
+        self.assertIn("effectView.layer.mask = fadeMaskLayer", BACKDROP)
         self.assertNotIn("blurHost", TABLE + BACKDROP)
         self.assertNotIn("blurHost.layer.mask", TABLE + CTRL + SCREEN)
         self.assertNotIn("blurHost.layer.mask = solid ? nil : blurMask", TABLE)
@@ -32,15 +45,15 @@ class DirectMaskBackdrop(unittest.TestCase):
                       "UIBlurEffect.Style = .systemThinMaterial", "effectView.alpha = 1",
                       "effectView.backgroundColor = .clear", "backgroundColor = .clear",
                       "isUserInteractionEnabled = false", "accessibilityElementsHidden = true",
-                      "gradient.locations = [0, 0.42, 0.72, 1]",
+                      "fadeMaskLayer.locations = [0, 0.42, 0.72, 1]",
                       "UIColor.black.withAlphaComponent(0.45).cgColor", "UIColor.clear.cgColor",
-                      "Direct UIKit mask", "fadeMask.frame = effectView.bounds"):
+                      "effectView.layer.mask = fadeMaskLayer", "fadeMaskLayer.frame = effectView.bounds"):
             self.assertIn(token, BACKDROP)
         self.assertNotIn("CIFilter", BACKDROP)
         self.assertNotIn("snapshotView", BACKDROP)
         self.assertNotIn("drawHierarchy", BACKDROP)
         self.assertNotIn("privateFilter", BACKDROP)
-        self.assertIn("Alpha taper", BACKDROP)
+        self.assertIn("alpha taper", BACKDROP)
 
     def test_accessibility_modes(self) -> None:
         for token in ("case .blur:", "case .blurWithContrastVeil:", "case .solidFallback:",

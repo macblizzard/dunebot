@@ -5,13 +5,15 @@ import DuneKit
 
 /// Live frosted-glass backdrop for the floating chat header.
 ///
-/// The gradient is installed as `UIVisualEffectView.mask` — UIKit's direct mask API — never as a
-/// layer mask on an ancestor of the effect view. Every ancestor is clear and fully opaque (alpha
-/// 1) with no clipping/rasterisation/compositing-group isolation, so the effect samples the live
-/// transcript underneath. The view is upright, noninteractive and decorative only.
+/// The gradient is installed directly on the effect view's own layer (`effectView.layer.mask`) —
+/// never on an ancestor and never through `UIView.mask` (which kept the material tint while
+/// disabling the living blur on device, leaving only an opacity fade). Every ancestor is clear and
+/// fully opaque (alpha 1) with no clipping/rasterisation/compositing-group isolation, so the effect
+/// samples the live transcript underneath. The gradient is an alpha taper of a genuinely defocused
+/// backdrop (not a variable-radius blur). The view is upright, noninteractive and decorative only.
 open class ProgressiveHeaderBackdropView: UIView {
     public let effectView: UIVisualEffectView
-    private let fadeMask = HeaderFadeMaskView(frame: .zero)
+    private let fadeMaskLayer = CAGradientLayer()
     private let wash = CAGradientLayer()
     private let material: UIBlurEffect.Style
     private var reduceToken: NSObjectProtocol?
@@ -34,6 +36,16 @@ open class ProgressiveHeaderBackdropView: UIView {
         effectView.isUserInteractionEnabled = false
         effectView.clipsToBounds = false
         addSubview(effectView)
+        fadeMaskLayer.startPoint = CGPoint(x: 0.5, y: 0)
+        fadeMaskLayer.endPoint = CGPoint(x: 0.5, y: 1)
+        fadeMaskLayer.colors = [
+            UIColor.black.cgColor,
+            UIColor.black.cgColor,
+            UIColor.black.withAlphaComponent(0.45).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        fadeMaskLayer.locations = [0, 0.42, 0.72, 1]
+        fadeMaskLayer.isHidden = false
         layer.addSublayer(wash)
         wash.locations = [0, 0.65, 1]
         wash.isHidden = true
@@ -97,11 +109,13 @@ open class ProgressiveHeaderBackdropView: UIView {
         guard force || lastMaskSize != size else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fadeMask.frame = effectView.bounds
-        // Direct UIKit mask on the UIVisualEffectView itself. Setting nil first and reassigning
-        // makes UIKit rebuild any internal masked effect surfaces after a size/mode change.
-        effectView.mask = nil
-        if lastMode != .solidFallback { effectView.mask = fadeMask }
+        fadeMaskLayer.frame = effectView.bounds
+        // Direct layer mask on the effect view itself. `UIView.mask` rendered only the material's
+        // opacity fade on device; masking the effect view's own layer preserves the live blur.
+        // Setting nil first and reassigning refreshes internal masked effect surfaces after a
+        // size/mode change.
+        effectView.layer.mask = nil
+        if lastMode != .solidFallback { effectView.layer.mask = fadeMaskLayer }
         CATransaction.commit()
         lastMaskSize = size
     }
@@ -131,31 +145,6 @@ open class ProgressiveHeaderBackdropView: UIView {
             updateAppearance()
         }
     }
-}
-
-/// Gradient-backed UIView used as the direct mask. Alpha taper, not a variable-radius blur: the
-/// bytes underneath are genuinely defocused and merely fade in strength toward the foot.
-final class HeaderFadeMaskView: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-    private var gradient: CAGradientLayer { layer as! CAGradientLayer }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        isAccessibilityElement = false
-        backgroundColor = .clear
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        gradient.endPoint = CGPoint(x: 0.5, y: 1)
-        gradient.colors = [
-            UIColor.black.cgColor,
-            UIColor.black.cgColor,
-            UIColor.black.withAlphaComponent(0.45).cgColor,
-            UIColor.clear.cgColor,
-        ]
-        gradient.locations = [0, 0.42, 0.72, 1]
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 }
 
 /// SwiftUI wrapper for screens whose transcript is a SwiftUI ScrollView (group rooms).

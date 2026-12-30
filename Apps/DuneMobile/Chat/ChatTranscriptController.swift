@@ -186,6 +186,8 @@ final class ChatTranscriptContainerView: UIView {
                              ChatChromeGeometry.headerBackdropHeight(safeTop: safeTop,
                                                                      headerHeight: headerContentHeight))
         standIn.frame = CGRect(x: 0, y: 0, width: bounds.width, height: headerBand)
+        standIn.isHidden = false
+        bringSubviewToFront(standIn)
         standIn.setNeedsLayout()
         if bounds.size != lastSize {
             lastSize = bounds.size

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.860
+
+- **Backdrop blur fix** — the floating header's blur gradient now masks the `UIVisualEffectView`'s own layer directly (`effectView.layer.mask`) instead of `UIView.mask`, which was leaving the material tint/opacity fade without live backdrop blur on device. The backdrop is also explicitly brought to the front of the transcript container on layout.
+
 ## 0.1.859
 
 - **Progressive frosted-glass header backdrop (iOS)** — replaced the ancestor-layer-masked blur with a direct `UIVisualEffectView.mask` gradient on an upright, full-width live backdrop behind the floating chat header. Coverage follows physical screen top + real window safe area + measured floating header height + short taper; search/status rows expand it automatically without touching content insets or scroll behavior. Reduce Transparency uses a solid page fallback; Increase Contrast alone keeps the real blur with a subordinate veil; normal mode is pure live blur. Group rooms get the same progressive backdrop behind the floating roster strip.
