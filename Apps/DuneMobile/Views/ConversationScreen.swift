@@ -74,6 +74,11 @@ struct ConversationScreen: View {
     /// under the controls as soon as a second line was typed.
     @State private var composerHeight: CGFloat = 0
     @State private var headerChromeHeight: CGFloat = 48
+    #if DEBUG
+    @AppStorage("dunebot.debug.chatBackdropMode") private var backdropMode: ChatBackdropMode = .nativeBottom
+    #else
+    private let backdropMode: ChatBackdropMode = .legacy
+    #endif
 
     /// The bot's swatch, from the shared face cache: your own bubbles are drawn in it, so the one
     /// place that says which bot you are talking to does not need a label.
@@ -338,6 +343,11 @@ struct ConversationScreen: View {
     private var transcriptAndHeader: some View {
         transcriptScroll
             .overlay(alignment: .top) {
+                if backdropMode.usesSwiftUIOverlay {
+                    outerBackdropProbe
+                }
+            }
+            .overlay(alignment: .top) {
                 floatingTop
                     .background(
                         GeometryReader { geo in
@@ -351,7 +361,55 @@ struct ConversationScreen: View {
                         }
                     }
             }
+            #if DEBUG
+            .overlay(alignment: .bottomLeading) {
+                backdropDiagnosticMenu
+                    .padding(.leading, 12)
+                    .padding(.bottom, composerHeight + 16)
+            }
+            #endif
     }
+
+    /// The group chat uses a SwiftUI sibling above its scroll view. Try that composition here
+    /// without replacing the UIKit transcript, and without masking the plain material probe.
+    private var outerBackdropProbe: some View {
+        GeometryReader { geo in
+            let height = ChatChromeGeometry.headerBackdropHeight(
+                safeTop: geo.safeAreaInsets.top, headerHeight: headerChromeHeight)
+            Group {
+                if backdropMode == .swiftUIMaterial {
+                    Rectangle().fill(.regularMaterial)
+                } else {
+                    ProgressiveHeaderBackdrop(material: .systemMaterial)
+                }
+            }
+            .frame(height: height)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .ignoresSafeArea(.container, edges: .top)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    #if DEBUG
+    private var backdropDiagnosticMenu: some View {
+        Menu {
+            Picker("Header blur diagnostic", selection: $backdropMode) {
+                ForEach(ChatBackdropMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+        } label: {
+            Label("Blur: " + backdropMode.title, systemImage: "circle.lefthalf.filled")
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .foregroundStyle(Tokens.textPrimary)
+                .background(Tokens.surface, in: Capsule())
+        }
+        .accessibilityIdentifier("chatBackdropDiagnosticMenu")
+    }
+    #endif
 
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
@@ -1245,6 +1303,7 @@ struct ConversationScreen: View {
                                    bottomInset: transcriptBottomInset,
                                    topInset: transcriptTopPadding,
                                    headerHeight: headerChromeHeight,
+                                   backdropMode: backdropMode,
                                    onEdgeSwipe: {
                                        Haptics.impact()
                                        showDrawer = true
