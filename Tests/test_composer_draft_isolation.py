@@ -9,6 +9,14 @@ PHONE = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
 
 
 class ComposerDraftIsolation(unittest.TestCase):
+    def test_busy_retry_leaves_the_next_draft_alone(self) -> None:
+        send = APP.split("public func send() async {", 1)[1]
+        before, after = send.split("try await submitTurn(sid: sid, text: outgoing)", 1)
+        self.assertIn('draft = ""', before.split("let attachedNames", 1)[1])
+        retry = after.split("if Self.isTurnAlreadyRunning(error)", 1)[1].split("return", 1)[0]
+        self.assertIn("await steer(text, turnID: turn)", retry)
+        self.assertNotIn("draft =", retry)
+
     def test_draft_is_no_longer_a_published_model_property(self) -> None:
         self.assertNotIn("@Published public var draft", APP)
         self.assertIn("public let composerDraft = ComposerDraftStore()", APP)

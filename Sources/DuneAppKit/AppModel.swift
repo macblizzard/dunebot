@@ -4215,7 +4215,6 @@ public final class AppModel: ObservableObject {
                live.running, let turn = live.turnID {
                 transcript.removeAll { $0.id == optimisticID }
                 if !isMidTurn { isStreaming = true }
-                draft = ""
                 ClientLog.note("the send answered 409 turn_running; steering \(turn) instead",
                                level: .info, category: "send")
                 await steer(text, turnID: turn)
