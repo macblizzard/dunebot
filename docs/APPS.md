@@ -9,7 +9,13 @@ a client that talks only to your own machine.
 As of 31 Dec 2026, the latest published host and web release is **duned 0.11.72**. There is no
 separate web-app version. The current published **iOS app is 0.1.869 (build 869)**; the current
 published **macOS app is 0.1.848 (build 848)** — this cut was iOS-only, so the Mac build did not
-change. [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.72) ·
+change. The 0.1.869 iOS cut adds the unread count inside one glass back capsule, a full tool-call
+details modal (copyable invocation and output, raw JSON for error fields, honest missing-data
+states; group headers still expand/collapse), and anchored attachment menus with outside-tap
+dismissal. It keeps the 0.1.866 unsent-draft protections, 0.1.865 live frosted chat header,
+native soft group scroll edge, group attachments/HEIC conversion, immutable outbox, verified
+offline attachment cache/viewer and transcript row-cropping fix.
+[Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.72) ·
 [iOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.869) ·
 [macOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.848) ·
 [All releases](https://github.com/macblizzard/dunebot-releases/releases).

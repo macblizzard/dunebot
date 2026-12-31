@@ -78,10 +78,13 @@ in the workflow.
 
 ## 7. Release rhythm
 
-Latest published cut: **duned `0.11.70`** (tag `duned-v0.11.70`, 2026-12-27, all four binaries) with
-app **0.1.848 (build 848)**. The next change under `duned/src/` or `duned/assets/` cuts `0.11.71`. The
-app's build number is its own (`v0.1.<n>`, bumped by whoever ships that app build) and does not move
-the service. The rules around them:
+Latest published cut: **duned `0.11.72`** (tag `duned-v0.11.72`, 2026-12-30, all four binaries and
+the install script; browser Markdown fixes, live host container verified on 0.11.72) with **iOS
+0.1.869 (build 869)** (2026-12-31: unread count in the back pill, full tool-call details modal,
+anchored attachment menus, unsent-draft protection, live frosted header, group attachments/outbox)
+and **macOS 0.1.848 (build 848)**. The next change under `duned/src/` or `duned/assets/` cuts
+`0.11.73`. The app's build number is its own (`v0.1.<n>`, bumped by whoever ships that app build)
+and does not move the service. The rules around them:
 
 - any change under `duned/src/` or `duned/assets/` moves the crate version, and **every pin moves in
   the same commit**;
