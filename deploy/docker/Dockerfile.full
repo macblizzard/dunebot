@@ -220,10 +220,19 @@ RUN apk add --no-cache cmake make g++ python3 linux-headers \
 # --------------------------------------------------------------------------------------------------
 # Runtime: alpine (musl, like the harness), tini as PID 1, non-root, one volume.
 # --------------------------------------------------------------------------------------------------
+
+# pywinrm + its WinRM client stack (requests-ntlm, spnego, cryptography) are installed for the bot
+# by default so a bot can drive Windows machines without asking the owner to pip install anything
+# first. Installing in a build stage keeps the runtime image free of pip installers and compilers;
+# the wheels are matched to Alpine 3.22's Python 3.12/musl ABI and copied straight into site-packages.
+FROM python:3.12-alpine AS pydeps
+ARG PYWINRM_VERSION=0.5.0
+RUN pip install --no-cache-dir --target /out/pydeps "pywinrm==${PYWINRM_VERSION}"
+
 FROM alpine:3.22
 
 ARG TARGETARCH
-ARG DUNED_VERSION=0.11.72
+ARG DUNED_VERSION=0.11.73
 ARG OPENCODE_VERSION=2.4.5
 ARG OMP_VERSION=19.4.8
 ARG CODEX_VERSION=0.172.0
@@ -304,6 +313,10 @@ ENV TZ=Europe/Berlin
 
 COPY --from=build /out/duned /usr/local/bin/duned
 COPY --from=build --chown=65532:65532 /out/data /data
+# Windows automation over WinRM/PSRP: pywinrm and its dependency stack, installed once in the
+# pydeps stage and checked here so a bad wheel/ABI fails the image build instead of the first job.
+COPY --from=pydeps /out/pydeps /usr/lib/python3.12/site-packages
+RUN python3 -c "import winrm, requests_ntlm, spnego, cryptography; print('pywinrm ready')"
 COPY --from=harness /harness/bin/opencode /usr/local/bin/opencode
 # The omp harness, same contract: one file, on PATH, no interpreter to find.
 COPY --from=harness /harness/bin/omp /usr/local/bin/omp
