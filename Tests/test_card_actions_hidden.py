@@ -42,7 +42,7 @@ class CardActionsStayOutOfTheChatTests(unittest.TestCase):
         self.assertIn("if !cardAction {", model)
         self.assertIn("transcript.append(TranscriptEntry(id: optimisticID, role: .user, text: bubbleText,", model)
         # A failed card action never puts its words into the composer.
-        self.assertIn("if !cardAction { draft = text", model)
+        self.assertIn("guard !cardAction, !text.isEmpty, storageScope == originScope", model)
         self.assertIn("public func sendCardAction(_ text: String) async", model)
         submit = model[model.index("private func submitTurn(sid: SessionID, text: String) async throws"):]
         self.assertIn("let card = sendingCardAction", submit)

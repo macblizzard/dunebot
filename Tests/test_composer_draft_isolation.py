@@ -9,6 +9,18 @@ PHONE = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
 
 
 class ComposerDraftIsolation(unittest.TestCase):
+    def test_failed_upload_and_submit_preserve_followup_drafts(self) -> None:
+        send = APP.split("public func send() async {", 1)[1].split("\n    }", 1)[0]
+        setup, upload = send.split("try await events.upload", 1)
+        upload, submit = upload.split("try await submitTurn", 1)
+        self.assertIn("restoreFailedDraft()", upload)
+        self.assertIn("restoreFailedDraft()", submit)
+        self.assertIn("guard !cardAction, !text.isEmpty, storageScope == originScope", setup)
+        self.assertIn("if selectedBotID == originBot", setup)
+        self.assertIn("storedDraft(for: originBot)", setup)
+        self.assertIn('text + "\\n\\n" + followup', setup)
+        self.assertNotIn("draft = text", upload + submit)
+
     def test_busy_retry_leaves_the_next_draft_alone(self) -> None:
         send = APP.split("public func send() async {", 1)[1]
         before, after = send.split("try await submitTurn(sid: sid, text: outgoing)", 1)

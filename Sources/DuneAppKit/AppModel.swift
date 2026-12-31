@@ -4116,6 +4116,20 @@ public final class AppModel: ObservableObject {
                 return
             }
         }
+        let originBot = selectedBotID
+        let originScope = storageScope
+        func restoreFailedDraft() {
+            guard !cardAction, !text.isEmpty, storageScope == originScope else { return }
+            // The composer stays editable during upload and submission.
+            let followup = selectedBotID == originBot ? draft : storedDraft(for: originBot)
+            let recovered = followup.isEmpty ? text : text + "\n\n" + followup
+            if selectedBotID == originBot {
+                draft = recovered
+            } else {
+                storeDraft(recovered, for: originBot)
+            }
+        }
+
         let attachedNames = pendingAttachments.map(\.name)
         // The bubble draws what was sent: the host's transcript carries no attachment metadata, so
         // this list is the only thing that can put a picture in the chat.
@@ -4157,7 +4171,7 @@ public final class AppModel: ObservableObject {
                 lastSendError = error.localizedDescription
                 ClientLog.note("send with attachments failed: \(error.localizedDescription)",
                                level: .error, category: "send")
-                draft = text
+                restoreFailedDraft()
                 return // keep both the words and the attachments: nothing was sent
             }
         }
@@ -4234,10 +4248,7 @@ public final class AppModel: ObservableObject {
             lastSendError = error.localizedDescription
             ClientLog.note("send failed: \(error.localizedDescription)",
                            level: .error, category: "send")
-            // Never lose what the user typed. A card action is not typed words: keep them out of
-            // the composer, the error line already says what happened.
-            if !cardAction { draft = text // never lose what the user typed
-            }
+            restoreFailedDraft()
             // By id, not by position: switching bots or sessions while the submit was in flight
             // empties the transcript, and a blind `removeLast()` would trap on it.
             transcript.removeAll { $0.id == optimisticID }
