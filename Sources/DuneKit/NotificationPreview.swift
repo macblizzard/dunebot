@@ -60,7 +60,7 @@ public enum NotificationPreview {
     public static func replyBody(raw: String?,
                                  attachmentNames: [String] = [],
                                  failureReason: String? = nil,
-                                 fallback: String = newReplyFallback) -> String {
+                                 fallback: String = noReplyFallback) -> String {
         let readable = clip(markdownToText(raw ?? ""))
         if !readable.isEmpty {
             if let failureReason, !failureReason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
