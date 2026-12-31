@@ -48,6 +48,13 @@ class I01QueueIntegrity(unittest.TestCase):
             before_delete = between(self.MODEL, "public func " + method + "(", "try await client.deleteQueuedMessage")
             self.assertIn("guard beginQueueOperation(", before_delete)
 
+    def test_acknowledged_edit_preserves_text_entered_during_removal(self) -> None:
+        delivery = between(self.SCREEN, "if let text = model.consumeQueuedEditedText()", "while !Task.isCancelled")
+        self.assertIn("if !model.draft.isEmpty, model.draft != text {", delivery)
+        self.assertIn(r'model.draft = text + "\n\n" + model.draft', delivery)
+        self.assertNotIn("adoptQueuedText(text)", delivery)
+        self.assertIn("adoptQueuedText(copy)", self.SCREEN)
+
     def test_edit_never_touches_the_draft_before_confirmed_removal(self) -> None:
         screen = between(self.SCREEN, "if !model.queuedEntries.isEmpty {", "// Waiting approvals")
         self.assertIn("onEdit: { entry in Task { await model.editQueuedMessage(entry) } }", screen)

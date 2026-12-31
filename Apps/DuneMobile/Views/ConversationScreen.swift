@@ -489,7 +489,14 @@ struct ConversationScreen: View {
             // A successful queued-message Edit is delivered through the model, never by writing
             // the composer before the host acknowledged the removal.
             if let text = model.consumeQueuedEditedText(), !text.isEmpty {
-                adoptQueuedText(text)
+                // The host already removed this row. Keep both texts if the user
+                // typed during the request, since cancelling replacement loses the row.
+                if !model.draft.isEmpty, model.draft != text {
+                    model.draft = text + "\n\n" + model.draft
+                } else {
+                    model.draft = text
+                }
+                composerFocused = true
             }
             while !Task.isCancelled {
                 await model.refreshRooms()
@@ -2073,7 +2080,7 @@ struct ConversationScreen: View {
         .accessibilityLabel("Pending attachments")
     }
 
-    /// Put an edited queued message (or an explicit copy) into the composer. A non-empty current
+    /// Put an explicit queue copy into the composer. A non-empty current
     /// draft is never replaced silently: the person confirms in the shared dialog.
     private func adoptQueuedText(_ text: String) {
         let existing = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
