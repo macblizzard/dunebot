@@ -28,7 +28,9 @@ def test_room_header_owns_title_roster_and_actions():
 
 def test_fallback_and_gesture_bridge_preserved():
     core = GROUP.split("private var core: some View", 1)[1].split("private static let maxAttachmentBytes", 1)[0]
-    assert "if usesNativeRoomEdge {\n                transcript\n            } else {" in core
+    assert "if usesNativeRoomEdge {" in core
+    assert "transcript" in core and "roomFindBar" in core and "roomReadOnlyBar" in core
+    assert "Group {" in core
     assert "ProgressiveHeaderBackdrop()" in core
     assert "composer" in core
     assert "case .pushed, .sheet: return true" in GROUP

@@ -851,22 +851,38 @@ public struct RoomChatView: View {
     /// owns the header and its safe-area geometry, while the composer remains unchanged.
     private var core: some View {
         VStack(spacing: 0) {
-            if usesNativeRoomEdge {
-                transcript
-            } else {
-                roomFindBar
-                roomReadOnlyBar
-                ZStack(alignment: .top) {
+            Group {
+                if usesNativeRoomEdge {
                     transcript
-                    #if os(iOS)
-                    ProgressiveHeaderBackdrop()
-                        .frame(height: Geometry.roomHeaderFade + 16)
-                        .frame(maxWidth: .infinity)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    #endif
-                    roster
+                } else {
+                    roomFindBar
+                    roomReadOnlyBar
+                    ZStack(alignment: .top) {
+                        transcript
+                        #if os(iOS)
+                        ProgressiveHeaderBackdrop()
+                            .frame(height: Geometry.roomHeaderFade + 16)
+                            .frame(maxWidth: .infinity)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        #endif
+                        roster
+                    }
                 }
+            }
+            // Tapping the room outside the '+ ' card dismisses it; the composer stays above
+            // this catcher so the card, buttons and field remain tappable.
+            .overlay {
+                #if os(iOS)
+                if showingAttachOptions {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.16)) { showingAttachOptions = false }
+                        }
+                        .accessibilityHidden(true)
+                }
+                #endif
             }
 
             Hairline(color: Tokens.border)
@@ -874,15 +890,6 @@ public struct RoomChatView: View {
         }
         .background(Tokens.canvas)
         #if os(iOS)
-        .confirmationDialog("Attach to the group", isPresented: $showingAttachOptions,
-                            titleVisibility: .visible) {
-            Button("Photo Library") { showingPhotos = true }
-            .duneFocusQuiet()
-            Button("File…") { showingImporter = true }
-            .duneFocusQuiet()
-            Button("Cancel", role: .cancel) {}
-            .duneFocusQuiet()
-        }
         .photosPicker(isPresented: $showingPhotos, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in
             guard let item else { return }
@@ -1632,7 +1639,9 @@ public struct RoomChatView: View {
                              return
                          }
                          #if os(iOS)
-                         showingAttachOptions = true
+                         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+                             showingAttachOptions.toggle()
+                         }
                          #else
                          showingImporter = true
                          #endif
@@ -1647,7 +1656,33 @@ public struct RoomChatView: View {
                          }
                          Task { await ingest(incoming) }
                      })
-                .onChange(of: session.draft) { _, text in mentionQuery = Self.trailingMention(text) }
+                // Anchored to the composer's '+' control, exactly like the bot chat card:
+                // an in-place overlay above the button, not a system sheet or centered dialog.
+                .overlay(alignment: .topLeading) {
+                    #if os(iOS)
+                    if showingAttachOptions {
+                        RoomAttachmentMenu { choice in
+                            showingAttachOptions = false
+                            switch choice {
+                            case .photos: showingPhotos = true
+                            case .files: showingImporter = true
+                            }
+                        }
+                        .padding(.leading, 4)
+                        .offset(y: -(RoomAttachmentMenu.height + 10))
+                        .transition(.scale(scale: 0.9, anchor: .bottomLeading)
+                            .combined(with: .opacity))
+                    }
+                    #endif
+                }
+                .onChange(of: session.draft) { _, text in
+                    mentionQuery = Self.trailingMention(text)
+                    #if os(iOS)
+                    if showingAttachOptions {
+                        withAnimation(.easeOut(duration: 0.16)) { showingAttachOptions = false }
+                    }
+                    #endif
+                }
                 .padding(.horizontal, Geometry.chatGutter)
                 .padding(.top, 8)
                 .padding(.bottom, 8)
@@ -2089,3 +2124,53 @@ public struct GroupChatRow: View {
         .fixedSize()
     }
 }
+
+
+#if os(iOS)
+/// Two-choice attach card for a group room, anchored above the composer's + button in the same
+/// place and style as the bot chat's `AttachmentMenu`. No system dialog: the button itself is the
+/// anchor and the card disappears before a picker is presented.
+private enum RoomAttachmentChoice { case photos, files }
+
+private struct RoomAttachmentMenu: View {
+    let onPick: (RoomAttachmentChoice) -> Void
+
+    static let rowHeight: CGFloat = 56
+    static let width: CGFloat = 252
+    static let corner: CGFloat = 24
+    static var height: CGFloat { rowHeight * 2 + 20 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            row("Photo Library", systemImage: "photo") { onPick(.photos) }
+            row("File…", systemImage: "folder") { onPick(.files) }
+        }
+        .padding(.vertical, 10)
+        .frame(width: Self.width)
+        .duneGlass(RoundedRectangle(cornerRadius: Self.corner, style: .continuous))
+        .shadow(color: .black.opacity(0.30), radius: 22, y: 10)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Add attachment")
+    }
+
+    private func row(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 18, weight: .regular))
+                    .frame(width: 24)
+                    .foregroundStyle(Tokens.textPrimary)
+                Text(title)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(Tokens.textPrimary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: Self.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .duneFocusQuiet()
+    }
+}
+#endif

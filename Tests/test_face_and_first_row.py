@@ -197,7 +197,8 @@ class ThePhoneFloatsLikeTheWindow(unittest.TestCase):
         self.assertIn(".overlay(alignment: .top) {", self.CHAT)
         self.assertIn("floatingTop", self.CHAT)
         self.assertIn("header: AnyView(floatingTop.environmentObject(app))", self.CHAT)
-        self.assertIn(".overlay(alignment: .bottom) { floatingComposer }", self.CHAT)
+        self.assertIn(".overlay(alignment: .bottom)", self.CHAT)
+        self.assertIn("floatingComposer", self.CHAT)
         # No safe-area insets: those are what clipped the transcript short of the chrome.
         self.assertNotIn(".safeAreaInset(edge: .top", self.CHAT)
         self.assertNotIn(".safeAreaInset(edge: .bottom", self.CHAT)

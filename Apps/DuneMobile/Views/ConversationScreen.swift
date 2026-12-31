@@ -328,10 +328,35 @@ struct ConversationScreen: View {
             }
     }
 
+    /// Transcript and header with the transparent tap-outside catcher for the + card between
+    /// them and the composer. Kept as its own view so the screen's long modifier chain stays
+    /// quick for the Swift type checker.
+    private var transcriptWithAttachmentScrim: some View {
+        transcriptAndHeader
+            .overlay {
+                if showAttachmentMenu {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.16)) { closeAttachmentMenu() }
+                        }
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+
     /// The screen's own chrome, up to but not including the sheets.
     private var baseScreen: some View {
-        transcriptAndHeader
-        .overlay(alignment: .bottom) { floatingComposer }
+        transcriptWithAttachmentScrim
+        .overlay(alignment: .bottom) {
+            floatingComposer
+                .onChange(of: composerFocused) { _, focused in
+                    if focused { closeAttachmentMenu() }
+                }
+                .onChange(of: model.draft) { _, _ in
+                    if showAttachmentMenu { closeAttachmentMenu() }
+                }
+        }
         // The speaker finished (or was stopped): no row claims to be reading any more.
         .onChange(of: voice.state) { _, state in
             if state == .idle { readAloudEntryID = nil }
