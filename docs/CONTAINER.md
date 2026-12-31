@@ -55,6 +55,8 @@ looks at becomes a year-old agent, and a bot that cannot reach a model its harne
 speak to is a bug the owner feels first.
 
     python3 Tools/release/check_harness_pins.py          # prints pinned vs upstream, exit 1 on drift
+
+The host image also installs **pywinrm** (with its requests-ntlm, spnego and cryptography stack) into Python 3.12 site-packages by default, so a bot can run WinRM/PSRP commands against Windows machines without any extra pip install.
     python3 Tools/release/check_harness_pins.py --json   # for a schedule to diff
 
 From a running host, `GET /v1/harness` reports the same comparison per driver (the binary's own
