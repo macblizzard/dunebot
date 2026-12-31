@@ -11,4 +11,4 @@
 - Packaged plists verified: parent `dev.dunebot.app.mobile` **0.1.869 (869)**; `Dunebot.appex` **0.1.869 (869)**; `DunebotShare.appex` **0.1.869 (869)**; min iOS 17.0.
 - IPA `Dunebot-debug-a43ca1a.ipa`, 20,786,396 bytes; SHA-256 `c874f7104bf4a12d12207c63db90bbb2702bb23d63492211d6e4252031451a12`; unsigned Debug.
 - Published as `v0.1.869` with asset `Dunebot-0.1.869-b869.ipa`, `altstore.json` on the release and gh-pages; app feed verified at 0.1.869. macOS feed remains 0.1.848; published host remains `duned 0.11.72`. Site/docs/README show 0.1.869.
-- Physical-device acceptance for the unread back pill and details modal remains owner-device testing; CI verified compilation and guards only.
+- Owner confirmed the 867 attachment-menu fixes and the 868 unread back pill / tool-details modal on device before approving merge and publication.

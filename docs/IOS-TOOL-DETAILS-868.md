@@ -23,3 +23,6 @@
 - Workflow run `52847948962` on head `25054958b8fad9c457201605f03d720a49336487`: all jobs success (Python, Rust, Swift packages including `UnreadBackBadgeTests` and `ToolDetailsContentTests`, hygiene/scans, Apps iOS build/archive/IPA validation).
 - Artifact `Dunebot-debug-ipa` id `18281304198`; IPA `Dunebot-debug-2505495.ipa`, 20,752,462 bytes; SHA-256 `5eaab84e69e073bd706ef5e8b4b1da9137cfda6808ea6cf69755d0e41f638541`. App + `Dunebot.appex` + `DunebotShare.appex` all **0.1.868 (868)** min iOS 17.0.
 - **Not merged or published**; branch `ios/tool-details-unread-868`. Physical-device acceptance remains NOT RUN (see checklist above).
+
+## Owner acceptance
+Owner tested the 0.1.868 Debug build on device (together with the 0.1.867 menu fixes) and confirmed both behaviours before approving merge into 0.1.869.
