@@ -5156,7 +5156,7 @@ public final class AppModel: ObservableObject {
     public func declineSteer() {
         guard let offer = steerOffer else { return }
         steerOffer = nil
-        draft = offer.text
+        draft = draft.isEmpty ? offer.text : offer.text + "\n\n" + draft
     }
 
     // MARK: A bot's instructions, served by the host

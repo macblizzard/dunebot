@@ -302,7 +302,7 @@ class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
 
     def test_declining_keeps_the_text(self) -> None:
         decline = body(MODEL_SRC, "public func declineSteer()", "\n    }")
-        self.assertIn("draft = offer.text", decline)
+        self.assertIn(r'draft = draft.isEmpty ? offer.text : offer.text + "\n\n" + draft', decline)
 
     def test_both_shells_draw_only_the_fallback_and_both_its_answers(self) -> None:
         for path in (MAC_BAR, PHONE_CHAT):
