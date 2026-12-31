@@ -1,7 +1,11 @@
 # Changelog
 
-## 0.1.867
+## 0.1.869
 
+**iOS-only release.** macOS remains at 0.1.848; no Mac build is part of this cut. The published host and web release remains `duned 0.11.72`.
+
+- **Unread count in the back pill** — the phone's chat back control is now one glass capsule: chevron alone at zero, or chevron plus the unread number (display capped at `99+`, exact count for VoiceOver). The separate second-row "N unread" chip is gone; the lower row only exists while compacting, and header measurement no longer invalidates when the unread count changes.
+- **Full tool-call details modal** — tapping a standalone tool card or any entry inside an expanded "Ran N commands" group opens a screen-owned details sheet with the complete invocation from canonical arguments, full output/result (unwrapped text plus raw JSON for exit/error fields), status, exit code, timing/notes, selectable monospaced text and Copy invocation/Copy output actions. Running, failed, cancelled and missing-data calls are inspectable with honest placeholders; the inline output preview now has its own labelled Preview/Hide preview control; group headers still expand/collapse. Live updates follow the same scoped call identity, and stale snapshots are labelled.
 - **Attachment menu fixes** — bot chat's `+` card now dismisses when tapping anywhere outside it (transcript/header overlay), when the composer gains focus, or when the draft changes. Group chat's attachment menu is now the same in-place glass card anchored above the composer's `+` button (with matching outside-tap dismissal and draft-change close) instead of a centered system `confirmationDialog`.
 
 ## 0.1.866

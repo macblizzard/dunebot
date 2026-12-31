@@ -125,6 +125,8 @@ struct ConversationScreen: View {
     @State private var showAttachmentMenu = false
     /// The `/help` command opens the full catalogue rather than sending a help request to the host.
     @State private var showingCommandHelp = false
+    /// Tool details modal owned by the screen, never by a reusable transcript cell.
+    @State private var toolDetailsSelection: ToolDetailsSelection?
     @State private var attachmentSource: AttachmentSource?
 
     /// One voice controller per conversation screen: recording, transcription and
@@ -207,6 +209,38 @@ struct ConversationScreen: View {
 
     private func closeAttachmentMenu() {
         showAttachmentMenu = false
+    }
+
+    /// The canonical status of the current published host path: host origin + bot + session +
+    /// exact entry id (+ live call id for running tool rows). Same-named calls elsewhere never match.
+    private func toolDetailsIdentity(for entry: TranscriptEntry) -> ToolDetailsSelection.Identity {
+        ToolDetailsSelection.Identity(
+            origin: app.hostOrigin,
+            botID: model.selectedBotID ?? bot.id,
+            sessionID: model.selectedSessionID,
+            entryID: entry.id,
+            callID: entry.id.hasPrefix("tool-") ? String(entry.id.dropFirst("tool-".count)) : nil)
+    }
+
+    private func openToolDetails(_ entry: TranscriptEntry) {
+        guard entry.role == .tool else { return }
+        route = nil
+        attachmentSource = nil
+        showDrawer = false
+        toolDetailsSelection = ToolDetailsSelection(identity: toolDetailsIdentity(for: entry), entry: entry)
+    }
+
+    /// Resolve the selected call from the live/open transcript only when the same host, bot and
+    /// conversation still own it. A missing entry keeps the last-known snapshot and is labelled.
+    private func resolvedToolEntry(for selection: ToolDetailsSelection) -> TranscriptEntry? {
+        let identity = selection.identity
+        guard identity.origin == app.hostOrigin,
+              identity.botID == (model.selectedBotID ?? bot.id),
+              identity.sessionID == model.selectedSessionID else { return nil }
+        let wanted = identity.entryID
+        if let current = model.visibleTranscript.first(where: { $0.id == wanted }) { return current }
+        if let current = model.visibleLiveTurnEntries.first(where: { $0.id == wanted }) { return current }
+        return model.visibleLiveToolEntries.first(where: { $0.id == wanted })
     }
 
     private var title: String { bot.displayName }
@@ -661,6 +695,17 @@ struct ConversationScreen: View {
             }
             .duneSheetChrome()
         }
+        // Full tool details: one screen-owned modal above reusable table cells. Opening it never
+        // changes expansion state, row heights, selection or scroll position.
+        .sheet(item: $toolDetailsSelection) { selection in
+            let current = resolvedToolEntry(for: selection)
+            let entry = current ?? selection.entry
+            ToolDetailsSheet(entry: entry,
+                             isRunning: model.runningLiveToolIDs.contains(entry.id),
+                             isStale: current == nil,
+                             onDone: { toolDetailsSelection = nil })
+                .duneSheetChrome()
+        }
         .onChange(of: bot.id) { _, _ in
             // A routed sheet belongs to the bot it was opened for; switching bots must not leave
             // the old bot's editor or approval on screen over the new conversation.
@@ -669,6 +714,7 @@ struct ConversationScreen: View {
             showComputer = false
             renameIdentity = nil
             attachmentIdentity = nil
+            toolDetailsSelection = nil
         }
         .onChange(of: app.hostOrigin) { _, _ in
             // Origin changes (including sign-out/re-pair) own the same cleanup: the label alone
@@ -678,6 +724,10 @@ struct ConversationScreen: View {
             showComputer = false
             renameIdentity = nil
             attachmentIdentity = nil
+            toolDetailsSelection = nil
+        }
+        .onChange(of: model.selectedSessionID) { _, _ in
+            toolDetailsSelection = nil
         }
         .confirmationDialog("Replace your current draft?",
                             isPresented: $showReplaceDraftConfirm,
@@ -806,15 +856,11 @@ struct ConversationScreen: View {
                     Haptics.selection()
                     dismiss()
                 } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Tokens.textPrimary)
-                        .frame(width: 44, height: 44)
-                        .duneGlass(Circle(), interactive: true)
-                        .contentShape(Circle())
+                    backButtonLabel
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Back to the bots")
+                .accessibilityLabel(UnreadBackBadge.accessibilityLabel(unreadElsewhere))
+                .accessibilityIdentifier("chatBackButton")
                 .duneFocusQuiet()
 
                 Spacer(minLength: 0)
@@ -867,30 +913,37 @@ struct ConversationScreen: View {
                 searchEarlierControl
             }
 
-            // Only the two facts that are asking to be acted on. The model, the context count and
-            // the latency live in the drawer now: a strip of chips under a floating pill is a bar
-            // with a pill on top of it, which is the thing this replaces.
-            if unreadElsewhere > 0 || model.isCompressing {
+            // Only a live fact that is asking to be acted on. Unread belongs in the back capsule,
+            // not as a second-row chip: removing it leaves no empty row or vertical gap.
+            if model.isCompressing {
                 HStack(spacing: 6) {
-                    if unreadElsewhere > 0 {
-                        Button {
-                            dismiss()
-                        } label: {
-                            StatusChip("\(unreadElsewhere) unread", tone: .success,
-                                       showsDot: true, size: .small)
-                        }
-                        .buttonStyle(.plain)
-                        .duneFocusQuiet()
-                    }
-                    if model.isCompressing {
-                        StatusChip("compacting…", tone: .neutral, showsProgress: true, size: .small)
-                            .accessibilityIdentifier("compactingChip")
-                    }
+                    StatusChip("compacting…", tone: .neutral, showsProgress: true, size: .small)
+                        .accessibilityIdentifier("compactingChip")
                 }
             }
         }
         .padding(.horizontal, 12)
         .padding(.top, 4)
+    }
+
+    /// The back control: a chevron alone at zero, or one glass capsule with the exact unread
+    /// number (capped to 99+ visually) beside it. One control, one touch target, one glass shape.
+    private var backButtonLabel: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 15, weight: .semibold))
+            if let badge = UnreadBackBadge.visible(unreadElsewhere) {
+                Text(badge)
+                    .font(.system(size: 15, weight: .semibold))
+                    .monospacedDigit()
+            }
+        }
+        .foregroundStyle(Tokens.textPrimary)
+        .padding(.horizontal, unreadElsewhere > 0 ? 12 : 0)
+        .frame(minWidth: 44, minHeight: 44)
+        .frame(height: 44)
+        .duneGlass(Capsule(), interactive: true)
+        .contentShape(Capsule())
     }
 
     /// The pill itself: the whole capsule opens the verbs, which is what the ⋯ used to do.
@@ -1245,7 +1298,7 @@ struct ConversationScreen: View {
                                    bottomInset: transcriptBottomInset,
                                    topInset: transcriptTopPadding,
                                    header: AnyView(floatingTop.environmentObject(app)),
-                                   headerLayoutKey: "\(dynamicTypeSize)|\(isSearching)|\(unreadElsewhere > 0)|\(model.isCompressing)|\(ConversationSearch.isActive(searchText) && model.hasEarlierHistory)",
+                                   headerLayoutKey: "\(dynamicTypeSize)|\(isSearching)|\(model.isCompressing)|\(ConversationSearch.isActive(searchText) && model.hasEarlierHistory)",
                                    onEdgeSwipe: {
                                        Haptics.impact()
                                        showDrawer = true
@@ -1443,6 +1496,7 @@ struct ConversationScreen: View {
                     openRoute(.edit)
                 },
                 onExpandApproval: { route = .approval },
+                onOpenToolDetails: { entry in openToolDetails(entry) },
                 onCardState: { rowID, state in
                     chatCardStates[rowID] = state
                 })
