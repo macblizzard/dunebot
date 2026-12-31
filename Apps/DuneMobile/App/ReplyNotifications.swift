@@ -28,6 +28,11 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
 
     /// Set by the shell: tapping a banner opens that bot.
     var onGraphite: ((String) -> Void)?
+    /// Set by the shell: tapping a group-chat banner opens that room.
+    var onOpenRoom: ((String) -> Void)?
+    /// Optional host/bot scope check for notification approval actions. The shell validates this
+    /// against the currently paired host and pending requests before an old action can be applied.
+    var validateApprovalScope: ((String?, String?, String) -> Bool)?
 
     /// Set by the shell: a banner means a reply this device has not drawn yet, so the wire is woken
     /// now instead of on the transport's own backoff clock.
@@ -46,6 +51,7 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
     /// the job without covering the screen with a banner. A newer reply takes its place and counts
     /// the others ("+N"); it leaves by itself after a few seconds unless VoiceOver is running.
     @Published private(set) var peek: ReplyPeekNotice?
+    private var peekNote: ReplyNotification?
     private var peekTask: Task<Void, Never>?
     private let peekDuration: TimeInterval = 4.5
 
@@ -64,6 +70,8 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
         let id: RPCID
         let method: String
         let params: JSONValue
+        let hostID: String?
+        let botID: String?
     }
 
     private static func approvalCategoryObject() -> UNNotificationCategory {
@@ -75,10 +83,10 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
                                       options: [])
     }
 
-    private static func decodeApproval(_ raw: String) -> ServerRequest? {
+    private static func decodeApproval(_ raw: String) -> (request: ServerRequest, hostID: String?, botID: String?)? {
         guard let data = raw.data(using: .utf8),
               let wire = try? JSONDecoder().decode(ApprovalWire.self, from: data) else { return nil }
-        return ServerRequest(id: wire.id, method: wire.method, params: wire.params)
+        return (ServerRequest(id: wire.id, method: wire.method, params: wire.params), wire.hostID, wire.botID)
     }
 
     var isAllowed: Bool {
@@ -135,7 +143,13 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
         content.title = note.botName
         content.body = note.body
         content.sound = .default
-        content.userInfo = ["botID": note.botID]
+        content.threadIdentifier = note.threadIdentifier
+        var info: [String: Any] = ["botID": note.botID,
+                                   "deepLink": note.deepLink,
+                                   "eventID": note.identity]
+        if let hostID = note.hostID { info["hostID"] = hostID }
+        if let roomID = note.roomID { info["roomID"] = roomID }
+        content.userInfo = info
         if let attachment = MobileFaceCache.attachment(for: note.botID) {
             content.attachments = [attachment]
         }
@@ -159,8 +173,9 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
         } else {
             others = 0
         }
-        let notice = ReplyPeekNotice(id: note.identity, botID: note.botID,
+        let notice = ReplyPeekNotice(id: note.identity, botID: note.roomID ?? note.botID,
                                      botName: note.botName, body: note.body, others: others)
+        peekNote = note
         peek = notice
         peekTask?.cancel()
         let hold = UIAccessibility.isVoiceOverRunning ? peekDuration * 2 : peekDuration
@@ -175,11 +190,12 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
 
     /// An approval arrived while the app is not active: post a local notice carrying Approve
     /// Once / Deny. Active app uses the composer dock instead, so no banner is posted here.
-    func postApproval(botID: String, botName: String, request: ServerRequest) {
+    func postApproval(botID: String, botName: String, hostID: String? = nil, request: ServerRequest) {
         guard UIApplication.shared.applicationState != .active else { return }
         let presentation = PendingRequestPresentation(request)
         guard presentation.isApproval else { return }
-        let wire = ApprovalWire(id: request.id, method: request.method, params: request.params)
+        let wire = ApprovalWire(id: request.id, method: request.method, params: request.params,
+                                hostID: hostID, botID: botID)
         guard let data = try? JSONEncoder().encode(wire),
               let raw = String(data: data, encoding: .utf8) else { return }
         let content = UNMutableNotificationContent()
@@ -187,8 +203,10 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
         content.body = presentation.command
         content.sound = .default
         content.categoryIdentifier = Self.approvalCategory
-        content.threadIdentifier = "approval-\(botID)"
-        content.userInfo = ["botID": botID, "requestID": "\(request.id)", "request": raw]
+        content.threadIdentifier = "approval.\(hostID ?? "host").\(botID)"
+        var info: [String: Any] = ["botID": botID, "requestID": "\(request.id)", "request": raw]
+        if let hostID { info["hostID"] = hostID }
+        content.userInfo = info
         let id = "approval-\(request.id)"
         center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { [weak self] error in
             guard let error else { return }
@@ -210,7 +228,11 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
     func openPeek() {
         guard let notice = peek else { return }
         onWake?()
-        onGraphite?(notice.botID)
+        if let roomID = peekNote?.roomID {
+            onOpenRoom?(roomID)
+        } else {
+            onGraphite?(peekNote?.botID ?? notice.botID)
+        }
         dismissPeek()
     }
 
@@ -218,6 +240,7 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
         peekTask?.cancel()
         peekTask = nil
         peek = nil
+        peekNote = nil
     }
 
     /// The app icon's number. Zero clears it; the policy has already clamped the ceiling.
@@ -226,6 +249,36 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
             guard let error else { return }
             ClientLog.note("app badge update failed: \(error.localizedDescription)",
                            level: .warning, category: "notifications")
+        }
+    }
+
+    /// Read-state reconciliation: remove delivered/pending reply alerts for a conversation that
+    /// was actually read (bot id, or `room:<id>`). Approval notices have their own cleanup path.
+    func clearDelivered(for conversationID: String) {
+        guard !conversationID.isEmpty else { return }
+        let roomTarget = conversationID.hasPrefix("room:") ? String(conversationID.dropFirst(5)) : nil
+        let botTarget = roomTarget == nil ? conversationID : nil
+        center.getDeliveredNotifications { notifications in
+            let ids = notifications.compactMap { item -> String? in
+                let info = item.request.content.userInfo
+                if item.request.identifier.hasPrefix("approval-") { return nil }
+                if let roomTarget, (info["roomID"] as? String) == roomTarget { return item.request.identifier }
+                if let botTarget, (info["botID"] as? String) == botTarget,
+                   info["roomID"] == nil { return item.request.identifier }
+                return nil
+            }
+            if !ids.isEmpty { self.center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
+        center.getPendingNotificationRequests { requests in
+            let ids = requests.compactMap { req -> String? in
+                let info = req.content.userInfo
+                if req.identifier.hasPrefix("approval-") { return nil }
+                if let roomTarget, (info["roomID"] as? String) == roomTarget { return req.identifier }
+                if let botTarget, (info["botID"] as? String) == botTarget,
+                   info["roomID"] == nil { return req.identifier }
+                return nil
+            }
+            if !ids.isEmpty { self.center.removePendingNotificationRequests(withIdentifiers: ids) }
         }
     }
 
@@ -250,13 +303,24 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
         let userInfo = response.notification.request.content.userInfo
         let botID = userInfo["botID"] as? String
         let action = response.actionIdentifier
-        let approvalRequest = (userInfo["request"] as? String).flatMap(Self.decodeApproval)
+        let approvalWire = (userInfo["request"] as? String).flatMap(Self.decodeApproval)
+        let approvalHost = approvalWire?.hostID ?? userInfo["hostID"] as? String
         Task { @MainActor in
             // A tapped banner is the strongest evidence there is that the user wants this bot's
             // message now: wake the wire before the screen even opens.
             self.onWake?()
-            if let botID { self.onGraphite?(botID) }
-            if let approvalRequest {
+            if let botID {
+                if let roomID = userInfo["roomID"] as? String { self.onOpenRoom?(roomID) }
+                else { self.onGraphite?(botID) }
+            }
+            if let approvalWire {
+                let approvalRequest = approvalWire.request
+                let scopedHost = approvalWire.hostID ?? userInfo["hostID"] as? String
+                let scopedBot = approvalWire.botID ?? botID
+                if action == Self.approveAction || action == Self.denyAction {
+                    if let validate = self.validateApprovalScope,
+                       !validate(scopedHost, scopedBot, "\(approvalRequest.id)") { return }
+                }
                 if action == Self.approveAction {
                     self.onApprovalAction?(approvalRequest, true)
                 } else if action == Self.denyAction {
@@ -370,8 +434,7 @@ enum ReplyBackgroundRefresh {
             // Only bots with a *mark* can be new: a bot this device has never opened seeds its
             // mark on first sight (the same rule the unread badge follows), so a fresh install
             // does not announce a week of history.
-            var fresh: [ReplyNotification] = []
-            var advanced: [String: Double] = [:]
+            var fresh: [(bot: String, note: ReplyNotification)] = []
             for (bot, preview) in feed.previews {
                 guard !muted.contains(bot) else { continue }
                 // The host preview can be the owner's own newest message. Only a bot answer is a
@@ -380,33 +443,57 @@ enum ReplyBackgroundRefresh {
                 guard let timestamp = preview.timestamp, timestamp > 0 else { continue }
                 guard let mark = readMarks[bot], timestamp > mark else { continue }
                 guard timestamp > (announced[bot] ?? 0) else { continue }
-                advanced[bot] = timestamp
-                fresh.append(ReplyNotification(botID: bot,
-                                               botName: ReplyNotificationPolicy.title(botName: nil, botID: bot),
-                                               body: ReplyNotificationPolicy.body(preview.text),
-                                               badge: badge,
-                                               at: Date(timeIntervalSince1970: timestamp)))
+                fresh.append((bot, ReplyNotification(botID: bot,
+                                                     botName: ReplyNotificationPolicy.title(botName: nil, botID: bot),
+                                                     body: ReplyNotificationPolicy.completionBody(preview.text),
+                                                     badge: badge,
+                                                     at: Date(timeIntervalSince1970: timestamp),
+                                                     hostID: host.host)))
             }
 
             guard !fresh.isEmpty else { return true }
-            let ordered = fresh.sorted { $0.at > $1.at }
-            for note in ordered.prefix(bannersPerRefresh) {
-                post(note, center: center)
+            // Durable ledger separation: a scheduling/provider acknowledgement is required before
+            // the announced mark advances. A denied/failed add leaves the event retryable instead
+            // of permanently consuming the result.
+            let ordered = fresh.sorted { $0.note.at > $1.note.at }
+            var advanced: [String: Double] = [:]
+            var scheduled = 0
+            for entry in ordered.prefix(bannersPerRefresh) {
+                let ok = await post(entry.note, center: center)
+                if ok {
+                    scheduled += 1
+                    advanced[entry.bot] = entry.note.at.timeIntervalSince1970
+                } else {
+                    ClientLog.note("background notification not scheduled for \(entry.bot); will retry",
+                                   level: .warning, category: "notifications")
+                }
+            }
+            if scheduled > 0 {
+                persistNotified(host: host.host, marks: advanced)
             }
             if ordered.count > bannersPerRefresh {
-                let extra = ordered.count - bannersPerRefresh
+                let extras = Array(ordered.dropFirst(bannersPerRefresh))
+                let count = extras.count
                 let summary = UNMutableNotificationContent()
                 summary.title = "Dunebot"
-                summary.body = extra == 1 ? "One more bot replied." : "\(extra) more bots replied."
+                summary.body = count == 1 ? "One more bot replied." : "\(count) more bots replied."
                 summary.sound = .default
-                center.add(UNNotificationRequest(identifier: "summary-\(Int(Date().timeIntervalSince1970))",
-                                                 content: summary,
-                                                 trigger: nil),
-                           withCompletionHandler: nil)
+                summary.threadIdentifier = "dunebot.\(host.host).summary"
+                let summaryID = "summary-\(host.host)-\(Int(Date().timeIntervalSince1970))"
+                let ok = await add(UNNotificationRequest(identifier: summaryID, content: summary, trigger: nil),
+                                   center: center)
+                if ok {
+                    var extraMarks: [String: Double] = [:]
+                    for entry in extras { extraMarks[entry.bot] = entry.note.at.timeIntervalSince1970 }
+                    persistNotified(host: host.host, marks: extraMarks)
+                    scheduled += count
+                } else {
+                    ClientLog.note("background summary notification not scheduled; will retry",
+                                   level: .warning, category: "notifications")
+                }
             }
 
-            persistNotified(host: host.host, marks: advanced)
-            ClientLog.note("background refresh: \(fresh.count) new replies, badge \(badge)",
+            ClientLog.note("background refresh: \(fresh.count) new replies, \(scheduled) scheduled, badge \(badge)",
                            level: .info, category: "notifications")
             return true
         } catch {
@@ -416,18 +503,37 @@ enum ReplyBackgroundRefresh {
         }
     }
 
-    private static func post(_ note: ReplyNotification, center: UNUserNotificationCenter) {
+    private static func add(_ request: UNNotificationRequest,
+                            center: UNUserNotificationCenter) async -> Bool {
+        await withCheckedContinuation { continuation in
+            center.add(request) { error in
+                if let error {
+                    ClientLog.note("background notification add failed: \(error.localizedDescription)",
+                                   level: .warning, category: "notifications")
+                }
+                continuation.resume(returning: error == nil)
+            }
+        }
+    }
+
+    private static func post(_ note: ReplyNotification, center: UNUserNotificationCenter) async -> Bool {
         let content = UNMutableNotificationContent()
         content.title = note.botName
         content.body = note.body
         content.sound = .default
-        content.userInfo = ["botID": note.botID]
+        content.threadIdentifier = note.threadIdentifier
+        var info: [String: Any] = ["botID": note.botID,
+                                   "deepLink": note.deepLink,
+                                   "eventID": note.identity]
+        if let hostID = note.hostID { info["hostID"] = hostID }
+        if let roomID = note.roomID { info["roomID"] = roomID }
+        content.userInfo = info
         // The background sweep cannot render, so it uses the face the last launch cached.
         if let attachment = MobileFaceCache.attachment(for: note.botID) {
             content.attachments = [attachment]
         }
-        center.add(UNNotificationRequest(identifier: note.identity, content: content, trigger: nil),
-                   withCompletionHandler: nil)
+        return await add(UNNotificationRequest(identifier: note.identity, content: content, trigger: nil),
+                         center: center)
     }
 
     // MARK: Stored marks

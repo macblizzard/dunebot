@@ -147,9 +147,14 @@ public struct DuneTurnAttributes: ActivityAttributes {
         /// is the only way an elapsed time stays true without the app pushing an update per second.
         public var startedAt: Date
 
-        /// When the reply landed. `nil` while `.working`, set on the single `.done` update so the
-        /// finished card can say "just now" without a second round trip.
+        /// When the reply landed. `nil` while `.working`, set on the terminal update so the
+        /// finished card freezes its completion time and elapsed duration.
         public var finishedAt: Date?
+
+        /// Terminal outcome as evidence reports it: `completed`, `failed`, `cancelled`,
+        /// `interrupted` or `unknown`. Optional so old/active cards decode unchanged. The phase
+        /// stays the three-value transport fact; this gives finished cards an accurate word.
+        public var terminalOutcome: String?
 
         /// The first line or two of what the bot actually said.
         ///
@@ -239,7 +244,8 @@ public struct DuneTurnAttributes: ActivityAttributes {
                     recent: [String] = [],
                     steps: Int = 0,
                     botState: String = "",
-                    face: Face? = nil) {
+                    face: Face? = nil,
+                    terminalOutcome: String? = nil) {
             self.phase = phase
             self.startedAt = startedAt
             self.finishedAt = finishedAt
@@ -252,6 +258,7 @@ public struct DuneTurnAttributes: ActivityAttributes {
             self.steps = max(0, steps)
             self.botState = Self.state(from: botState, phase: phase)
             self.face = face
+            self.terminalOutcome = terminalOutcome
         }
 
         /// The board's position as the card's own line, or nil when there is no usable progress.
@@ -297,6 +304,19 @@ public struct DuneTurnAttributes: ActivityAttributes {
         ///
         /// Sentence case, one or two short words: it has to be legible in the compact pill, which
         /// is roughly a clock's width and is the whole point of the feature.
+        /// Human word for a terminal outcome; unknown/old cards fall back to the phase word.
+        public var outcomeLabel: String? {
+            guard phase == .done else { return nil }
+            switch terminalOutcome?.lowercased() {
+            case "completed": return "Completed"
+            case "failed": return "Failed"
+            case "cancelled": return "Cancelled"
+            case "interrupted": return "Interrupted"
+            case "unknown": return "Unknown"
+            default: return nil
+            }
+        }
+
         public static func word(_ phase: Phase) -> String {
             switch phase {
             case .working: return BotStateWord.working.label
@@ -363,6 +383,7 @@ public struct DuneTurnAttributes: ActivityAttributes {
         private enum CodingKeys: String, CodingKey {
             case phase, startedAt, finishedAt, replySnippet, requestSnippet, taskStep, taskTotal,
                  step, recent, steps, botState, face
+            case terminalOutcome
         }
 
         // Decoded by hand for one reason: an activity requested by the previous build has no
@@ -397,7 +418,20 @@ public struct DuneTurnAttributes: ActivityAttributes {
             // Absent on every card written before the face moved into the state: those keep the
             // face in the attributes, which `DuneTurnAvatar` falls back to.
             self.face = try container.decodeIfPresent(Face.self, forKey: .face)
+            self.terminalOutcome = try container.decodeIfPresent(String.self, forKey: .terminalOutcome)
         }
+    }
+
+    /// Authoritative routing identity for restoration and deep linking across process restarts.
+    public var hostID: String?
+    public var botID: String?
+    public var sessionID: String?
+    public var turnID: String?
+
+    /// What a tap on the card should open (bot conversation; rooms when routed).
+    public var deepLink: String? {
+        guard let botID, !botID.isEmpty else { return nil }
+        return "dunebot://bot/\(botID)"
     }
 
     /// What the card calls a bot that has no name of its own.
@@ -478,9 +512,18 @@ public struct DuneTurnAttributes: ActivityAttributes {
         }
     }
 
-    public init(botName: String, face: Face? = nil) {
+    public init(botName: String,
+                face: Face? = nil,
+                hostID: String? = nil,
+                botID: String? = nil,
+                sessionID: String? = nil,
+                turnID: String? = nil) {
         self.botName = Self.displayName(botName)
         self.face = face
+        self.hostID = hostID
+        self.botID = botID
+        self.sessionID = sessionID
+        self.turnID = turnID
     }
 
     /// One line, never empty. Public for the same reason `stepLine` is: the coordinator asks the

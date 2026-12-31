@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.870
+
+**iOS + host reliability follow-up.** iOS remains 0.1.870 (870); macOS remains 0.1.848. The host side of completion notifications is on the next `duned` release (`0.11.74`, Barks previews/retries).
+
+- **Readable reply notifications** — local notifications, foreground peeks and host Bark replies use one Markdown-to-readable preview contract (generous 1,200-character body, preserved lists/links/code/Unicode/emoji, labels for attachments and failures, honest no-text fallback) instead of a one-line/140-character teaser. Notification payloads now carry host-scoped thread ids, bot/room deep links (`dunebot://bot/...` / `dunebot://room/...`) and stable event identities.
+- **Retained completion results** — the Live Activity ends a terminal turn with its final outcome (completed/failed/cancelled/interrupted/unknown), reply snippet, elapsed time and `.default` Lock Screen retention instead of `.immediate`; completed cards are preserved across new turns and relaunches, active leftovers become honest `interrupted` results, and stale working cards say updates are unavailable. A lifecycle fence retains completion that races ahead of `Activity.request`, rejects late progress, and coalesces progress snapshots; tapping the card opens the originating conversation.
+- **Completion notifications & read reconciliation** — a completed turn notifies once when the owner is not actively looking at that exact chat (selected chat in a locked/background app still notifies; only active+visible suppresses); group chats use the same rule with group/speaker identity. Foreground/background/read paths share durable dedupe, background marks advance only after a notification add succeeds, read/mark-all clears delivered reply alerts, and notification navigation is queued until pairing/roster restoration. Approval actions are scoped to the current host and pending request.
+- **Host push reliability (`duned 0.11.74`)** — Bark replies carry readable multi-line Markdown-stripped previews at normal urgency (not time-sensitive), the watch watermark advances only after delivery, transient relay failures retry per device with bounded backoff/expiry, throttled replies are not consumed (the final result wins), and live presence replaces blanket human-prompt suppression.
+
 ## 0.1.869
 
 **iOS-only release.** macOS remains at 0.1.848; no Mac build is part of this cut. The published host and web release remains `duned 0.11.72`.

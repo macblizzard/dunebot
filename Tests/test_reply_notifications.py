@@ -38,8 +38,8 @@ class TheDecisionLivesInOnePlace(unittest.TestCase):
                              f"{name} decided whether to notify instead of asking the policy")
 
     def test_the_bot_on_screen_is_excluded(self) -> None:
-        self.assertIn("guard botID != visibleBotID else { markRead(botID, at: date); return }", MODEL)
-        self.assertIn("guard botID != visibleBotID else { return false }", POLICY)
+        self.assertIn("let activelyReading = isAppActive && botID == visibleBotID", MODEL)
+        self.assertIn("if appActive, botID == visibleBotID { return false }", POLICY)
 
     def test_a_reply_is_announced_once(self) -> None:
         # The same message arrives through the previews sweep and, for the open session, a

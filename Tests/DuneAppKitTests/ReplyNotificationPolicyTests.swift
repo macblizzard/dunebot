@@ -63,8 +63,8 @@ final class ReplyNotificationPolicyTests: XCTestCase {
         XCTAssertEqual(ReplyNotificationPolicy.badge(unread: ["cody": 3, "fino": -5]), 3)
     }
 
-    func testBodyIsTheFirstLineOnly() {
-        XCTAssertEqual(ReplyNotificationPolicy.body("Deploy is green\nsecond line"), "Deploy is green")
+    func testBodyKeepsReadableMultipleLines() {
+        XCTAssertEqual(ReplyNotificationPolicy.body("Deploy is green\nsecond line"), "Deploy is green\nsecond line")
     }
 
     func testBodyFallsBackWhenThereIsNothingToSay() {
@@ -78,7 +78,7 @@ final class ReplyNotificationPolicyTests: XCTestCase {
         let clipped = ReplyNotificationPolicy.body(long)
         // The ellipsis is one character on top of the limit; both platforms must agree on where
         // the sentence stops, or the same reply reads differently on the Mac and the phone.
-        XCTAssertEqual(clipped.count, ReplyNotificationPolicy.bodyLimit + 1)
+        XCTAssertEqual(clipped.count, ReplyNotificationPolicy.bodyLimit)
         XCTAssertTrue(clipped.hasSuffix("…"))
     }
 
