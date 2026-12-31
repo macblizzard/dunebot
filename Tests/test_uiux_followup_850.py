@@ -39,6 +39,16 @@ class I01QueueIntegrity(unittest.TestCase):
         self.assertIn("queuedEditedText = target.text", edit)
         self.assertNotIn("lastSendError", edit, "a queue failure never occupies the generic send slot")
 
+    def test_queue_refresh_holds_the_operation_until_reconciliation_finishes(self) -> None:
+        refresh = between(self.MODEL, "public func refreshQueueAction()", "private func reconcileQueue(")
+        before = refresh.split("await reconcileQueue(after: target)")[0]
+        self.assertIn("guard let token = claimQueueOperation(kind: kind, target: target)", before)
+        self.assertIn("defer { endQueueOperation(token: token) }", before)
+        claim = between(self.MODEL, "private func claimQueueOperation(", "private func endQueueOperation(")
+        self.assertIn("guard queueOperationInFlight == nil", claim)
+        self.assertIn("queueOperationInFlight = QueueOperationInFlight(", claim)
+        self.assertIn("busy: model.queueOperationInFlight != nil", self.SCREEN)
+
     def test_edit_and_retry_protect_a_different_draft_before_removal(self) -> None:
         begin = between(self.MODEL, "private func beginQueueOperation(", "private func endQueueOperation(")
         before_claim = begin.split("let token = UUID()")[0]

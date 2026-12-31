@@ -7622,6 +7622,13 @@ public final class AppModel: ObservableObject {
                                 detail: nil, retryLabel: "Retry edit", canRefresh: false, copyText: nil)
             return nil
         }
+        return claimQueueOperation(kind: kind, target: target)
+    }
+
+    // Refresh applies a transcript snapshot, so it must exclude mutations too.
+    // It never deletes a row and does not need the edit draft check.
+    private func claimQueueOperation(kind: QueueActionKind, target: QueueTarget) -> UUID? {
+        guard queueOperationInFlight == nil else { return nil }
         let token = UUID()
         queueOperationInFlight = QueueOperationInFlight(kind: kind, row: target.row,
                                                         entryID: target.entryID, token: token)
@@ -7788,12 +7795,13 @@ public final class AppModel: ObservableObject {
         guard let failure = queueActionFailure, failure.canRefresh,
               let target = lastQueueTarget, let kind = lastQueueKind,
               kind == failure.kind else { return }
-        queueActionFailure = nil
         guard queueTargetIsViewing(target) else { return }
+        guard let token = claimQueueOperation(kind: kind, target: target) else { return }
+        defer { endQueueOperation(token: token) }
         let outcome = await reconcileQueue(after: target)
         publishQueueOutcome(kind: kind, target: target, outcome: outcome,
                             status: nil, sentence: failure.detail,
-                            token: nil, started: nil)
+                            token: token, started: nil)
     }
 
     private func reconcileQueue(after target: QueueTarget) async -> QueueReconcileOutcome {
