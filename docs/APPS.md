@@ -6,7 +6,7 @@ a client that talks only to your own machine.
 
 ## Current published versions
 
-As of 31 Dec 2026, the latest published host and web release is **duned 0.11.74**. Its host image includes **pywinrm** by default for WinRM/PSRP automation of Windows machines, and its Bark delivery fixes give readable multi-line reply previews with delivery-confirmed watermarks and per-device retries. There is no
+As of 2 Jan 2027, the latest published host and web release is **duned 0.11.74**. Its host image includes **pywinrm** by default for WinRM/PSRP automation of Windows machines, and its Bark delivery fixes give readable multi-line reply previews with delivery-confirmed watermarks and per-device retries. There is no
 separate web-app version. The current published **iOS app is 0.1.872 (build 872)**; the current
 published **macOS app is 0.1.848 (build 848)** — this cut was iOS-only, so the Mac build did not
 change. The 0.1.872 iOS cut includes draft/attachment/reply recovery, queue race protection, corrected Atlas attribution, readable notifications and retained completion Live Activities. It preserves the unread count inside one glass back capsule, a full tool-call
