@@ -63,8 +63,8 @@ class TheHeaderControlsSurvive(unittest.TestCase):
 
 
 class ThePublishedReleaseIsNamed(unittest.TestCase):
-    CURRENT_VERSION = "0.1.869"
-    CURRENT_BUILD = "869"
+    CURRENT_VERSION = "0.1.872"
+    CURRENT_BUILD = "872"
     HOST_VERSION = "0.11.74"
 
     def test_the_changelog_names_the_release(self) -> None:
