@@ -56,6 +56,11 @@ on:
         required: false
         type: boolean
         default: false
+      skip_app_build:
+        description: "Run package and repository validation without archiving apps"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   # The event name is part of the group on purpose. Sharing one group with a push meant that pushing any
@@ -156,7 +161,7 @@ jobs:
     # monthly minutes left, so the two macOS jobs are manual until the allowance resets:
     # every build that must be proven is proven on the owner's Mac (0.1.7xx releases), and
     # these two exist as a fallback to be run on purpose from the Actions tab.
-    if: needs.changes.outputs.mac == 'true' && github.event_name == 'workflow_dispatch'
+    if: needs.changes.outputs.mac == 'true' && github.event_name == 'workflow_dispatch' && !inputs.skip_app_build
     # The 844 run completed the archives and all five UI cases but was cancelled at 75 minutes.
     # Keep a finite allowance for the UI evidence and final result upload, rather than skipping tests.
     timeout-minutes: 100

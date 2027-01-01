@@ -26,18 +26,18 @@ final class SendRecoveryTests: XCTestCase {
         let original = file("original.txt")
         let next = file("next.txt")
         model.draft = "original text"
-        model.pendingAttachments = [original]
+        model.addPendingAttachment(name: original.name, data: original.data, isImage: false)
         model.replyTarget = .init(id: "old", author: "assistant", snippet: "quoted text")
         model.sendAttachmentUploader = { file, bot in self.uploaded(file, bot: bot) }
         model.sendTurnWriter = { _, _ in
             await Task.yield()
             model.draft = "new text"
-            model.pendingAttachments.append(next)
+            model.addPendingAttachment(name: next.name, data: next.data, isImage: false)
             throw URLError(.notConnectedToInternet)
         }
         await model.send()
         XCTAssertEqual(model.draft, "original text\n\nnew text")
-        XCTAssertEqual(model.pendingAttachments, [original, next])
+        XCTAssertEqual(model.pendingAttachments.map(\.name), [original.name, next.name])
         XCTAssertEqual(model.replyTarget?.id, "old")
         XCTAssertFalse(model.runningSessions.contains("s1"))
         XCTAssertFalse(model.isStreaming)
@@ -65,14 +65,14 @@ final class SendRecoveryTests: XCTestCase {
         let original = file("original.txt")
         let next = file("next.txt")
         model.draft = "first"
-        model.pendingAttachments = [original]
+        model.addPendingAttachment(name: original.name, data: original.data, isImage: false)
         model.replyTarget = .init(id: "old", author: "assistant", snippet: "old quote")
         var uploads: [String] = []
         var sends: [String] = []
         model.sendAttachmentUploader = { attachment, bot in
             await Task.yield()
             uploads.append(attachment.name)
-            model.pendingAttachments.append(next)
+            model.addPendingAttachment(name: next.name, data: next.data, isImage: false)
             model.replyTarget = .init(id: "next", author: "assistant", snippet: "next quote")
             model.draft = "second"
             return self.uploaded(attachment, bot: bot)
@@ -81,7 +81,7 @@ final class SendRecoveryTests: XCTestCase {
         await model.send()
         XCTAssertEqual(uploads, ["original.txt"])
         XCTAssertEqual(sends, ["> old quote\n\n@file:original.txt\n\nfirst"])
-        XCTAssertEqual(model.pendingAttachments, [next])
+        XCTAssertEqual(model.pendingAttachments.map(\.name), [next.name])
         XCTAssertEqual(model.replyTarget?.id, "next")
         XCTAssertEqual(model.draft, "second")
         await model.stop()
@@ -92,17 +92,17 @@ final class SendRecoveryTests: XCTestCase {
         let original = file("original.txt")
         let next = file("next.txt")
         model.draft = "first"
-        model.pendingAttachments = [original]
+        model.addPendingAttachment(name: original.name, data: original.data, isImage: false)
         model.sendAttachmentUploader = { _, _ in
             await Task.yield()
             model.draft = "second"
-            model.pendingAttachments.append(next)
+            model.addPendingAttachment(name: next.name, data: next.data, isImage: false)
             throw URLError(.networkConnectionLost)
         }
         model.sendTurnWriter = { _, _ in XCTFail("upload failure must not send") }
         await model.send()
         XCTAssertEqual(model.draft, "first\n\nsecond")
-        XCTAssertEqual(model.pendingAttachments, [original, next])
+        XCTAssertEqual(model.pendingAttachments.map(\.name), [original.name, next.name])
         XCTAssertTrue(model.transcript.isEmpty)
         await model.stop()
     }
@@ -110,7 +110,9 @@ final class SendRecoveryTests: XCTestCase {
     func testSwitchDuringUploadCannotSubmitToAnotherChat() async {
         let model = model()
         model.draft = "for assistant"
-        model.pendingAttachments = [file("one.txt"), file("two.txt")]
+        for attachment in [file("one.txt"), file("two.txt")] {
+            model.addPendingAttachment(name: attachment.name, data: attachment.data, isImage: false)
+        }
         var uploads = 0
         model.sendAttachmentUploader = { attachment, bot in
             await Task.yield()
