@@ -39,5 +39,15 @@ class ComposerDraftIsolation(unittest.TestCase):
             self.assertNotIn("$model.draft", source, name)
 
 
+    def test_upload_does_not_consume_a_later_reply(self) -> None:
+        send = APP.split("public func send() async {", 1)[1].split("var outgoing =", 1)
+        before = send[0].split("try await events.upload", 1)[0]
+        quote = send[1].split("let isMidTurn", 1)[0]
+        self.assertIn("let outgoingReply = replyTarget", before)
+        self.assertIn("if let reply = outgoingReply {", quote)
+        self.assertIn("if replyTarget == reply { replyTarget = nil }", quote)
+        self.assertNotIn("if let reply = replyTarget", quote)
+
+
 if __name__ == "__main__":
     unittest.main()

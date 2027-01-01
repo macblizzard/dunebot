@@ -4116,6 +4116,8 @@ public final class AppModel: ObservableObject {
                 return
             }
         }
+        // A reply selected during upload belongs to the next message.
+        let outgoingReply = replyTarget
         let attachedNames = pendingAttachments.map(\.name)
         // The bubble draws what was sent: the host's transcript carries no attachment metadata, so
         // this list is the only thing that can put a picture in the chat.
@@ -4166,13 +4168,13 @@ public final class AppModel: ObservableObject {
             : (refs.isEmpty ? text : refs.joined(separator: "\n") + "\n\n" + text)
 
         // A reply quotes what it answers, in the form every markdown reader knows.
-        if let reply = replyTarget {
+        if let reply = outgoingReply {
             let quoted = reply.snippet
                 .split(separator: "\n", omittingEmptySubsequences: false)
                 .map { "> \($0)" }
                 .joined(separator: "\n")
             outgoing = "\(quoted)\n\n" + outgoing
-            replyTarget = nil
+            if replyTarget == reply { replyTarget = nil }
         }
 
         // A message typed while a turn is running goes to the host as a mid-turn prompt: its busy
