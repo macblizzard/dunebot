@@ -174,21 +174,26 @@ public struct BotMessageLabel: Hashable, Sendable {
         let target = String(rest[rest.startIndex..<colon.lowerBound])
         let body = String(rest[colon.upperBound...])
 
-        var senderLabel = sender
+        // Only the host's historical Assistant stamp is an envelope. Ordinary assistant prose
+        // often contains arrows (disk usage, migrations, pipelines) and colons; treating those as
+        // participant delimiters invents a sender and strips the start of the bot's real reply.
+        let senderLabel = "Assistant"
         var senderProfile: String?
-        if let open = sender.firstIndex(of: "("),
-           let close = sender.lastIndex(of: ")"), open < close {
-            let inside = String(sender[sender.index(after: open)..<close])
-            let name = String(sender[sender.startIndex..<open]).trimmingCharacters(in: .whitespaces)
-            // A profile id is the CLI's shape: lowercase, digits, dashes and underscores.
-            if !inside.isEmpty, !name.isEmpty,
-               inside.allSatisfy({ $0.isLowercase || $0.isNumber || $0 == "-" || $0 == "_" }) {
-                senderProfile = inside
-                senderLabel = name
-            }
+        if sender == "Assistant" {
+            // Old transcripts without a profile still use this exact, anchored sender stamp.
+        } else if sender.hasPrefix("Assistant ("), sender.hasSuffix(")") {
+            let inside = String(sender.dropFirst("Assistant (".count).dropLast())
+            // Match the host profile-id alphabet, not arbitrary display text or a partial header.
+            guard !inside.isEmpty,
+                  inside.allSatisfy({ $0.isASCII &&
+                      ($0.isLowercase || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
+            senderProfile = inside
+        } else {
+            return nil
         }
         let trimmedTarget = target.trimmingCharacters(in: .whitespaces)
-        guard !senderLabel.isEmpty, !trimmedTarget.isEmpty, !body.isEmpty else { return nil }
+        guard !trimmedTarget.isEmpty, !body.isEmpty,
+              !target.contains(where: { $0.isNewline }) else { return nil }
         return BotMessageLabel(senderLabel: senderLabel,
                                senderProfile: senderProfile,
                                targetLabel: trimmedTarget,

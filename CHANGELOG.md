@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.871 (debug)
+
+- **Atlas replies retain their sender** — legacy bot-to-bot parsing now accepts only an anchored historical `Assistant` relay header. Ordinary replies with arrows and colons, such as disk-cleanup summaries, remain normal assistant bubbles with their full text. Genuine structured bot messages and explicit relay stamps retain their attribution. Includes regression coverage for prose, malformed headers, valid historical labels and structured exchanges.
+
 ## 0.1.870
 
 **iOS + host reliability follow-up.** iOS remains 0.1.870 (870); macOS remains 0.1.848. The host side of completion notifications is on the next `duned` release (`0.11.74`, Barks previews/retries).
