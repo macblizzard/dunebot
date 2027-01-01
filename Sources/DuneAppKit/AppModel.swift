@@ -5124,8 +5124,9 @@ public final class AppModel: ObservableObject {
     public func confirmCancelAndSend() async {
         guard let offer = steerOffer else { return }
         steerOffer = nil
+        let epoch = navigationEpoch
         guard let bot = selectedBotID, let events = botEvents else {
-            draft = offer.text
+            draft = draft.isEmpty ? offer.text : offer.text + "\n\n" + draft
             return
         }
         do {
@@ -5139,6 +5140,13 @@ public final class AppModel: ObservableObject {
         while isStreaming && waited < 40 {
             try? await Task.sleep(nanoseconds: 50_000_000)
             waited += 1
+        }
+        guard navigationOwns(epoch, bot: bot) else { return }
+        // The composer stays editable while cancellation settles.
+        guard draft.isEmpty, pendingAttachments.isEmpty else {
+            draft = draft.isEmpty ? offer.text : offer.text + "\n\n" + draft
+            lastSendError = "Your draft changed. Nothing was sent. Review it and send again."
+            return
         }
         guard !isStreaming else {
             // The cancel was accepted but the turn has not left the screen yet. Sending now would be
