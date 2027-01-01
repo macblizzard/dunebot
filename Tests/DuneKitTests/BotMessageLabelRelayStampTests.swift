@@ -73,8 +73,8 @@ final class BotMessageLabelRelayStampTests: XCTestCase {
 
     func testCleanupSummaryIsAtlasProseNotAForwardedMessage() {
         let text = """
-        Cleaned hermes: `/` went from **94G → 79G** (15G reclaimed).
-        Services: hermes-gateway and dune-live healthy. Left Cody's state.db untouched.
+        Cleaned lab-host: `/` went from **94G → 79G** (15G reclaimed).
+        Services: lab-host-gateway and dune-live healthy. Left Cody's state.db untouched.
         """
         XCTAssertNil(BotMessageLabel.parse(text),
                      "an arrow and later colon must not invent a sender from reply content")
