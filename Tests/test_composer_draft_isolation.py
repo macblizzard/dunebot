@@ -9,6 +9,13 @@ PHONE = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
 
 
 class ComposerDraftIsolation(unittest.TestCase):
+    def test_upload_keeps_files_added_while_waiting(self) -> None:
+        send = APP.split("public func send() async {", 1)[1]
+        upload = send.split("var refs: [String] = []", 1)[1].split("} catch", 1)[0]
+        self.assertNotIn("pendingAttachments = []", upload)
+        self.assertLess(upload.index("try await events.upload"), upload.index("uploadedIDs.insert(attachment.id)"))
+        self.assertIn("pendingAttachments.removeAll { uploadedIDs.contains($0.id) }", upload)
+
     def test_busy_retry_leaves_the_next_draft_alone(self) -> None:
         send = APP.split("public func send() async {", 1)[1]
         before, after = send.split("try await submitTurn(sid: sid, text: outgoing)", 1)

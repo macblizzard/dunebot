@@ -4138,6 +4138,7 @@ public final class AppModel: ObservableObject {
             // profile folders and answers with the `@image:`/`@file:` line the daemon parses
             // (`harness/images.rs`).
             do {
+                var uploadedIDs = Set<UUID>()
                 for attachment in pendingAttachments {
                     guard let events = botEvents, let bot = selectedBotID else {
                         throw BotEventsError.notHarnessBacked
@@ -4146,13 +4147,15 @@ public final class AppModel: ObservableObject {
                                                            data: attachment.data,
                                                            isImage: attachment.isImage)
                     refs.append(uploaded.reference)
+                    uploadedIDs.insert(attachment.id)
                     // Cached under the reference the transcript will quote back, so a relaunch
                     // draws the picture without a second round trip.
                     let location = AttachmentLocation.reference(profile: bot,
                                                                 path: uploaded.relativePath)
                     AttachmentImageStore.save(attachment.data, as: location.cacheKey)
                 }
-                pendingAttachments = []
+                // A picker can add files for the next message while upload awaits the host.
+                pendingAttachments.removeAll { uploadedIDs.contains($0.id) }
             } catch {
                 lastSendError = error.localizedDescription
                 ClientLog.note("send with attachments failed: \(error.localizedDescription)",
