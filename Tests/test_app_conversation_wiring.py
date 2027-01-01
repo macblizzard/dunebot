@@ -297,12 +297,12 @@ class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
         self.assertIn("if Self.isSteerUnsupported(error) {", steer)
         self.assertIn("steerOffer = SteerOffer(turnID: turnID, text: text)", steer)
         # Every other refusal still puts the words back where they were.
-        self.assertIn("draft = text", steer)
+        self.assertIn("recoverCorrection()", steer)
         self.assertIn("lastSendError = why", steer)
 
     def test_declining_keeps_the_text(self) -> None:
         decline = body(MODEL_SRC, "public func declineSteer()", "\n    }")
-        self.assertIn("draft = offer.text", decline)
+        self.assertIn(r'draft = draft.isEmpty ? offer.text : offer.text + "\n\n" + draft', decline)
 
     def test_both_shells_draw_only_the_fallback_and_both_its_answers(self) -> None:
         for path in (MAC_BAR, PHONE_CHAT):

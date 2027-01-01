@@ -182,8 +182,9 @@ class TheFaceIsResolvedNotSnapshotted(unittest.TestCase):
         self.assertIn("public var face: Face?", ATTRIBUTES)
         self.assertIn("public var definition: String?", ATTRIBUTES)
         # Static, not per update: a turn belongs to one bot, so the face is written at `request`.
-        self.assertIn("let attributes = DuneTurnAttributes(botName: name, face: face(for: turn.botID))",
-                      COORDINATOR)
+        self.assertIn("let attributes = DuneTurnAttributes(botName: name,", COORDINATOR)
+        self.assertIn("botID: turn.botID,", COORDINATOR)
+        self.assertIn("hostID: model?.hostName,", COORDINATOR)
         self.assertIn("stored.avatar?.definitionJSON()", COORDINATOR)
         self.assertIn("stored.avatar?.material.rawValue", COORDINATOR)
 
@@ -264,7 +265,8 @@ class TheCardWearsTheBotsState(unittest.TestCase):
         # pose differs — so the state is part of what decides a push.
         progress = piece(COORDINATOR, "private func progress()")
         self.assertIn("let state = botStateLine(for: representedBotID)", progress)
-        self.assertIn("state != lastState", progress)
+        self.assertIn("guard newState != lastDesiredState else { return }", progress)
+        self.assertIn("botState: state,", progress)
 
     def test_an_old_card_still_draws_its_face(self) -> None:
         # A card requested by the previous build carries no `botState` and no `face`: the decoder
@@ -303,9 +305,9 @@ class TheCardsContentAndTheActivitySurvive(unittest.TestCase):
         self.assertNotIn("DuneTurnMark(phase: context.state.phase, size: 15)", WIDGET)
 
     def test_the_animation_still_respects_reduce_motion_while_n03_ends_terminally(self) -> None:
-        # N03 ends the card on a confirmed terminal turn with immediate dismissal; the widget's
-        # animation still pauses to a still frame under Reduce Motion.
-        self.assertIn("dismissalPolicy: .immediate", code(COORDINATOR))
+        # The card ends terminally with default Lock Screen retention; the widget's animation
+        # still pauses to a still frame under Reduce Motion.
+        self.assertIn("dismissalPolicy: .default", code(COORDINATOR))
         self.assertIn("paused: still", FACE)
         # …and the paused branch is a *still frame of the same pose*, not a different drawing.
         pose = piece(FACE, "private func pose(at date: Date)")

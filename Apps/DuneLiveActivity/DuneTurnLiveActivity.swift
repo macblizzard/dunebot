@@ -87,6 +87,8 @@ struct DuneTurnLiveActivity: Widget {
                 // Match the reference's black lock-screen card in both light and dark appearance.
                 .activityBackgroundTint(Color.black)
                 .activitySystemActionForegroundColor(DuneTurnAccent.amber)
+                // A tap on the retained card opens the exact conversation that produced it.
+                .widgetURL(context.attributes.deepLink.flatMap { URL(string: $0) })
         } dynamicIsland: { context in
             DynamicIsland {
                 // Leading: the bot's own face, so the island says *which* bot before it says
@@ -221,7 +223,7 @@ private struct DuneTurnCardStatus: View {
     let isStale: Bool
 
     var body: some View {
-        let word = DuneTurnAttributes.ContentState.word(state.phase)
+        let word = state.outcomeLabel ?? DuneTurnAttributes.ContentState.word(state.phase)
         HStack(spacing: 5) {
             Image(systemName: symbol)
                 .font(.caption2)
@@ -269,8 +271,8 @@ private struct DuneTurnCardStatus: View {
     }
 
     private var accessibilityLine: String {
-        if isStale { return "Still waiting on \(botName)" }
-        let word = DuneTurnAttributes.ContentState.word(state.phase)
+        if isStale { return "Updates unavailable; open to refresh." }
+        let word = state.outcomeLabel ?? DuneTurnAttributes.ContentState.word(state.phase)
         let step = state.step == word ? "" : ", \(state.step)"
         return "\(word)\(step)"
     }
@@ -584,8 +586,8 @@ private struct DuneTurnStatusLine: View {
     /// `step == word` is the floor rather than a real step (only a card from a build with no `step`
     /// decodes to it), and printing "Working · Working" would be worse than saying it once.
     private var line: String {
-        let word = DuneTurnAttributes.ContentState.word(state.phase)
-        if isStale { return "Still waiting on \(botName)" }
+        let word = state.outcomeLabel ?? DuneTurnAttributes.ContentState.word(state.phase)
+        if isStale { return "Updates unavailable; open to refresh." }
         let step = state.step
         let doing = (step.isEmpty || step == word) ? "" : step
         guard leadsWithWord else { return doing.isEmpty ? word : doing }
@@ -739,9 +741,9 @@ private struct DuneTurnLockScreen: View {
         let request = state.requestSnippet.isEmpty ? "" : " Request: \(state.requestSnippet)."
         let progress = state.taskProgressText.map { " \($0)." } ?? ""
         if isStale {
-            return "Dunebot. Still waiting on \(botName).\(request)\(progress)"
+            return "Dunebot. Updates unavailable; open to refresh.\(request)\(progress)"
         }
-        let word = DuneTurnAttributes.ContentState.word(state.phase)
+        let word = state.outcomeLabel ?? DuneTurnAttributes.ContentState.word(state.phase)
         switch state.phase {
         case .done:
             return "Dunebot. \(word). \(botName): \(state.step).\(request)\(progress)\(said)"

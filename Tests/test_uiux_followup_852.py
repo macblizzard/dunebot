@@ -86,7 +86,7 @@ class N02UnreadConsistency(unittest.TestCase):
 
 class N03TerminalLiveActivity(unittest.TestCase):
     def test_model_emits_each_authoritative_terminal_outcome(self) -> None:
-        self.assertIn("endLiveActivityTurn(.completed)", MODEL)
+        self.assertIn("endLiveActivityTurn(.completed, replyText: finalText)", MODEL)
         self.assertIn("endLiveActivityTurn(.failed)", MODEL)
         self.assertIn("endLiveActivityTurn(.cancelled)", MODEL)
         self.assertIn("beginLiveActivityTurn()", between(MODEL, "private func beginLiveTurn() {", "Where this turn's rows begin"))
@@ -106,24 +106,27 @@ class N03TerminalLiveActivity(unittest.TestCase):
                      "test_selection_clear_is_silent_without_a_fake_terminal"):
             self.assertIn(name, swift_tests)
 
-    def test_coordinator_ends_immediately_and_fences_stale_writes(self) -> None:
-        sweep = between(COORD, "func retireLeftovers() {", "/// End the represented card")
-        self.assertIn("await leftover.end(content, dismissalPolicy: .immediate)", sweep)
-        finish = between(COORD, "private func finish(_ done: CompletedLiveTurn) {", "/// The word a finished turn ends on.")
+    def test_coordinator_retains_terminal_cards_and_fences_stale_writes(self) -> None:
+        sweep = between(COORD, "func retireLeftovers() {", "/// Serialise every ActivityKit mutation")
+        self.assertIn("await leftover.end(content, dismissalPolicy: .default)", sweep)
+        self.assertIn("phase != .done", sweep)
+        finish = between(COORD, "private func finish(_ done: CompletedLiveTurn) {", "static var doneWords")
         self.assertIn("guard done.id == representedTurnID else { return }", finish)
         self.assertIn("let id = card.id", finish)
-        self.assertIn("await card.end(content, dismissalPolicy: .immediate)", finish)
-        push = between(COORD, "private func push(", "MARK: Turn transitions")
+        self.assertIn("await card.end(content, dismissalPolicy: .default)", finish)
+        self.assertIn("pendingTerminal = content", finish)
+        push = between(COORD, "private func push(", "// MARK: Turn transitions")
         self.assertIn("guard self.representedTurnID == turn, self.activity?.id == id else { return }", push)
+        self.assertIn("guard self.terminalTurnID != turn else { return }", push)
         self.assertIn("enqueue {", COORD)
-        self.assertIn("self.abandonForSelectionChange()", COORD)
+        self.assertNotIn("abandonForSelectionChange", COORD)
+        self.assertNotIn("dismissalPolicy: .immediate", COORD)
         self.assertNotIn("dismissalPolicy: .after", COORD)
         self.assertEqual(COORD.count("Activity.request("), 1)
         # No card writes on scene/background hooks; approval keeps the turn active.
         for forbidden in ("scenePhase", "didEnterBackground", "willResignActive"):
             self.assertNotIn(forbidden, COORD)
         self.assertIn("hasPendingRequests ? .needsYou : .working", COORD)
-
 
 class R01QueueStaleFences(unittest.TestCase):
     def test_reconcile_and_failure_are_fenced_to_the_current_route(self) -> None:

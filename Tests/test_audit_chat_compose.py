@@ -87,13 +87,13 @@ class SendDoubleFireTests(unittest.TestCase):
         self.assertLess(claim, first_await,
                         "a second Send during the first round-trip re-enters while "
                         "`sending` is still false")
-        self.assertIn("defer { sending = false }", send_body)
+        self.assertIn("if sendOperationID == sendOperation {", send_body)
 
     def test_every_exit_path_is_covered_by_the_defer(self) -> None:
         send_body = body(APP, "public func send() async {", "private func submitTurn")
         self.assertEqual(send_body.count("sending = true"), 1)
         self.assertEqual(send_body.count("sending = false"), 1)
-        self.assertLess(send_body.index("defer { sending = false }"),
+        self.assertLess(send_body.index("if sendOperationID == sendOperation {"),
                         send_body.index("if isStreaming"))
 
 

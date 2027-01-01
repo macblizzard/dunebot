@@ -36,8 +36,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// How often the host looks for new replies. Ten seconds is the point where a banner still feels
@@ -53,9 +54,12 @@ pub const MIN_PUSH_SECONDS: f64 = 30.0;
 /// silence that bot forever.
 const PRESENCE_SECONDS: f64 = 120.0;
 
-/// A banner body is a notification, not a message.
-const MAX_BODY_CHARS: usize = 140;
+/// A banner body carries a generous readable preview; the phone performs final layout/truncation.
+const MAX_BODY_CHARS: usize = 1200;
 const MAX_TITLE_CHARS: usize = 120;
+/// Ordinary reply notifications are not time-sensitive by default; Focus can hold them back.
+const REPLY_LEVEL: &str = "active";
+const NO_REPLY_FALLBACK: &str = "Task finished without a text reply.";
 
 /// Bark accepts a whole notification as JSON; a URL bigger than this is a mistake, not a note.
 const MAX_URL_CHARS: usize = 512;
@@ -184,12 +188,14 @@ async fn send(
     group: &str,
     url: &str,
     icon: &str,
+    level: &str,
 ) -> Result<(), String> {
     let mut payload = json!({
         "title": clip(title, MAX_TITLE_CHARS),
         "body": clip(body, MAX_BODY_CHARS),
-        // A bot's reply is the reason the phone is buzzing; a Focus mode may still hold it back.
-        "level": "timeSensitive",
+        // Ordinary completion notifications stay normal urgency; Focus/mute settings remain
+        // authoritative instead of every reply bypassing them as time-sensitive.
+        "level": level,
     });
     if !group.is_empty() {
         payload["group"] = json!(group);
@@ -291,6 +297,7 @@ pub async fn test(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Result
         "dune",
         "dunebot://bot",
         "",
+        "active",
     )
     .await
     {
@@ -307,70 +314,187 @@ pub async fn test(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Result
 
 // ---- delivery on activity --------------------------------------------------------------
 
+/// In-memory per-device retry state for failed Bark deliveries. The watch watermark is not
+/// advanced until every considered device accepted (or bounded retries/expiry give up), so one
+/// phone's failure cannot consume another phone's pending result.
+#[derive(Clone)]
+struct PendingNotice {
+    at: f64,
+    title: String,
+    body: String,
+    group: String,
+    url: String,
+    icon: String,
+    pending_devices: Vec<String>,
+    attempts: u32,
+    next_at: f64,
+    created_at: f64,
+}
+
+const MAX_RETRY_ATTEMPTS: u32 = 6;
+const RETRY_EXPIRY_SECONDS: f64 = 15.0 * 60.0;
+
+fn pending_notices() -> &'static Mutex<HashMap<String, PendingNotice>> {
+    static PENDING: OnceLock<Mutex<HashMap<String, PendingNotice>>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Bounded exponential backoff with a small deterministic jitter component.
+fn retry_delay(attempts: u32) -> f64 {
+    let exponent = attempts.saturating_sub(1).min(4);
+    let base = 10.0 * (1u64 << exponent) as f64; // 10, 20, 40, 80, 160s
+    let jitter = (attempts as f64 * 1.7) % 5.0;
+    base.min(300.0) + jitter
+}
+
 /// One banner for one bot's newest message, if the guards allow it.
 ///
-/// `at` is the message's own timestamp; `st.watch.last_at` is the previous one. Order of the guards
-/// matters: a repeated or older message costs nothing, a throttled one is consumed silently, a
-/// reply to the owner's own prompt is not news, and only then is a request made.
+/// Watermark semantics: the watch mark moves only after every considered device accepted the
+/// banner (or the notification is legitimately suppressed because a device is actively reading
+/// that bot). A transient relay failure keeps the mark and schedules per-device bounded retries.
+/// A message inside the throttle window is not consumed: the watcher re-reads the newest reply,
+/// so the final result eventually wins instead of being dropped by a blanket throttle.
 pub async fn announce(st: &AppState, profile: &str, text: &str, at: f64) {
+    let now = crate::pairing::now();
+
+    // Handle an existing per-device retry first. A newer reply supersedes the old pending alert
+    // so the owner sees the final result rather than a stale intermediate one.
+    let pending = pending_notices()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(profile)
+        .cloned();
+    if let Some(mut pending) = pending {
+        if at > pending.at + 0.001 {
+            pending_notices()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(profile);
+        } else {
+            if now < pending.next_at {
+                return;
+            }
+            if now - pending.created_at > RETRY_EXPIRY_SECONDS || pending.attempts >= MAX_RETRY_ATTEMPTS {
+                pending_notices()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(profile);
+                st.store.set_push_watch(profile, pending.at);
+                eprintln!("push: {profile} retry expired after {} attempts; mark advanced", pending.attempts);
+                return;
+            }
+            let targets = st.store.push_targets();
+            let mut still_pending = Vec::new();
+            for device_id in &pending.pending_devices {
+                let Some(target) = targets.iter().find(|t| &t.device_id == device_id) else {
+                    continue;
+                };
+                if target.preset_bot.as_deref() == Some(profile)
+                    && now - target.updated_at < PRESENCE_SECONDS
+                {
+                    continue; // device is actively reading this exact bot
+                }
+                match send(&target.endpoint, &target.key, &pending.title, &pending.body,
+                           &pending.group, &pending.url, &pending.icon, REPLY_LEVEL).await
+                {
+                    Ok(()) => {}
+                    Err(reason) => {
+                        eprintln!("push: {profile} retry {} for device {} refused: {reason}",
+                                  target.provider, short(&target.device_id));
+                        still_pending.push(target.device_id.clone());
+                    }
+                }
+            }
+            if still_pending.is_empty() {
+                pending_notices()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(profile);
+                st.store.set_push_watch(profile, pending.at);
+                eprintln!("push: {profile} retry delivered to all pending devices");
+            } else {
+                pending.pending_devices = still_pending;
+                pending.attempts += 1;
+                pending.next_at = now + retry_delay(pending.attempts);
+                pending_notices()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(profile.to_string(), pending);
+            }
+            return;
+        }
+    }
+
     if let Some(previous) = st.store.push_watch(profile) {
         if at <= previous {
             return;
         }
         if at - previous < MIN_PUSH_SECONDS {
-            // Still move the mark: the message is *considered*, so it cannot surface as a late
-            // banner once the interval has passed.
-            st.store.set_push_watch(profile, at);
-            eprintln!("push: {profile} throttled ({}s since the last banner)", (at - previous) as i64);
+            // Do not advance the mark: this message is within the throttle window, and the
+            // watcher will re-read the newest reply when the window opens so the final result
+            // is not permanently consumed.
+            eprintln!("push: {profile} throttled ({}s since the last banner); keeping mark for retry",
+                      (at - previous) as i64);
             return;
         }
     }
 
-    // A reply to something the owner just asked is not news — they are watching for it.
-    if let Some((_at, source)) = st.store.push_prompt(profile) {
-        if source == "human" {
-            st.store.set_push_watch(profile, at);
-            return;
-        }
-    }
-
+    // No blanket human-prompt suppression: whether the owner is reading is represented by the
+    // live per-device presence claim below (fresh only while that app is on screen in that chat).
     let targets = st.store.push_targets();
     if targets.is_empty() {
         st.store.set_push_watch(profile, at);
         return;
     }
 
-    let body = plain(text);
-    if body.is_empty() {
-        st.store.set_push_watch(profile, at);
-        return;
-    }
+    let readable = plain(text);
+    let body = if readable.is_empty() { NO_REPLY_FALLBACK.to_string() } else { readable };
     let icon = icon_url(st, profile);
     let title = capitalize(profile);
     let url = format!("dunebot://bot/{profile}");
-    let now = crate::pairing::now();
 
     let mut delivered = 0usize;
     let mut considered = 0usize;
+    let mut failed_devices: Vec<String> = Vec::new();
     for target in &targets {
         // The bot this device is reading is not news to it — while that claim is fresh.
         if target.preset_bot.as_deref() == Some(profile)
-            && now - target.updated_at < PRESENCE_SECONDS
+            && crate::pairing::now() - target.updated_at < PRESENCE_SECONDS
         {
             continue;
         }
         considered += 1;
-        match send(&target.endpoint, &target.key, &title, &body, profile, &url, &icon).await {
+        match send(&target.endpoint, &target.key, &title, &body, profile, &url, &icon, REPLY_LEVEL).await {
             Ok(()) => delivered += 1,
-            Err(reason) => eprintln!(
-                "push: {profile} relay {} for device {} refused: {reason}",
-                target.provider,
-                short(&target.device_id)
-            ),
+            Err(reason) => {
+                eprintln!("push: {profile} relay {} for device {} refused: {reason}",
+                          target.provider, short(&target.device_id));
+                failed_devices.push(target.device_id.clone());
+            }
         }
     }
-    st.store.set_push_watch(profile, at);
-    eprintln!("push: {profile} delivered={delivered}/{considered}");
+    if failed_devices.is_empty() {
+        st.store.set_push_watch(profile, at);
+        eprintln!("push: {profile} delivered={delivered}/{considered}");
+    } else {
+        let pending = PendingNotice {
+            at,
+            title,
+            body,
+            group: profile.to_string(),
+            url,
+            icon,
+            pending_devices: failed_devices,
+            attempts: 1,
+            next_at: now + retry_delay(1),
+            created_at: now,
+        };
+        pending_notices()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(profile.to_string(), pending);
+        eprintln!("push: {profile} delivered={delivered}/{considered}; watermark held for retry");
+    }
 }
 
 /// The bot's own face, when the host has a public name and the app uploaded one. Empty means no
@@ -494,39 +618,152 @@ fn newest_reply(db: &std::path::Path, pointer: Option<String>) -> Option<(String
     query(None)
 }
 
-// ---- text -----------------------------------------------------------------------------
+// ---- text ------------------------------------------------------------------------------
 
+/// Bounded text with one trailing ellipsis when cut; character-based so Unicode/emoji survive.
 fn clip(text: &str, limit: usize) -> String {
-    let clipped: String = text.chars().take(limit).collect();
-    clipped
+    let bound = limit.max(1);
+    if text.chars().count() <= bound {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(bound - 1).collect();
+    out.push('…');
+    out
 }
 
-/// The first line of a reply, without the markdown that would show up as literal stars.
+/// Readable Markdown -> plain text for a notification body. Keeps words, list items, link labels,
+/// code content, emoji and paragraph breaks; strips syntax markers/fences/URLs.
 fn plain(raw: &str) -> String {
-    for raw_line in raw.lines() {
-        let mut line: &str = raw_line.trim();
-        if line.is_empty() {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let mut lines: Vec<String> = Vec::new();
+    let mut in_fence = false;
+    for raw_line in normalized.split('\n') {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
             continue;
         }
-        let stripped = strip_marks(line);
-        line = stripped.as_str();
-        line = line.trim_start_matches(['#', '>', '-', '*', '+']).trim();
-        if !line.is_empty() {
-            return clip(line, MAX_BODY_CHARS);
+        if !in_fence && is_table_divider(trimmed) {
+            continue;
+        }
+        let mut line = trimmed.to_string();
+        if !in_fence {
+            line = strip_block_markers(&line);
+        }
+        let inline = inline_plain(&line);
+        let collapsed = inline.split_whitespace().collect::<Vec<_>>().join(" ");
+        lines.push(collapsed);
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut blank = false;
+    for line in lines {
+        if line.is_empty() {
+            if !out.is_empty() && !blank {
+                out.push(String::new());
+            }
+            blank = true;
+        } else {
+            out.push(line);
+            blank = false;
         }
     }
-    String::new()
+    while out.last().is_some_and(|l| l.is_empty()) {
+        out.pop();
+    }
+    clip(&out.join("\n"), MAX_BODY_CHARS)
 }
 
-/// Drop the markdown that would show up literally in a one-line banner.
-fn strip_marks(line: &str) -> String {
-    let mut out = line.to_string();
-    for mark in ["**", "__", "`"] {
-        while let Some(at) = out.find(mark) {
-            out.replace_range(at..at + mark.len(), "");
+fn is_table_divider(line: &str) -> bool {
+    line.contains('|')
+        && line.contains('-')
+        && line.chars().all(|c| matches!(c, '-' | ':' | '|' | ' '))
+}
+
+fn strip_block_markers(line: &str) -> String {
+    let mut out = line.trim_start();
+    out = out.trim_start_matches('#').trim_start();
+    while let Some(rest) = out.strip_prefix('>') {
+        out = rest.trim_start();
+    }
+    for marker in ["- ", "* ", "+ "] {
+        if let Some(rest) = out.strip_prefix(marker) {
+            return format!("• {}", rest.trim_start());
         }
     }
-    out
+    let digits: String = out.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if !digits.is_empty() {
+        let rest = &out[digits.len()..];
+        for sep in [". ", ") "] {
+            if let Some(after) = rest.strip_prefix(sep) {
+                return format!("• {}", after.trim_start());
+            }
+        }
+    }
+    out.replace('|', " ")
+}
+
+fn inline_plain(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = String::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if chars[i] == '!' && i + 1 < chars.len() && chars[i + 1] == '[' {
+            if let Some((label, end)) = bracket_label(&chars, i + 1) {
+                if !label.trim().is_empty() {
+                    out.push_str("Attachment: ");
+                    out.push_str(label.trim());
+                }
+                i = end;
+                continue;
+            }
+        }
+        if chars[i] == '[' {
+            if let Some((label, end)) = bracket_label(&chars, i) {
+                out.push_str(&label);
+                i = end;
+                continue;
+            }
+        }
+        if chars[i] == '`' {
+            i += 1;
+            continue;
+        }
+        if i + 1 < chars.len() && ((chars[i] == '*' && chars[i + 1] == '*')
+            || (chars[i] == '_' && chars[i + 1] == '_')
+            || (chars[i] == '~' && chars[i + 1] == '~')) {
+            i += 2;
+            continue;
+        }
+        if chars[i] == '<' {
+            if let Some(close) = chars[i..].iter().position(|c| *c == '>') {
+                i += close + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+}
+
+fn bracket_label(chars: &[char], start: usize) -> Option<(String, usize)> {
+    if chars.get(start) != Some(&'[') {
+        return None;
+    }
+    let close = chars[start + 1..].iter().position(|c| *c == ']')? + start + 1;
+    let label: String = chars[start + 1..close].iter().collect();
+    if chars.get(close + 1) == Some(&'(') {
+        let url_end = chars[close + 2..].iter().position(|c| *c == ')')? + close + 2;
+        let url: String = chars[close + 2..url_end].iter().collect();
+        if url.trim().starts_with("http") || url.trim().starts_with('/') || url.contains('.') {
+            return Some((label, url_end + 1));
+        }
+    }
+    Some((label, close + 1))
 }
 
 fn capitalize(profile: &str) -> String {
@@ -592,10 +829,28 @@ mod tests {
     }
 
     #[test]
-    fn the_first_line_is_plain_text() {
-        assert_eq!(plain("## **Done**\nrest"), "Done");
-        assert_eq!(plain("\n\n  `code` and text  \nmore"), "code and text");
+    fn a_reply_preview_is_readable_markdown_stripped_text() {
+        assert_eq!(plain("## **Done**\nrest"), "Done\nrest");
+        assert_eq!(plain("\n\n  `code` and text  \nmore"), "code and text\nmore");
         assert_eq!(plain("   "), "");
-        assert_eq!(plain(&"x".repeat(400)).chars().count(), MAX_BODY_CHARS);
+        let linked = plain("See [the report](https://example.com/r) and **all** checks ✅");
+        assert_eq!(linked, "See the report and all checks ✅");
+        assert!(!linked.contains("https://"));
+        let list = plain("- one item\n- two items\n\n```swift\nprint(\"hi 🌍\")\n```");
+        assert!(list.contains("• one item"));
+        assert!(list.contains("print(\"hi 🌍\")"));
+        assert!(!list.contains("```"));
+        assert_eq!(plain(&"x".repeat(2000)).chars().count(), MAX_BODY_CHARS);
+        assert!(plain(&"x".repeat(2000)).ends_with('…'));
+    }
+
+    #[test]
+    fn retry_backoff_is_bounded_and_grows() {
+        let first = retry_delay(1);
+        let later = retry_delay(5);
+        assert!((10.0..15.0).contains(&first), "first delay {first}");
+        assert!(later >= first);
+        assert!(later <= 305.0, "backoff must stay bounded: {later}");
+        assert_eq!(MAX_RETRY_ATTEMPTS, 6);
     }
 }

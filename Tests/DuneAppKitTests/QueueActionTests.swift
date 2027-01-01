@@ -139,6 +139,21 @@ final class QueueActionTests: XCTestCase {
         XCTAssertNil(failure?.retryLabel)
         XCTAssertEqual(failure?.canRefresh, true)
         XCTAssertEqual(model.queuedEntries.count, 1, "unknown state leaves the readable queue row in place")
+
+        // A second delete during refresh would be undone locally by this older page.
+        client.queueDeleteError = nil
+        model.queueTranscriptReader = { _, _ in
+            XCTAssertNotNil(model.queueOperationInFlight)
+            await model.cancelQueued(queued)
+            return self.page(rows: [HarnessTranscriptRow(id: 7, role: "user", text: "follow up", queued: 1)])
+        }
+        await model.refreshQueueAction()
+        model.queueTranscriptReader = nil
+        XCTAssertEqual(client.queueDeletes.count, 1)
+        XCTAssertNil(model.queueOperationInFlight)
+        await model.cancelQueued(queued)
+        XCTAssertEqual(client.queueDeletes.count, 2)
+        XCTAssertTrue(model.queuedEntries.isEmpty)
     }
 }
 #endif

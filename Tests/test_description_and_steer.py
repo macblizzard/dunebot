@@ -157,6 +157,13 @@ class TheCorrectionIsOfferedOnlyWhenTheDriverCanSteer(unittest.TestCase):
 
 
 class CancelAndSendExistsOnBothShells(unittest.TestCase):
+    def test_cancel_wait_preserves_follow_up_before_timeout_or_send(self):
+        body = function_body(MODEL_SRC, "public func confirmCancelAndSend() async")
+        after = body.split("waited += 1", 1)[1]
+        self.assertLess(after.index("guard draft.isEmpty, pendingAttachments.isEmpty"),
+                        after.index("guard !isStreaming"))
+        self.assertIn('offer.text + "\\n\\n" + draft', body)
+
     def test_the_model_cancels_the_turn_then_sends(self):
         body = function_body(MODEL_SRC, "public func confirmCancelAndSend() async")
         self.assertIn("events.cancel(bot: bot, turnID: offer.turnID)", body,

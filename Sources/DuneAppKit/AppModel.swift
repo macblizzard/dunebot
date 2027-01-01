@@ -24,7 +24,18 @@ public struct RemoteActionUnavailable: LocalizedError, Equatable, Sendable {
 /// Outcome of a turn the host confirmed ended. Emitted only from authoritative terminal paths —
 /// never from selection changes, disconnects or cached restores.
 public enum LiveTurnOutcome: String, Equatable, Sendable {
-    case completed, cancelled, failed
+    case completed, cancelled, failed, interrupted, unknown
+
+    /// Human label used by notification previews and retained Live Activity cards.
+    public var label: String {
+        switch self {
+        case .completed: return "Completed"
+        case .cancelled: return "Cancelled"
+        case .failed: return "Failed"
+        case .interrupted: return "Interrupted"
+        case .unknown: return "Unknown"
+        }
+    }
 }
 
 /// The turn an iOS Live Activity represents, with an immutable id so a late progress update cannot
@@ -49,13 +60,18 @@ public struct CompletedLiveTurn: Equatable, Sendable {
     public let sessionID: SessionID?
     public let outcome: LiveTurnOutcome
     public let endedAt: Date
+    /// The actual assistant text for this turn when already known/streamed. The coordinator
+    /// prefers the persisted transcript row and falls back to this rather than a placeholder.
+    public let text: String?
 
-    public init(id: UUID, botID: String, sessionID: SessionID?, outcome: LiveTurnOutcome, endedAt: Date = Date()) {
+    public init(id: UUID, botID: String, sessionID: SessionID?, outcome: LiveTurnOutcome,
+                endedAt: Date = Date(), text: String? = nil) {
         self.id = id
         self.botID = botID
         self.sessionID = sessionID
         self.outcome = outcome
         self.endedAt = endedAt
+        self.text = text
     }
 }
 
@@ -717,6 +733,7 @@ public final class AppModel: ObservableObject {
         /// Banners for a reply in a chat that is not on screen. Stored as an object, not a bool:
         /// an unset key must mean "on" for a fresh install, and `defaults.bool` answers `false`.
         static let replyNotifications = "dunebot.notifications.enabled"
+        static let notifiedPrefix = "dunebot.notified."
         /// One bot list per host: a bot quieted on the Mac is not necessarily quiet on the phone,
         /// but the same bot has to stay quiet on the device that muted it.
         static let mutedNotificationPrefix = "dunebot.notifications.muted."
@@ -1004,6 +1021,11 @@ public final class AppModel: ObservableObject {
     /// Delivery, not decision: whether a reply is worth a banner is `ReplyNotificationPolicy`'s
     /// call, made here, so the Mac and the phone cannot disagree about it.
     public var replyNotificationSink: ((ReplyNotification) -> Void)?
+    /// The shell reports foreground/active scene state. A selected chat in a backgrounded or
+    /// locked app is not being read: completion notifications still fire for it.
+    public var isAppActive: Bool = true
+    /// Called when a conversation is actually read/marked read so delivered local alerts clear.
+    public var replyNotificationRead: ((String) -> Void)?
     /// A request just landed for a bot (the phone posts an actionable notification when inactive).
     public var pendingRequestRaised: ((ServerRequest, BotID) -> Void)?
     /// A request was answered, declined or withdrawn on any surface (the phone clears its notice).
@@ -1112,6 +1134,13 @@ public final class AppModel: ObservableObject {
     /// Test hook: reads the authoritative transcript page for queue reconciliation without a
     /// live `botEvents` connection. Production leaves this nil and uses `botEvents.transcript`.
     var queueTranscriptReader: ((String, Int) async throws -> HarnessTranscript)?
+    // Deterministic suspension points for send recovery tests; production uses the host routes.
+    var sendTurnWriter: ((SessionID, String) async throws -> Void)?
+    var sendAttachmentUploader: ((PendingAttachment, String) async throws -> HarnessAttachment)?
+    private var sessionActivityRevision: [SessionID: UInt64] = [:]
+    private var sendOperationID: UUID?
+
+    func applySendEventForTesting(_ event: ClientEvent) async { await apply(event) }
 
     /// Test-only seed for queue operations. Sets the visible route/transcript coherently so the
     /// failure and retry paths can be exercised against a scripted host.
@@ -3092,8 +3121,12 @@ public final class AppModel: ObservableObject {
         // and a foreground that dropped the visible words would be the bug this replaces. The row
         // append dedupes against what this turn already wrote.
         let finalText = streamedText
+        let outcome: LiveTurnOutcome = finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .cancelled : .completed
         // The host's authoritative /turn says nothing is running: this turn is terminal.
-        endLiveActivityTurn(finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .cancelled : .completed)
+        endLiveActivityTurn(outcome, replyText: finalText)
+        if outcome == .completed {
+            notifyTurnFinished(botID: bot, text: finalText, outcome: .completed)
+        }
         // The missed terminal frame must settle the same ordered timeline as messageComplete.
         flushLiveTurnStep()
         if !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -3769,6 +3802,7 @@ public final class AppModel: ObservableObject {
     private func clearUnread(_ botID: String) {
         let had = unreadBots.contains(botID) || (unreadCounts[botID] ?? 0) > 0 || (harnessUnread[botID] ?? 0) > 0
         let snapshotCount = max(1, unreadCounts[botID] ?? harnessUnread[botID] ?? 1)
+        clearDeliveredReplyAlerts(for: botID)
         unreadBots.remove(botID)
         unreadCounts[botID] = nil
         harnessUnread[botID] = nil
@@ -4086,7 +4120,14 @@ public final class AppModel: ObservableObject {
         // Looking up the live turn crosses actors. Block a second Send before that
         // lookup so both corrections and ordinary sends hold the same claim.
         sending = true
-        defer { sending = false }
+        let sendOperation = UUID()
+        sendOperationID = sendOperation
+        defer {
+            if sendOperationID == sendOperation {
+                sending = false
+                sendOperationID = nil
+            }
+        }
         // A second send into a turn the host is still answering is a **correction**, not a second
         // prompt — and for a driver that takes one it goes in without asking. On a Dunebot host
         // there is no busy policy to queue it: the one mid-turn verb the daemon has is
@@ -4116,6 +4157,27 @@ public final class AppModel: ObservableObject {
                 return
             }
         }
+        let originBot = selectedBotID
+        let originScope = storageScope
+        let originEpoch = navigationEpoch
+        let outgoingAttachments = pendingAttachments
+        func stillOwnsComposer() -> Bool {
+            storageScope == originScope && navigationOwns(originEpoch, bot: originBot)
+        }
+        func restoreFailedDraft() {
+            guard !cardAction, !text.isEmpty, storageScope == originScope else { return }
+            // The composer stays editable during upload and submission.
+            let followup = selectedBotID == originBot ? draft : storedDraft(for: originBot)
+            let recovered = followup.isEmpty ? text : text + "\n\n" + followup
+            if selectedBotID == originBot {
+                draft = recovered
+            } else {
+                storeDraft(recovered, for: originBot)
+            }
+        }
+
+        // A reply selected during upload belongs to the next message.
+        let outgoingReply = replyTarget
         let attachedNames = pendingAttachments.map(\.name)
         // The bubble draws what was sent: the host's transcript carries no attachment metadata, so
         // this list is the only thing that can put a picture in the chat.
@@ -4133,31 +4195,40 @@ public final class AppModel: ObservableObject {
         // Attachments are uploaded *before* the turn so a failure cannot leave a phantom message
         // in the transcript, and so a file's `@file:` reference can travel in the same prompt.
         var refs: [String] = []
-        if !pendingAttachments.isEmpty {
+        var uploadedIDs = Set<UUID>()
+        if !outgoingAttachments.isEmpty {
             // The turn carries **references**, not bytes: the host stores the file in the bot's own
             // profile folders and answers with the `@image:`/`@file:` line the daemon parses
             // (`harness/images.rs`).
             do {
-                for attachment in pendingAttachments {
-                    guard let events = botEvents, let bot = selectedBotID else {
-                        throw BotEventsError.notHarnessBacked
+                for attachment in outgoingAttachments {
+                    guard stillOwnsComposer(), let bot = originBot else {
+                        throw CancellationError()
                     }
-                    let uploaded = try await events.upload(bot: bot, name: attachment.name,
+                    let uploaded: HarnessAttachment
+                    if let uploader = sendAttachmentUploader {
+                        uploaded = try await uploader(attachment, bot)
+                    } else if let events = botEvents {
+                        uploaded = try await events.upload(bot: bot, name: attachment.name,
                                                            data: attachment.data,
                                                            isImage: attachment.isImage)
+                    } else {
+                        throw BotEventsError.notHarnessBacked
+                    }
+                    guard stillOwnsComposer() else { throw CancellationError() }
                     refs.append(uploaded.reference)
+                    uploadedIDs.insert(attachment.id)
                     // Cached under the reference the transcript will quote back, so a relaunch
                     // draws the picture without a second round trip.
                     let location = AttachmentLocation.reference(profile: bot,
                                                                 path: uploaded.relativePath)
                     AttachmentImageStore.save(attachment.data, as: location.cacheKey)
                 }
-                pendingAttachments = []
             } catch {
-                lastSendError = error.localizedDescription
+                if stillOwnsComposer() { lastSendError = error.localizedDescription }
                 ClientLog.note("send with attachments failed: \(error.localizedDescription)",
                                level: .error, category: "send")
-                draft = text
+                restoreFailedDraft()
                 return // keep both the words and the attachments: nothing was sent
             }
         }
@@ -4166,13 +4237,12 @@ public final class AppModel: ObservableObject {
             : (refs.isEmpty ? text : refs.joined(separator: "\n") + "\n\n" + text)
 
         // A reply quotes what it answers, in the form every markdown reader knows.
-        if let reply = replyTarget {
+        if let reply = outgoingReply {
             let quoted = reply.snippet
                 .split(separator: "\n", omittingEmptySubsequences: false)
                 .map { "> \($0)" }
                 .joined(separator: "\n")
             outgoing = "\(quoted)\n\n" + outgoing
-            replyTarget = nil
         }
 
         // A message typed while a turn is running goes to the host as a mid-turn prompt: its busy
@@ -4195,19 +4265,30 @@ public final class AppModel: ObservableObject {
             // Remembered for the next launch: a transcript reloaded from the host has no pictures.
             SentAttachmentVault.record(sessionID: sid, text: bubbleText, attachments: sentAttachments)
         }
+        var markedRunning = false
         if !isMidTurn {
             setStreamed("")
             resetLiveReasoning()
             compactionNotice = nil
             isStreaming = true
-            runningSessions.insert(sid)
+            markedRunning = runningSessions.insert(sid).inserted
             // The turn's clock starts here, not at the host's first frame: a model that thinks for
             // half a minute before saying anything is still a turn that began when the person sent.
             syncActivityWithRunState()
         }
+        let activityRevision = sessionActivityRevision[sid, default: 0]
         do {
             try await submitTurn(sid: sid, text: outgoing)
+            if stillOwnsComposer() {
+                // Only an accepted send consumes its attachments and reply. New selections stay.
+                pendingAttachments.removeAll { uploadedIDs.contains($0.id) }
+                if let reply = outgoingReply, replyTarget == reply { replyTarget = nil }
+            }
         } catch {
+            guard stillOwnsComposer() else {
+                restoreFailedDraft()
+                return
+            }
             // A turn the host is already answering is not a dead end — it is the correction path.
             // The fast path above decides by *local* state (`isStreaming`), and a pane re-open or a
             // restored cache drops that flag, so the send left as a second prompt and came back
@@ -4217,7 +4298,7 @@ public final class AppModel: ObservableObject {
             // that has forgotten the turn has forgotten the id too, which is the whole failure.
             if Self.isTurnAlreadyRunning(error), let bot = selectedBotID, let events = botEvents,
                let live = try? await events.turnStatus(bot: bot),
-               live.running, let turn = live.turnID {
+               stillOwnsComposer(), live.running, let turn = live.turnID {
                 transcript.removeAll { $0.id == optimisticID }
                 if !isMidTurn { isStreaming = true }
                 ClientLog.note("the send answered 409 turn_running; steering \(turn) instead",
@@ -4225,19 +4306,21 @@ public final class AppModel: ObservableObject {
                 await steer(text, turnID: turn)
                 return
             }
-            if !isMidTurn { isStreaming = false }
+            guard stillOwnsComposer() else { restoreFailedDraft(); return }
+            let ownsOptimisticActivity = sessionActivityRevision[sid, default: 0] == activityRevision
+            if ownsOptimisticActivity {
+                if markedRunning { runningSessions.remove(sid) }
+                if !isMidTurn, selectedSessionID == sid { isStreaming = false }
+            }
             // Nothing reached the host: take the turn back off the face. A `setStreaming(false)`
             // here would show "Done (00:00:00)" over a message that was never sent.
-            if !isMidTurn, let bot = sessionBots[sid] ?? selectedBotID {
+            if ownsOptimisticActivity, !isMidTurn, let bot = sessionBots[sid] ?? selectedBotID {
                 botActivityStore.abandonRun(for: bot)
             }
             lastSendError = error.localizedDescription
             ClientLog.note("send failed: \(error.localizedDescription)",
                            level: .error, category: "send")
-            // Never lose what the user typed. A card action is not typed words: keep them out of
-            // the composer, the error line already says what happened.
-            if !cardAction { draft = text // never lose what the user typed
-            }
+            restoreFailedDraft()
             // By id, not by position: switching bots or sessions while the submit was in flight
             // empties the transcript, and a blind `removeLast()` would trap on it.
             transcript.removeAll { $0.id == optimisticID }
@@ -4270,6 +4353,7 @@ public final class AppModel: ObservableObject {
     /// (a send is never refused for being busy), and none of those is one of the engine's four
     /// mid-turn dispositions, so nothing is announced that the daemon did not say.
     private func submitTurn(sid: SessionID, text: String) async throws {
+        if let writer = sendTurnWriter { try await writer(sid, text); return }
         let card = sendingCardAction
         guard let bot = selectedBotID, let events = botEvents else {
             throw BotEventsError.notHarnessBacked
@@ -4279,6 +4363,8 @@ public final class AppModel: ObservableObject {
         // turn the person watches as "nothing happening" — the 15-second gap in the owner's log.
         // `ensureStream` is idempotent for this bot and conversation, so a stream already open
         // (opened when the bot was selected) costs nothing and is never re-dialled per turn.
+        let epoch = navigationEpoch
+        let scope = storageScope
         do {
             try await events.ensureStream(bot: bot, session: sid)
         } catch {
@@ -4288,6 +4374,9 @@ public final class AppModel: ObservableObject {
             ClientLog.note("the turn stream for \(bot) did not open before the send ("
                            + "\(error.localizedDescription)); sending anyway — the daemon replays the turn "
                            + "from its ring", level: .warning, category: "session")
+        }
+        guard storageScope == scope, navigationOwns(epoch, bot: bot) else {
+            throw CancellationError()
         }
         harnessStreamBot = bot
         observeHarnessEvents()
@@ -4567,7 +4656,10 @@ public final class AppModel: ObservableObject {
         do {
             _ = try await events.stop(bot: bot)
             // Stop succeeded: the host confirmed cancellation of this bot's running turn.
-            if liveActivityTurn?.botID == bot { endLiveActivityTurn(.cancelled) }
+            if liveActivityTurn?.botID == bot {
+                endLiveActivityTurn(.cancelled)
+                notifyTurnFinished(botID: bot, text: nil, outcome: .cancelled)
+            }
         } catch {
             ClientLog.note("stop of \(bot) failed: \(error.localizedDescription)",
                            level: .warning, category: "session")
@@ -5037,9 +5129,23 @@ public final class AppModel: ObservableObject {
     public func steer(_ text: String, turnID: String) async {
         let card = sendingCardAction
         guard let bot = selectedBotID, let events = botEvents else {
-            if !card { draft = text }
+            if !card { draft = draft.isEmpty ? text : text + "\n\n" + draft }
             announceNote(HostRouteRefusal(.sessionSteer).message)
             return
+        }
+        let originScope = storageScope
+        let originEpoch = navigationEpoch
+        func recoverCorrection() {
+            if !card, storageScope == originScope {
+                // A follow-up may already be in progress. Recover the refused words first.
+                if selectedBotID == bot {
+                    draft = draft.isEmpty ? text : text + "\n\n" + draft
+                } else {
+                    let parked = storedDraft(for: bot)
+                    storeDraft(parked.isEmpty ? text : text + "\n\n" + parked,
+                               for: bot)
+                }
+            }
         }
         do {
             let ack: HostSteerAck
@@ -5051,7 +5157,9 @@ public final class AppModel: ObservableObject {
             // The host wrote the row before it answered, so the read is what puts it in the
             // transcript — at the point it was sent, above the rest of the answer. A card action's
             // row is `kind = "card"` and the transcript leaves it out, so nothing is echoed here.
+            guard storageScope == originScope, navigationOwns(originEpoch, bot: bot) else { return }
             let read = await refreshHarnessTranscript(bot)
+            guard storageScope == originScope, navigationOwns(originEpoch, bot: bot) else { return }
             if !read && !card {
                 // The conversation could not be re-read (a dropped stream, a host that stopped
                 // answering): echo the words locally rather than pretend the correction vanished.
@@ -5068,6 +5176,10 @@ public final class AppModel: ObservableObject {
             }
             lastSendError = nil
         } catch {
+            guard storageScope == originScope, navigationOwns(originEpoch, bot: bot) else {
+                recoverCorrection()
+                return
+            }
             if Self.isSteerUnsupported(error) {
                 if card {
                     lastSendError = "This bot cannot take a card choice mid-turn — tap the card again when it is done."
@@ -5084,7 +5196,7 @@ public final class AppModel: ObservableObject {
             let why = Self.retireReason(error)
             lastSendError = why
             if !card { announceNote(why) }
-            if !card { draft = text }
+            recoverCorrection()
             ClientLog.note("steer refused: \(why)", level: .warning, category: "send")
         }
     }
@@ -5124,8 +5236,10 @@ public final class AppModel: ObservableObject {
     public func confirmCancelAndSend() async {
         guard let offer = steerOffer else { return }
         steerOffer = nil
+        let epoch = navigationEpoch
+        let originScope = storageScope
         guard let bot = selectedBotID, let events = botEvents else {
-            draft = offer.text
+            draft = draft.isEmpty ? offer.text : offer.text + "\n\n" + draft
             return
         }
         do {
@@ -5139,6 +5253,21 @@ public final class AppModel: ObservableObject {
         while isStreaming && waited < 40 {
             try? await Task.sleep(nanoseconds: 50_000_000)
             waited += 1
+        }
+        guard navigationOwns(epoch, bot: bot), storageScope == originScope else {
+            if storageScope == originScope {
+                let parked = selectedBotID == bot ? draft : storedDraft(for: bot)
+                let recovered = parked.isEmpty ? offer.text : offer.text + "\n\n" + parked
+                if selectedBotID == bot { draft = recovered }
+                else { storeDraft(recovered, for: bot) }
+            }
+            return
+        }
+        // The composer stays editable while cancellation settles.
+        guard draft.isEmpty, pendingAttachments.isEmpty else {
+            draft = draft.isEmpty ? offer.text : offer.text + "\n\n" + draft
+            lastSendError = "Your draft changed. Nothing was sent. Review it and send again."
+            return
         }
         guard !isStreaming else {
             // The cancel was accepted but the turn has not left the screen yet. Sending now would be
@@ -5156,7 +5285,7 @@ public final class AppModel: ObservableObject {
     public func declineSteer() {
         guard let offer = steerOffer else { return }
         steerOffer = nil
-        draft = offer.text
+        draft = draft.isEmpty ? offer.text : offer.text + "\n\n" + draft
     }
 
     // MARK: A bot's instructions, served by the host
@@ -5783,6 +5912,9 @@ public final class AppModel: ObservableObject {
             roomUnreadRevision[room.id, default: 0] &+= 1
             markRoomRead(room.id, seq: covered)
         }
+        // Delivered alerts reconcile with the same read action (bots and rooms).
+        for id in ids { clearDeliveredReplyAlerts(for: id) }
+        for room in rooms { clearDeliveredReplyAlerts(for: "room:\(room.id)") }
         // Counts for rooms with no covered watermark stay; markRoomRead cleared the covered ones.
         roomCountedSeq = roomCountedSeq.filter { roomUnreadCounts[$0.key] != nil }
     }
@@ -5824,6 +5956,7 @@ public final class AppModel: ObservableObject {
         if let existing = lastRead[botID], existing >= date { return }
         lastRead[botID] = date
         Self.defaults.set(lastRead.mapValues(\.timeIntervalSince1970), forKey: lastReadKey)
+        clearDeliveredReplyAlerts(for: botID)
         unreadBots.remove(botID)
         unreadCounts[botID] = nil
         harnessUnread[botID] = nil
@@ -5916,7 +6049,10 @@ public final class AppModel: ObservableObject {
     /// Raise the dot from the host's own clock: a message newer than the last time this bot was
     /// looked at, on a bot that is not the one on screen.
     fileprivate func noteRemoteActivity(for botID: String, at date: Date) {
-        guard botID != visibleBotID else { markRead(botID, at: date); return }
+        // Only an *actively visible* exact conversation is "being read". A selected chat while
+        // the phone is locked/backgrounded is not: its reply must still notify.
+        let activelyReading = isAppActive && botID == visibleBotID
+        guard !activelyReading else { markRead(botID, at: date); return }
         let seen = lastRead[botID]
         if let seen {
             if date > seen {
@@ -5929,7 +6065,11 @@ public final class AppModel: ObservableObject {
                 // a guess: the host has just been seen to write after our mark. The next read
                 // replaces it with the exact number.
                 if (unreadCounts[botID] ?? 0) == 0 { unreadCounts[botID] = 1 }
-                raiseReplyNotification(for: botID, at: date)
+                let completedKey = Keys.notifiedPrefix + "completed." + storageScope + "." + botID
+                let completedAt = Self.defaults.double(forKey: completedKey)
+                if date.timeIntervalSince1970 > completedAt {
+                    raiseReplyNotification(for: botID, at: date, isCompletion: true)
+                }
             }
         } else {
             // First sight of a bot on this device: its history is not "unread", so seed the mark
@@ -5989,6 +6129,31 @@ public final class AppModel: ObservableObject {
         // An absent key means "never chosen", and the answer for a fresh install is on.
         replyNotificationsEnabled = Self.defaults.object(forKey: Keys.replyNotifications) as? Bool ?? true
         mutedNotificationBots = Set(Self.defaults.stringArray(forKey: mutedNotificationsKey) ?? [])
+        notifiedIdentities = Array(Self.defaults.stringArray(forKey: notifiedIdentitiesKey) ?? [])
+    }
+
+    private var notifiedIdentitiesKey: String { Keys.notifiedPrefix + "identities." + storageScope }
+
+    /// Record an event identity durably *before* handing it to the platform sink, so a later
+    /// previews sweep/background refresh/relaunch cannot alert the same logical result twice.
+    private func rememberNotifiedIdentity(_ identity: String) {
+        guard !notifiedIdentities.contains(identity) else { return }
+        notifiedIdentities.append(identity)
+        if notifiedIdentities.count > 300 {
+            notifiedIdentities.removeFirst(notifiedIdentities.count - 300)
+        }
+        Self.defaults.set(notifiedIdentities, forKey: notifiedIdentitiesKey)
+        Self.defaults.set(notifiedIdentities, forKey: Keys.notifiedPrefix + storageScope)
+    }
+
+    /// Set from the shell's scene phase / foreground visibility.
+    public func setAppActive(_ active: Bool) {
+        isAppActive = active
+    }
+
+    /// Ask the platform notifier to clear delivered reply alerts for one conversation.
+    public func clearDeliveredReplyAlerts(for conversationID: String) {
+        replyNotificationRead?(conversationID)
     }
 
     /// Hand a newly arrived reply to whatever posts banners on this platform.
@@ -5996,21 +6161,85 @@ public final class AppModel: ObservableObject {
     /// Called from `noteRemoteActivity`, which is the one place the model learns "the host wrote
     /// something newer than this device has seen" for a bot that is not on screen — so the
     /// banner question is answered from the same evidence the unread badge uses.
-    private func raiseReplyNotification(for botID: String, at date: Date) {
+    /// A turn reached an authoritative terminal state for the selected conversation. Only one
+    /// ordinary notification is emitted per logical result: the completion records its frontier
+    /// so a later previews sweep for the same reply cannot buzz again, and the same durable
+    /// identity collapses duplicate completion/error frames.
+    private func notifyTurnFinished(botID: String, text: String?, outcome: LiveTurnOutcome,
+                                    failureReason: String? = nil, at date: Date = Date()) {
+        let key = Keys.notifiedPrefix + "completed." + storageScope + "." + botID
+        let previous = Self.defaults.double(forKey: key)
+        if date.timeIntervalSince1970 <= previous + 0.001 {
+            Self.defaults.set(max(previous, date.timeIntervalSince1970), forKey: key)
+            return
+        }
+        Self.defaults.set(date.timeIntervalSince1970, forKey: key)
+        let raw: String?
+        if let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            raw = text
+        } else if outcome == .cancelled {
+            raw = nil
+        } else if outcome == .failed || outcome == .interrupted {
+            raw = nil
+        } else {
+            raw = text
+        }
+        raiseReplyNotification(for: botID, at: date, rawBody: raw,
+                               isCompletion: true, failureReason: failureReason)
+    }
+
+    private func raiseReplyNotification(for botID: String,
+                                        at date: Date,
+                                        rawBody: String? = nil,
+                                        eventID: String? = nil,
+                                        isCompletion: Bool = false,
+                                        failureReason: String? = nil) {
         guard ReplyNotificationPolicy.shouldDeliver(botID: botID,
                                                     visibleBotID: visibleBotID,
                                                     enabled: replyNotificationsEnabled,
-                                                    muted: mutedNotificationBots) else { return }
+                                                    muted: mutedNotificationBots,
+                                                    appActive: isAppActive) else { return }
         let displayName = bots.first { $0.id == botID }?.displayName
+        let raw = rawBody ?? botPreviewRaw[botID] ?? botPreviews[botID]
+        let body = isCompletion
+            ? ReplyNotificationPolicy.completionBody(raw, failureReason: failureReason)
+            : ReplyNotificationPolicy.body(raw)
         let note = ReplyNotification(
             botID: botID,
             botName: ReplyNotificationPolicy.title(botName: displayName, botID: botID),
-            body: ReplyNotificationPolicy.body(botPreviews[botID]),
+            body: body,
             badge: badgeCount,
-            at: date)
+            at: date,
+            hostID: storageScope,
+            eventID: eventID)
         guard !notifiedIdentities.contains(note.identity) else { return }
-        notifiedIdentities.append(note.identity)
-        if notifiedIdentities.count > 200 { notifiedIdentities.removeFirst(notifiedIdentities.count - 200) }
+        rememberNotifiedIdentity(note.identity)
+        replyNotificationSink?(note)
+    }
+
+    /// A completed group-chat reply: same active-and-visible rule, group identity in the title,
+    /// speaker kept in the title, and a room deep link/thread so a tap lands in that room.
+    private func raiseRoomReplyNotification(roomID: String, roomName: String, speaker: String,
+                                            rawBody: String, at date: Date, eventID: String) {
+        let visibleRoomID = isAppActive ? activeRoom?.id : nil
+        guard ReplyNotificationPolicy.shouldDeliverRoom(roomID: roomID,
+                                                        visibleRoomID: visibleRoomID,
+                                                        enabled: replyNotificationsEnabled,
+                                                        muted: mutedNotificationBots,
+                                                        appActive: isAppActive) else { return }
+        let title = speaker.isEmpty ? roomName : "\(roomName) · \(speaker)"
+        let readable = NotificationPreview.replyBody(raw: rawBody)
+        let note = ReplyNotification(
+            botID: roomID,
+            botName: title,
+            body: readable,
+            badge: badgeCount,
+            at: date,
+            hostID: storageScope,
+            roomID: roomID,
+            eventID: eventID)
+        guard !notifiedIdentities.contains(note.identity) else { return }
+        rememberNotifiedIdentity(note.identity)
         replyNotificationSink?(note)
     }
 
@@ -7622,6 +7851,13 @@ public final class AppModel: ObservableObject {
                                 detail: nil, retryLabel: "Retry edit", canRefresh: false, copyText: nil)
             return nil
         }
+        return claimQueueOperation(kind: kind, target: target)
+    }
+
+    // Refresh applies a transcript snapshot, so it must exclude mutations too.
+    // It never deletes a row and does not need the edit draft check.
+    private func claimQueueOperation(kind: QueueActionKind, target: QueueTarget) -> UUID? {
+        guard queueOperationInFlight == nil else { return nil }
         let token = UUID()
         queueOperationInFlight = QueueOperationInFlight(kind: kind, row: target.row,
                                                         entryID: target.entryID, token: token)
@@ -7788,12 +8024,13 @@ public final class AppModel: ObservableObject {
         guard let failure = queueActionFailure, failure.canRefresh,
               let target = lastQueueTarget, let kind = lastQueueKind,
               kind == failure.kind else { return }
-        queueActionFailure = nil
         guard queueTargetIsViewing(target) else { return }
+        guard let token = claimQueueOperation(kind: kind, target: target) else { return }
+        defer { endQueueOperation(token: token) }
         let outcome = await reconcileQueue(after: target)
         publishQueueOutcome(kind: kind, target: target, outcome: outcome,
                             status: nil, sentence: failure.detail,
-                            token: nil, started: nil)
+                            token: token, started: nil)
     }
 
     private func reconcileQueue(after target: QueueTarget) async -> QueueReconcileOutcome {
@@ -8193,6 +8430,8 @@ public final class AppModel: ObservableObject {
     private var roomUnreadRequest: [String: Int] = [:]
     /// The delivered seq the current unread count covers; a stale/lower read mark cannot clear it.
     private var roomCountedSeq: [String: Int] = [:]
+    /// Last room sequence already considered for a completion notification (per scope, in memory).
+    private var roomNotifiedSeq: [String: Int] = [:]
     /// Coalesces room list refreshes and fences late responses after a host-scope switch.
     private var roomListGeneration = 0
 
@@ -8238,6 +8477,7 @@ public final class AppModel: ObservableObject {
             roomUnreadCounts[roomID] = nil
             roomCountedSeq[roomID] = nil
         }
+        clearDeliveredReplyAlerts(for: "room:\(roomID)")
         roomUnreadRevision[roomID, default: 0] &+= 1
         roomUnreadRequest[roomID, default: 0] &+= 1
     }
@@ -8294,6 +8534,7 @@ public final class AppModel: ObservableObject {
                 var fresh = 0
                 var delivered = mark
                 var pages = 0
+                var latestBot: RoomMessage?
                 while pages < 60, !Task.isCancelled {
                     let page = try await client.roomPage(room.id, since: cursor, before: nil, limit: 200)
                     guard scope == storageScope, cacheGenerationAtStart == cacheGeneration else { return }
@@ -8312,6 +8553,9 @@ public final class AppModel: ObservableObject {
                         return
                     }
                     fresh += sorted.filter { $0.isBot }.count
+                    if let botReply = sorted.last(where: { $0.isBot && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                        latestBot = botReply
+                    }
                     delivered = sorted.last!.seq
                     cursor = delivered
                     pages += 1
@@ -8323,6 +8567,15 @@ public final class AppModel: ObservableObject {
                 if fresh > 0 {
                     roomUnreadCounts[room.id] = fresh
                     roomCountedSeq[room.id] = delivered
+                    if delivered > (roomNotifiedSeq[room.id] ?? mark), let reply = latestBot {
+                        roomNotifiedSeq[room.id] = delivered
+                        raiseRoomReplyNotification(roomID: room.id,
+                                                   roomName: room.name,
+                                                   speaker: reply.speaker,
+                                                   rawBody: reply.text,
+                                                   at: reply.at ?? Date(),
+                                                   eventID: "room:\(room.id):\(reply.eventID)")
+                    }
                 } else if delivered > (roomReadSeq[room.id] ?? mark) {
                     // Only the owner spoke / system notices: advance covered cursor without badge.
                     markRoomRead(room.id, seq: delivered)
@@ -8802,6 +9055,10 @@ public final class AppModel: ObservableObject {
     /// Apply one frame from the bot's event stream.
     private func apply(_ event: ClientEvent) async {
         noteWireEvent(event)
+        // A real host event supersedes the optimistic state owned by an awaiting send.
+        if let session = Self.session(of: event) {
+            sessionActivityRevision[session, default: 0] &+= 1
+        }
         // Before any of the branches below: an event for a bot the user is not looking at is still
         // *that bot's* activity, and those branches return early for exactly that reason.
         trackActivity(event)
@@ -8931,7 +9188,11 @@ public final class AppModel: ObservableObject {
             }
             setStreamed("")
             isStreaming = false
-            endLiveActivityTurn(.completed)
+            endLiveActivityTurn(.completed, replyText: finalText)
+            if let bot = selectedBotID {
+                notifyTurnFinished(botID: bot, text: finalText, outcome: .completed,
+                                   at: botPreviewTimes[bot] ?? Date())
+            }
             // One value, published after the row exists: the voice loop reads it to know the turn it
             // sent is the turn it may now speak. `finalText` (not `text`) so a completion that
             // carries no body still speaks what the streamed deltas built.
@@ -9071,6 +9332,10 @@ public final class AppModel: ObservableObject {
             // here is what stops a failure leaving a spinner over a turn nothing is running any
             // more (the socket closes, and the next frame is the *next* turn's).
             endLiveActivityTurn(.failed)
+            if let bot = selectedBotID {
+                notifyTurnFinished(botID: bot, text: nil, outcome: .failed,
+                                   failureReason: message)
+            }
             isStreaming = false
             runningSessions.remove(named)
             resetLiveReasoning()
@@ -9261,8 +9526,10 @@ public final class AppModel: ObservableObject {
 
     /// Settle the represented turn only when the host confirmed its terminal outcome. Duplicate
     /// terminal frames are idempotent (the second sees no active identity).
-    private func endLiveActivityTurn(_ outcome: LiveTurnOutcome) {
-        guard let done = liveTurnLedger.end(outcome: outcome) else { return }
+    private func endLiveActivityTurn(_ outcome: LiveTurnOutcome,
+                                     replyText: String? = nil,
+                                     at: Date = Date()) {
+        guard let done = liveTurnLedger.end(outcome: outcome, at: at, text: replyText) else { return }
         liveActivityTurn = nil
         completedLiveActivityTurn = done
     }

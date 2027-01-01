@@ -70,4 +70,44 @@ final class BotMessageLabelRelayStampTests: XCTestCase {
         XCTAssertEqual(message.label.headerTitle, "Message to Cody")
         XCTAssertEqual(message.label.route, "Atlas → Cody")
     }
+
+    func testCleanupSummaryIsAtlasProseNotAForwardedMessage() {
+        let text = """
+        Cleaned lab-host: `/` went from **94G → 79G** (15G reclaimed).
+        Services: lab-host-gateway and dune-live healthy. Left Cody's state.db untouched.
+        """
+        XCTAssertNil(BotMessageLabel.parse(text),
+                     "an arrow and later colon must not invent a sender from reply content")
+    }
+
+    func testOrdinaryArrowProseAndQuotedExamplesStayOrdinary() {
+        for text in [
+            "Disk: 94G → 79G. Services: healthy.",
+            "Plan → Result: complete",
+            "A → B: migration succeeded",
+            "Atlas (atlas) → Ops: ordinary prose without a host stamp",
+            "Quoted example: Assistant (cody) → Ops: hello",
+            "Earlier paragraph\nAssistant (cody) → Ops: hello"
+        ] {
+            XCTAssertNil(BotMessageLabel.parse(text), text)
+        }
+    }
+
+    func testLegacyEnvelopeMustHaveACompleteValidSenderAndOneLineHeader() {
+        for text in [
+            "Assistant () → Ops: hello",
+            "Assistant (cody) extra → Ops: hello",
+            "Assistant (co dy) → Ops: hello",
+            "Assistant (cody\nadmin) → Ops: hello",
+            "Assistant (cody) → Ops\nStatus: hello"
+        ] {
+            XCTAssertNil(BotMessageLabel.parse(text), text)
+        }
+        let withoutProfile = BotMessageLabel.parse("Assistant → Ops: legacy body")
+        XCTAssertEqual(withoutProfile?.senderLabel, "Assistant")
+        XCTAssertNil(withoutProfile?.senderProfile)
+        XCTAssertEqual(withoutProfile?.body, "legacy body")
+        let stamped = BotMessageLabel.parse("Assistant (nb-one-094_maint) → Atlas: result")
+        XCTAssertEqual(stamped?.senderProfile, "nb-one-094_maint")
+    }
 }

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.1.872
+
+**Consolidated iOS release.** macOS remains 0.1.848; the published host remains duned 0.11.74.
+
+- Preserve newer drafts after failed sends, uploads and corrections, including Send after and Cancel and send. Recovery stays with the originating bot and account.
+- Keep files and reply selections added during an earlier upload; only an accepted message consumes its captured files and reply. Navigation during upload cannot redirect a send to another chat.
+- Roll back failed-send activity without clearing a newer host turn. Serialize queue reconciliation with edit/delete/promote and recover queued text without discarding a newer draft.
+- Keep ordinary Atlas replies with arrows and colons attributed to Atlas; genuine inter-bot messages retain their sender.
+- Include the 870 readable notification previews and retained completion Live Activities. Preserve the accepted native frosted chat header, unread back-pill count, full tool-call detail modal and group attachments.
+
+
+## 0.1.871 (debug)
+
+- **Atlas replies retain their sender** — legacy bot-to-bot parsing now accepts only an anchored historical `Assistant` relay header. Ordinary replies with arrows and colons, such as disk-cleanup summaries, remain normal assistant bubbles with their full text. Genuine structured bot messages and explicit relay stamps retain their attribution. Includes regression coverage for prose, malformed headers, valid historical labels and structured exchanges.
+
+## 0.1.870
+
+**iOS + host reliability follow-up.** iOS remains 0.1.870 (870); macOS remains 0.1.848. The host side of completion notifications is on the next `duned` release (`0.11.74`, Barks previews/retries).
+
+- **Readable reply notifications** — local notifications, foreground peeks and host Bark replies use one Markdown-to-readable preview contract (generous 1,200-character body, preserved lists/links/code/Unicode/emoji, labels for attachments and failures, honest no-text fallback) instead of a one-line/140-character teaser. Notification payloads now carry host-scoped thread ids, bot/room deep links (`dunebot://bot/...` / `dunebot://room/...`) and stable event identities.
+- **Retained completion results** — the Live Activity ends a terminal turn with its final outcome (completed/failed/cancelled/interrupted/unknown), reply snippet, elapsed time and `.default` Lock Screen retention instead of `.immediate`; completed cards are preserved across new turns and relaunches, active leftovers become honest `interrupted` results, and stale working cards say updates are unavailable. A lifecycle fence retains completion that races ahead of `Activity.request`, rejects late progress, and coalesces progress snapshots; tapping the card opens the originating conversation.
+- **Completion notifications & read reconciliation** — a completed turn notifies once when the owner is not actively looking at that exact chat (selected chat in a locked/background app still notifies; only active+visible suppresses); group chats use the same rule with group/speaker identity. Foreground/background/read paths share durable dedupe, background marks advance only after a notification add succeeds, read/mark-all clears delivered reply alerts, and notification navigation is queued until pairing/roster restoration. Approval actions are scoped to the current host and pending request.
+- **Host push reliability (`duned 0.11.74`)** — Bark replies carry readable multi-line Markdown-stripped previews at normal urgency (not time-sensitive), the watch watermark advances only after delivery, transient relay failures retry per device with bounded backoff/expiry, throttled replies are not consumed (the final result wins), and live presence replaces blanket human-prompt suppression.
+
 ## 0.1.869
 
 **iOS-only release.** macOS remains at 0.1.848; no Mac build is part of this cut. The published host and web release remains `duned 0.11.72`.

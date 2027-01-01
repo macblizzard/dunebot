@@ -33,7 +33,7 @@ class ReplyPeekTests(unittest.TestCase):
         self.assertIn("self.peek?.id == notice.id", show)
         self.assertIn("UIAccessibility.isVoiceOverRunning", show)
         self.assertIn("func dismissPeek()", notifier)
-        self.assertIn("onGraphite?(notice.botID)", notifier)
+        self.assertIn("onGraphite?(peekNote?.botID ?? notice.botID)", notifier)
 
     def test_the_capsule_is_a_glass_card_with_face_lines_and_tap_open(self) -> None:
         view = read("Sources/DuneUI/ReplyPeekBanner.swift")
