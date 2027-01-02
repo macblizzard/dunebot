@@ -78,13 +78,12 @@ in the workflow.
 
 ## 7. Release rhythm
 
-Latest published cut: **duned `0.11.74`** (tag `duned-v0.11.74`, 2026-12-31, all four binaries and
-the install script; keeps pywinrm/spnego by default and adds reliable Bark reply previews with
-per-device retries and delivery-confirmed watermarks; live host container verified on 0.11.74) with **iOS
-0.1.869 (build 869)** (2026-12-31: unread count in the back pill, full tool-call details modal,
-anchored attachment menus, unsent-draft protection, live frosted header, group attachments/outbox)
-and **macOS 0.1.848 (build 848)**. The next change under `duned/src/` or `duned/assets/` cuts
-`0.11.75`. The app's build number is its own (`v0.1.<n>`, bumped by whoever ships that app build)
+Latest published cut: **duned `0.11.75`** (tag `duned-v0.11.75`, 2027-01-02, all four binaries and
+the install script; adds desktop/browser child-process reaping and tini-supervised desktopd; keeps
+pywinrm and reliable Bark previews/retries) with **iOS 0.1.875 (build 875)** (2027-01-02: quoted
+reply context preserved during active-turn steering; includes 0.1.874 card fixes, readable
+notifications and retained completion Live Activities) and **macOS 0.1.848 (build 848)**. The next
+change under `duned/src/` or `duned/assets/` cuts `0.11.76`. The app's build number is its own (`v0.1.<n>`, bumped by whoever ships that app build)
 and does not move the service. The rules around them:
 
 - any change under `duned/src/` or `duned/assets/` moves the crate version, and **every pin moves in

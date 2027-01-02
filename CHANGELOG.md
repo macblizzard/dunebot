@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.875
+
+**iOS release 0.1.875 (build 875); host companion `duned 0.11.75`.** macOS remains 0.1.848 (its attachment-warning fix is merged for the next Mac build).
+
+- **Quoted replies survive active-turn steering** — a message that carries a quoted reply no longer enters the text-only steering path; busy-turn recovery keeps the quote and files instead of stripping reply context, and draft/navigation guards include the quote target.
+- **Mac attachment picker reports only this batch's failures** — picking readable files no longer shows a stale earlier send error; only a file read failure or a file that failed to attach raises the alert (Mac source fix, merged for the next Mac build).
+- **Desktop/browser child processes are reaped (`duned 0.11.75`)** — detached Xvfb/VNC/Chromium/desktop children are collected by a background reaper so zombies cannot exhaust process slots; `desktopd` waits on each child independently of the session lock and runs under tini so orphaned browser/desktop grandchildren are reaped. Both the host and desktop images need rebuilding for rollout.
+
 ## 0.1.874
 
 **iOS card and relay fixes.** Publishes the tested Debug build 874; physical iPhone sideloading requires re-signing. macOS remains 0.1.848 and the host remains duned 0.11.74.

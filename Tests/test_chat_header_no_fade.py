@@ -8,7 +8,7 @@ removal is pinned here:
   decorative layer over the transcript;
 * **no leftover recipe** — the fade source file and its header fade tokens are gone;
 * **controls survive** — the Mac pill, the phone pill and the room find field stay intact;
-* **release metadata** — app 0.1.869 and host 0.11.74 are the current published builds; the docs
+* **release metadata** — app 0.1.875 and host 0.11.75 are the current published builds; the docs
   and README name the same pair, and the host version stays independent of the app patch.
 """
 
@@ -63,9 +63,9 @@ class TheHeaderControlsSurvive(unittest.TestCase):
 
 
 class ThePublishedReleaseIsNamed(unittest.TestCase):
-    CURRENT_VERSION = "0.1.872"
-    CURRENT_BUILD = "872"
-    HOST_VERSION = "0.11.74"
+    CURRENT_VERSION = "0.1.875"
+    CURRENT_BUILD = "875"
+    HOST_VERSION = "0.11.75"
 
     def test_the_changelog_names_the_release(self) -> None:
         changelog = read(ROOT / "CHANGELOG.md")

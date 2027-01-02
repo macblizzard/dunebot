@@ -13,8 +13,8 @@ class HostPywinrm(unittest.TestCase):
         self.assertIn("import winrm, requests_ntlm, spnego, cryptography", runtime)
         self.assertNotIn("pip install", runtime, "runtime must stay free of installers")
     def test_version_bumped(self) -> None:
-        self.assertIn('ARG DUNED_VERSION=0.11.74', DF)
-        self.assertIn('version = "0.11.74"', (ROOT / "duned/Cargo.toml").read_text(encoding="utf-8"))
-        self.assertIn('DUNED_VERSION: "0.11.74"', (ROOT / "deploy/docker/compose.yaml").read_text(encoding="utf-8"))
+        self.assertIn('ARG DUNED_VERSION=0.11.75', DF)
+        self.assertIn('version = "0.11.75"', (ROOT / "duned/Cargo.toml").read_text(encoding="utf-8"))
+        self.assertIn('DUNED_VERSION: "0.11.75"', (ROOT / "deploy/docker/compose.yaml").read_text(encoding="utf-8"))
 if __name__ == "__main__":
     unittest.main()
