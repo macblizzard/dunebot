@@ -7,16 +7,16 @@ a client that talks only to your own machine.
 ## Current published versions
 
 As of 2 Jan 2027, the latest published host and web release is **duned 0.11.74**. Its host image includes **pywinrm** by default for WinRM/PSRP automation of Windows machines, and its Bark delivery fixes give readable multi-line reply previews with delivery-confirmed watermarks and per-device retries. There is no
-separate web-app version. The current published **iOS app is 0.1.872 (build 872)**; the current
+separate web-app version. The current published **iOS app is 0.1.874 (build 874)**; the current
 published **macOS app is 0.1.848 (build 848)** — this cut was iOS-only, so the Mac build did not
-change. The 0.1.872 iOS cut includes draft/attachment/reply recovery, queue race protection, corrected Atlas attribution, readable notifications and retained completion Live Activities. It preserves the unread count inside one glass back capsule, a full tool-call
+change. The 0.1.874 iOS cut restores visible approval-card loading, adds explicit read retry, measures approval/task cards at their rendered height to prevent clipped controls, and resolves known legacy relay senders to their bot names and avatars. It also includes draft/attachment/reply recovery, queue race protection, corrected Atlas attribution, readable notifications and retained completion Live Activities. It preserves the unread count inside one glass back capsule, a full tool-call
 details modal (copyable invocation and output, raw JSON for error fields, honest missing-data
 states; group headers still expand/collapse), and anchored attachment menus with outside-tap
 dismissal. It keeps the 0.1.866 unsent-draft protections, 0.1.865 live frosted chat header,
 native soft group scroll edge, group attachments/HEIC conversion, immutable outbox, verified
 offline attachment cache/viewer and transcript row-cropping fix.
 [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.74) ·
-[iOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.872) ·
+[iOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.874) ·
 [macOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.848) ·
 [All releases](https://github.com/macblizzard/dunebot-releases/releases).
 
