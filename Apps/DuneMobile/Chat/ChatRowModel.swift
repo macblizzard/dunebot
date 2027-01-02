@@ -900,6 +900,36 @@ enum ChatRowModelBuilder {
 
 /// Deterministic card heights from the decoded card model and the same text metrics as prose.
 enum ChatCardMetrics {
+    private struct MeasuredCard {
+        let card: Card
+        let width: CGFloat
+        let height: CGFloat
+    }
+
+    @MainActor private static var measuredCards: [MeasuredCard] = []
+
+    /// Approval/task key-value rows wrap independently, and their controls share one HStack.
+    /// Measure the real renderer rather than guessing a fixed height per fact or button row.
+    /// Historical projection runs on the main thread; cache by the entire immutable card and
+    /// exact column width so scrolling does not repeatedly construct hosting controllers.
+    private static func renderedHeight(for card: Card, width: CGFloat) -> CGFloat {
+        MainActor.assumeIsolated {
+            let width = max(1, min(width, CardMeasure.column))
+            if let cached = measuredCards.first(where: { $0.card == card && $0.width == width }) {
+                return cached.height
+            }
+            // No action handler: measuring can never send an approval or start a turn.
+            let host = UIHostingController(rootView:
+                CardView(model: .available(card))
+                    .fixedSize(horizontal: false, vertical: true))
+            let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+            let height = ceil(size.height)
+            if measuredCards.count >= 128 { measuredCards.removeFirst() }
+            measuredCards.append(MeasuredCard(card: card, width: width, height: height))
+            return height
+        }
+    }
+
     static func height(for state: CardLoader.State, width: CGFloat) -> CGFloat {
         switch state {
         case .idle, .loading:
@@ -932,6 +962,9 @@ enum ChatCardMetrics {
     }
 
     static func height(for card: Card, width: CGFloat) -> CGFloat {
+        if card.kind == .approval || card.kind == .task {
+            return renderedHeight(for: card, width: width)
+        }
         let inner = max(1, width - 28)
         let heading = ChatRowTextMetrics.measure(
             text: card.heading,
