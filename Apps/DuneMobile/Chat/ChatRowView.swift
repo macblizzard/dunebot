@@ -524,7 +524,8 @@ struct ChatRowView: View {
 
     @ViewBuilder
     private func botMessage(_ entry: TranscriptEntry) -> some View {
-        let label = entry.botMessage?.label ?? BotMessageLabel.parse(entry.text)
+        let label = BotMessageLabel.presentation(for: entry,
+            aliases: BotMessageLabel.profileAliases(for: app.model.bots), recipient: botID)
         if let label {
             let peer = label.peerProfile ?? label.senderProfile
             BotMessageRow(
@@ -750,11 +751,26 @@ struct ChatRowView: View {
                 .cardColumn()
                 .padding(.vertical, 2)
             case .unavailable:
-                CardView(model: .unavailable(CardModel.unavailableMessage), theme: cardTheme)
-                    .cardColumn()
-                    .padding(.vertical, 2)
+                VStack(spacing: 6) {
+                    CardView(model: .unavailable(CardModel.unavailableMessage), theme: cardTheme)
+                        .cardColumn()
+                    Button("Retry loading card") {
+                        Task { await loadCard(ref, entry: entry, rowID: row.id, retry: true) }
+                    }
+                    .frame(minHeight: 44)
+                    .duneFocusQuiet()
+                    .accessibilityIdentifier("retry-card-\(ref.id)")
+                }
+                .padding(.vertical, 2)
             case .idle, .loading:
-                EmptyView()
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("Loading card…").font(.footnote)
+                    Spacer(minLength: 0)
+                }
+                .frame(height: 44)
+                .padding(.vertical, 2)
+                .accessibilityIdentifier("loading-card-\(ref.id)")
             }
         }
         .padding(.horizontal, Geometry.chatGutter)
@@ -764,15 +780,23 @@ struct ChatRowView: View {
         }
     }
 
-    private func loadCard(_ ref: CardRef, entry: TranscriptEntry, rowID: String) async {
+    private func loadCard(_ ref: CardRef, entry: TranscriptEntry, rowID: String,
+                          retry: Bool = false) async {
         let active = CardsSettings.isEnabled && !(app.model.selectedSessionID ?? "").isEmpty
-        guard active, let session = app.model.selectedSessionID, cardStates[ref.id] == nil else { return }
+        guard active, let session = app.model.selectedSessionID,
+              cardStates[ref.id] == nil || retry else { return }
         cardStates[ref.id] = .loading
         onCardState(rowID, .loading)
-        let state = await CardLoader.shared.load(ref,
-                                                  session: session,
-                                                  message: entry.messageID) { id, cardSession, message in
+        let fetch: CardLoader.Fetch = { id, cardSession, message in
             try await app.model.fetchCard(id: id, session: cardSession, message: message)
+        }
+        let state: CardLoader.State
+        if retry {
+            state = await CardLoader.shared.retry(ref, session: session,
+                                                   message: entry.messageID, using: fetch)
+        } else {
+            state = await CardLoader.shared.load(ref, session: session,
+                                                  message: entry.messageID, using: fetch)
         }
         cardStates[ref.id] = state
         onCardState(rowID, state)

@@ -83,6 +83,7 @@ struct ChatRowBuildConfiguration: Equatable {
     var a2uiEnabled: Bool
     var reactions: [String: String] = [:]
     var cardStates: [String: CardLoader.State] = [:]
+    var botProfileAliases: [String: String] = [:]
     var collapsedReasoning: Set<String> = []
     var expandedTools: Set<String> = []
     var expandedToolRuns: Set<String> = []
@@ -361,7 +362,9 @@ enum ChatRowModelBuilder {
                 if entry.role == .user || entry.role == .assistant {
                     let botLabel = entry.botMessage != nil || BotMessageLabel.parse(entry.text) != nil
                     if botLabel {
-                        let height = botMessageHeight(entry, width: config.rowWidth)
+                        let height = botMessageHeight(entry, width: config.rowWidth,
+                                                      aliases: config.botProfileAliases,
+                                                      recipient: config.botID)
                         let member = ChatRunMember(speaker: "bot-\(entry.role.rawValue)",
                                                    isMessage: false,
                                                    at: entry.at,
@@ -752,8 +755,9 @@ enum ChatRowModelBuilder {
         return height
     }
 
-    private static func botMessageHeight(_ entry: TranscriptEntry, width: CGFloat) -> CGFloat {
-        let label = entry.botMessage?.label ?? BotMessageLabel.parse(entry.text)
+    private static func botMessageHeight(_ entry: TranscriptEntry, width: CGFloat,
+                                         aliases: [String: String], recipient: String) -> CGFloat {
+        let label = BotMessageLabel.presentation(for: entry, aliases: aliases, recipient: recipient)
         let body = label?.body ?? entry.text
         let textHeight = ChatRowTextMetrics.measureMarkdown(body,
                                                          width: max(1, width - ChatLayout.gutter * 2 - 28)).height
@@ -896,17 +900,49 @@ enum ChatRowModelBuilder {
 
 /// Deterministic card heights from the decoded card model and the same text metrics as prose.
 enum ChatCardMetrics {
+    private struct MeasuredCard {
+        let card: Card
+        let width: CGFloat
+        let height: CGFloat
+    }
+
+    @MainActor private static var measuredCards: [MeasuredCard] = []
+
+    /// Approval/task key-value rows wrap independently, and their controls share one HStack.
+    /// Measure the real renderer rather than guessing a fixed height per fact or button row.
+    /// Historical projection runs on the main thread; cache by the entire immutable card and
+    /// exact column width so scrolling does not repeatedly construct hosting controllers.
+    private static func renderedHeight(for card: Card, width: CGFloat) -> CGFloat {
+        MainActor.assumeIsolated {
+            let width = max(1, min(width, CardMeasure.column))
+            if let cached = measuredCards.first(where: { $0.card == card && $0.width == width }) {
+                return cached.height
+            }
+            // No action handler: measuring can never send an approval or start a turn.
+            let host = UIHostingController(rootView:
+                CardView(model: .available(card))
+                    .fixedSize(horizontal: false, vertical: true))
+            let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+            let height = ceil(size.height)
+            if measuredCards.count >= 128 { measuredCards.removeFirst() }
+            measuredCards.append(MeasuredCard(card: card, width: width, height: height))
+            return height
+        }
+    }
+
     static func height(for state: CardLoader.State, width: CGFloat) -> CGFloat {
         switch state {
         case .idle, .loading:
-            return 0
+            // A zero-height EmptyView can never mount the row's fetch task in the table.
+            // Reserve the same visible loading control the row actually renders.
+            return 48
         case .unavailable:
             let message = CardModel.unavailableMessage
             let textHeight = ChatRowTextMetrics.measure(
                 text: message,
                 font: UIFont.systemFont(ofSize: 12),
                 width: max(1, width - 24)).height
-            return ceil(textHeight + 22 + 4)
+            return ceil(textHeight + 22 + 4 + 50) // visible Retry control and spacing
         case .loaded(let model):
             return height(for: model, width: width) + 4
         }
@@ -926,6 +962,9 @@ enum ChatCardMetrics {
     }
 
     static func height(for card: Card, width: CGFloat) -> CGFloat {
+        if card.kind == .approval || card.kind == .task {
+            return renderedHeight(for: card, width: width)
+        }
         let inner = max(1, width - 28)
         let heading = ChatRowTextMetrics.measure(
             text: card.heading,

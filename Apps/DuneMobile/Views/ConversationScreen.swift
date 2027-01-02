@@ -1417,6 +1417,7 @@ struct ConversationScreen: View {
             a2uiEnabled: A2UISurfaceSettings.isEnabled,
             reactions: reactions,
             cardStates: chatCardStates,
+            botProfileAliases: BotMessageLabel.profileAliases(for: model.bots),
             runningToolIDs: runningToolIDs,
             isStreaming: model.isStreaming,
             transcriptGeneration: model.transcriptGeneration,

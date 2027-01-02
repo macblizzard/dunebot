@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.874
+
+**iOS card and relay fixes.** Publishes the tested Debug build 874; physical iPhone sideloading requires re-signing. macOS remains 0.1.848 and the host remains duned 0.11.74.
+
+- Show a visible loading row for referenced cards and a Retry button after failed reads. Retrying never sends an approval or clears an answered card.
+- Measure approval and task cards using their rendered content at the real column width, with bounded caching. Long key/value fields no longer clip the bottom action buttons.
+- Restore known senders’ names and avatars for legacy generic Assistant relay envelopes when both recipients match the open chat. Structured identity remains authoritative and ordinary arrow-containing prose remains a normal reply.
+
 ## 0.1.872
 
 **Consolidated iOS release.** macOS remains 0.1.848; the published host remains duned 0.11.74.

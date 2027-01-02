@@ -130,6 +130,56 @@ final class CardLoaderTests: XCTestCase {
         XCTAssertTrue(state.isSettled)
     }
 
+    func testExplicitRetryCanRecoverACardThatWasUnavailableAtFirstRead() async {
+        let loader = CardLoader()
+        var calls = 0
+        let fetch: CardLoader.Fetch = { _, _, _ in
+            calls += 1
+            if calls == 1 { throw CardFetchError.noSuchCard }
+            return CardFetch(card: self.cardJSON(), mtime: "later", final: false)
+        }
+        _ = await loader.load(ref(), session: session, message: message, using: fetch)
+        let recovered = await loader.retry(ref(), session: session, message: message, using: fetch)
+        XCTAssertEqual(recovered.card?.title, "Book the cabin")
+        XCTAssertEqual(calls, 2)
+        _ = await loader.load(ref(), session: session, message: message, using: fetch)
+        XCTAssertEqual(calls, 2, "successful reads remain cached after retry")
+    }
+
+    func testConcurrentReadRetriesCoalesceInsteadOfDuplicatingRequests() async {
+        let loader = CardLoader()
+        _ = await loader.load(ref(), session: session, message: message) { _, _, _ in
+            throw CardFetchError.noSuchCard
+        }
+        var calls = 0
+        let fetch: CardLoader.Fetch = { _, _, _ in
+            calls += 1
+            await Task.yield()
+            return CardFetch(card: self.cardJSON(), mtime: "later", final: false)
+        }
+        async let first = loader.retry(ref(), session: session, message: message, using: fetch)
+        async let second = loader.retry(ref(), session: session, message: message, using: fetch)
+        let values = await [first, second]
+        XCTAssertTrue(values.allSatisfy { $0.card != nil })
+        XCTAssertEqual(calls, 1)
+    }
+
+    func testReadRetryNeverClearsAnAnsweredCardOrSendsAnApproval() async throws {
+        let loader = CardLoader()
+        var reads = 0
+        let fetch: CardLoader.Fetch = { _, _, _ in
+            reads += 1
+            return CardFetch(card: self.cardJSON(), mtime: "", final: false)
+        }
+        let loaded = await loader.load(ref(), session: session, message: message, using: fetch)
+        let action = try XCTUnwrap(loaded.card?.actions.first)
+        let chosen = loader.choose(action, cardID: ref().id, session: session, message: message)
+        let result = await loader.retry(ref(), session: session, message: message, using: fetch)
+        XCTAssertEqual(result, chosen)
+        XCTAssertTrue(result.card?.isResolved == true)
+        XCTAssertEqual(reads, 1, "retry is only for failed reads, never a new action")
+    }
+
     func testABrokenDocumentIsUnavailableNotACrash() async {
         let loader = CardLoader()
         let state = await loader.load(ref(), session: "s1", message: "row:1") { _, _, _ in
