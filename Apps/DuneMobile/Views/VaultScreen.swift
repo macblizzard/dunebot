@@ -69,6 +69,11 @@ struct VaultScreen: View {
                             // for: a name gone by accident means a bot asking for a secret that is not
                             // there any more.
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button { pendingEdit = item } label: {
+                                    Label("Edit", systemImage: "pencil")
+                                }
+                                .tint(Tokens.accent)
+                                .duneFocusQuiet()
                                 Button(role: .destructive) {
                                     pendingDelete = item
                                 } label: {
@@ -138,13 +143,25 @@ struct VaultScreen: View {
     /// One saved secret: its name, where it is for, when it was added. No value, and nothing that would
     /// offer to show one. The long press offers the two verbs the host has: edit it, or forget it.
     private func row(_ item: VaultItem) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(item.name)
-                .font(.system(size: TypeScale.md, design: .monospaced))
-                .foregroundStyle(Tokens.textPrimary)
-            Text(detail(item))
-                .font(TypeScale.font(TypeScale.label))
-                .foregroundStyle(Tokens.textMuted)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.name)
+                    .font(.system(size: TypeScale.md, design: .monospaced))
+                    .foregroundStyle(Tokens.textPrimary)
+                Text(detail(item))
+                    .font(TypeScale.font(TypeScale.label))
+                    .foregroundStyle(Tokens.textMuted)
+            }
+            Spacer(minLength: 8)
+            Button { pendingEdit = item } label: {
+                Image(systemName: "pencil")
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(Tokens.accentText)
+            .accessibilityLabel("Edit secret \(item.name)")
+            .accessibilityIdentifier("vault.edit.\(item.name)")
+            .duneFocusQuiet()
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
