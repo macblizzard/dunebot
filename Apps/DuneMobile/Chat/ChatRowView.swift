@@ -758,6 +758,7 @@ struct ChatRowView: View {
                         Task { await loadCard(ref, entry: entry, rowID: row.id, retry: true) }
                     }
                     .frame(minHeight: 44)
+                    .duneFocusQuiet()
                     .accessibilityIdentifier("retry-card-\(ref.id)")
                 }
                 .padding(.vertical, 2)
