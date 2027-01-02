@@ -4139,7 +4139,7 @@ public final class AppModel: ObservableObject {
         // ends. The composer therefore does not pre-judge the driver any more — asking first is what
         // made a mid-turn message on dsh and opencode look like a refusal. A host too old to queue
         // still answers `501`, and that falls through to the same cancel-and-send offer as before.
-        if isStreaming, !text.isEmpty, pendingAttachments.isEmpty,
+        if isStreaming, !text.isEmpty, replyTarget == nil, pendingAttachments.isEmpty,
            let bot = selectedBotID {
             let epoch = navigationEpoch
             let originalDraft = draft
@@ -4147,7 +4147,7 @@ public final class AppModel: ObservableObject {
             // Navigation can replace the composer while the actor lookup is suspended.
             // A missing turn would also consume the new draft via the ordinary send path.
             guard navigationOwns(epoch, bot: bot) else { return }
-            guard draft == originalDraft, pendingAttachments.isEmpty else {
+            guard draft == originalDraft, pendingAttachments.isEmpty, replyTarget == nil else {
                 lastSendError = "Your draft changed. Nothing was sent. Review it and send again."
                 return
             }
@@ -4296,7 +4296,9 @@ public final class AppModel: ObservableObject {
             // owner's words went nowhere. Ask the host — `GET /v1/bots/{bot}/turn` is the registry
             // that knows, and it is asked here rather than read from the cached id, because a pane
             // that has forgotten the turn has forgotten the id too, which is the whole failure.
-            if Self.isTurnAlreadyRunning(error), let bot = selectedBotID, let events = botEvents,
+            // Text-only steering would drop a quote or file references. Recover those sends below.
+            if Self.isTurnAlreadyRunning(error), outgoing == text,
+               let bot = selectedBotID, let events = botEvents,
                let live = try? await events.turnStatus(bot: bot),
                stillOwnsComposer(), live.running, let turn = live.turnID {
                 transcript.removeAll { $0.id == optimisticID }
