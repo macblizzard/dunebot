@@ -1634,7 +1634,7 @@ struct DevicesScreen: View {
                 Button(role: .destructive) {
                     if let host = app.store.host { prompt = .cleanup(host) }
                 } label: {
-                    Label(app.cleaningOtherDevices ? "Removing other devices…" : "Revoke and remove all other devices",
+                    Label(app.cleaningOtherDevices ? "Removing other devices" : "Revoke and remove all other devices",
                           systemImage: "person.crop.circle.badge.minus")
                 }
                 .disabled(!canCleanUp)
