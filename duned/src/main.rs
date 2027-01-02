@@ -61,6 +61,7 @@ mod display;
 mod display_container;
 mod data_root;
 mod display_host;
+mod reaper;
 mod rfb;
 mod files;
 mod model_catalogue;

@@ -416,10 +416,7 @@ pub fn start(home: &Path, profile: &str) -> Result<Value, String> {
             DISPLAY_BASE + DISPLAY_SPAN - 1
         ));
     };
-    let xvfb_pid = xvfb_child.id();
-    // Dropping the handle is the right move: `Child` has no `Drop` that kills, the screen must
-    // outlive this request, and the pid is what later calls signal.
-    drop(xvfb_child);
+    let xvfb_pid = crate::reaper::detach(xvfb_child);
 
     // The desktop proper — window manager, panel, icons, wallpaper, launchers (`desktop.rs`). This
     // replaced a bare `fluxbox`, which is a window manager and not a desktop: the owner's frame was a
@@ -456,8 +453,7 @@ pub fn start(home: &Path, profile: &str) -> Result<Value, String> {
             return Err(error);
         }
     };
-    let vnc_pid = vnc_child.id();
-    drop(vnc_child);
+    let vnc_pid = crate::reaper::detach(vnc_child);
 
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {

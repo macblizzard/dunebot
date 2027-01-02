@@ -45,7 +45,7 @@
 
 use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// The wallpaper, embedded. 1440×900, sand on dusk, 71 KB — small enough that embedding beats a
@@ -385,7 +385,7 @@ pub struct Session {
     pub dir: PathBuf,
 }
 
-fn spawn(path: &Path, args: &[String], display: u16, dir: &Path, which: &str, log: &Path) -> Result<Child, String> {
+fn spawn(path: &Path, args: &[String], display: u16, dir: &Path, which: &str, log: &Path) -> Result<u32, String> {
     let mut command = Command::new(path);
     command
         .args(args)
@@ -404,6 +404,7 @@ fn spawn(path: &Path, args: &[String], display: u16, dir: &Path, which: &str, lo
     command.stdout(Stdio::from(file)).stderr(Stdio::from(errors));
     command
         .spawn()
+        .map(crate::reaper::detach)
         .map_err(|e| format!("cannot start {which} ({}): {e}", path.display()))
 }
 
@@ -448,7 +449,7 @@ pub fn start(display: u16, home: &Path, profile: &str) -> Result<Session, String
         .ok_or_else(|| refusal(&["openbox".to_string()]))?;
     let mut pids = Vec::new();
     let openbox = spawn(&manager, &[], display, &dir, "openbox", &log)?;
-    pids.push(openbox.id());
+    pids.push(openbox);
     std::thread::sleep(Duration::from_millis(300));
 
     if let Some(panel) = lookup("tint2") {
@@ -461,7 +462,7 @@ pub fn start(display: u16, home: &Path, profile: &str) -> Result<Session, String
             "panel",
             &log,
         ) {
-            pids.push(child.id());
+            pids.push(child);
         }
     }
 
@@ -476,7 +477,7 @@ pub fn start(display: u16, home: &Path, profile: &str) -> Result<Session, String
             "icons",
             &log,
         ) {
-            pids.push(child.id());
+            pids.push(child);
         }
     }
 
@@ -614,6 +615,7 @@ fn run(capture: bool, program: &Path, args: &[String], display: u16) -> Result<S
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
+        .map(crate::reaper::detach)
         .map(|_| String::new())
         .map_err(|e| format!("cannot run {}: {e}", program.display()))
 }
@@ -755,7 +757,7 @@ pub fn launch(
     Ok(json!({
         "launched": app,
         "binary": binary.display().to_string(),
-        "pid": child.id(),
+        "pid": child,
         "args": argv,
     }))
 }
