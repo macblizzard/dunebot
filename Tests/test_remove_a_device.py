@@ -53,8 +53,10 @@ class TheListIsTheHostsList(unittest.TestCase):
         self.load = block(ENV, "func loadDevices() async {", "func revoke(")
 
     def test_the_phone_assigns_what_the_host_answered(self) -> None:
-        self.assertIn("devices = try await bridge.devices(", self.load)
-        self.assertIn("devices = try await AccountSignInClient(", self.load)
+        self.assertIn("fetched = try await bridge.devices(", self.load)
+        self.assertIn("fetched = try await AccountSignInClient(", self.load)
+        self.assertIn("devices = fetched", self.load)
+        self.assertLess(self.load.index("guard store.host == host"), self.load.index("devices = fetched"))
 
     def test_it_never_appends_or_inserts_into_the_rows_it_had(self) -> None:
         # This is the shape the defect had: eleven rows on the screen, four on the host, and every

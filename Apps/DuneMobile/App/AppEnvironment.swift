@@ -61,6 +61,8 @@ final class AppEnvironment: ObservableObject {
     @Published private(set) var devicesLoading = false
     @Published private(set) var devicesError: String?
     @Published private(set) var removingDevice = false
+    @Published private(set) var cleaningOtherDevices = false
+    @Published private(set) var deviceCleanupSummary: String?
     /// Why removing *this* row was refused, keyed by device id — the host's own sentence.
     ///
     /// Beside the row, not above the list: a refusal is about one device, and a banner at the top
@@ -857,16 +859,17 @@ final class AppEnvironment: ObservableObject {
         removeErrors = [:]
         defer { devicesLoading = false }
         do {
+            let fetched: [PairedDevice]
             switch source {
             case .device(let pair):
                 // **Assign, never merge.** The host's answer is the whole list. A pane that merged
                 // its rows kept devices the host had forgotten — eleven on the phone, four on the
                 // host — and then every Remove pressed a row that no longer existed anywhere.
-                devices = try await bridge.devices(for: host, refreshToken: pair.refreshToken)
+                fetched = try await bridge.devices(for: host, refreshToken: pair.refreshToken)
             case .account(let account):
                 // A signed-in phone has no `devices` row; the host's device list is the sessions
                 // list, which holds both kinds (`docs/ACCOUNTS.md` §2). One list in Settings.
-                devices = try await AccountSignInClient(origin: host.baseURL)
+                fetched = try await AccountSignInClient(origin: host.baseURL)
                     .sessions(account)
                     .map { row in
                         PairedDevice(deviceID: row.sessionID,
@@ -877,7 +880,10 @@ final class AppEnvironment: ObservableObject {
                                      revoked: row.revokedAt != nil || !row.live)
                     }
             }
+            guard store.host == host, store.credentialSource == source else { return }
+            devices = fetched
         } catch {
+            guard store.host == host, store.credentialSource == source else { return }
             // Keep the last list: a stale device list beats an empty one with a scary
             // error, and Settings shows the error above it.
             devicesError = message(for: error)
@@ -885,6 +891,7 @@ final class AppEnvironment: ObservableObject {
     }
 
     func revoke(_ device: PairedDevice) async {
+        guard !cleaningOtherDevices else { return }
         guard let host = store.host, let source = store.credentialSource else {
             devicesError = "Cannot revoke the device: this phone is not signed in."
             return
@@ -931,7 +938,7 @@ final class AppEnvironment: ObservableObject {
     /// A refusal is printed beside the row and the row stays: the list is the host's, and only its
     /// answer may change it. After a success the list is re-read, not edited.
     func removeRevoked(_ device: PairedDevice) async {
-        guard !removingDevice else { return }
+        guard !removingDevice && !cleaningOtherDevices else { return }
         guard let host = store.host, let source = store.credentialSource else {
             devicesError = "Cannot remove the device: this phone is not signed in."
             return
@@ -956,6 +963,48 @@ final class AppEnvironment: ObservableObject {
         } catch {
             removeErrors[device.deviceID] = message(for: error)
             Haptics.error()
+        }
+    }
+
+    /// Use the existing authenticated routes. Every target is revoked before removal; an
+    /// already revoked record goes straight to removal. Failed targets remain visible for retry.
+    func revokeAndRemoveOtherDevices() async {
+        guard !cleaningOtherDevices, !removingDevice,
+              let host = store.host, let source = store.credentialSource else { return }
+        cleaningOtherDevices = true
+        deviceCleanupSummary = nil
+        defer { cleaningOtherDevices = false }
+        await loadDevices()
+        guard store.host == host, store.credentialSource == source, devicesError == nil else { return }
+        let sameContext = { self.store.host == host && self.store.credentialSource == source }
+        do {
+            let result = try await OtherDeviceCleanup.run(
+                devices: devices.map { .init(id: $0.deviceID, revoked: $0.revoked) },
+                keeping: source.identity, isCurrentContext: sameContext,
+                revoke: { id in
+                    switch source {
+                    case .device(let pair):
+                        try await self.bridge.revoke(deviceID: id, on: host, refreshToken: pair.refreshToken)
+                    case .account(let account):
+                        try await AccountSignInClient(origin: host.baseURL).revoke(sessionID: id, account: account)
+                    }
+                }, remove: { id in
+                    switch source {
+                    case .device(let pair):
+                        try await self.bridge.removeRevoked(deviceID: id, on: host, refreshToken: pair.refreshToken)
+                    case .account(let account):
+                        try await AccountSignInClient(origin: host.baseURL).purge(sessionID: id, account: account)
+                    }
+                })
+            guard sameContext() else { return }
+            await loadDevices()
+            guard sameContext() else { return }
+            removeErrors = result.failed
+            deviceCleanupSummary = "Removed \(result.removed.count) other \(result.removed.count == 1 ? "device" : "devices")."
+                + (result.failed.isEmpty ? "" : " \(result.failed.count) could not be removed; retry after reviewing the errors.")
+            if result.failed.isEmpty { Haptics.success() } else { Haptics.error() }
+        } catch {
+            if sameContext() { devicesError = message(for: error); Haptics.error() }
         }
     }
 

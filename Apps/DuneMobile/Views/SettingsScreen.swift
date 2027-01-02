@@ -1538,17 +1538,13 @@ struct DevicesScreen: View {
     private enum Prompt {
         case revoke(PairedDevice)
         case remove(PairedDevice)
-
-        var device: PairedDevice {
-            switch self {
-            case .revoke(let device), .remove(let device): return device
-            }
-        }
+        case cleanup(PairedHost)
 
         var title: String {
             switch self {
             case .revoke(let device): return "Revoke \(device.name)?"
             case .remove(let device): return "Remove \(device.name)?"
+            case .cleanup: return "Revoke and remove all other devices?"
             }
         }
 
@@ -1556,6 +1552,8 @@ struct DevicesScreen: View {
             switch self {
             case .revoke:
                 return "The host deletes this device's refresh token immediately, and any open websocket ticket stops working."
+            case .cleanup:
+                return "Every other device signed in to this host will lose access and its saved record will be removed, including already revoked devices. This phone stays signed in. Uploaded files tied to removed sessions may also be deleted. Other devices must sign in again to reconnect."
             case .remove:
                 return "Permanently remove this revoked device's record from the host. This does not remove any other devices."
             }
@@ -1565,18 +1563,31 @@ struct DevicesScreen: View {
             switch self {
             case .revoke: return "Revoke"
             case .remove: return "Remove device"
+            case .cleanup: return "Revoke and remove others"
             }
         }
 
         var cancelTitle: String {
             switch self {
             case .revoke: return "Keep access"
-            case .remove: return "Cancel"
+            case .remove, .cleanup: return "Cancel"
             }
         }
     }
 
     @State private var prompt: Prompt?
+
+    private var otherDeviceCount: Int {
+        guard let current = app.store.host?.deviceID else { return 0 }
+        return app.devices.filter { $0.deviceID != current }.count
+    }
+
+    private var canCleanUp: Bool {
+        guard let current = app.store.host?.deviceID else { return false }
+        return app.store.credentialSource?.identity == current
+            && otherDeviceCount > 0 && app.devices.contains { $0.deviceID == current && !$0.revoked }
+            && !app.devicesLoading && !app.removingDevice && !app.cleaningOtherDevices
+    }
 
     var body: some View {
         List {
@@ -1595,7 +1606,7 @@ struct DevicesScreen: View {
                                 Button("Remove", role: .destructive) {
                                     prompt = .remove(device)
                                 }
-                                .disabled(app.removingDevice || app.store.host == nil)
+                                .disabled(app.removingDevice || app.cleaningOtherDevices || app.store.host == nil)
                                 .duneFocusQuiet()
                             }
                         }
@@ -1618,6 +1629,25 @@ struct DevicesScreen: View {
             } footer: {
                 Text("A signed-in device can use this host's bots and approvals. If a device is lost, revoke it here; revocation cannot be undone. To restore access, sign in again on that device. A revoked device can then be removed here for good.")
                     .font(TypeScale.font(TypeScale.label))
+            }
+            Section {
+                Button(role: .destructive) {
+                    if let host = app.store.host { prompt = .cleanup(host) }
+                } label: {
+                    Label(app.cleaningOtherDevices ? "Removing other devices…" : "Revoke and remove all other devices",
+                          systemImage: "person.crop.circle.badge.minus")
+                }
+                .disabled(!canCleanUp)
+                .accessibilityIdentifier("devices.removeAllOthers")
+                .duneFocusQuiet()
+                if let summary = app.deviceCleanupSummary {
+                    Text(summary)
+                        .font(TypeScale.font(TypeScale.label))
+                        .foregroundStyle(Tokens.textMuted)
+                        .accessibilityIdentifier("devices.cleanupSummary")
+                }
+            } footer: {
+                Text("Keeps this phone signed in. Removes other active sessions and already revoked records from this host.")
             }
         }
         .listStyle(.insetGrouped)
@@ -1711,7 +1741,7 @@ struct DevicesScreen: View {
             .buttonStyle(.borderless)
             .font(TypeScale.font(TypeScale.md))
             .foregroundStyle(Tokens.danger)
-            .disabled(app.removingDevice || app.store.host == nil)
+            .disabled(app.removingDevice || app.cleaningOtherDevices || app.store.host == nil)
             .accessibilityLabel("Remove \(device.name) permanently")
             .accessibilityIdentifier("devices.remove.\(device.deviceID)")
             .duneFocusQuiet()
@@ -1723,7 +1753,7 @@ struct DevicesScreen: View {
             .buttonStyle(.borderless)
             .font(TypeScale.font(TypeScale.md))
             .foregroundStyle(Tokens.danger)
-            .disabled(app.store.host == nil)
+            .disabled(app.cleaningOtherDevices || app.removingDevice || app.store.host == nil)
             .accessibilityLabel("Revoke \(device.name)")
             .accessibilityIdentifier("devices.revoke.\(device.deviceID)")
             .duneFocusQuiet()
@@ -1746,10 +1776,12 @@ struct DevicesScreen: View {
     /// back into a fact about the host. `removeRevoked` already refreshes, so it needs nothing
     /// extra here.
     private func confirm(_ prompt: Prompt) {
-        let device = prompt.device
         self.prompt = nil
         switch prompt {
-        case .revoke:
+        case .cleanup(let host):
+            guard app.store.host == host else { return }
+            Task { await app.revokeAndRemoveOtherDevices() }
+        case .revoke(let device):
             Task {
                 await app.revoke(device)
                 // Revoking *this* phone unpairs it, which clears the list already; asking the host
@@ -1757,7 +1789,7 @@ struct DevicesScreen: View {
                 // over the result.
                 if app.isPaired { await app.loadDevices() }
             }
-        case .remove:
+        case .remove(let device):
             Task { await app.removeRevoked(device) }
         }
     }

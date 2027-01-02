@@ -1343,3 +1343,18 @@ and ending text says how long it took ("45 s", "2 min"). When the turn ends the 
 The extension is its own bundle, `<app bundle identifier>.liveActivity`. It draws in the app's two palette colours as
 literals, because an extension is its own process and linking the design system into it to read two
 integers would only make it slow to launch.
+
+
+### iOS settings: edit secrets and remove other devices
+
+In **Settings → Secrets vault**, tap the pencil beside an existing secret (or swipe and choose
+**Edit**). The editor supports renaming and replacing the value. The replacement field starts
+empty; leaving it blank preserves the stored value. Saved secret values are never fetched for display.
+
+In **Settings → Paired devices**, **Revoke and remove all other devices** asks for confirmation,
+keeps the current phone signed in, revokes each other active device/session, then removes its record.
+Already revoked records are removed too. The list is refreshed before and after cleanup; the action
+is unavailable unless the current identity can be verified. A host/account change stops the batch.
+Failed removals remain visible with an error and can be retried. Other devices must sign in again;
+uploads stored specifically for removed sessions may also be deleted. Existing individual Revoke
+and Remove controls remain available.
