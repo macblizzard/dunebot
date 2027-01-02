@@ -8,6 +8,14 @@ GROUP = (ROOT / "Sources/DuneUI/GroupChatViews.swift").read_text(encoding="utf-8
 
 
 class AttachmentMenus867(unittest.TestCase):
+    def test_mac_picker_only_reports_errors_from_this_batch(self) -> None:
+        menu = (ROOT / "Apps/DuneMac/Conversation/MacAttachmentMenu.swift").read_text()
+        batch = menu.split("for url in panel.urls {", 1)[1].split("let alert = NSAlert()", 1)[0]
+        self.assertIn("let before = model.pendingAttachments.count", batch)
+        self.assertLess(batch.index("model.addPendingAttachment("), batch.index("if model.pendingAttachments.count == before"))
+        self.assertIn("if let failure = firstFailure {", batch)
+        self.assertNotIn("firstFailure ?? model.lastSendError", batch)
+
     def test_bot_chat_plus_menu_dismisses_outside_focus_and_draft_change(self) -> None:
         scrim = CHAT[CHAT.index("private var transcriptWithAttachmentScrim: some View {"):CHAT.index("private var baseScreen: some View {")]
         base = CHAT[CHAT.index("private var baseScreen: some View {"):CHAT.index("// The speaker finished", CHAT.index("private var baseScreen: some View {"))]

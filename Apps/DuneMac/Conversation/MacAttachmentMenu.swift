@@ -92,22 +92,26 @@ struct MacAttachmentMenu: View {
 
         // One unreadable file does not sink the batch: the rest still attach, and the failure is
         // reported once at the end.
-        var firstFailure: Error?
+        var firstFailure: String?
         for url in panel.urls {
             do {
                 let file = try MacAttachmentFile.read(url)
+                let before = model.pendingAttachments.count
                 model.addPendingAttachment(name: file.name, data: file.data, isImage: file.isImage)
+                // A successful add leaves unrelated send errors intact.
+                if model.pendingAttachments.count == before, firstFailure == nil {
+                    firstFailure = model.lastSendError
+                }
             } catch {
-                if firstFailure == nil { firstFailure = error }
+                if firstFailure == nil { firstFailure = error.localizedDescription }
             }
         }
         // A typed notice, like the phone's alert: picking nothing and picking something
         // unreadable must not look the same.
-        if let failure = firstFailure ?? model.lastSendError.map({ NSError(domain: "attach", code: 1,
-                                                                          userInfo: [NSLocalizedDescriptionKey: $0]) }) {
+        if let failure = firstFailure {
             let alert = NSAlert()
             alert.messageText = "Could not attach that file"
-            alert.informativeText = failure.localizedDescription
+            alert.informativeText = failure
             alert.alertStyle = .warning
             alert.addButton(withTitle: "OK")
             alert.runModal()
