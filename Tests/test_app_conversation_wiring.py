@@ -254,7 +254,7 @@ class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
         lookup = send.index("let turn = await liveHostTurn(for: bot)")
         self.assertIn("let originalDraft = draft", send[:lookup])
         decision = send[lookup:send.index("if let turn {", lookup)]
-        guard = decision.index("guard draft == originalDraft, pendingAttachments.isEmpty else {")
+        guard = decision.index("guard draft == originalDraft, pendingAttachments.isEmpty, replyTarget == nil else {")
         self.assertIn("lastSendError =", decision[guard:])
         self.assertIn("return", decision[guard:])
 
@@ -267,6 +267,14 @@ class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
         self.assertLess(guard, send.index("if let turn {", lookup))
         self.assertLess(guard, send.index('draft = ""'))
         self.assertLess(guard, send.index("let attachedNames"))
+
+    def test_text_only_steering_cannot_strip_reply_context(self) -> None:
+        send = body(MODEL_SRC, "public func send() async {", "\n    }")
+        fast, submit = send.split("let outgoingReply = replyTarget", 1)
+        self.assertIn("replyTarget == nil", fast.split("let turn = await liveHostTurn", 1)[0])
+        self.assertIn("pendingAttachments.isEmpty, replyTarget == nil else {", fast)
+        retry = submit.split("if Self.isTurnAlreadyRunning(error)", 1)[1]
+        self.assertIn("outgoing == text", retry.split("await steer(", 1)[0])
 
     def test_a_send_into_a_running_turn_goes_in_as_a_correction(self) -> None:
         send = body(MODEL_SRC, "public func send() async {", "\n    }")
