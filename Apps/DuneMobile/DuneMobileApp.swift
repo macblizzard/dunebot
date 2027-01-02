@@ -149,13 +149,17 @@ struct RootView: View {
                 // host instead of making the owner close and reopen the app.
                 Task { await app.restoreCredentialIfNeeded() }
             }
-            .task { credentialCards.watch(model: app.model) }
+            .task {
+                app.model.setAppActive(scenePhase == .active)
+                credentialCards.watch(model: app.model)
+            }
             .onChange(of: app.model.badgeCount) { _, count in
                 // The icon badge follows every change, not just new banners: reading a chat clears
                 // its count without a reply arriving while the app is away.
                 MobileReplyNotifier.shared.updateBadge(count)
             }
             .onChange(of: scenePhase) { phase in
+                app.model.setAppActive(phase == .active)
                 // A phone comes back from the background with a dead socket; reconnect once
                 // rather than waiting for the user to shake it. A host the user disconnected on
                 // purpose stays disconnected — that is a choice, not a dropped socket.
@@ -271,6 +275,14 @@ struct BotsTab: View {
             path.append(bot)
             return
         }
+        if url.host == "room" {
+            let id = url.lastPathComponent
+            guard !id.isEmpty, let room = model.rooms.first(where: { $0.id == id }) else { return }
+            model.openRoom(room)
+            path = NavigationPath()
+            path.append(room)
+            return
+        }
         guard url.host == "bot" else { return }
         let id = url.lastPathComponent
         guard !id.isEmpty, let bot = model.bots.first(where: { $0.id == id }) else { return }
@@ -314,6 +326,26 @@ struct BotsTab: View {
         }
         if path.count > 0 { path.removeLast() }
         path.append(bot)
+    }
+
+    /// A tapped reply notification’s bot, held until the restored roster can resolve it.
+    private func consumeBotOpenRequest() {
+        guard let request = app.botToOpenRequest, !model.bots.isEmpty else { return }
+        app.botToOpenRequest = nil
+        guard let bot = model.bots.first(where: { $0.id == request }) else { return }
+        _ = model.beginOpen(bot.id)
+        path = NavigationPath()
+        path.append(bot)
+    }
+
+    /// A tapped group-chat reply notification, held until the room roster restores.
+    private func consumeRoomOpenRequest() {
+        guard let request = app.roomToOpenRequest, !model.rooms.isEmpty else { return }
+        app.roomToOpenRequest = nil
+        guard let room = model.rooms.first(where: { $0.id == request }) else { return }
+        model.openRoom(room)
+        path = NavigationPath()
+        path.append(room)
     }
 
     var body: some View {
@@ -395,15 +427,14 @@ struct BotsTab: View {
         }
         .task { roomVoice.transport = app.makeVoiceTransport() }
         .onChange(of: app.store.host?.baseURL) { _, _ in roomVoice.transport = app.makeVoiceTransport() }
-        // A tapped banner names the bot it was about. The list pushes it like a row press, then
-        // clears the request — a tap is an event and must not re-open the bot on every redraw.
-        .onChange(of: app.botToOpenRequest) { _, request in
-            guard let request, let bot = model.bots.first(where: { $0.id == request }) else {
-                app.botToOpenRequest = nil
-                return
-            }
-            path.append(bot)
-            app.botToOpenRequest = nil
+        // A tapped banner names the bot/room it was about. Queue it until pairing and the roster
+        // have restored: a cold launch must not drop a tap just because `GET /v1/bots` has not
+        // answered yet. Once the roster is non-empty it either resolves or is genuinely stale.
+        .onChange(of: app.botToOpenRequest) { _, _ in consumeBotOpenRequest() }
+        .onChange(of: app.roomToOpenRequest) { _, _ in consumeRoomOpenRequest() }
+        .onChange(of: model.bots) { _, _ in
+            consumeBotOpenRequest()
+            consumeRoomOpenRequest()
         }
         .badge(model.pendingRequests.count)
         // A Shortcut is an event like a tapped banner, with one extra wait: the push cannot happen

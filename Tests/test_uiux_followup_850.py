@@ -39,6 +39,16 @@ class I01QueueIntegrity(unittest.TestCase):
         self.assertIn("queuedEditedText = target.text", edit)
         self.assertNotIn("lastSendError", edit, "a queue failure never occupies the generic send slot")
 
+    def test_queue_refresh_holds_the_operation_until_reconciliation_finishes(self) -> None:
+        refresh = between(self.MODEL, "public func refreshQueueAction()", "private func reconcileQueue(")
+        before = refresh.split("await reconcileQueue(after: target)")[0]
+        self.assertIn("guard let token = claimQueueOperation(kind: kind, target: target)", before)
+        self.assertIn("defer { endQueueOperation(token: token) }", before)
+        claim = between(self.MODEL, "private func claimQueueOperation(", "private func endQueueOperation(")
+        self.assertIn("guard queueOperationInFlight == nil", claim)
+        self.assertIn("queueOperationInFlight = QueueOperationInFlight(", claim)
+        self.assertIn("busy: model.queueOperationInFlight != nil", self.SCREEN)
+
     def test_edit_and_retry_protect_a_different_draft_before_removal(self) -> None:
         begin = between(self.MODEL, "private func beginQueueOperation(", "private func endQueueOperation(")
         before_claim = begin.split("let token = UUID()")[0]
@@ -47,6 +57,13 @@ class I01QueueIntegrity(unittest.TestCase):
         for method in ("editQueuedMessage", "retryQueueAction"):
             before_delete = between(self.MODEL, "public func " + method + "(", "try await client.deleteQueuedMessage")
             self.assertIn("guard beginQueueOperation(", before_delete)
+
+    def test_acknowledged_edit_preserves_text_entered_during_removal(self) -> None:
+        delivery = between(self.SCREEN, "if let text = model.consumeQueuedEditedText()", "while !Task.isCancelled")
+        self.assertIn("if !model.draft.isEmpty, model.draft != text {", delivery)
+        self.assertIn(r'model.draft = text + "\n\n" + model.draft', delivery)
+        self.assertNotIn("adoptQueuedText(text)", delivery)
+        self.assertIn("adoptQueuedText(copy)", self.SCREEN)
 
     def test_edit_never_touches_the_draft_before_confirmed_removal(self) -> None:
         screen = between(self.SCREEN, "if !model.queuedEntries.isEmpty {", "// Waiting approvals")

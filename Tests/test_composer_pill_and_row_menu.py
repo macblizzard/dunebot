@@ -522,7 +522,7 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
                          "    /// The word, then the step")
         for phase in (".working", ".needsYou", ".done"):
             self.assertIn(f"case {phase}:", symbol)
-        self.assertIn('if isStale { return "Still waiting on \\(botName)" }', self.SOURCE)
+        self.assertIn('if isStale { return "Updates unavailable; open to refresh." }', self.SOURCE)
 
     def test_one_line_per_row_with_tail_truncation(self) -> None:
         card = self.card()

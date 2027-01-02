@@ -186,7 +186,7 @@ class NothingWasRegressed(unittest.TestCase):
         self.assertIn('let reference = object["reference"] as? String', HOST)
         self.assertIn("case 404:", HOST)
         model = read(KIT / ".." / "DuneAppKit" / "AppModel.swift")
-        self.assertIn("let uploaded = try await events.upload(bot: bot, name: attachment.name,", model)
+        self.assertIn("uploaded = try await events.upload(bot: bot, name: attachment.name,", model)
         # The send still caches the host's reply the same way, keyed by the reference's
         # fingerprint (`AttachmentLocation.cacheKey`, see test_attachment_references.py).
         self.assertIn("AttachmentImageStore.save(attachment.data, as: location.cacheKey)", model)

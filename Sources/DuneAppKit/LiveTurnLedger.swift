@@ -37,12 +37,14 @@ public struct LiveTurnLedger: Equatable, Sendable {
     /// Settle only the represented turn. A duplicate terminal is a no-op; the caller's terminal
     /// event carries the turn id it settled so a newer card can never be ended by an old event.
     @discardableResult
-    public mutating func end(id: UUID? = nil, outcome: LiveTurnOutcome, at: Date = Date()) -> CompletedLiveTurn? {
+    public mutating func end(id: UUID? = nil, outcome: LiveTurnOutcome,
+                             at: Date = Date(), text: String? = nil) -> CompletedLiveTurn? {
         guard let current = active else { return nil }
         if let id, id != current.id { return nil }
         active = nil
         let done = CompletedLiveTurn(id: current.id, botID: current.botID,
-                                     sessionID: current.sessionID, outcome: outcome, endedAt: at)
+                                     sessionID: current.sessionID, outcome: outcome,
+                                     endedAt: at, text: text)
         lastCompleted = done
         return done
     }

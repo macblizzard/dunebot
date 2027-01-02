@@ -347,30 +347,28 @@ class BannersArriveWhileTheAppIsShut(unittest.TestCase):
         # The app renders the real face (SwiftUI geometry, not a second drawing) and uploads bytes.
         self.assertIn("ImageRenderer", exporter)
         self.assertIn("BotAvatarStill(identity: botID", exporter)
-        self.assertIn("profile, &url, &icon)", push)
+        self.assertIn("profile, &url, &icon, REPLY_LEVEL)", push)
         # No render means no image: a URL pointing at nothing is worse. A host
         # that was never told its own public name has nothing to hand over either — the base used to
         # be one installation's tailnet name compiled into the source.
         self.assertIn('if host.is_empty() || host == "localhost"', push)
         self.assertIn("return String::new()", push)
         self.assertIn("path.is_file()", push)
-        # A reply is why the phone buzzed, so it is the notify-me tier.
-        self.assertIn('"level": "timeSensitive"', push)
+        # Ordinary replies use normal urgency; Focus/mute settings stay authoritative.
+        self.assertIn("const REPLY_LEVEL: &str = \"active\";", push)
         # The GET is unauthenticated for the relay app, and serves nothing but a named bot's face.
         self.assertIn("pub fn icon_key(name: &str) -> Option<String>", icons)
         self.assertIn("PNG_MAGIC", icons)
 
-    def test_only_someone_else_s_reply_becomes_a_banner(self) -> None:
+    def test_reading_presence_replaces_the_blanket_human_prompt_suppression(self) -> None:
         push = (DAEMON / "src/push.rs").read_text(encoding="utf-8")
         bot = (DAEMON / "src/bot_message.rs").read_text(encoding="utf-8")
-        # The watcher stands down when the prompt was typed on a device.
-        self.assertIn('if source == "human"', push)
-        # A bot-to-bot message is the opposite case: its reply is what a banner is for.
+        # Real current visibility (fresh per-device presence) suppresses; a prompt source alone
+        # never consumes the final reply.
+        self.assertNotIn('if source == "human"', push)
+        self.assertIn("target.preset_bot.as_deref() == Some(profile)", push)
+        self.assertIn("PRESENCE_SECONDS", push)
         self.assertIn('set_push_prompt(profile, "program")', bot)
-        # NOTE: in the bridge the relay recorded `prompt.submit` as a *human* prompt
-        # (`proxy.py` -> `set_push_prompt(profile, "human")`). duned never writes that value, so
-        # the "human" branch above is currently unreachable from a device prompt — reported with
-        # this change rather than asserted as working.
 
     def test_the_phone_s_own_banner_carries_the_face(self) -> None:
         cache = (ROOT / "Apps/DuneMobile/App/MobileFaceCache.swift").read_text(encoding="utf-8")

@@ -47,6 +47,21 @@ final class LiveTurnLedgerTests: XCTestCase {
         XCTAssertNil(ledger.lastCompleted, "bot switch is not a terminal outcome")
     }
 
+
+    func test_terminal_carries_the_turn_text_and_accurate_outcome_words() {
+        var ledger = LiveTurnLedger()
+        let t0 = Date(timeIntervalSince1970: 1000)
+        _ = ledger.begin(botID: "cody", sessionID: "s1", startedAt: t0)
+        let done = ledger.end(outcome: .failed, at: t0.addingTimeInterval(4), text: "the failure detail")
+        XCTAssertEqual(done?.text, "the failure detail")
+        XCTAssertEqual(done?.outcome, .failed)
+        XCTAssertEqual(done?.outcome.label, "Failed")
+        XCTAssertEqual(LiveTurnOutcome.cancelled.label, "Cancelled")
+        XCTAssertEqual(LiveTurnOutcome.completed.label, "Completed")
+        XCTAssertEqual(LiveTurnOutcome.interrupted.label, "Interrupted")
+        XCTAssertEqual(LiveTurnOutcome.unknown.label, "Unknown")
+    }
+
     func test_empty_bot_is_ignored() {
         var ledger = LiveTurnLedger()
         XCTAssertNil(ledger.begin(botID: "", sessionID: nil, startedAt: Date()))

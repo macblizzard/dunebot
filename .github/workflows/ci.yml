@@ -56,6 +56,11 @@ on:
         required: false
         type: boolean
         default: false
+      skip_app_build:
+        description: "Run package and repository validation without archiving apps"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   # The event name is part of the group on purpose. Sharing one group with a push meant that pushing any
@@ -138,6 +143,11 @@ jobs:
       # megabytes. `.build` and DerivedData are hundreds, and the free plan's 500 MB of storage is
       # shared with artifacts — so those are rebuilt, and the account stays alive.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        # A dependency cache is optional; a stalled restore must not consume the test timeout.
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
@@ -156,13 +166,18 @@ jobs:
     # monthly minutes left, so the two macOS jobs are manual until the allowance resets:
     # every build that must be proven is proven on the owner's Mac (0.1.7xx releases), and
     # these two exist as a fallback to be run on purpose from the Actions tab.
-    if: needs.changes.outputs.mac == 'true' && github.event_name == 'workflow_dispatch'
+    if: needs.changes.outputs.mac == 'true' && github.event_name == 'workflow_dispatch' && !inputs.skip_app_build
     # The 844 run completed the archives and all five UI cases but was cancelled at 75 minutes.
     # Keep a finite allowance for the UI evidence and final result upload, rather than skipping tests.
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        # A dependency cache is optional; a stalled restore must not consume the test timeout.
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '2'
         with:
           path: ~/Library/Caches/org.swift.swiftpm
           key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift') }}
@@ -465,7 +480,7 @@ jobs:
       - name: Test
         # One failing test binary used to stop the others from running at all: a stale assertion in
         # `blocks` hid every integration suite behind it. Report all of them instead.
-        run: cargo test --no-fail-fast
+        run: cargo test --no-fail-fast -- --test-threads=1
         working-directory: duned
       - name: Build the release binary
         # A test build and a release build are not the same program: this is the artifact an

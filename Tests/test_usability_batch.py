@@ -59,7 +59,7 @@ class UsabilityBatchTests(unittest.TestCase):
         self.assertIn('approvalCategory = "DUNEBOT_APPROVAL"', notifier)
         self.assertIn('UNNotificationAction(identifier: approveAction, title: "Approve Once"', notifier)
         self.assertIn('UNNotificationAction(identifier: denyAction, title: "Deny"', notifier)
-        self.assertIn("postApproval(botID: String, botName: String, request: ServerRequest)", notifier)
+        self.assertIn("postApproval(botID: String, botName: String, hostID: String? = nil, request: ServerRequest)", notifier)
         self.assertIn("action == Self.approveAction", notifier)
         self.assertIn("onApprovalAction?(approvalRequest, true)", notifier)
         self.assertIn("onApprovalAction?(approvalRequest, false)", notifier)

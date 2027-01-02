@@ -104,17 +104,17 @@ served — after it, `/setup` is a `404`. A headless host uses `duned user add <
 status` says which of the two is still pending. `docs/ACCOUNTS.md` §0 has the details, including why
 there is no second run.
 
-**Versions.** As of 31 Dec 2026, the latest published `duned` release is **0.11.73** (host image ships pywinrm for Windows automation by default). It moves only
+**Versions.** As of 2 Jan 2027, the latest published `duned` release is **0.11.74** (host image ships pywinrm for Windows automation by default; Bark reply notifications now carry readable previews with delivery-confirmed retries). It moves only
 when `duned/src/` or its bundled skills change — a client release does not bump it, and CI refuses a
 source change that leaves the version alone (`Tools/check_duned_version_bump.py`). The macOS and iOS
-apps track separately. The current published **iOS app is 0.1.869 (build 869)**; the current
+apps track separately. The current published **iOS app is 0.1.872 (build 872)**; the current
 published **macOS app is 0.1.848 (build 848)** — this cut changed only the phone app (unread
 count in the back pill, full tool-call details modal, anchored attachment menus and the earlier
 0.1.865–0.1.866 frosted header, attachments/outbox and draft-protection work).
 The web app ships with `duned` and has no separate version. So `duned --version` on the host and the
 app build number are different numbers by design.
-[Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.73) ·
-[iOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.869) ·
+[Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.74) ·
+[iOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.872) ·
 [macOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.848) ·
 [All releases](https://github.com/macblizzard/dunebot-releases/releases).
 

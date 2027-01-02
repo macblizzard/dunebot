@@ -480,6 +480,8 @@ final class AppEnvironment: ObservableObject {
     /// A bot the user asked to read by tapping a banner. The bots tab watches this, pushes the
     /// conversation and clears it: a tap is an event, not a setting.
     @Published var botToOpenRequest: String?
+    /// A tapped group-chat banner; held until the room roster has restored on a cold launch.
+    @Published var roomToOpenRequest: String?
 
     /// Banners and the app-icon badge. Wired once, at launch, because the model's sink is what
     /// fires when a *reply* arrives while the app is running — and iOS needs it in place before
@@ -489,6 +491,20 @@ final class AppEnvironment: ObservableObject {
             guard let self else { return }
             self.botToOpenRequest = botID
         }
+        MobileReplyNotifier.shared.onOpenRoom = { [weak self] roomID in
+            guard let self else { return }
+            self.roomToOpenRequest = roomID
+        }
+        model.replyNotificationRead = { conversationID in
+            MobileReplyNotifier.shared.clearDelivered(for: conversationID)
+        }
+        // Approval action scope: only the currently paired host and a request still pending in
+        // the restored model may be approved/denied from an old notification.
+        MobileReplyNotifier.shared.validateApprovalScope = { [weak self] hostID, _botID, requestID in
+            guard let self else { return false }
+            guard hostID == nil || hostID == self.model.cacheScopeKey else { return false }
+            return self.model.pendingRequests.contains { "\($0.id)" == requestID }
+        }
         MobileReplyNotifier.shared.requestAuthorizationIfNeeded()
         MobileReplyNotifier.shared.refreshAuthorization()
         model.replyNotificationSink = { note in
@@ -497,7 +513,9 @@ final class AppEnvironment: ObservableObject {
         model.pendingRequestRaised = { [weak self] request, botID in
             guard let self else { return }
             let name = self.model.bots.first(where: { $0.id == botID })?.displayName ?? botID.capitalized
-            MobileReplyNotifier.shared.postApproval(botID: botID, botName: name, request: request)
+            MobileReplyNotifier.shared.postApproval(botID: botID, botName: name,
+                                                    hostID: self.model.cacheScopeKey,
+                                                    request: request)
         }
         model.pendingRequestCleared = { id in
             MobileReplyNotifier.shared.clearApproval(id: "\(id)")

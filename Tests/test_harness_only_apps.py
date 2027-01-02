@@ -243,7 +243,7 @@ class AttachmentsAndPersonaComeFromTheHost(unittest.TestCase):
 
     def test_send_uploads_the_reference_before_the_turn(self):
         send = block(MODEL, "var refs: [String] = []", "var outgoing = text.isEmpty")
-        self.assertIn("let uploaded = try await events.upload(bot: bot, name: attachment.name,", send)
+        self.assertIn("uploaded = try await events.upload(bot: bot, name: attachment.name,", send)
         self.assertIn("refs.append(uploaded.reference)", send)
         self.assertIn("AttachmentImageStore.save(attachment.data, as: location.cacheKey)", send)
         self.assertNotIn("client.attach", send,
