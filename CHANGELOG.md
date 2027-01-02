@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.876
+
+**iOS release 0.1.876 (build 876); host stays `duned 0.11.75`.** macOS remains 0.1.848 (the quote-selection guard also lands in the shared app source for the next Mac build).
+
+- **Secrets vault editing is visible** — every saved secret row has a pencil button and a trailing **Edit** swipe action that open the existing rename/replace editor. The replacement field starts empty; leaving it blank preserves the stored value. Saved values are never fetched or displayed.
+- **Revoke and remove all other devices** — Paired devices now offers a confirmed batch action that refreshes the authenticated device list, verifies the current device is present and live, excludes it from every mutation, revokes other active sessions, and removes their records (including already revoked ones). Host/account changes stop the batch; failed targets remain visible and retryable; duplicate/blank IDs are ignored. Device-list reads are fenced against host/account changes and individual controls are disabled while cleanup runs.
+- **Newly selected quote survives Cancel and send** — while a cancel-and-send is waiting, selecting Reply now blocks the automatic send so the new quote isn't consumed or pointed at the wrong message; the offered text and selection stay for review.
+
 ## 0.1.875
 
 **iOS release 0.1.875 (build 875); host companion `duned 0.11.75`.** macOS remains 0.1.848 (its attachment-warning fix is merged for the next Mac build).

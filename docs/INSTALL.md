@@ -107,14 +107,14 @@ there is no second run.
 **Versions.** As of 2 Jan 2027, the latest published `duned` release is **0.11.75** (host image ships pywinrm by default, readable Bark reply previews with delivery-confirmed retries, and desktop/browser child-process reaping). It moves only
 when `duned/src/` or its bundled skills change — a client release does not bump it, and CI refuses a
 source change that leaves the version alone (`Tools/check_duned_version_bump.py`). The macOS and iOS
-apps track separately. The current published **iOS app is 0.1.875 (build 875)**; the current
-published **macOS app is 0.1.848 (build 848)** — this cut changed only the phone app (preserves quoted reply context during active-turn steering; includes the unread
+apps track separately. The current published **iOS app is 0.1.876 (build 876)**; the current
+published **macOS app is 0.1.848 (build 848)** — this cut changed only the phone app (visible secret editing, confirmed other-device cleanup, and quote selection preserved through Cancel and send; includes the unread
 count in the back pill, full tool-call details modal, anchored attachment menus and the earlier
 0.1.865–0.1.866 frosted header, attachments/outbox and draft-protection work).
 The web app ships with `duned` and has no separate version. So `duned --version` on the host and the
 app build number are different numbers by design.
 [Host and web release](https://github.com/macblizzard/dunebot-releases/releases/tag/duned-v0.11.75) ·
-[iOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.875) ·
+[iOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.876) ·
 [macOS app release](https://github.com/macblizzard/dunebot-releases/releases/tag/v0.1.848) ·
 [All releases](https://github.com/macblizzard/dunebot-releases/releases).
 

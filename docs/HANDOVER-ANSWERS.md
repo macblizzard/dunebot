@@ -80,9 +80,9 @@ in the workflow.
 
 Latest published cut: **duned `0.11.75`** (tag `duned-v0.11.75`, 2027-01-02, all four binaries and
 the install script; adds desktop/browser child-process reaping and tini-supervised desktopd; keeps
-pywinrm and reliable Bark previews/retries) with **iOS 0.1.875 (build 875)** (2027-01-02: quoted
-reply context preserved during active-turn steering; includes 0.1.874 card fixes, readable
-notifications and retained completion Live Activities) and **macOS 0.1.848 (build 848)**. The next
+pywinrm and reliable Bark previews/retries) with **iOS 0.1.876 (build 876)** (2027-01-02: visible secret editing and revoke/remove other devices;
+newly selected quote preserved through Cancel and send; includes quoted-reply steering, card fixes,
+readable notifications and retained completion Live Activities) and **macOS 0.1.848 (build 848)**. The next
 change under `duned/src/` or `duned/assets/` cuts `0.11.76`. The app's build number is its own (`v0.1.<n>`, bumped by whoever ships that app build)
 and does not move the service. The rules around them:
 
