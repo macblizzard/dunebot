@@ -180,6 +180,17 @@ public final class CardLoader {
         return state
     }
 
+    /// Explicit read retry after a failed fetch. A successful or answered card is never discarded,
+    /// and simultaneous retries still share the ordinary in-flight fetch. This never sends a choice.
+    public func retry(_ ref: CardRef,
+                      session: String,
+                      message: String,
+                      using fetch: @escaping Fetch) async -> State {
+        let key = Key(session: session, message: message, cardID: ref.id)
+        if case .unavailable? = states[key] { states.removeValue(forKey: key) }
+        return await load(ref, session: session, message: message, using: fetch)
+    }
+
     /// The owner tapped an action: tick it and lock the rest *before* the host answers.
     ///
     /// This changes only what the card draws. The message itself goes out through the transcript's

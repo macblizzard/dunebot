@@ -301,6 +301,8 @@ struct MobileTranscriptRow: View {
     /// shell's own, because the phone renders markdown its own way.
     @ViewBuilder
     private func botMessageRow(_ label: BotMessageLabel) -> some View {
+        let label = BotMessageLabel.presentation(for: entry,
+            aliases: BotMessageLabel.profileAliases(for: app.model.bots), recipient: botID) ?? label
         // The *other* bot: the sender on the receiver's chat, the target on the sender's. Drawing
         // this bot's own face on an outgoing row would make it read as the owner's message.
         let peer = label.peerProfile ?? label.senderProfile
