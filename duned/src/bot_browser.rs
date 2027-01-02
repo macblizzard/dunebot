@@ -401,8 +401,7 @@ pub fn start(home: &FsPath, profile: &str) -> Result<Running, String> {
     let child = command
         .spawn()
         .map_err(|e| format!("cannot start chromium ({}): {e}", binary.display()))?;
-    let pid = child.id();
-    drop(child);
+    let pid = crate::reaper::detach(child);
 
     let deadline = Instant::now() + START_TIMEOUT;
     while Instant::now() < deadline {

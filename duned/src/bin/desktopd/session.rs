@@ -140,18 +140,31 @@ pub fn proc_running(comm: &str) -> bool {
 /// One child this process started, with the name and pid used in `/start`'s `steps`.
 struct Spawned {
     what: &'static str,
-    child: Child,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    waiter: tokio::task::JoinHandle<()>,
     pid: u32,
 }
 
 impl Spawned {
-    fn new(what: &'static str, child: Child) -> Self {
+    fn new(what: &'static str, mut child: Child) -> Self {
         let pid = child.id().unwrap_or(0);
-        Self { what, child, pid }
+        // The session may sit idle indefinitely. Wait independently of its mutex.
+        // Dropping a replaced slot closes the channel and stops its old process.
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let waiter = tokio::spawn(async move {
+            tokio::select! {
+                _ = child.wait() => {}
+                _ = stopped => {
+                    let _ = child.start_kill();
+                    let _ = child.wait().await;
+                }
+            }
+        });
+        Self { what, stop: Some(stop), waiter, pid }
     }
 
     fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        !self.waiter.is_finished()
     }
 
     /// `"xvfb:1234"` — the line `/start` returns, so an operator can `docker exec … ps` one pid.
@@ -160,8 +173,10 @@ impl Spawned {
     }
 
     async fn kill(&mut self) {
-        let _ = self.child.start_kill();
-        let _ = self.child.wait().await;
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+            let _ = (&mut self.waiter).await;
+        }
     }
 }
 
@@ -771,5 +786,24 @@ mod tests {
         assert!(session.xvfb.is_none());
         assert!(session.wm.is_none());
         assert!(session.bus_address.is_none());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[tokio::test]
+async fn reaps_idle_and_stopped_session_children() {
+    for _ in 0..3 {
+        let mut idle = Spawned::new("idle", Command::new("true").spawn().unwrap());
+        let mut running = Spawned::new("running", Command::new("sleep").arg("60").spawn().unwrap());
+        // No health check, alive() or second start to collect the exit.
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while std::path::Path::new(&format!("/proc/{}", idle.pid)).exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("idle child was not reaped");
+        assert!(!idle.alive());
+        assert!(running.alive());
+        running.kill().await;
+        assert!(!std::path::Path::new(&format!("/proc/{}", running.pid)).exists());
     }
 }
