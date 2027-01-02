@@ -5266,7 +5266,7 @@ public final class AppModel: ObservableObject {
             return
         }
         // The composer stays editable while cancellation settles.
-        guard draft.isEmpty, pendingAttachments.isEmpty else {
+        guard draft.isEmpty, pendingAttachments.isEmpty, replyTarget == nil else {
             draft = draft.isEmpty ? offer.text : offer.text + "\n\n" + draft
             lastSendError = "Your draft changed. Nothing was sent. Review it and send again."
             return

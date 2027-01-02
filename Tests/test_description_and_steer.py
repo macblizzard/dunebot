@@ -160,7 +160,7 @@ class CancelAndSendExistsOnBothShells(unittest.TestCase):
     def test_cancel_wait_preserves_follow_up_before_timeout_or_send(self):
         body = function_body(MODEL_SRC, "public func confirmCancelAndSend() async")
         after = body.split("waited += 1", 1)[1]
-        self.assertLess(after.index("guard draft.isEmpty, pendingAttachments.isEmpty"),
+        self.assertLess(after.index("guard draft.isEmpty, pendingAttachments.isEmpty, replyTarget == nil else {"),
                         after.index("guard !isStreaming"))
         self.assertIn('offer.text + "\\n\\n" + draft', body)
 
